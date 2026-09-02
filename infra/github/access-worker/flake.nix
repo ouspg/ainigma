@@ -35,13 +35,19 @@
           pkgs = import nixpkgs { inherit system; };
           workerFor =
             source:
+            let
+              sourcePath = builtins.path {
+                path = source;
+                name = "ainigma-source";
+              };
+            in
             pkgs.rustPlatform.buildRustPackage {
               pname = "ainigma-course-access-worker";
               version = "0.1.0";
               # A flake input is already an immutable Nix source. For the local
               # input, Nix uses the checked-out repository and respects .gitignore.
-              src = source;
-              cargoLock.lockFile = source + "/Cargo.lock";
+              src = sourcePath;
+              cargoLock.lockFile = sourcePath + "/Cargo.lock";
               cargoBuildFlags = [
                 "--package"
                 "ainigma-course-access-worker"
@@ -55,7 +61,11 @@
           entrypointFor =
             source:
             let
-              testFixturePath = source + "/crates/ainigma-course-access-worker/tests/real_github_email_repository_setup.sql";
+              sourcePath = builtins.path {
+                path = source;
+                name = "ainigma-source";
+              };
+              testFixturePath = sourcePath + "/crates/ainigma-course-access-worker/tests/real_github_email_repository_setup.sql";
               hasTestFixture = builtins.pathExists testFixturePath;
               testFixture = if hasTestFixture then testFixturePath else "/dev/null";
             in
@@ -81,7 +91,8 @@
                 fi
 
                 if [ "''${RUN_EMAIL_TEST_SETUP:-}" = "1" ]; then
-                  if [ "${if hasTestFixture then "0" else "1"}" = "1" ]; then
+                  test_fixture_available="${if hasTestFixture then "1" else "0"}"
+                  if [ "$test_fixture_available" = "0" ]; then
                     echo "this worker image does not contain the email test fixture" >&2
                     exit 1
                   fi

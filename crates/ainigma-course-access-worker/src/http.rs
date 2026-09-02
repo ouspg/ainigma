@@ -2,7 +2,7 @@ use reqwest::ClientBuilder;
 use std::time::Duration;
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
 
 pub(crate) fn configure_client(builder: ClientBuilder) -> ClientBuilder {
     builder

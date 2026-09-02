@@ -277,6 +277,12 @@ struct GithubRepository {
     html_url: String,
     private: bool,
     description: Option<String>,
+    template_repository: Option<GithubRepositoryTemplateSource>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubRepositoryTemplateSource {
+    full_name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -297,13 +303,33 @@ fn validate_public_template(template: &GithubTemplateRepository) -> Result<(), S
 }
 
 impl GithubRepository {
+    fn validate(
+        &self,
+        template_owner: &str,
+        template_name: &str,
+        expected_description: &str,
+    ) -> Result<(), String> {
+        if !self.private || self.description.as_deref() != Some(expected_description) {
+            return Err("repository_name_collision".to_owned());
+        }
+
+        let expected_template = format!("{template_owner}/{template_name}");
+        if !self
+            .template_repository
+            .as_ref()
+            .is_some_and(|template| template.full_name.eq_ignore_ascii_case(&expected_template))
+        {
+            return Err("repository_template_mismatch".to_owned());
+        }
+
+        Ok(())
+    }
+
     fn into_platform(self) -> Repository {
         Repository {
             id: self.id.as_string(),
             name: self.name,
             html_url: self.html_url,
-            private: self.private,
-            description: self.description,
         }
     }
 }
@@ -868,7 +894,6 @@ pub async fn find_or_create_repository(
         response
             .json::<GithubRepository>()
             .await
-            .map(GithubRepository::into_platform)
             .map_err(|_| "repository_response_invalid".to_owned())?
     } else if response.status() == StatusCode::NOT_FOUND {
         let template_response = github
@@ -913,13 +938,22 @@ pub async fn find_or_create_repository(
                 "repository_template_generate_failed".to_owned()
             })?;
 
-        if create_response.status().is_success() {
+        if create_response.status() == StatusCode::CREATED {
+            tracing::info!(
+                http_status = create_response.status().as_u16(),
+                github_request_id = create_response
+                    .headers()
+                    .get("x-github-request-id")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("unknown"),
+                "GitHub repository generated from template"
+            );
             create_response
                 .json::<GithubRepository>()
                 .await
-                .map(GithubRepository::into_platform)
                 .map_err(|_| "repository_response_invalid".to_owned())?
         } else if create_response.status() == StatusCode::UNPROCESSABLE_ENTITY {
+            log_http_failure("generate_github_repository_from_template", &create_response);
             let retry_response = github.get(&get_url).send().await.map_err(|error| {
                 log_request_error("retry_lookup_github_repository", &error);
                 "repository_lookup_failed".to_owned()
@@ -931,7 +965,6 @@ pub async fn find_or_create_repository(
             retry_response
                 .json::<GithubRepository>()
                 .await
-                .map(GithubRepository::into_platform)
                 .map_err(|_| "repository_response_invalid".to_owned())?
         } else {
             log_http_failure("generate_github_repository_from_template", &create_response);
@@ -948,10 +981,48 @@ pub async fn find_or_create_repository(
         ));
     };
 
-    if !repository.private || repository.description.as_deref() != Some(expected_description) {
-        return Err("repository_name_collision".to_owned());
+    repository.validate(template_owner, template_name, expected_description)?;
+    verify_repository_has_content(github, api_url, organization, &repository.name).await?;
+    Ok(repository.into_platform())
+}
+
+async fn verify_repository_has_content(
+    github: &Client,
+    api_url: &str,
+    organization: &str,
+    repository: &str,
+) -> Result<(), String> {
+    let response = github
+        .get(format!(
+            "{api_url}/repos/{organization}/{repository}/commits?per_page=1"
+        ))
+        .send()
+        .await
+        .map_err(|error| {
+            log_request_error("verify_github_repository_content", &error);
+            "repository_content_lookup_failed".to_owned()
+        })?;
+
+    if response.status() == StatusCode::CONFLICT {
+        return Err("repository_content_missing".to_owned());
     }
-    Ok(repository)
+    if !response.status().is_success() {
+        log_http_failure("verify_github_repository_content", &response);
+        return Err(format!(
+            "repository_content_lookup_http_{}",
+            response.status().as_u16()
+        ));
+    }
+
+    let commits = response
+        .json::<Vec<serde_json::Value>>()
+        .await
+        .map_err(|_| "repository_content_response_invalid".to_owned())?;
+    if commits.is_empty() {
+        return Err("repository_content_missing".to_owned());
+    }
+
+    Ok(())
 }
 
 pub async fn grant_maintain(
@@ -987,7 +1058,8 @@ pub async fn grant_maintain(
 #[cfg(test)]
 mod tests {
     use super::{
-        GithubPendingInvitation, GithubTemplateRepository, next_link, validate_public_template,
+        GithubPendingInvitation, GithubRepository, GithubTemplateRepository, next_link,
+        validate_public_template,
     };
 
     #[test]
@@ -1010,6 +1082,68 @@ mod tests {
                 r#"<https://api.github.com/orgs/example/audit-log?after=abc>; rel="next", <https://api.github.com/orgs/example/audit-log?before=xyz>; rel="prev""#
             ),
             Some("https://api.github.com/orgs/example/audit-log?after=abc".to_owned())
+        );
+    }
+
+    #[test]
+    fn validates_repository_template_provenance() {
+        let matching = serde_json::from_str::<GithubRepository>(
+            r#"{
+                "id": 123,
+                "name": "submissions-example",
+                "html_url": "https://github.com/example/submissions-example",
+                "private": true,
+                "description": "expected description",
+                "template_repository": {"full_name": "ouspg/SoftwareHardwareSec-template"}
+            }"#,
+        )
+        .expect("repository response should decode");
+        assert_eq!(
+            matching.validate(
+                "ouspg",
+                "SoftwareHardwareSec-template",
+                "expected description"
+            ),
+            Ok(())
+        );
+
+        let missing = serde_json::from_str::<GithubRepository>(
+            r#"{
+                "id": 123,
+                "name": "submissions-example",
+                "html_url": "https://github.com/example/submissions-example",
+                "private": true,
+                "description": "expected description"
+            }"#,
+        )
+        .expect("repository response without provenance should decode");
+        assert_eq!(
+            missing.validate(
+                "ouspg",
+                "SoftwareHardwareSec-template",
+                "expected description"
+            ),
+            Err("repository_template_mismatch".to_owned())
+        );
+
+        let different = serde_json::from_str::<GithubRepository>(
+            r#"{
+                "id": 123,
+                "name": "submissions-example",
+                "html_url": "https://github.com/example/submissions-example",
+                "private": true,
+                "description": "expected description",
+                "template_repository": {"full_name": "other/template"}
+            }"#,
+        )
+        .expect("repository response should decode");
+        assert_eq!(
+            different.validate(
+                "ouspg",
+                "SoftwareHardwareSec-template",
+                "expected description"
+            ),
+            Err("repository_template_mismatch".to_owned())
         );
     }
 

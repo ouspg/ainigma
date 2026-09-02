@@ -129,7 +129,7 @@ creates local Auth users and profiles, seeds approved access requests, and
 queues the real repository jobs.
 
 The setup file is
-[`real_github_email_repository_setup.sql`](</Users/nicce/teaching/ainigma/crates/ainigma-course-access-worker/tests/real_github_email_repository_setup.sql>).
+[`real_github_email_repository_setup.sql`](/Users/nicce/teaching/ainigma/crates/ainigma-course-access-worker/tests/real_github_email_repository_setup.sql).
 It is a disposable fixture, not a schema migration. Do not run it against a
 production offering or commit real student addresses.
 

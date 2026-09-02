@@ -27,7 +27,8 @@ pub async fn provision_repositories<P: ExternalPlatform>(
                 summary.failed += 1;
                 tracing::error!(
                     offering = %job.offering_key,
-                    repository = ?job.repository_name,
+                    course_id = %job.course_id,
+                    profile_id = %job.profile_id,
                     %error,
                     "repository job could not record its outcome and its lease will expire"
                 );
@@ -47,12 +48,19 @@ async fn provision_repository<P: ExternalPlatform>(
         let error_code = "unsupported_external_provider";
         database::fail_repository_job(database, job, error_code, false).await?;
         tracing::warn!(
-            offering = %job.offering_key,
+            course_id = %job.course_id,
+            profile_id = %job.profile_id,
             provider_kind = %job.provider_kind,
             "repository job belongs to another external provider"
         );
         return Ok(false);
     }
+    tracing::info!(
+        offering = %job.offering_key,
+        course_id = %job.course_id,
+        profile_id = %job.profile_id,
+        "repository provisioning started"
+    );
     let result = try_provision_repository(database, platform, job).await;
 
     if let Err(error_code) = result {
@@ -60,7 +68,8 @@ async fn provision_repository<P: ExternalPlatform>(
         database::fail_repository_job(database, job, &error_code, retryable).await?;
         tracing::warn!(
             offering = %job.offering_key,
-            repository = ?job.repository_name,
+            course_id = %job.course_id,
+            profile_id = %job.profile_id,
             error_code,
             retryable,
             "repository provisioning failure recorded"
@@ -68,6 +77,12 @@ async fn provision_repository<P: ExternalPlatform>(
         return Ok(false);
     }
 
+    tracing::info!(
+        offering = %job.offering_key,
+        course_id = %job.course_id,
+        profile_id = %job.profile_id,
+        "repository provisioning completed"
+    );
     Ok(true)
 }
 
@@ -110,8 +125,10 @@ async fn try_provision_repository<P: ExternalPlatform>(
     Ok(())
 }
 
-fn repository_marker(course_id: Uuid, profile_id: Uuid) -> String {
-    format!("ainigma:course_id={course_id};profile_id={profile_id}")
+// TODO must make customizable description - currently the description is hardcoded and goes to the repository description.
+fn repository_marker(_course_id: Uuid, _profile_id: Uuid) -> String {
+    // format!("ainigma:course_id={course_id};profile_id={profile_id}")
+    r#"A place for your private work in IC00AJ74"#.to_string()
 }
 
 fn is_retryable_error(error_code: &str) -> bool {
@@ -120,6 +137,9 @@ fn is_retryable_error(error_code: &str) -> bool {
         "external_user_handle_not_found"
             | "external_repository_name_not_generated"
             | "repository_name_collision"
+            | "repository_template_mismatch"
+            | "repository_content_lookup_http_401"
+            | "repository_content_lookup_http_403"
             | "repository_collaborator_http_401"
             | "repository_collaborator_http_403"
             | "repository_lookup_http_401"
@@ -144,6 +164,8 @@ mod tests {
         assert!(is_retryable_error("repository_template_generate_http_500"));
         assert!(is_retryable_error("repository_template_generate_failed"));
         assert!(!is_retryable_error("repository_name_collision"));
+        assert!(!is_retryable_error("repository_template_mismatch"));
+        assert!(is_retryable_error("repository_content_missing"));
         assert!(!is_retryable_error("repository_template_not_public"));
         assert!(!is_retryable_error("repository_collaborator_http_403"));
     }

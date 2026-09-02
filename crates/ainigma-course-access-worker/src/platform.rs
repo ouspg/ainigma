@@ -63,13 +63,11 @@ impl fmt::Display for InvitationError {
 
 impl Error for InvitationError {}
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug)]
 pub(crate) struct Repository {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) html_url: String,
-    pub(crate) private: bool,
-    pub(crate) description: Option<String>,
 }
 
 /// The stable contract used by the course workflow. An another adapter can

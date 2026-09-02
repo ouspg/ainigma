@@ -53,27 +53,73 @@
   \set test_emails 'student-01@example.edu'
 \endif
 
-select count(*)::integer as test_course_count
+select count(*) > 0 as test_course_exists
 from public.courses
 where offering_key = :'test_offering_key'
 \gset
-\if :test_course_count
-\else
-  \echo 'the selected test offering does not exist'
-  \quit 3
-\endif
+select 'email-test-' || substr(md5(:'test_offering_key'), 1, 16)
+  as test_course_definition_key
+\gset
 
-select count(*)::integer as test_owner_count
+select count(*) > 0 as test_owner_exists
 from private.auth_user_links
 where auth_user_id = :'test_owner_auth_user_id'::uuid
 \gset
-\if :test_owner_count
+\if :test_owner_exists
 \else
   \echo 'the selected owner Auth user does not have a profile'
   \quit 3
 \endif
 
 begin;
+
+\if :test_course_exists
+\else
+  -- Create a disposable definition/release/offering when the clean database
+  -- does not contain the configured offering yet.
+  insert into private.course_definition_external_groups (
+    course_definition_key,
+    provider_kind,
+    provider_issuer,
+    external_group_id,
+    external_group_handle,
+    repository_template_owner,
+    repository_template_name
+  )
+  values (
+    :'test_course_definition_key',
+    'github',
+    'github',
+    :'test_organization_id',
+    :'test_organization_handle',
+    :'test_template_owner',
+    :'test_template_repository'
+  )
+  on conflict (course_definition_key) do nothing;
+
+  select private.register_course_definition_release(
+    :'test_course_definition_key',
+    repeat('0', 40),
+    repeat('0', 64),
+    'real-github-email-test'
+  ) as test_release_id
+  \gset
+
+  select private.branch_course_offering(
+    :'test_offering_key',
+    :'test_release_id'::uuid,
+    'EMAIL-' || upper(substr(md5(:'test_offering_key'), 1, 12)),
+    (
+      select link.profile_id
+      from private.auth_user_links as link
+      where link.auth_user_id = :'test_owner_auth_user_id'::uuid
+    )
+  );
+\endif
+
+update public.courses
+set status = 'published'
+where offering_key = :'test_offering_key';
 
 -- The course definition is shared by the selected offering. Run this only on
 -- a disposable/test offering or use a dedicated test course definition.
@@ -107,7 +153,7 @@ create temporary table email_batch (
   email text primary key
 ) on commit drop;
 
-select count(*)::integer as invalid_test_email_count
+select count(*) > 0 as invalid_test_email
 from regexp_split_to_table(
   replace(:'test_emails', E'\\n', E'\n'),
   E'\\r?\\n'
@@ -121,9 +167,13 @@ where btrim(email) <> ''
     )
   )
 \gset
-\if :invalid_test_email_count
+\if :invalid_test_email
   \echo 'test_emails contains an invalid address or an address outside test_email_domain'
-  \quit 3
+  do $$
+  begin
+    raise exception 'invalid test email address';
+  end
+  $$;
 \endif
 
 insert into email_batch (email)
@@ -139,13 +189,17 @@ where btrim(email) <> ''
   )
 on conflict do nothing;
 
-select count(*)::integer as test_email_count
+select count(*) > 0 as test_email_exists
 from email_batch
 \gset
-\if :test_email_count
+\if :test_email_exists
 \else
   \echo 'test_emails did not contain any addresses in test_email_domain'
-  \quit 3
+  do $$
+  begin
+    raise exception 'test email batch is empty';
+  end
+  $$;
 \endif
 
 -- Auth provisioning creates one application profile per email account.

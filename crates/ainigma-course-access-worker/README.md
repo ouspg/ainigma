@@ -123,9 +123,10 @@ needed and the pre-issued-token flow takes precedence.
 
 This test uses the normal production worker and real GitHub side effects. Use a
 disposable GitHub organization and public template repository. The setup SQL
-updates the selected test offering, configures the target organization and
-template, enables an exact allowed email domain, creates local Auth users and
-profiles, seeds approved access requests, and queues the real repository jobs.
+creates the configured disposable offering if it is absent, configures the
+target organization and template, enables an exact allowed email domain,
+creates local Auth users and profiles, seeds approved access requests, and
+queues the real repository jobs.
 
 The setup file is
 [`real_github_email_repository_setup.sql`](</Users/nicce/teaching/ainigma/crates/ainigma-course-access-worker/tests/real_github_email_repository_setup.sql>).
@@ -211,8 +212,12 @@ covered by the SQL authorization tests.
 ### 4. Run the worker and accept invitations
 
 ```sh
-COURSE_ID="$(psql "$DATABASE_ADMIN_URL" -Atc \
-  "select id from public.courses where offering_key = '$TEST_OFFERING_KEY'")"
+case "$TEST_OFFERING_KEY" in
+  [a-z][a-z0-9-]*) ;;
+  *) echo "TEST_OFFERING_KEY is not a valid offering key" >&2; exit 1 ;;
+esac
+COURSE_ID="$(psql "$DATABASE_ADMIN_URL" -AtX -v ON_ERROR_STOP=1 \
+  -c "select id from public.courses where offering_key = '$TEST_OFFERING_KEY'")"
 
 cargo run -p ainigma-course-access-worker -- poll \
   --course-id "$COURSE_ID" \

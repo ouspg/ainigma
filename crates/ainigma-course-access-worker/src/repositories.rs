@@ -165,6 +165,9 @@ mod tests {
         assert!(is_retryable_error("repository_template_generate_failed"));
         assert!(!is_retryable_error("repository_name_collision"));
         assert!(!is_retryable_error("repository_template_mismatch"));
+        assert!(is_retryable_error(
+            "repository_template_provenance_unavailable"
+        ));
         assert!(is_retryable_error("repository_content_missing"));
         assert!(!is_retryable_error("repository_template_not_public"));
         assert!(!is_retryable_error("repository_collaborator_http_403"));

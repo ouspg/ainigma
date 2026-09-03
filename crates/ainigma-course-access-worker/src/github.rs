@@ -314,11 +314,21 @@ impl GithubRepository {
         }
 
         let expected_template = format!("{template_owner}/{template_name}");
-        if !self
-            .template_repository
-            .as_ref()
-            .is_some_and(|template| template.full_name.eq_ignore_ascii_case(&expected_template))
-        {
+        let Some(template) = &self.template_repository else {
+            tracing::warn!(
+                expected_template,
+                repository = self.name,
+                "GitHub repository response does not include template provenance"
+            );
+            return Err("repository_template_provenance_unavailable".to_owned());
+        };
+        if !template.full_name.eq_ignore_ascii_case(&expected_template) {
+            tracing::warn!(
+                expected_template,
+                actual_template = template.full_name,
+                repository = self.name,
+                "GitHub repository was generated from an unexpected template"
+            );
             return Err("repository_template_mismatch".to_owned());
         }
 
@@ -948,7 +958,18 @@ pub async fn find_or_create_repository(
                     .unwrap_or("unknown"),
                 "GitHub repository generated from template"
             );
-            create_response
+            let generated_response = github.get(&get_url).send().await.map_err(|error| {
+                log_request_error("lookup_generated_github_repository", &error);
+                "repository_lookup_failed".to_owned()
+            })?;
+            if !generated_response.status().is_success() {
+                log_http_failure("lookup_generated_github_repository", &generated_response);
+                return Err(format!(
+                    "repository_lookup_http_{}",
+                    generated_response.status().as_u16()
+                ));
+            }
+            generated_response
                 .json::<GithubRepository>()
                 .await
                 .map_err(|_| "repository_response_invalid".to_owned())?
@@ -1045,22 +1066,54 @@ pub async fn grant_maintain(
             log_request_error("grant_github_repository_maintain", &error);
             "repository_collaborator_request_failed".to_owned()
         })?;
-    if !response.status().is_success() {
-        log_http_failure("grant_github_repository_maintain", &response);
-        return Err(format!(
-            "repository_collaborator_http_{}",
-            response.status().as_u16()
-        ));
+    let status = response.status();
+    match collaborator_grant_result(status) {
+        Ok(()) => Ok(()),
+        Err(error_code) if status == StatusCode::CREATED => {
+            tracing::warn!(
+                http_status = status.as_u16(),
+                github_request_id = response
+                    .headers()
+                    .get("x-github-request-id")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("unknown"),
+                "GitHub repository collaborator invitation is pending acceptance"
+            );
+            Err(error_code)
+        }
+        Err(error_code) => {
+            log_http_failure("grant_github_repository_maintain", &response);
+            Err(error_code)
+        }
     }
-    Ok(())
+}
+
+fn collaborator_grant_result(status: StatusCode) -> Result<(), String> {
+    match status {
+        // GitHub returns 201 when it has only created a repository invitation.
+        // The person does not have access until that invitation is accepted.
+        StatusCode::CREATED => Err("repository_collaborator_invitation_pending".to_owned()),
+        StatusCode::NO_CONTENT => Ok(()),
+        _ => Err(format!("repository_collaborator_http_{}", status.as_u16())),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        GithubPendingInvitation, GithubRepository, GithubTemplateRepository, next_link,
-        validate_public_template,
+        GithubPendingInvitation, GithubRepository, GithubTemplateRepository,
+        collaborator_grant_result, next_link, validate_public_template,
     };
+    use reqwest::StatusCode;
+
+    #[test]
+    fn distinguishes_active_collaborators_from_pending_invitations() {
+        assert_eq!(collaborator_grant_result(StatusCode::NO_CONTENT), Ok(()));
+        assert_eq!(
+            collaborator_grant_result(StatusCode::CREATED),
+            Err("repository_collaborator_invitation_pending".to_owned())
+        );
+    }
 
     #[test]
     fn decodes_pending_organization_invitation_shape() {
@@ -1123,7 +1176,7 @@ mod tests {
                 "SoftwareHardwareSec-template",
                 "expected description"
             ),
-            Err("repository_template_mismatch".to_owned())
+            Err("repository_template_provenance_unavailable".to_owned())
         );
 
         let different = serde_json::from_str::<GithubRepository>(

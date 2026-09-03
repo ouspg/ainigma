@@ -231,7 +231,11 @@ accepts the GitHub invitation, polling observes the accepted invitation and
 active organization member, binds the returned GitHub user ID to that existing
 `profile_id`, activates course membership, queues the repository through the
 private enqueue RPC, and provisions a private repository from the public
-template. Repository creation and collaborator granting are idempotent.
+template. Repository creation and collaborator granting are idempotent. A GitHub `201 Created`
+response from collaborator granting means GitHub created a repository invitation,
+not active access; the worker records the job as retryable instead of marking it
+ready. The recipient must accept that repository invitation before a later retry
+can mark provisioning complete.
 
 Inspect progress with:
 

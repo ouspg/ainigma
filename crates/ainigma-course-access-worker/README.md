@@ -7,17 +7,19 @@ sidebar:
 
 <!--# Ainigma course access worker-->
 
-This trusted control-plane worker currently manages GitHub access for approved
-course records. It sends or adopts invitations, reconciles membership, and
-creates private submission repositories for explicit requests or opt-in
-automatic provisioning. Offerings using
-`approval_only` membership verification create local course membership in the
-database and produce no GitHub access work; the worker may still provision
-their requested repositories when a verified GitHub identity is linked. Both
-modes still require an approved access request. The database contract is
-provider-neutral, but GitHub is currently the only external-platform adapter
-implemented by this worker. It does not create student memberships or
-authenticate students.
+The course access worker manages GitHub access for approved course records.
+It sends or adopts invitations, reconciles membership, and creates private
+submission repositories for explicit requests or opt-in automatic
+provisioning.
+
+Offerings using `approval_only` membership verification create local course
+membership in the database and produce no GitHub access work. The worker may
+still provision their requested repositories when a verified GitHub identity
+is linked. Both modes require an approved access request.
+
+The database contract is provider-neutral. GitHub is the only external
+platform adapter implemented by this worker. The worker does not create
+student memberships or authenticate students.
 
 ## Requirements
 
@@ -121,15 +123,15 @@ needed and the pre-issued-token flow takes precedence.
 
 ## Real GitHub email-batch test
 
-This test uses the normal production worker and real GitHub side effects. Use a
-disposable GitHub organization and public template repository. The setup SQL
-creates the configured disposable offering if it is absent, configures the
-target organization and template, enables an exact allowed email domain,
-creates local Auth users and profiles, seeds approved access requests, and
-queues the real repository jobs.
+This test runs the production worker against real GitHub. Use a disposable
+GitHub organization and a public template repository. The setup SQL creates
+the configured disposable offering if it is absent, configures the target
+organization and template, enables an exact allowed email domain, creates
+local Auth users and profiles, seeds approved access requests, and queues the
+repository jobs.
 
 The setup file is
-[`real_github_email_repository_setup.sql`](/Users/nicce/teaching/ainigma/crates/ainigma-course-access-worker/tests/real_github_email_repository_setup.sql).
+[`real_github_email_repository_setup.sql`](tests/real_github_email_repository_setup.sql).
 It is a disposable fixture, not a schema migration. Do not run it against a
 production offering or commit real student addresses.
 
@@ -205,9 +207,9 @@ psql "$DATABASE_ADMIN_URL" \
 every address must end in `$TEST_EMAIL_DOMAIN`. The fixture, worker, and
 database all enforce that filter.
 
-The fixture deliberately seeds approved rows instead of calling the browser
-approval RPC. This isolates the real worker flow while the approval RPC remains
-covered by the SQL authorization tests.
+The fixture seeds approved rows directly instead of calling the browser
+approval RPC. That isolates the worker flow; the approval RPC stays covered
+by the SQL authorization tests.
 
 ### 4. Run the worker and accept invitations
 
@@ -226,12 +228,13 @@ cargo run -p ainigma-course-access-worker -- poll \
   --interval-seconds 60
 ```
 
-The worker sends one email invitation per seeded profile. As each recipient
-accepts the GitHub invitation, polling observes the accepted invitation and
-active organization member, binds the returned GitHub user ID to that existing
-`profile_id`, activates course membership, queues the repository through the
-private enqueue RPC, and provisions a private repository from the public
-template. Repository creation and collaborator granting are idempotent. A GitHub `201 Created`
+The worker sends one email invitation per seeded profile. When a recipient
+accepts the GitHub invitation, the next poll observes the accepted invitation
+and the active organization member. The worker then binds the GitHub user ID
+to the existing `profile_id`, activates course membership, queues the
+repository through the private enqueue RPC, and provisions a private
+repository from the public template. Repository creation and collaborator
+granting are idempotent. A GitHub `201 Created`
 response from collaborator granting means GitHub created a repository invitation,
 not active access; the worker records the job as retryable instead of marking it
 ready. The recipient must accept that repository invitation before a later retry

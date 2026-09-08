@@ -1,15 +1,14 @@
 use crate::{
     github::GithubPlatform,
     platform::{
-        ExternalPlatform, InvitationError, OrganizationSnapshot, PendingInvitation, Repository,
-        SnapshotError,
+        ExternalPlatform, OrganizationSnapshot, PendingInvitation, ProviderError, Repository,
     },
 };
 use std::{collections::HashSet, error::Error};
 
-/// Provider implementations are concrete types. This enum is the small
-/// dispatch boundary used by the worker; adding a provider requires adding its
-/// tested adapter here, not changing the workflow modules.
+/// The dispatch boundary over the concrete provider adapters. Adding a
+/// provider means adding its tested adapter here, not changing the
+/// workflow modules.
 pub(crate) enum ConfiguredPlatform {
     Github(GithubPlatform),
 }
@@ -27,7 +26,7 @@ impl ExternalPlatform for ConfiguredPlatform {
         }
     }
 
-    async fn user_login_by_id(&self, user_id: &str) -> Result<String, Box<dyn Error>> {
+    async fn user_login_by_id(&self, user_id: &str) -> Result<String, ProviderError> {
         match self {
             Self::Github(platform) => platform.user_login_by_id(user_id).await,
         }
@@ -38,7 +37,7 @@ impl ExternalPlatform for ConfiguredPlatform {
         organization: &str,
         username: Option<&str>,
         email: Option<&str>,
-    ) -> Result<Option<PendingInvitation>, Box<dyn Error>> {
+    ) -> Result<Option<PendingInvitation>, ProviderError> {
         match self {
             Self::Github(platform) => {
                 platform
@@ -52,7 +51,7 @@ impl ExternalPlatform for ConfiguredPlatform {
         &self,
         organization: &str,
         email: &str,
-    ) -> Result<PendingInvitation, InvitationError> {
+    ) -> Result<PendingInvitation, ProviderError> {
         match self {
             Self::Github(platform) => platform.invite_by_email(organization, email).await,
         }
@@ -62,17 +61,17 @@ impl ExternalPlatform for ConfiguredPlatform {
         &self,
         organization: &str,
         user_id: &str,
-    ) -> Result<PendingInvitation, InvitationError> {
+    ) -> Result<PendingInvitation, ProviderError> {
         match self {
             Self::Github(platform) => platform.invite_by_user_id(organization, user_id).await,
         }
     }
 
-    async fn organization_snapshot(
+    async fn organization_snapshot<'a>(
         &self,
         organization: &str,
-        unresolved_invitation_ids: &HashSet<String>,
-    ) -> Result<OrganizationSnapshot, SnapshotError> {
+        unresolved_invitation_ids: &'a HashSet<&'a str>,
+    ) -> Result<OrganizationSnapshot, ProviderError> {
         match self {
             Self::Github(platform) => {
                 platform
@@ -89,7 +88,7 @@ impl ExternalPlatform for ConfiguredPlatform {
         template_name: &str,
         repository_name: &str,
         expected_description: &str,
-    ) -> Result<Repository, String> {
+    ) -> Result<Repository, ProviderError> {
         match self {
             Self::Github(platform) => {
                 platform
@@ -110,17 +109,16 @@ impl ExternalPlatform for ConfiguredPlatform {
         organization: &str,
         repository: &str,
         username: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), ProviderError> {
         match self {
             Self::Github(platform) => {
-                platform
-                    .grant_maintain(organization, repository, username)
-                    .await
+                platform.grant_maintain(organization, repository, username).await
             }
         }
     }
 }
 
+/// The configured provider adapters.
 pub(crate) struct PlatformRegistry {
     platforms: Vec<ConfiguredPlatform>,
 }

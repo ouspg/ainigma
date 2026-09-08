@@ -1,0 +1,239 @@
+mod auth;
+mod invitations;
+mod repositories;
+mod snapshot;
+mod types;
+
+use crate::platform::{
+    ExternalPlatform, OrganizationSnapshot, PendingInvitation, ProviderError, Repository,
+};
+use reqwest::Client;
+use std::{collections::HashSet, env, error::Error, sync::Arc, time::Instant};
+use tokio::sync::Mutex;
+
+const DEFAULT_API_URL: &str = "https://api.github.com";
+
+/// The GitHub adapter: an authenticated API client and, for App
+/// authentication, the installation-token refresh state.
+pub(crate) struct GithubPlatform {
+    client: Client,
+    app_auth: Option<Arc<Mutex<auth::AppAuthentication>>>,
+    api_url: String,
+}
+
+impl GithubPlatform {
+    pub(crate) fn is_configured() -> bool {
+        [
+            "GITHUB_TOKEN",
+            "GITHUB_APP_CLIENT_ID",
+            "GITHUB_APP_ID",
+            "GITHUB_APP_PRIVATE_KEY",
+            "GITHUB_APP_PRIVATE_KEY_PATH",
+            "GITHUB_APP_INSTALLATION_ID",
+        ]
+        .into_iter()
+        .any(|name| {
+            env::var(name)
+                .ok()
+                .is_some_and(|value| !value.trim().is_empty())
+        })
+    }
+
+    pub(crate) async fn from_env() -> Result<Self, Box<dyn Error>> {
+        let api_url = api_url();
+        if let Ok(token) = env::var("GITHUB_TOKEN")
+            && !token.trim().is_empty()
+        {
+            tracing::info!("GitHub authentication flow selected: pre-issued token");
+            return Ok(Self {
+                client: auth::client(&token)?,
+                app_auth: None,
+                api_url,
+            });
+        }
+
+        let app_issuer = auth::app_issuer_from_env()?;
+        let installation_id = auth::required_numeric_env("GITHUB_APP_INSTALLATION_ID")?;
+        let private_key = auth::private_key_from_env()?;
+        let token =
+            auth::installation_token(&api_url, &app_issuer, installation_id, &private_key).await?;
+        let client = auth::client(&token)?;
+        tracing::info!("GitHub authentication flow selected: App installation token");
+        let app_auth = Some(Arc::new(Mutex::new(auth::AppAuthentication::new(
+            app_issuer,
+            installation_id,
+            private_key,
+            client.clone(),
+        ))));
+
+        Ok(Self {
+            client,
+            app_auth,
+            api_url,
+        })
+    }
+
+    async fn authorized_client(&self) -> Result<Client, ProviderError> {
+        let Some(app_auth) = &self.app_auth else {
+            return Ok(self.client.clone());
+        };
+
+        let mut app_auth = app_auth.lock().await;
+        if Instant::now() >= app_auth.refresh_at {
+            tracing::info!("Refreshing GitHub App installation token");
+            // Keep the token endpoint's own classification so a
+            // deterministic 4xx is not retried as a transport failure.
+            let token = app_auth.fetch_token(&self.api_url).await.map_err(|error| {
+                tracing::error!(%error, "GitHub App installation token refresh failed");
+                error
+            })?;
+            app_auth.client = auth::client(&token).map_err(|_| ProviderError::Transport {
+                operation: "build_github_client",
+            })?;
+            app_auth.refresh_at = Instant::now() + auth::INSTALLATION_TOKEN_REFRESH;
+        }
+        Ok(app_auth.client.clone())
+    }
+}
+
+fn api_url() -> String {
+    env::var("GITHUB_API_URL")
+        .unwrap_or_else(|_| DEFAULT_API_URL.to_owned())
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// GitHub-specific response diagnostics for failure logging.
+pub(crate) fn github_diagnostics(response: &reqwest::Response) -> [(&'static str, String); 3] {
+    [
+        (
+            "provider_request_id",
+            header_value(response, "x-github-request-id"),
+        ),
+        (
+            "rate_limit_remaining",
+            header_value(response, "x-ratelimit-remaining"),
+        ),
+        (
+            "rate_limit_reset",
+            header_value(response, "x-ratelimit-reset"),
+        ),
+    ]
+}
+
+fn header_value(response: &reqwest::Response, name: &str) -> String {
+    response
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("unknown")
+        .to_owned()
+}
+
+/// Classify and log a failed GitHub response with its diagnostics.
+pub(crate) fn failed_response(
+    operation: &'static str,
+    response: &reqwest::Response,
+) -> ProviderError {
+    crate::http::failed_response(
+        operation,
+        response.status().as_u16(),
+        &github_diagnostics(response),
+    )
+}
+
+/// Log a failed GitHub response whose body has already been consumed.
+pub(crate) fn log_failed_status(
+    operation: &'static str,
+    status: u16,
+    diagnostics: [(&'static str, String); 3],
+) {
+    crate::http::log_failed_status(operation, status, &diagnostics)
+}
+
+impl ExternalPlatform for GithubPlatform {
+    fn kind(&self) -> &'static str {
+        "github"
+    }
+
+    async fn user_login_by_id(&self, user_id: &str) -> Result<String, ProviderError> {
+        let client = self.authorized_client().await?;
+        snapshot::user_login_by_id(&client, &self.api_url, user_id).await
+    }
+
+    async fn find_pending_invitation(
+        &self,
+        organization: &str,
+        username: Option<&str>,
+        email: Option<&str>,
+    ) -> Result<Option<PendingInvitation>, ProviderError> {
+        let client = self.authorized_client().await?;
+        invitations::find_pending_invitation(&client, &self.api_url, organization, username, email)
+            .await
+    }
+
+    async fn invite_by_email(
+        &self,
+        organization: &str,
+        email: &str,
+    ) -> Result<PendingInvitation, ProviderError> {
+        let client = self.authorized_client().await?;
+        invitations::email_invitation(&client, &self.api_url, organization, email).await
+    }
+
+    async fn invite_by_user_id(
+        &self,
+        organization: &str,
+        user_id: &str,
+    ) -> Result<PendingInvitation, ProviderError> {
+        let client = self.authorized_client().await?;
+        invitations::user_id_invitation(&client, &self.api_url, organization, user_id).await
+    }
+
+    async fn organization_snapshot<'a>(
+        &self,
+        organization: &str,
+        unresolved_invitation_ids: &'a HashSet<&'a str>,
+    ) -> Result<OrganizationSnapshot, ProviderError> {
+        let client = self.authorized_client().await?;
+        snapshot::organization_snapshot(
+            &client,
+            &self.api_url,
+            organization,
+            unresolved_invitation_ids,
+        )
+        .await
+    }
+
+    async fn find_or_create_repository(
+        &self,
+        organization: &str,
+        template_owner: &str,
+        template_name: &str,
+        repository_name: &str,
+        expected_description: &str,
+    ) -> Result<Repository, ProviderError> {
+        let client = self.authorized_client().await?;
+        repositories::find_or_create_repository(
+            &client,
+            &self.api_url,
+            organization,
+            template_owner,
+            template_name,
+            repository_name,
+            expected_description,
+        )
+        .await
+    }
+
+    async fn grant_maintain(
+        &self,
+        organization: &str,
+        repository: &str,
+        username: &str,
+    ) -> Result<(), ProviderError> {
+        let client = self.authorized_client().await?;
+        repositories::grant_maintain(&client, &self.api_url, organization, repository, username)
+            .await
+    }
+}

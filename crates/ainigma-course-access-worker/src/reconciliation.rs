@@ -1,6 +1,8 @@
 use crate::{
     database,
-    platform::{ExternalPlatform, OrganizationSnapshot, SnapshotError},
+    platform::{
+        ExternalPlatform, OrganizationSnapshot, ProviderError, SemanticCode,
+    },
 };
 use sqlx::PgPool;
 use std::{
@@ -17,8 +19,11 @@ pub async fn poll_once<P: ExternalPlatform>(
     auto_request_repository: bool,
 ) -> Result<usize, Box<dyn Error>> {
     let records = database::access_to_reconcile(database, platform.kind()).await?;
-    let mut records_by_organization: HashMap<_, Vec<_>> = HashMap::new();
-    for access in records {
+    let mut records_by_organization: HashMap<
+        (&str, &str, &str, &str),
+        Vec<&database::AccessToReconcile>,
+    > = HashMap::new();
+    for access in &records {
         if course_id.is_some_and(|id| id != access.course_id)
             || profile_id.is_some_and(|id| id != access.profile_id)
         {
@@ -48,10 +53,10 @@ pub async fn poll_once<P: ExternalPlatform>(
         }
         records_by_organization
             .entry((
-                access.provider_kind.clone(),
-                access.provider_issuer.clone(),
-                access.expected_external_group_id.clone(),
-                access.expected_external_group_handle.clone(),
+                access.provider_kind.as_str(),
+                access.provider_issuer.as_str(),
+                access.expected_external_group_id.as_str(),
+                access.expected_external_group_handle.as_str(),
             ))
             .or_default()
             .push(access);
@@ -59,23 +64,23 @@ pub async fn poll_once<P: ExternalPlatform>(
 
     let mut reconciled = 0;
 
-    for ((_provider_kind, _provider_issuer, expected_group_id, organization), accesses) in
+    for ((_provider_kind, _provider_issuer, _expected_group_id, organization), accesses) in
         records_by_organization
     {
-        let unresolved_invitation_ids: HashSet<_> = accesses
+        let unresolved_invitation_ids: HashSet<&str> = accesses
             .iter()
             .filter(|access| access.state != "active")
-            .filter_map(|access| access.external_invitation_id.clone())
+            .filter_map(|access| access.external_invitation_id.as_deref())
             .collect();
         let snapshot = platform
-            .organization_snapshot(&organization, &unresolved_invitation_ids)
+            .organization_snapshot(organization, &unresolved_invitation_ids)
             .await;
 
         for access in accesses {
             reconcile_one(
                 database,
-                &access,
-                expected_group_id.clone(),
+                access,
+                access.expected_external_group_id.as_str(),
                 &snapshot,
                 auto_request_repository,
             )
@@ -90,13 +95,13 @@ pub async fn poll_once<P: ExternalPlatform>(
 async fn reconcile_one(
     database: &PgPool,
     access: &database::AccessToReconcile,
-    expected_group_id: String,
-    snapshot: &Result<OrganizationSnapshot, SnapshotError>,
+    expected_group_id: &str,
+    snapshot: &Result<OrganizationSnapshot, ProviderError>,
     auto_request_repository: bool,
 ) -> Result<(), Box<dyn Error>> {
     let snapshot = match snapshot {
         Ok(snapshot) => snapshot,
-        Err(SnapshotError::SingleSignOnRequired) => {
+        Err(ProviderError::Semantic(SemanticCode::SingleSignOnRequired)) => {
             if access.state == "active" {
                 record_check_failure(database, access, "external_sso_required").await?;
             } else if access.external_invitation_id.is_some() {
@@ -104,9 +109,10 @@ async fn reconcile_one(
             }
             return Ok(());
         }
-        Err(SnapshotError::Failed(code)) => {
+        Err(error) => {
             if access.state == "active" || access.external_invitation_id.is_some() {
-                record_check_failure(database, access, code).await?;
+                let code = error.code();
+                record_check_failure(database, access, code.as_str()).await?;
             }
             return Ok(());
         }
@@ -228,6 +234,28 @@ async fn reconcile_one(
                     )
                     .await?;
                 }
+            } else if let Some((external_user_id, username)) =
+                invited_identity_is_active_member(snapshot, access)
+            {
+                // Provider-neutral fallback for providers that do not
+                // expose invitation acceptance by invitation ID (e.g.
+                // Forgejo): the invited identity being an active member
+                // under its stable external user ID confirms the access,
+                // even when a redundant invitation is still pending.
+                database::confirm_access(
+                    database,
+                    access.course_id,
+                    access.profile_id,
+                    &access.expected_external_group_id,
+                    &access.expected_external_group_handle,
+                    Some(invitation_id),
+                    external_user_id,
+                    username,
+                )
+                .await?;
+                enqueue_repository_if_enabled(database, access, auto_request_repository)
+                    .await?;
+                tracing::info!(offering = %access.offering_key, "external invitation confirmed by active membership");
             } else if snapshot.pending_invitation(invitation_id).is_some() {
                 record_status(database, access, "invitation_pending", None).await?;
             } else {
@@ -261,6 +289,20 @@ async fn enqueue_repository_if_enabled(
         }
     }
     Ok(())
+}
+
+/// The fallback for providers that do not expose invitation acceptance by
+/// invitation ID (e.g. Forgejo): the invited identity being an active
+/// member under its stable external user ID confirms the access. The
+/// fallback needs the stable ID; without it, only the provider's
+/// invitation records can confirm the access.
+fn invited_identity_is_active_member<'a>(
+    snapshot: &'a OrganizationSnapshot,
+    access: &'a database::AccessToReconcile,
+) -> Option<(&'a str, &'a str)> {
+    let external_user_id = access.external_user_id.as_deref()?;
+    let username = snapshot.active_member_username(external_user_id)?;
+    Some((external_user_id, username))
 }
 
 async fn record_check_failure(
@@ -301,4 +343,59 @@ async fn record_status(
         "recorded external access state"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::invited_identity_is_active_member;
+    use crate::database::AccessToReconcile;
+    use crate::platform::OrganizationSnapshot;
+    use std::collections::HashMap;
+    use uuid::Uuid;
+
+    fn access(external_user_id: Option<&str>) -> AccessToReconcile {
+        AccessToReconcile {
+            course_id: Uuid::nil(),
+            profile_id: Uuid::nil(),
+            offering_key: "offering".to_owned(),
+            provider_kind: "forgejo".to_owned(),
+            provider_issuer: "issuer".to_owned(),
+            expected_external_group_id: "group-1".to_owned(),
+            expected_external_group_handle: "group".to_owned(),
+            external_user_id: external_user_id.map(str::to_owned),
+            external_user_handle: None,
+            external_invitation_id: Some("invitation-1".to_owned()),
+            state: "invitation_pending".to_owned(),
+        }
+    }
+
+    fn snapshot_with_member(member_id: &str) -> OrganizationSnapshot {
+        OrganizationSnapshot {
+            organization_id: "group-1".to_owned(),
+            active_members: HashMap::from([(member_id.to_owned(), "student".to_owned())]),
+            pending_invitations: HashMap::new(),
+            accepted_invitations: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn confirms_invitation_by_active_membership_under_stable_id() {
+        let snapshot = snapshot_with_member("42");
+        assert_eq!(
+            invited_identity_is_active_member(&snapshot, &access(Some("42"))),
+            Some(("42", "student"))
+        );
+
+        // A member under a different ID is not the invited identity.
+        assert_eq!(
+            invited_identity_is_active_member(&snapshot, &access(Some("43"))),
+            None
+        );
+
+        // Without the stable ID there is no confirmation source.
+        assert_eq!(
+            invited_identity_is_active_member(&snapshot, &access(None)),
+            None
+        );
+    }
 }

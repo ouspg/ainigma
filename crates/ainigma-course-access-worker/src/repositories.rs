@@ -1,4 +1,7 @@
-use crate::{database, platform::ExternalPlatform};
+use crate::{
+    database,
+    platform::{ExternalPlatform, ProviderError},
+};
 use sqlx::PgPool;
 use std::error::Error;
 use uuid::Uuid;
@@ -9,17 +12,54 @@ pub struct ProvisioningSummary {
     pub failed: usize,
 }
 
+/// Failure of a single repository job. Provider failures are wrapped; the
+/// worker adds its own deterministic data failures. The worker decides the
+/// durability policy (bounded retry vs. permanent failure) for every
+/// provider from this type.
+enum JobError {
+    /// The job is missing the external user handle to grant access to.
+    MissingExternalUserHandle,
+    /// The repository name has not been generated for the job yet.
+    MissingRepositoryName,
+    /// The repository was provisioned but the completion could not be
+    /// recorded.
+    CompletionFailed,
+    /// The external provider operation failed.
+    Provider(ProviderError),
+}
+
+impl JobError {
+    fn code(&self) -> String {
+        match self {
+            Self::MissingExternalUserHandle => "external_user_handle_not_found".to_owned(),
+            Self::MissingRepositoryName => "external_repository_name_not_generated".to_owned(),
+            Self::CompletionFailed => "repository_completion_failed".to_owned(),
+            Self::Provider(error) => error.code(),
+        }
+    }
+
+    fn is_retryable(&self) -> bool {
+        match self {
+            Self::MissingExternalUserHandle | Self::MissingRepositoryName => false,
+            // A database failure means the provisioning may have succeeded;
+            // the lease expires and the retry re-checks idempotently.
+            Self::CompletionFailed => true,
+            Self::Provider(error) => error.is_retryable(),
+        }
+    }
+}
+
 pub async fn provision_repositories<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
     course_id: Option<Uuid>,
     profile_id: Option<Uuid>,
 ) -> Result<ProvisioningSummary, Box<dyn Error>> {
-    let jobs =
-        database::claim_repository_jobs(database, platform.kind(), course_id, profile_id).await?;
     let mut summary = ProvisioningSummary::default();
 
-    for job in jobs {
+    while let Some(job) =
+        database::claim_repository_job(database, platform.kind(), course_id, profile_id).await?
+    {
         match provision_repository(database, platform, &job).await {
             Ok(true) => summary.ready += 1,
             Ok(false) => summary.failed += 1,
@@ -63,14 +103,15 @@ async fn provision_repository<P: ExternalPlatform>(
     );
     let result = try_provision_repository(database, platform, job).await;
 
-    if let Err(error_code) = result {
-        let retryable = is_retryable_error(&error_code);
-        database::fail_repository_job(database, job, &error_code, retryable).await?;
+    if let Err(error) = result {
+        let code = error.code();
+        let retryable = error.is_retryable();
+        database::fail_repository_job(database, job, &code, retryable).await?;
         tracing::warn!(
             offering = %job.offering_key,
             course_id = %job.course_id,
             profile_id = %job.profile_id,
-            error_code,
+            %code,
             retryable,
             "repository provisioning failure recorded"
         );
@@ -90,15 +131,15 @@ async fn try_provision_repository<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
     job: &database::RepositoryJob,
-) -> Result<(), String> {
+) -> Result<(), JobError> {
     let username = job
         .external_user_handle
         .as_deref()
-        .ok_or_else(|| "external_user_handle_not_found".to_owned())?;
+        .ok_or(JobError::MissingExternalUserHandle)?;
     let repository_name = job
         .repository_name
         .as_deref()
-        .ok_or_else(|| "external_repository_name_not_generated".to_owned())?;
+        .ok_or(JobError::MissingRepositoryName)?;
     let marker = repository_marker(job.course_id, job.profile_id);
 
     let repository = platform
@@ -107,12 +148,14 @@ async fn try_provision_repository<P: ExternalPlatform>(
             &job.repository_template_owner,
             &job.repository_template_name,
             repository_name,
-            &marker,
+            marker,
         )
-        .await?;
+        .await
+        .map_err(JobError::Provider)?;
     platform
         .grant_maintain(&job.external_group_handle, &repository.name, username)
-        .await?;
+        .await
+        .map_err(JobError::Provider)?;
     database::complete_repository_job(
         database,
         job,
@@ -121,55 +164,60 @@ async fn try_provision_repository<P: ExternalPlatform>(
         &repository.html_url,
     )
     .await
-    .map_err(|_| "repository_completion_failed".to_owned())?;
+    .map_err(|error| {
+        tracing::error!(
+            course_id = %job.course_id,
+            profile_id = %job.profile_id,
+            %error,
+            "Repository completion could not be recorded"
+        );
+        JobError::CompletionFailed
+    })?;
     Ok(())
 }
 
 // TODO must make customizable description - currently the description is hardcoded and goes to the repository description.
-fn repository_marker(_course_id: Uuid, _profile_id: Uuid) -> String {
+fn repository_marker(_course_id: Uuid, _profile_id: Uuid) -> &'static str {
     // format!("ainigma:course_id={course_id};profile_id={profile_id}")
-    r#"A place for your private work in IC00AJ74"#.to_string()
-}
-
-fn is_retryable_error(error_code: &str) -> bool {
-    !matches!(
-        error_code,
-        "external_user_handle_not_found"
-            | "external_repository_name_not_generated"
-            | "repository_name_collision"
-            | "repository_template_mismatch"
-            | "repository_content_lookup_http_401"
-            | "repository_content_lookup_http_403"
-            | "repository_collaborator_http_401"
-            | "repository_collaborator_http_403"
-            | "repository_lookup_http_401"
-            | "repository_lookup_http_403"
-            | "repository_template_not_found"
-            | "repository_template_not_public"
-            | "repository_template_not_enabled"
-            | "repository_template_response_invalid"
-            | "repository_template_lookup_http_401"
-            | "repository_template_lookup_http_403"
-            | "repository_template_generate_http_401"
-            | "repository_template_generate_http_403"
-    )
+    r#"A place for your private work in IC00AJ74"#
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_retryable_error;
+    use super::JobError;
+    use crate::platform::{ProviderError, SemanticCode};
 
     #[test]
     fn classifies_repository_failures_for_bounded_retry() {
-        assert!(is_retryable_error("repository_template_generate_http_500"));
-        assert!(is_retryable_error("repository_template_generate_failed"));
-        assert!(!is_retryable_error("repository_name_collision"));
-        assert!(!is_retryable_error("repository_template_mismatch"));
-        assert!(is_retryable_error(
-            "repository_template_provenance_unavailable"
-        ));
-        assert!(is_retryable_error("repository_content_missing"));
-        assert!(!is_retryable_error("repository_template_not_public"));
-        assert!(!is_retryable_error("repository_collaborator_http_403"));
+        assert!(ProviderError::Http {
+            operation: "repository_template_generate",
+            status: 500
+        }
+        .is_retryable());
+        assert!(ProviderError::Http {
+            operation: "repository_template_generate",
+            status: 429
+        }
+        .is_retryable());
+        assert!(ProviderError::Http {
+            operation: "repository_collaborator",
+            status: 403
+        }
+        .is_retryable());
+        assert!(
+            ProviderError::Semantic(SemanticCode::RepositoryContentMissing).is_retryable()
+        );
+        assert!(ProviderError::Semantic(
+            SemanticCode::RepositoryTemplateProvenanceUnavailable
+        )
+        .is_retryable());
+        assert!(!ProviderError::Semantic(SemanticCode::RepositoryNameCollision).is_retryable());
+        assert!(!ProviderError::Semantic(SemanticCode::RepositoryTemplateMismatch).is_retryable());
+        assert!(
+            !ProviderError::Semantic(SemanticCode::RepositoryTemplateNotPublic).is_retryable()
+        );
+        assert!(!JobError::MissingExternalUserHandle.is_retryable());
+        assert!(!JobError::MissingRepositoryName.is_retryable());
+        assert!(JobError::CompletionFailed.is_retryable());
     }
 }

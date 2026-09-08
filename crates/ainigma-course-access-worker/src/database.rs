@@ -301,61 +301,60 @@ pub async fn enqueue_repository_job(
     Ok(row)
 }
 
-pub async fn claim_repository_jobs(
+pub async fn claim_repository_job(
     database: &PgPool,
     provider_kind: &str,
     course_id: Option<Uuid>,
     profile_id: Option<Uuid>,
-) -> Result<Vec<RepositoryJob>, Box<dyn Error>> {
-    let rows = sqlx::query!(
+) -> Result<Option<RepositoryJob>, Box<dyn Error>> {
+    let row = sqlx::query!(
         r#"select course_id, profile_id, offering_key, provider_kind, provider_issuer,
                   external_group_handle,
                   repository_template_owner, repository_template_name,
                   repository_name, external_user_handle, lease_token
            from private.claim_course_repository_provisioning($1, $2, $3, $4)"#,
-        25_i32,
+        1_i32,
         course_id,
         profile_id,
         provider_kind
     )
-    .fetch_all(database)
+    .fetch_optional(database)
     .await?;
 
-    rows.into_iter()
-        .map(|row| {
-            Ok(RepositoryJob {
-                course_id: row
-                    .course_id
-                    .ok_or("database returned no repository course ID")?,
-                profile_id: row
-                    .profile_id
-                    .ok_or("database returned no repository profile ID")?,
-                offering_key: row
-                    .offering_key
-                    .ok_or("database returned no repository offering key")?,
-                provider_kind: row
-                    .provider_kind
-                    .ok_or("database returned no repository provider kind")?,
-                provider_issuer: row
-                    .provider_issuer
-                    .ok_or("database returned no repository provider issuer")?,
-                external_group_handle: row
-                    .external_group_handle
-                    .ok_or("database returned no repository external provider group slug")?,
-                repository_template_owner: row
-                    .repository_template_owner
-                    .ok_or("database returned no repository template owner")?,
-                repository_template_name: row
-                    .repository_template_name
-                    .ok_or("database returned no repository template name")?,
-                repository_name: row.repository_name,
-                external_user_handle: row.external_user_handle,
-                lease_token: row
-                    .lease_token
-                    .ok_or("database returned no repository lease token")?,
-            })
+    row.map(|row| {
+        Ok(RepositoryJob {
+            course_id: row
+                .course_id
+                .ok_or("database returned no repository course ID")?,
+            profile_id: row
+                .profile_id
+                .ok_or("database returned no repository profile ID")?,
+            offering_key: row
+                .offering_key
+                .ok_or("database returned no repository offering key")?,
+            provider_kind: row
+                .provider_kind
+                .ok_or("database returned no repository provider kind")?,
+            provider_issuer: row
+                .provider_issuer
+                .ok_or("database returned no repository provider issuer")?,
+            external_group_handle: row
+                .external_group_handle
+                .ok_or("database returned no repository external provider group slug")?,
+            repository_template_owner: row
+                .repository_template_owner
+                .ok_or("database returned no repository template owner")?,
+            repository_template_name: row
+                .repository_template_name
+                .ok_or("database returned no repository template name")?,
+            repository_name: row.repository_name,
+            external_user_handle: row.external_user_handle,
+            lease_token: row
+                .lease_token
+                .ok_or("database returned no repository lease token")?,
         })
-        .collect()
+    })
+    .transpose()
 }
 
 pub async fn external_provider_for_access(

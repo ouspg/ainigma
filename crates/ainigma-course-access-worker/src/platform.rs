@@ -1,7 +1,7 @@
-use std::{error::Error, fmt};
+use std::{collections::HashSet, error::Error, fmt};
 
 /// Provider-neutral result shapes used by the course access workflow.
-/// Provider-specific HTTP details stay inside an adapter implementation.
+/// Provider-specific HTTP details stay inside the adapter.
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct PendingInvitation {
     pub(crate) id: String,
@@ -41,74 +41,197 @@ impl OrganizationSnapshot {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum SnapshotError {
-    SingleSignOnRequired,
-    Failed(String),
-}
-
-#[derive(Debug)]
-pub(crate) enum InvitationError {
-    AlreadyExists,
-    Failed(String),
-}
-
-impl fmt::Display for InvitationError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::AlreadyExists => formatter.write_str("invitation_already_exists"),
-            Self::Failed(code) => formatter.write_str(code),
-        }
-    }
-}
-
-impl Error for InvitationError {}
-
-#[derive(Debug)]
 pub(crate) struct Repository {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) html_url: String,
 }
 
-/// The stable contract used by the course workflow. An another adapter can
-/// implement this contract later without changing invitation reconciliation
-/// or durable repository-job orchestration.
+/// Explicit classification of a failed provider operation.
+///
+/// Adapters classify what happened. The worker layer decides the durability
+/// policy (bounded retry, state recording, logging) from this type, so the
+/// policy is the same for every provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ProviderError {
+    /// The provider API answered with a non-success HTTP status.
+    Http { operation: &'static str, status: u16 },
+    /// The request did not complete at the transport level
+    /// (timeout, DNS failure, connection error).
+    Transport { operation: &'static str },
+    /// The provider answered with success but the response body was not decodable.
+    InvalidResponse { operation: &'static str },
+    /// A provider-specific semantic outcome that is not an HTTP failure.
+    Semantic(SemanticCode),
+}
+
+/// Provider-specific semantic outcomes: deterministic facts about the
+/// provider's state, distinct from transport or HTTP failures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SemanticCode {
+    /// The configured application credentials are invalid (e.g. the App
+    /// private key does not produce a JWT the provider accepts).
+    InvalidCredentials,
+    /// The requested external user ID is not usable by this provider.
+    InvalidExternalUserId,
+    /// An invitation for this identity already exists.
+    InvitationAlreadyExists,
+    /// The organization requires SSO, so its members cannot be listed.
+    SingleSignOnRequired,
+    /// A repository with this name exists but does not match our marker.
+    RepositoryNameCollision,
+    /// The template repository does not exist.
+    RepositoryTemplateNotFound,
+    /// The template repository is not public.
+    RepositoryTemplateNotPublic,
+    /// The template repository is not enabled as a template.
+    RepositoryTemplateNotEnabled,
+    /// The existing repository was generated from an unexpected template.
+    RepositoryTemplateMismatch,
+    /// The repository response lacks template provenance.
+    RepositoryTemplateProvenanceUnavailable,
+    /// The generated repository has no commits yet.
+    RepositoryContentMissing,
+    /// Repository generation conflicted; the repository may exist now.
+    RepositoryCreateConflict,
+    /// The collaborator permission grant is pending invitation acceptance.
+    RepositoryCollaboratorInvitationPending,
+}
+
+impl SemanticCode {
+    /// The stable code persisted to job tables and used in logs.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidCredentials => "invalid_credentials",
+            Self::InvalidExternalUserId => "invalid_external_user_id",
+            Self::InvitationAlreadyExists => "invitation_already_exists",
+            Self::SingleSignOnRequired => "sso_required",
+            Self::RepositoryNameCollision => "repository_name_collision",
+            Self::RepositoryTemplateNotFound => "repository_template_not_found",
+            Self::RepositoryTemplateNotPublic => "repository_template_not_public",
+            Self::RepositoryTemplateNotEnabled => "repository_template_not_enabled",
+            Self::RepositoryTemplateMismatch => "repository_template_mismatch",
+            Self::RepositoryTemplateProvenanceUnavailable => {
+                "repository_template_provenance_unavailable"
+            }
+            Self::RepositoryContentMissing => "repository_content_missing",
+            Self::RepositoryCreateConflict => "repository_create_conflict",
+            Self::RepositoryCollaboratorInvitationPending => {
+                "repository_collaborator_invitation_pending"
+            }
+        }
+    }
+
+    /// Whether retrying the same operation can plausibly succeed.
+    /// Only outcomes where the provider state may have changed (or the check
+    /// was too early) are retryable; everything else is deterministic.
+    pub(crate) fn is_retryable(self) -> bool {
+        matches!(
+            self,
+            Self::RepositoryTemplateProvenanceUnavailable
+                | Self::RepositoryContentMissing
+                | Self::RepositoryCreateConflict
+                | Self::RepositoryCollaboratorInvitationPending
+        )
+    }
+}
+
+impl ProviderError {
+    /// Whether retrying the same operation can plausibly succeed.
+    ///
+    /// GitHub can rate limit with either 403 or 429. Conservatively allow
+    /// bounded retries for 403 too, including permission failures.
+    pub(crate) fn is_retryable(&self) -> bool {
+        match self {
+            Self::Http { status, .. } => matches!(*status, 403 | 429 | 500..=599),
+            Self::Transport { .. } => true,
+            Self::InvalidResponse { .. } => false,
+            Self::Semantic(code) => code.is_retryable(),
+        }
+    }
+
+    /// The stable code persisted to job tables and used in logs.
+    pub(crate) fn code(&self) -> String {
+        match self {
+            Self::Http { operation, status } => format!("{operation}_http_{status}"),
+            Self::Transport { operation } => format!("{operation}_transport"),
+            Self::InvalidResponse { operation } => format!("{operation}_response_invalid"),
+            Self::Semantic(code) => code.as_str().to_owned(),
+        }
+    }
+}
+
+impl fmt::Display for ProviderError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.code())
+    }
+}
+
+impl Error for ProviderError {}
+
+/// The contract the course workflow uses to talk to an external provider.
+/// A new provider is an adapter that implements this trait; the workflow
+/// modules stay unchanged.
+///
+/// All fallible methods return `ProviderError`; the worker layer applies the
+/// durability policy (`is_retryable`, state recording, logging) once, not
+/// per provider.
+///
+/// The `organization` parameter of the group-scoped methods is the handle
+/// of the *member group* the course uses: an organization on GitHub, a
+/// team on providers where membership is team-based (e.g. Forgejo). It
+/// is the value stored as `expected_external_group_handle`.
+///
+/// Adapters must uphold the verification obligations documented on
+/// `find_or_create_repository`; the worker's idempotency depends on them.
 pub(crate) trait ExternalPlatform {
     fn kind(&self) -> &'static str;
 
-    /// A provider kind may have several configured identity namespaces. An
-    /// adapter can override this when it only supports selected instances.
+    /// A provider kind may have several configured instances. An adapter can
+    /// override this when it only supports selected ones.
     fn supports(&self, provider_kind: &str, _provider_issuer: &str) -> bool {
         self.kind() == provider_kind
     }
 
-    async fn user_login_by_id(&self, user_id: &str) -> Result<String, Box<dyn Error>>;
+    async fn user_login_by_id(&self, user_id: &str) -> Result<String, ProviderError>;
 
     async fn find_pending_invitation(
         &self,
         organization: &str,
         username: Option<&str>,
         email: Option<&str>,
-    ) -> Result<Option<PendingInvitation>, Box<dyn Error>>;
+    ) -> Result<Option<PendingInvitation>, ProviderError>;
 
     async fn invite_by_email(
         &self,
         organization: &str,
         email: &str,
-    ) -> Result<PendingInvitation, InvitationError>;
+    ) -> Result<PendingInvitation, ProviderError>;
 
     async fn invite_by_user_id(
         &self,
         organization: &str,
         user_id: &str,
-    ) -> Result<PendingInvitation, InvitationError>;
+    ) -> Result<PendingInvitation, ProviderError>;
 
-    async fn organization_snapshot(
+    /// A point-in-time view of the member group. A provider that cannot
+    /// report invitation acceptance by invitation ID (e.g. Forgejo) may
+    /// return an empty `accepted_invitations`; the worker then falls
+    /// back to confirming the invited identity as an active member under
+    /// its stable external user ID.
+    async fn organization_snapshot<'a>(
         &self,
         organization: &str,
-        unresolved_invitation_ids: &std::collections::HashSet<String>,
-    ) -> Result<OrganizationSnapshot, SnapshotError>;
+        unresolved_invitation_ids: &'a HashSet<&'a str>,
+    ) -> Result<OrganizationSnapshot, ProviderError>;
 
+    /// Idempotently ensure the student repository exists and return it.
+    ///
+    /// An adapter must verify a repository before returning it: it must be
+    /// private, carry the `expected_description` marker, be generated from
+    /// the given template, and have content. The worker records the job
+    /// complete on the returned value, so an unverified repository corrupts
+    /// the durable job state.
     async fn find_or_create_repository(
         &self,
         organization: &str,
@@ -116,12 +239,12 @@ pub(crate) trait ExternalPlatform {
         template_name: &str,
         repository_name: &str,
         expected_description: &str,
-    ) -> Result<Repository, String>;
+    ) -> Result<Repository, ProviderError>;
 
     async fn grant_maintain(
         &self,
         organization: &str,
         repository: &str,
         username: &str,
-    ) -> Result<(), String>;
+    ) -> Result<(), ProviderError>;
 }

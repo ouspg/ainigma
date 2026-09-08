@@ -1,10 +1,10 @@
 use crate::{
     database,
-    platform::{ExternalPlatform, InvitationError},
+    platform::{ExternalPlatform, ProviderError, SemanticCode},
 };
 use clap::ValueEnum;
 use sqlx::PgPool;
-use std::error::Error;
+use std::{borrow::Cow, error::Error};
 use uuid::Uuid;
 
 #[derive(Debug, Default)]
@@ -28,6 +28,8 @@ impl InvitationMethod {
     }
 }
 
+/// Record a manually sent invitation found in the provider's pending
+/// invitations.
 pub async fn mark_invited_with_email<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -71,13 +73,7 @@ async fn adopt_pending_invitation<P: ExternalPlatform>(
         )
         .into());
     }
-    let resolved_handle = match data.external_user_handle.as_deref() {
-        Some(handle) => Some(handle.to_owned()),
-        None => match data.external_user_id.as_deref() {
-            Some(external_user_id) => Some(platform.user_login_by_id(external_user_id).await?),
-            None => None,
-        },
-    };
+    let resolved_handle = resolve_username(&data, platform).await?;
     let pending = platform
         .find_pending_invitation(
             &data.external_group_handle,
@@ -98,13 +94,14 @@ async fn adopt_pending_invitation<P: ExternalPlatform>(
         course_id,
         profile_id,
         method.as_str(),
-        &target,
+        target,
         &invitation_id,
     )
     .await?;
     Ok(true)
 }
 
+/// Send one idempotent group invitation for an approved profile.
 pub async fn invite_one<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -115,6 +112,8 @@ pub async fn invite_one<P: ExternalPlatform>(
     invite_one_with_email(database, platform, course_id, profile_id, method, None).await
 }
 
+/// Send one idempotent group invitation for an approved profile, with an
+/// optional email override.
 pub async fn invite_one_with_email<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -146,13 +145,7 @@ pub async fn invite_one_with_email<P: ExternalPlatform>(
         return Ok(());
     }
     if data.state == "invitation_pending" {
-        let resolved_handle = match data.external_user_handle.as_deref() {
-            Some(handle) => Some(handle.to_owned()),
-            None => match data.external_user_id.as_deref() {
-                Some(external_user_id) => Some(platform.user_login_by_id(external_user_id).await?),
-                None => None,
-            },
-        };
+        let resolved_handle = resolve_username(&data, platform).await?;
         if platform
             .find_pending_invitation(
                 &data.external_group_handle,
@@ -172,27 +165,19 @@ pub async fn invite_one_with_email<P: ExternalPlatform>(
     let invitation = match method {
         InvitationMethod::Email => {
             platform
-                .invite_by_email(&data.external_group_handle, &target)
+                .invite_by_email(&data.external_group_handle, target)
                 .await
         }
         InvitationMethod::ExternalUserId => {
             platform
-                .invite_by_user_id(&data.external_group_handle, &target)
+                .invite_by_user_id(&data.external_group_handle, target)
                 .await
         }
     };
     let invitation_id = match invitation {
         Ok(invitation) => invitation.id,
-        Err(InvitationError::AlreadyExists) => {
-            let resolved_handle = match data.external_user_handle.as_deref() {
-                Some(handle) => Some(handle.to_owned()),
-                None => match data.external_user_id.as_deref() {
-                    Some(external_user_id) => {
-                        Some(platform.user_login_by_id(external_user_id).await?)
-                    }
-                    None => None,
-                },
-            };
+        Err(ProviderError::Semantic(SemanticCode::InvitationAlreadyExists)) => {
+            let resolved_handle = resolve_username(&data, platform).await?;
             platform
                 .find_pending_invitation(
                     &data.external_group_handle,
@@ -208,7 +193,7 @@ pub async fn invite_one_with_email<P: ExternalPlatform>(
                 )?
                 .id
         }
-        Err(InvitationError::Failed(code)) => return Err(code.into()),
+        Err(error) => return Err(error.code().into()),
     };
 
     database::record_invitation(
@@ -216,7 +201,7 @@ pub async fn invite_one_with_email<P: ExternalPlatform>(
         course_id,
         profile_id,
         method.as_str(),
-        &target,
+        target,
         &invitation_id,
     )
     .await
@@ -304,20 +289,37 @@ pub async fn invite_pending<P: ExternalPlatform>(
     Ok(summary)
 }
 
-fn target(
-    data: &database::InvitationData,
+/// The username to match pending invitations against: the recorded handle
+/// when known, otherwise resolved from the stable external user ID.
+async fn resolve_username<'a, P: ExternalPlatform>(
+    data: &'a database::InvitationData,
+    platform: &P,
+) -> Result<Option<Cow<'a, str>>, Box<dyn Error>> {
+    if let Some(handle) = data.external_user_handle.as_deref() {
+        return Ok(Some(Cow::Borrowed(handle)));
+    }
+    match data.external_user_id.as_deref() {
+        Some(external_user_id) => Ok(Some(Cow::Owned(
+            platform.user_login_by_id(external_user_id).await?,
+        ))),
+        None => Ok(None),
+    }
+}
+
+fn target<'a>(
+    data: &'a database::InvitationData,
     method: InvitationMethod,
-    email: Option<&str>,
-) -> Result<String, Box<dyn Error>> {
+    email: Option<&'a str>,
+) -> Result<&'a str, Box<dyn Error>> {
     let target = match method {
         InvitationMethod::Email => email
             .or(data.invitation_target.as_deref())
             .or(data.external_email.as_deref()),
         InvitationMethod::ExternalUserId => data.external_user_id.as_deref(),
     };
-    target
-        .map(str::to_owned)
-        .ok_or_else(|| format!("verified external identity for {method:?} is not available").into())
+    target.ok_or_else(|| {
+        format!("verified external identity for {method:?} is not available").into()
+    })
 }
 
 fn ensure_email_override(

@@ -2,6 +2,7 @@ use super::failed_response;
 use crate::http::{configure_client, decode_body, send};
 use crate::platform::{ProviderError, SemanticCode};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use jiff::Timestamp;
 use reqwest::{Client, header};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,11 +13,23 @@ use std::{
 };
 
 const API_VERSION: &str = "2026-03-10";
-pub(crate) const INSTALLATION_TOKEN_REFRESH: Duration = Duration::from_secs(50 * 60);
+/// Fallback refresh interval for when the token response does not carry
+/// a usable `expires_at`.
+const FALLBACK_TOKEN_TTL: Duration = Duration::from_secs(50 * 60);
+/// Refresh before the token expires so in-flight requests never use a
+/// token that dies mid-request.
+const TOKEN_REFRESH_MARGIN: Duration = Duration::from_secs(60);
 
-/// A GitHub App installation token and its refresh schedule. The worker
-/// refreshes the token before it expires, so long-running polls never use
-/// a stale token.
+/// A GitHub App installation token and the time left on it.
+pub(crate) struct InstallationToken {
+    pub(crate) token: String,
+    pub(crate) ttl: Duration,
+}
+
+/// The GitHub App installation-token refresh state: the credentials to
+/// fetch a new token, the current client, and when to refresh. The
+/// worker refreshes before the token expires, so long-running polls
+/// never use a stale token.
 pub(crate) struct AppAuthentication {
     issuer: String,
     installation_id: u64,
@@ -31,17 +44,18 @@ impl AppAuthentication {
         installation_id: u64,
         private_key: String,
         client: Client,
+        ttl: Duration,
     ) -> Self {
         Self {
             issuer,
             installation_id,
             private_key,
             client,
-            refresh_at: Instant::now() + INSTALLATION_TOKEN_REFRESH,
+            refresh_at: Instant::now() + ttl,
         }
     }
 
-    pub(crate) async fn fetch_token(&self, api_url: &str) -> Result<String, ProviderError> {
+    pub(crate) async fn fetch_token(&self, api_url: &str) -> Result<InstallationToken, ProviderError> {
         installation_token(
             api_url,
             &self.issuer,
@@ -87,9 +101,37 @@ struct AppClaims {
     iss: String,
 }
 
+/// Decode an optional RFC 3339 timestamp. A malformed value decodes as
+/// `None` so a bad optional field does not invalidate an otherwise good
+/// token response.
+fn lenient_timestamp<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Timestamp>, D::Error> {
+    let raw = Option::<String>::deserialize(deserializer)?;
+    Ok(raw.and_then(|value| value.parse().ok()))
+}
+
 #[derive(Debug, Deserialize)]
 struct InstallationTokenResponse {
     token: String,
+    #[serde(default, deserialize_with = "lenient_timestamp")]
+    expires_at: Option<Timestamp>,
+}
+
+/// The time left on a token from the provider-issued expiry. A missing
+/// `expires_at` falls back to a fixed interval. An expiry in the past
+/// means the token is already stale, so it refreshes at the next use.
+/// The margin keeps in-flight requests off a token that dies
+/// mid-request.
+fn token_ttl(expires_at: Option<Timestamp>, now: Timestamp) -> Duration {
+    let Some(expiry) = expires_at else {
+        return FALLBACK_TOKEN_TTL;
+    };
+    let remaining_secs = expiry.as_second() - now.as_second();
+    if remaining_secs <= 0 {
+        return Duration::ZERO;
+    }
+    Duration::from_secs(remaining_secs as u64).saturating_sub(TOKEN_REFRESH_MARGIN)
 }
 
 pub(crate) fn app_issuer_from_env() -> Result<String, Box<dyn Error>> {
@@ -165,7 +207,7 @@ pub(crate) async fn installation_token(
     app_issuer: &str,
     installation_id: u64,
     private_key: &str,
-) -> Result<String, ProviderError> {
+) -> Result<InstallationToken, ProviderError> {
     // A key that cannot produce a JWT is a deterministic credential
     // failure; it must not be retried as a transport problem.
     let jwt = app_jwt(app_issuer, private_key).map_err(|error| {
@@ -203,10 +245,58 @@ pub(crate) async fn installation_token(
         return Err(failed_response("create_installation_access_token", &response));
     }
 
-    Ok(decode_body::<InstallationTokenResponse>(
+    let decoded: InstallationTokenResponse = decode_body(
         "create_installation_access_token",
         response,
     )
-    .await?
-    .token)
+    .await?;
+    Ok(InstallationToken {
+        ttl: token_ttl(decoded.expires_at, Timestamp::now()),
+        token: decoded.token,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{token_ttl, InstallationTokenResponse, FALLBACK_TOKEN_TTL};
+    use jiff::Timestamp;
+    use std::time::Duration;
+
+    fn timestamp(value: &str) -> Timestamp {
+        value.parse::<Timestamp>().unwrap()
+    }
+
+    #[test]
+    fn uses_the_provider_issued_expiry_minus_margin() {
+        let now = timestamp("2026-01-01T10:00:00Z");
+        assert_eq!(
+            token_ttl(Some(timestamp("2026-01-01T11:00:00Z")), now),
+            Duration::from_secs(60 * 60 - 60)
+        );
+    }
+
+    #[test]
+    fn refreshes_at_the_next_use_when_the_token_is_already_stale() {
+        let now = timestamp("2026-01-01T12:00:00Z");
+        assert_eq!(
+            token_ttl(Some(timestamp("2026-01-01T11:00:00Z")), now),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn falls_back_when_the_expiry_is_missing() {
+        let now = timestamp("2026-01-01T10:00:00Z");
+        assert_eq!(token_ttl(None, now), FALLBACK_TOKEN_TTL);
+    }
+
+    #[test]
+    fn a_malformed_expiry_decodes_as_missing_without_losing_the_token() {
+        let decoded: InstallationTokenResponse = serde_json::from_str(
+            r#"{"token":"ghs_test","expires_at":"not a timestamp"}"#,
+        )
+        .expect("a malformed optional field must not fail the decode");
+        assert_eq!(decoded.token, "ghs_test");
+        assert_eq!(decoded.expires_at, None);
+    }
 }

@@ -57,13 +57,14 @@ impl GithubPlatform {
         let private_key = auth::private_key_from_env()?;
         let token =
             auth::installation_token(&api_url, &app_issuer, installation_id, &private_key).await?;
-        let client = auth::client(&token)?;
+        let client = auth::client(&token.token)?;
         tracing::info!("GitHub authentication flow selected: App installation token");
         let app_auth = Some(Arc::new(Mutex::new(auth::AppAuthentication::new(
             app_issuer,
             installation_id,
             private_key,
             client.clone(),
+            token.ttl,
         ))));
 
         Ok(Self {
@@ -87,10 +88,10 @@ impl GithubPlatform {
                 tracing::error!(%error, "GitHub App installation token refresh failed");
                 error
             })?;
-            app_auth.client = auth::client(&token).map_err(|_| ProviderError::Transport {
+            app_auth.client = auth::client(&token.token).map_err(|_| ProviderError::Transport {
                 operation: "build_github_client",
             })?;
-            app_auth.refresh_at = Instant::now() + auth::INSTALLATION_TOKEN_REFRESH;
+            app_auth.refresh_at = Instant::now() + token.ttl;
         }
         Ok(app_auth.client.clone())
     }

@@ -12,12 +12,14 @@ alter table private.course_access_requests enable row level security;
 alter table private.course_roster_allowlist enable row level security;
 alter table private.external_course_access enable row level security;
 alter table private.course_repository_provisioning enable row level security;
+alter table private.external_platform_webhook_events enable row level security;
 
 -- Force RLS so even table owners cannot bypass these policies accidentally.
 alter table private.course_access_requests force row level security;
 alter table private.course_roster_allowlist force row level security;
 alter table private.external_course_access force row level security;
 alter table private.course_repository_provisioning force row level security;
+alter table private.external_platform_webhook_events force row level security;
 
 create policy course_access_requests_function_access
 on private.course_access_requests
@@ -37,6 +39,10 @@ create policy course_repository_provisioning_function_access
 on private.course_repository_provisioning
 for all to ainigma_function_owner, ainigma_maintenance
 using (true) with check (true);
+create policy external_platform_webhook_function_access
+on private.external_platform_webhook_events
+for all to ainigma_function_owner, ainigma_maintenance
+using (true) with check (true);
 
 
 -- ============================================================================
@@ -53,6 +59,7 @@ grant select, insert, update on private.course_access_requests to ainigma_functi
 grant select, insert, update on private.course_roster_allowlist to ainigma_function_owner, ainigma_maintenance;
 grant select, insert, update on private.external_course_access to ainigma_function_owner, ainigma_maintenance;
 grant select, insert, update on private.course_repository_provisioning to ainigma_function_owner;
+grant select, insert, update on private.external_platform_webhook_events to ainigma_function_owner, ainigma_maintenance;
 
 -- ============================================================================
 -- SECURITY DEFINER FUNCTION OWNERSHIP
@@ -75,6 +82,9 @@ alter function private.record_external_course_access_membership_absence(uuid, uu
 alter function private.claim_course_repository_provisioning(integer, uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.complete_course_repository_provisioning(uuid, uuid, uuid, text, text, text) owner to ainigma_function_owner;
 alter function private.record_course_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) owner to ainigma_function_owner;
+alter function public.receive_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name, private.external_webhook_action, jsonb) owner to ainigma_function_owner;
+alter function private.claim_external_platform_webhook(private.external_provider_kind) owner to ainigma_function_owner;
+alter function private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid) owner to ainigma_function_owner;
 alter function public.list_available_courses() owner to ainigma_function_owner;
 alter function public.list_my_courses() owner to ainigma_function_owner;
 alter function public.list_course_roster(text) owner to ainigma_function_owner;
@@ -111,6 +121,9 @@ revoke all on function
   private.claim_course_repository_provisioning(integer, uuid, uuid, text),
   private.complete_course_repository_provisioning(uuid, uuid, uuid, text, text, text),
   private.record_course_repository_provisioning_failure(uuid, uuid, uuid, text, boolean),
+  public.receive_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name, private.external_webhook_action, jsonb),
+  private.claim_external_platform_webhook(private.external_provider_kind),
+  private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid),
   public.list_available_courses(),
   public.get_my_profile(),
   public.update_my_profile(text),
@@ -170,6 +183,13 @@ grant execute on function private.enqueue_course_repository_provisioning(uuid, u
 grant execute on function private.claim_course_repository_provisioning(integer, uuid, uuid, text) to ainigma_external_provisioning_worker;
 grant execute on function private.complete_course_repository_provisioning(uuid, uuid, uuid, text, text, text) to ainigma_external_provisioning_worker;
 grant execute on function private.record_course_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) to ainigma_external_provisioning_worker;
+grant execute on function private.claim_external_platform_webhook(private.external_provider_kind) to ainigma_external_provisioning_worker;
+grant execute on function private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid) to ainigma_external_provisioning_worker;
+
+-- The Edge Function calls this public RPC with the service-role key. It is
+-- intentionally not part of the browser API; signature validation happens at
+-- the Edge boundary before this function accepts an event.
+grant execute on function public.receive_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name, private.external_webhook_action, jsonb) to service_role;
 
 -- ============================================================================
 -- AUTHENTICATED PUBLIC RPC API

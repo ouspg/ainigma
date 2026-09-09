@@ -39,6 +39,15 @@ create type private.course_membership_role as enum (
   'learner'
 );
 
+-- Opaque adapter keys remain extensible values rather than an enum. The domain
+-- centralizes the storage boundary so adding or renaming a provider format does
+-- not require copying the same length and identifier checks across tables.
+create domain private.external_provider_kind as text
+check (
+  value = btrim(value)
+  and value ~ '^[a-z][a-z0-9_-]{0,63}$'
+);
+
 create type private.external_course_access_state as enum (
   'not_started',
   'invitation_pending',

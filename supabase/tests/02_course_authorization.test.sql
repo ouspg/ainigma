@@ -440,7 +440,7 @@ begin
       'invalid final-owner demotion'
     );
     perform set_config('ainigma_test.final_owner_guard', 'failed', true);
-  exception when check_violation then
+  exception when object_not_in_prerequisite_state then
     perform set_config('ainigma_test.final_owner_guard', 'blocked', true);
   end;
 end
@@ -465,7 +465,7 @@ begin
       'direct owner creation is not allowed'
     );
     perform set_config('ainigma_test.direct_owner_guard', 'failed', true);
-  exception when insufficient_privilege then
+  exception when object_not_in_prerequisite_state then
     perform set_config('ainigma_test.direct_owner_guard', 'blocked', true);
   end;
 end

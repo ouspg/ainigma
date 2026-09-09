@@ -21,7 +21,7 @@ select extensions.throws_ok(
     '90000003',
     'ainigma-local-emptyLearner'
   )$$,
-  '23503',
+  'P0002',
   'external_access_not_started',
   'organization membership alone cannot create course access'
 );
@@ -58,7 +58,7 @@ select extensions.throws_ok(
     '90000004',
     '99000004'
   )$$,
-  '23503',
+  'P0002',
   'external_access_not_started',
   'a pending request cannot start external invitation provisioning'
 );
@@ -452,7 +452,7 @@ select extensions.throws_ok(
     '90000003',
     '99100003'
   )$$,
-  '42501',
+  '55000',
   'external_access_not_required',
   'external invitations cannot bypass approval-only course access'
 );

@@ -7,6 +7,9 @@
     "infra/pulumi",
     "packages/design-tokens"
   ],
+  "dependencies": {
+    "@supabase/supabase-js": "^2.112.4"
+  },
   "type": "module",
   "scripts": {
     "dev": "npm --workspace apps/web run dev",

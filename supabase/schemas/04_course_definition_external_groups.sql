@@ -13,9 +13,10 @@ create table private.course_definition_external_groups (
   constraint course_definition_external_groups_definition_key_check check (
     course_definition_key ~ '^[a-z][a-z0-9-]{2,63}$'
   ),
+  -- Keep the established text ABI for reconciliation/provisioning functions;
+  -- the domain cast still centralizes the provider-key format in one place.
   constraint course_definition_external_groups_provider_kind_check check (
-    provider_kind = btrim(provider_kind)
-    and provider_kind ~ '^[a-z][a-z0-9_]{0,63}$'
+    (provider_kind::private.external_provider_kind) is not null
   ),
   constraint course_definition_external_groups_provider_issuer_check check (
     provider_issuer = btrim(provider_issuer)

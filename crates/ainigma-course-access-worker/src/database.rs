@@ -54,6 +54,16 @@ pub struct RepositoryJob {
     pub lease_token: Uuid,
 }
 
+#[derive(Debug)]
+pub struct WebhookEvent {
+    pub provider_kind: String,
+    pub delivery_id: String,
+    pub event_name: String,
+    pub action: Option<String>,
+    pub lease_token: Uuid,
+    pub attempt_count: i32,
+}
+
 pub async fn invitation_data(
     database: &PgPool,
     course_id: Uuid,
@@ -416,6 +426,52 @@ pub async fn fail_repository_job(
         error_code,
         retryable
     )
+    .execute(database)
+    .await?;
+    Ok(())
+}
+
+/// Claim one durable webhook hint. The payload is intentionally not returned:
+/// provider webhook bodies are untrusted and may be replayed or arrive out of
+/// order. Reconciliation fetches the provider's authoritative current state.
+pub async fn claim_webhook_event(
+    database: &PgPool,
+    provider_kind: &str,
+) -> Result<Option<WebhookEvent>, Box<dyn Error>> {
+    let row = sqlx::query(
+        r#"select provider_kind, delivery_id, event_name, action, lease_token, attempt_count
+           from private.claim_external_platform_webhook($1::private.external_provider_kind)"#,
+    )
+    .bind(provider_kind)
+    .fetch_optional(database)
+    .await?;
+
+    row.map(|row| {
+        Ok(WebhookEvent {
+            provider_kind: row.try_get("provider_kind")?,
+            delivery_id: row.try_get("delivery_id")?,
+            event_name: row.try_get("event_name")?,
+            action: row.try_get("action")?,
+            lease_token: row.try_get("lease_token")?,
+            attempt_count: row.try_get("attempt_count")?,
+        })
+    })
+    .transpose()
+}
+
+pub async fn complete_webhook_event(
+    database: &PgPool,
+    event: &WebhookEvent,
+) -> Result<(), Box<dyn Error>> {
+    sqlx::query(
+        r#"select private.complete_external_platform_webhook(
+                  $1::private.external_provider_kind,
+                  $2::private.external_webhook_delivery_id,
+                  $3)"#,
+    )
+    .bind(&event.provider_kind)
+    .bind(&event.delivery_id)
+    .bind(event.lease_token)
     .execute(database)
     .await?;
     Ok(())

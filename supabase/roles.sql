@@ -22,6 +22,7 @@ $roles$;
 grant ainigma_function_owner to postgres;
 grant ainigma_maintenance to postgres;
 grant ainigma_external_provisioning_worker to postgres;
+grant usage on schema extensions to ainigma_function_owner;
 grant usage on schema extensions to ainigma_maintenance;
 
 -- Function ownership transfers in generated migrations require the target role

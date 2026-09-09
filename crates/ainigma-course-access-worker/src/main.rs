@@ -165,6 +165,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 if platform.is_rate_limited() {
                     continue;
                 }
+                // Webhooks are only durable wake-up hints. Claim a bounded
+                // batch, run the same authoritative provider snapshot used by
+                // polling, and acknowledge deliveries only after that pass.
+                // Filters intentionally bypass the inbox so a one-course
+                // maintenance run cannot acknowledge another course's event.
+                let mut webhook_events = Vec::new();
+                if course_id.is_none() && profile_id.is_none() {
+                    for _ in 0..25 {
+                        let Some(event) =
+                            database::claim_webhook_event(&database, platform.kind()).await?
+                        else {
+                            break;
+                        };
+                        webhook_events.push(event);
+                    }
+                }
+
                 count += reconciliation::poll_once(
                     &database,
                     platform,
@@ -173,6 +190,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     auto_request_repository,
                 )
                 .await?;
+                if !platform.is_rate_limited() {
+                    for event in webhook_events {
+                        tracing::debug!(
+                            provider = %event.provider_kind,
+                            delivery_id = %event.delivery_id,
+                            event = %event.event_name,
+                            action = event.action.as_deref().unwrap_or("none"),
+                            attempt = event.attempt_count,
+                            "acknowledging webhook after authoritative reconciliation"
+                        );
+                        database::complete_webhook_event(&database, &event).await?;
+                    }
+                } else if !webhook_events.is_empty() {
+                    tracing::warn!(
+                        "provider became rate limited during webhook reconciliation; deliveries remain leased for retry"
+                    );
+                }
                 let summary =
                     invitations::invite_pending(&database, platform, course_id, profile_id).await?;
                 invitation_summary.started += summary.started;

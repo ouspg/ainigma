@@ -3,6 +3,7 @@
 These ordered files are the declarative source of truth for the application database:
 
 - `00_identity_foundation.sql` — profiles, Auth-account links, and verified external identifiers.
+- `01_course_workflow_types.sql` — stable workflow enums and the extensible provider domain.
 - `04_course_definition_external_groups.sql` — trusted external provider group per reusable course definition.
 - `05_course_definition_releases.sql` — immutable compiler-built course-definition releases.
 - `10_course_offerings.sql` — operational course offerings and their lifecycle fields.
@@ -13,6 +14,7 @@ These ordered files are the declarative source of truth for the application data
 - `24_course_offering_operations.sql` — compiler-controlled release and offering lifecycle operations.
 - `25_course_member_api.sql` — published-course discovery plus authenticated course, roster, access, and repository self-service RPCs.
 - `26_course_staff_api.sql` — authenticated access-request administration RPCs.
+- `27_external_platform_webhooks.sql` — durable, deduplicated provider webhook inbox.
 - `99_application_permissions.sql` — final ownership, grants, RLS policies, and table restrictions.
 
 `roles.sql` and the first schema file enable `plpgsql.extra_errors = 'all'`. This makes ambiguous

@@ -225,7 +225,7 @@ declare
   v_profile_id uuid;
 begin
   if p_auth_user_id is null then
-    raise exception using errcode = '22004', message = 'auth_user_id_required';
+    raise exception using errcode = 'null_value_not_allowed', message = 'auth_user_id_required';
   end if;
 
   perform pg_catalog.pg_advisory_xact_lock(
@@ -237,7 +237,7 @@ begin
   where auth_user.id = p_auth_user_id;
 
   if not found then
-    raise exception using errcode = '23503', message = 'auth_user_not_found';
+    raise exception using errcode = 'no_data_found', message = 'auth_user_not_found';
   end if;
 
   select link.profile_id
@@ -304,7 +304,7 @@ begin
         and identifier.revoked_at is null
     )
   then
-    raise exception using errcode = '23505', message = 'verified_identifier_conflict';
+    raise exception using errcode = 'unique_violation', message = 'verified_identifier_conflict';
   end if;
 
   select identifier.id, identifier.profile_id
@@ -319,7 +319,7 @@ begin
 
   if v_identifier_id is not null then
     if v_existing_profile_id <> p_profile_id then
-      raise exception using errcode = '23505', message = 'verified_identifier_conflict';
+      raise exception using errcode = 'unique_violation', message = 'verified_identifier_conflict';
     end if;
 
     update private.profile_identifiers
@@ -388,14 +388,14 @@ begin
   where identity_row.id = p_identity_id;
 
   if not found then
-    raise exception using errcode = '23503', message = 'auth_identity_not_found';
+    raise exception using errcode = 'no_data_found', message = 'auth_identity_not_found';
   end if;
 
   v_profile_id := private.ensure_auth_user_profile(v_identity.user_id);
 
   v_external_user_id := btrim(coalesce(v_identity.provider_id, ''));
   if v_external_user_id = '' then
-    raise exception using errcode = '22023', message = 'external_subject_required';
+    raise exception using errcode = 'invalid_parameter_value', message = 'external_subject_required';
   end if;
 
   v_provider_issuer := btrim(coalesce(
@@ -403,7 +403,7 @@ begin
     v_identity.provider
   ));
   if v_provider_issuer = '' then
-    raise exception using errcode = '22023', message = 'identity_issuer_required';
+    raise exception using errcode = 'invalid_parameter_value', message = 'identity_issuer_required';
   end if;
 
   perform private.upsert_verified_identifier(
@@ -429,7 +429,7 @@ begin
     and btrim(candidate) !~ '[[:space:]]';
 
   if cardinality(v_username_candidates) > 1 then
-    raise exception using errcode = '22023', message = 'ambiguous_external_user_handle';
+    raise exception using errcode = 'invalid_parameter_value', message = 'ambiguous_external_user_handle';
   end if;
 
   v_username := v_username_candidates[1];

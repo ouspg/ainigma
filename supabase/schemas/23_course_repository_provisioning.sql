@@ -249,7 +249,7 @@ set search_path = ''
 as $function$
 begin
   if p_limit is null or p_limit < 1 or p_limit > 100 then
-    raise exception using errcode = '22023', message = 'invalid_repository_claim_limit';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_repository_claim_limit';
   end if;
 
   return query
@@ -449,7 +449,7 @@ begin
     or p_external_repository_url <> btrim(p_external_repository_url)
     or char_length(p_external_repository_url) not between 1 and 2048
   then
-    raise exception using errcode = '22023', message = 'invalid_external_repository';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_repository';
   end if;
 
   select repository.*
@@ -460,7 +460,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'repository_provisioning_not_started';
+    raise exception using errcode = 'no_data_found', message = 'repository_provisioning_not_started';
   end if;
 
   if v_repository.state = 'ready' then
@@ -470,17 +470,17 @@ begin
     then
       return;
     end if;
-    raise exception using errcode = '55000', message = 'repository_already_bound';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_already_bound';
   end if;
 
   if v_repository.state <> 'provisioning'
     or v_repository.lease_token is distinct from p_lease_token
   then
-    raise exception using errcode = '55000', message = 'repository_lease_invalid';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_lease_invalid';
   end if;
 
   if v_repository.repository_name is distinct from p_repository_name then
-    raise exception using errcode = '42501', message = 'repository_name_mismatch';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_name_mismatch';
   end if;
 
   update private.course_repository_provisioning
@@ -519,7 +519,7 @@ begin
     or char_length(p_error_code) not between 1 and 255
     or p_retryable is null
   then
-    raise exception using errcode = '22023', message = 'invalid_repository_failure';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_repository_failure';
   end if;
 
   select repository.*
@@ -530,7 +530,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'repository_provisioning_not_started';
+    raise exception using errcode = 'no_data_found', message = 'repository_provisioning_not_started';
   end if;
 
   if v_repository.state in ('retry_wait', 'blocked')
@@ -542,7 +542,7 @@ begin
   if v_repository.state <> 'provisioning'
     or v_repository.lease_token is distinct from p_lease_token
   then
-    raise exception using errcode = '55000', message = 'repository_lease_invalid';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_lease_invalid';
   end if;
 
   v_retry_after_seconds := least(

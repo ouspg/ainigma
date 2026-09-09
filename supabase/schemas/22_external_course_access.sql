@@ -186,7 +186,7 @@ begin
     or p_external_invitation_id <> btrim(p_external_invitation_id)
     or char_length(p_external_invitation_id) not between 1 and 255
   then
-    raise exception using errcode = '22023', message = 'invalid_external_invitation_target';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_invitation_target';
   end if;
 
   if p_invitation_method = 'email' then
@@ -194,7 +194,7 @@ begin
     v_email_domain := split_part(p_invitation_target, '@', 2);
     if p_invitation_target !~ '^[^@[:space:]]+@[^@[:space:]]+$'
       or v_email_domain ~ '(^[.]|[.]$|[.][.])' then
-      raise exception using errcode = '22023', message = 'email_domain_not_allowed';
+      raise exception using errcode = 'invalid_parameter_value', message = 'email_domain_not_allowed';
     end if;
 
     select organization.email_domain_enforced,
@@ -213,7 +213,7 @@ begin
 
     if coalesce(v_email_domain_enforced, true)
       and not coalesce(v_email_domain_allowed, false) then
-      raise exception using errcode = '22023', message = 'email_domain_not_allowed';
+      raise exception using errcode = 'invalid_parameter_value', message = 'email_domain_not_allowed';
     end if;
   end if;
 
@@ -224,11 +224,11 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'course_not_found';
+    raise exception using errcode = 'no_data_found', message = 'course_not_found';
   end if;
 
   if v_membership_verification <> 'external_membership' then
-    raise exception using errcode = '42501', message = 'external_access_not_required';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'external_access_not_required';
   end if;
 
   select access_row.*
@@ -239,7 +239,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'external_access_not_started';
+    raise exception using errcode = 'no_data_found', message = 'external_access_not_started';
   end if;
 
   perform 1
@@ -250,13 +250,13 @@ begin
     and request_row.status = 'approved';
 
   if not found then
-    raise exception using errcode = '42501', message = 'course_access_not_approved';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_access_not_approved';
   end if;
 
   if p_invitation_method <> 'email' then
     v_expected_target := v_access.external_user_id;
     if v_expected_target is null or v_expected_target <> p_invitation_target then
-      raise exception using errcode = '42501', message = 'external_invitation_identity_mismatch';
+      raise exception using errcode = 'insufficient_privilege', message = 'external_invitation_identity_mismatch';
     end if;
   end if;
 
@@ -268,7 +268,7 @@ begin
   where course.id = p_course_id;
 
   if not found then
-    raise exception using errcode = '23503', message = 'external_group_not_configured';
+    raise exception using errcode = 'no_data_found', message = 'external_group_not_configured';
   end if;
 
   if v_access.state = 'active' then
@@ -325,11 +325,11 @@ declare
   v_failure_code text := nullif(btrim(p_failure_code), '');
 begin
   if p_state not in ('invitation_pending', 'sso_required', 'failed', 'revoked') then
-    raise exception using errcode = '22023', message = 'invalid_external_course_access_state';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_course_access_state';
   end if;
 
   if p_state = 'failed' and v_failure_code is null then
-    raise exception using errcode = '22023', message = 'external_access_failure_code_required';
+    raise exception using errcode = 'invalid_parameter_value', message = 'external_access_failure_code_required';
   end if;
 
   perform 1
@@ -338,7 +338,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'course_not_found';
+    raise exception using errcode = 'no_data_found', message = 'course_not_found';
   end if;
 
   select access_row.*
@@ -349,7 +349,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'external_access_not_started';
+    raise exception using errcode = 'no_data_found', message = 'external_access_not_started';
   end if;
 
   select request_row.*
@@ -361,7 +361,7 @@ begin
     and request_row.status = 'approved';
 
   if not found then
-    raise exception using errcode = '42501', message = 'course_access_not_approved';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_access_not_approved';
   end if;
 
   select organization.external_group_id, organization.external_group_handle
@@ -372,11 +372,11 @@ begin
   where course.id = p_course_id;
 
   if not found then
-    raise exception using errcode = '23503', message = 'external_group_not_configured';
+    raise exception using errcode = 'no_data_found', message = 'external_group_not_configured';
   end if;
 
   if v_access.state = 'active' and p_state <> 'revoked' then
-    raise exception using errcode = '55000', message = 'active_external_access_requires_confirmation';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'active_external_access_requires_confirmation';
   end if;
 
   if v_access.state = p_state and v_access.failure_code is not distinct from v_failure_code then
@@ -451,7 +451,7 @@ declare
   v_failure_code text := nullif(btrim(p_failure_code), '');
 begin
   if v_failure_code is null or char_length(v_failure_code) > 255 then
-    raise exception using errcode = '22023', message = 'invalid_external_access_failure_code';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_access_failure_code';
   end if;
 
   update private.external_course_access as access_row
@@ -470,7 +470,7 @@ begin
     and access_row.state <> 'revoked';
 
   if not found then
-    raise exception using errcode = '23503', message = 'external_access_not_reconcilable';
+    raise exception using errcode = 'no_data_found', message = 'external_access_not_reconcilable';
   end if;
 end
 $function$;
@@ -497,7 +497,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'published_course_not_found';
+    raise exception using errcode = 'no_data_found', message = 'published_course_not_found';
   end if;
 
   update private.external_course_access as access_row
@@ -515,7 +515,7 @@ begin
   returning access_row.consecutive_membership_absences into v_absence_count;
 
   if not found then
-    raise exception using errcode = '23503', message = 'active_external_access_not_reconcilable';
+    raise exception using errcode = 'no_data_found', message = 'active_external_access_not_reconcilable';
   end if;
 
   if v_absence_count < 3 then
@@ -578,7 +578,7 @@ begin
     or char_length(p_external_user_handle) not between 1 and 255
     or p_external_user_handle ~ '[[:space:]]'
   then
-    raise exception using errcode = '22023', message = 'invalid_external_membership_identity';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_membership_identity';
   end if;
 
   select organization.external_group_id,
@@ -597,11 +597,11 @@ begin
   for update of course;
 
   if not found then
-    raise exception using errcode = '55000', message = 'course_offering_not_reconcilable';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_offering_not_reconcilable';
   end if;
 
   if v_membership_verification <> 'external_membership' then
-    raise exception using errcode = '42501', message = 'external_access_not_required';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'external_access_not_required';
   end if;
 
   select access_row.* into v_access
@@ -609,22 +609,22 @@ begin
   where access_row.course_id = p_course_id and access_row.profile_id = p_profile_id
   for update;
 
-  if not found then raise exception using errcode = '23503', message = 'external_access_not_started'; end if;
+  if not found then raise exception using errcode = 'no_data_found', message = 'external_access_not_started'; end if;
 
   select request_row.* into v_request
   from private.course_access_requests as request_row
   where request_row.id = v_access.access_request_id and request_row.status = 'approved';
-  if not found then raise exception using errcode = '42501', message = 'course_access_not_approved'; end if;
+  if not found then raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_access_not_approved'; end if;
 
   if p_external_group_id is distinct from v_expected_external_group_id
     or p_external_group_handle is distinct from v_expected_external_group_handle
   then
-    raise exception using errcode = '42501', message = 'external_group_mismatch';
+    raise exception using errcode = 'insufficient_privilege', message = 'external_group_mismatch';
   end if;
 
   if v_access.external_invitation_id is distinct from p_external_invitation_id
   then
-    raise exception using errcode = '42501', message = 'external_invitation_mismatch';
+    raise exception using errcode = 'insufficient_privilege', message = 'external_invitation_mismatch';
   end if;
 
   if not exists (
@@ -639,7 +639,7 @@ begin
       or v_access.invitation_method <> 'email'
       or p_external_invitation_id is null
     then
-      raise exception using errcode = '42501', message = 'external_identity_mismatch';
+      raise exception using errcode = 'insufficient_privilege', message = 'external_identity_mismatch';
     end if;
 
     if exists (

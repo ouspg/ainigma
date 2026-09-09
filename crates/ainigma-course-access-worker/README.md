@@ -21,6 +21,31 @@ The database contract is provider-neutral. GitHub is the only external
 platform adapter implemented by this worker. The worker does not create
 student memberships or authenticate students.
 
+## GitHub webhook ingress
+
+`supabase/functions/github-webhook` is intentionally only an authenticated
+durable handoff. It validates `X-Hub-Signature-256`, deduplicates by
+`X-GitHub-Delivery`, and stores the verified event payload in the provider-neutral inbox.
+The Rust worker claims those hints and performs the normal authoritative GitHub
+snapshot reconciliation; it does not trust webhook payloads to grant or revoke
+access. This split is important because an Edge Function is a short-lived HTTP
+handler, while the worker owns provider rate limits, leases, retries, and
+idempotent database transitions.
+
+Deploy the function with `GITHUB_WEBHOOK_SECRET` plus the standard Supabase
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` secrets, then point a GitHub
+webhook at `/functions/v1/github-webhook` with the required events selected.
+The service-role key is server-only and is never sent to GitHub or the browser.
+The shared `@supabase/supabase-js` version is declared once in the repository
+root `package.json`; the Edge Function's Deno import map resolves that package
+without maintaining a second version entry.
+For a hosted Supabase project, the usual deployment is:
+
+```sh
+npx supabase secrets set GITHUB_WEBHOOK_SECRET="$GITHUB_WEBHOOK_SECRET"
+npx supabase functions deploy github-webhook
+```
+
 ## Requirements
 
 - A PostgreSQL database with the Ainigma schema and private access RPCs.

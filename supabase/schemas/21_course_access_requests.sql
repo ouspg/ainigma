@@ -111,11 +111,11 @@ declare
   v_request private.course_access_requests%rowtype;
 begin
   if p_access_request_id is null then
-    raise exception using errcode = '22004', message = 'access_request_id_required';
+    raise exception using errcode = 'null_value_not_allowed', message = 'access_request_id_required';
   end if;
 
   if p_reason is null or p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 2000 then
-    raise exception using errcode = '22023', message = 'invalid_course_membership_reason';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_course_membership_reason';
   end if;
 
   perform 1
@@ -132,15 +132,15 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'access_request_not_found';
+    raise exception using errcode = 'no_data_found', message = 'access_request_not_found';
   end if;
 
   if v_request.status <> 'approved' then
-    raise exception using errcode = '42501', message = 'course_access_not_approved';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_access_not_approved';
   end if;
 
   if v_request.requested_role <> 'learner' then
-    raise exception using errcode = '22023', message = 'requested_role_not_supported';
+    raise exception using errcode = 'invalid_parameter_value', message = 'requested_role_not_supported';
   end if;
 
   insert into public.course_memberships (

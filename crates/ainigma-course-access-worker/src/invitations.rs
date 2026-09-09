@@ -4,23 +4,22 @@ use crate::{
 };
 use clap::ValueEnum;
 use sqlx::PgPool;
-use std::{borrow::Cow, error::Error};
+use std::error::Error;
 use uuid::Uuid;
 
 #[derive(Debug, Default)]
-pub struct InvitationSummary {
+pub(crate) struct InvitationSummary {
     pub started: usize,
     pub failed: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub enum InvitationMethod {
+pub(crate) enum InvitationMethod {
     Email,
     ExternalUserId,
 }
-
 impl InvitationMethod {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Email => "email",
             Self::ExternalUserId => "external_user_id",
@@ -28,141 +27,44 @@ impl InvitationMethod {
     }
 }
 
-/// Record a manually sent invitation found in the provider's pending
-/// invitations.
-pub async fn mark_invited_with_email<P: ExternalPlatform>(
-    database: &PgPool,
-    platform: &P,
-    course_id: Uuid,
-    profile_id: Uuid,
-    method: InvitationMethod,
-    email: Option<&str>,
-) -> Result<(), Box<dyn Error>> {
-    if !adopt_pending_invitation(database, platform, course_id, profile_id, method, email).await? {
-        return Err("matching pending external invitation not found".into());
-    }
-    Ok(())
+/// Provider effects are prepared separately from recording their outcome. A
+/// queue retry adopts existing invitations or confirms existing membership.
+enum InvitationOutcome {
+    Member(String),
+    Pending(String),
 }
 
-/// Adopt a pending invitation that was sent outside the worker. Returning
-/// `false` means there was no matching invitation to adopt.
-async fn adopt_pending_invitation<P: ExternalPlatform>(
-    database: &PgPool,
+async fn prepare_invitation<P: ExternalPlatform>(
     platform: &P,
-    course_id: Uuid,
-    profile_id: Uuid,
+    data: &database::InvitationData,
     method: InvitationMethod,
-    email: Option<&str>,
-) -> Result<bool, Box<dyn Error>> {
-    let data = database::invitation_data(database, course_id, profile_id).await?;
-    let email = email
-        .map(|value| {
-            validate_email(
-                value,
-                data.email_domain_enforced,
-                &data.email_domain_suffixes,
-            )
-        })
-        .transpose()?;
-    ensure_email_override(&data, email.as_deref())?;
-    if !platform.supports(&data.provider_kind, &data.provider_issuer) {
-        return Err(format!(
-            "configured provider {} is not supported by {}",
-            data.provider_kind,
-            platform.kind()
-        )
-        .into());
-    }
-    let resolved_handle = resolve_username(&data, platform).await?;
-    let pending = platform
-        .find_pending_invitation(
-            &data.external_group_handle,
-            resolved_handle.as_deref(),
-            email
-                .as_deref()
-                .or(data.invitation_target.as_deref())
-                .or(data.external_email.as_deref()),
-        )
-        .await?
-        .map(|pending| pending.id);
-    let Some(invitation_id) = pending else {
-        return Ok(false);
-    };
-    let target = target(&data, method, email.as_deref())?;
-    database::record_invitation(
-        database,
-        course_id,
-        profile_id,
-        method.as_str(),
-        target,
-        &invitation_id,
-    )
-    .await?;
-    Ok(true)
-}
-
-/// Send one idempotent group invitation for an approved profile.
-pub async fn invite_one<P: ExternalPlatform>(
-    database: &PgPool,
-    platform: &P,
-    course_id: Uuid,
-    profile_id: Uuid,
-    method: InvitationMethod,
-) -> Result<(), Box<dyn Error>> {
-    invite_one_with_email(database, platform, course_id, profile_id, method, None).await
-}
-
-/// Send one idempotent group invitation for an approved profile, with an
-/// optional email override.
-pub async fn invite_one_with_email<P: ExternalPlatform>(
-    database: &PgPool,
-    platform: &P,
-    course_id: Uuid,
-    profile_id: Uuid,
-    method: InvitationMethod,
-    email: Option<&str>,
-) -> Result<(), Box<dyn Error>> {
-    let data = database::invitation_data(database, course_id, profile_id).await?;
-    let email = email
-        .map(|value| {
-            validate_email(
-                value,
-                data.email_domain_enforced,
-                &data.email_domain_suffixes,
-            )
-        })
-        .transpose()?;
-    ensure_email_override(&data, email.as_deref())?;
-    if !platform.supports(&data.provider_kind, &data.provider_issuer) {
-        return Err(format!(
-            "configured provider {} is not supported by {}",
-            data.provider_kind,
-            platform.kind()
-        )
-        .into());
-    }
-    if data.state == "active" {
-        return Ok(());
-    }
-    if data.state == "invitation_pending" {
-        let resolved_handle = resolve_username(&data, platform).await?;
-        if platform
-            .find_pending_invitation(
-                &data.external_group_handle,
-                resolved_handle.as_deref(),
-                email
-                    .as_deref()
-                    .or(data.invitation_target.as_deref())
-                    .or(data.external_email.as_deref()),
-            )
+    target: &str,
+    adopt_only: bool,
+) -> Result<InvitationOutcome, ProviderError> {
+    let login = if method == InvitationMethod::ExternalUserId {
+        if let Some(login) = platform
+            .active_member(&data.external_group_handle, &data.external_group_id, target)
             .await?
-            .is_some_and(|pending| data.external_invitation_id == Some(pending.id))
         {
-            return Ok(());
+            return Ok(InvitationOutcome::Member(login));
         }
+        Some(platform.user_login_by_id(target).await?)
+    } else {
+        None
+    };
+    let email = (method == InvitationMethod::Email).then_some(target);
+    if let Some(pending) = platform
+        .find_pending_invitation(&data.external_group_handle, login.as_deref(), email)
+        .await?
+    {
+        return Ok(InvitationOutcome::Pending(pending.id));
     }
-    let target = target(&data, method, email.as_deref())?;
-    let invitation = match method {
+    if adopt_only {
+        return Err(ProviderError::Semantic(
+            SemanticCode::PendingInvitationNotFound,
+        ));
+    }
+    let sent = match method {
         InvitationMethod::Email => {
             platform
                 .invite_by_email(&data.external_group_handle, target)
@@ -174,166 +76,175 @@ pub async fn invite_one_with_email<P: ExternalPlatform>(
                 .await
         }
     };
-    let invitation_id = match invitation {
-        Ok(invitation) => invitation.id,
+    match sent {
+        Ok(invitation) => Ok(InvitationOutcome::Pending(invitation.id)),
         Err(ProviderError::Semantic(SemanticCode::InvitationAlreadyExists)) => {
-            let resolved_handle = resolve_username(&data, platform).await?;
+            // Another worker/operator may have sent it since our first lookup.
             platform
-                .find_pending_invitation(
-                    &data.external_group_handle,
-                    resolved_handle.as_deref(),
-                    email
-                        .as_deref()
-                        .or(data.invitation_target.as_deref())
-                        .or(data.external_email.as_deref()),
-                )
+                .find_pending_invitation(&data.external_group_handle, login.as_deref(), email)
                 .await?
-                .ok_or(
-                    "provider rejected the invitation and no matching pending invitation exists",
-                )?
-                .id
+                .map(|invitation| InvitationOutcome::Pending(invitation.id))
+                .ok_or(ProviderError::Semantic(
+                    SemanticCode::PendingInvitationNotFound,
+                ))
         }
-        Err(error) => return Err(error.code().into()),
-    };
+        Err(error) => Err(error),
+    }
+}
 
-    database::record_invitation(
-        database,
-        course_id,
-        profile_id,
-        method.as_str(),
-        target,
-        &invitation_id,
+pub(crate) async fn mark_invited_with_email<P: ExternalPlatform>(
+    database: &PgPool,
+    platform: &P,
+    course_id: Uuid,
+    profile_id: Uuid,
+    method: InvitationMethod,
+    email: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    invite_manually(
+        database, platform, course_id, profile_id, method, email, true,
     )
     .await
 }
 
-/// Start invitations for approved access records that do not have a provider
-/// invitation yet. First adopt a matching manually sent email invitation;
-/// otherwise use the stable external user ID when available, or send by the
-/// recorded email target. A failed send is recorded and does not abort other
-/// records.
-pub async fn invite_pending<P: ExternalPlatform>(
+pub(crate) async fn invite_one_with_email<P: ExternalPlatform>(
+    database: &PgPool,
+    platform: &P,
+    course_id: Uuid,
+    profile_id: Uuid,
+    method: InvitationMethod,
+    email: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    invite_manually(
+        database, platform, course_id, profile_id, method, email, false,
+    )
+    .await
+}
+
+async fn invite_manually<P: ExternalPlatform>(
+    database: &PgPool,
+    platform: &P,
+    course_id: Uuid,
+    profile_id: Uuid,
+    method: InvitationMethod,
+    email: Option<&str>,
+    adopt_only: bool,
+) -> Result<(), Box<dyn Error>> {
+    let data = database::invitation_data(database, course_id, profile_id).await?;
+    if !platform.supports(&data.provider_kind, &data.provider_issuer) {
+        return Err("unsupported_external_provider".into());
+    }
+    if data.state == "active" {
+        return Ok(());
+    }
+    let target = invitation_target(&data, method, email)?;
+    match prepare_invitation(platform, &data, method, &target, adopt_only).await? {
+        InvitationOutcome::Member(login) => {
+            database::confirm_access(
+                database,
+                course_id,
+                profile_id,
+                &data.external_group_id,
+                &data.external_group_handle,
+                data.external_invitation_id.as_deref(),
+                &target,
+                &login,
+            )
+            .await?
+        }
+        InvitationOutcome::Pending(id) => {
+            database::record_invitation(
+                database,
+                course_id,
+                profile_id,
+                method.as_str(),
+                &target,
+                &id,
+            )
+            .await?
+        }
+    }
+    Ok(())
+}
+
+/// Process bounded PGMQ deliveries. Sending failures retain their classification
+/// and receive bounded delayed retries; database failures leave delivery pending.
+pub(crate) async fn invite_pending<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
     course_id: Option<Uuid>,
     profile_id: Option<Uuid>,
 ) -> Result<InvitationSummary, Box<dyn Error>> {
-    let candidates = database::access_to_invite(database, platform.kind()).await?;
     let mut summary = InvitationSummary::default();
-
-    for candidate in candidates {
+    for _ in 0..25 {
         if platform.is_rate_limited() {
             break;
         }
-        if course_id.is_some_and(|id| id != candidate.course_id)
-            || profile_id.is_some_and(|id| id != candidate.profile_id)
-        {
-            continue;
-        }
-
-        let invitation_started = match adopt_pending_invitation(
-            database,
-            platform,
-            candidate.course_id,
-            candidate.profile_id,
-            InvitationMethod::Email,
-            None,
-        )
-        .await
-        {
-            Ok(true) => Ok(()),
-            Ok(false) => {
-                if candidate.external_user_id.is_some() {
-                    invite_one(
-                        database,
-                        platform,
-                        candidate.course_id,
-                        candidate.profile_id,
-                        InvitationMethod::ExternalUserId,
-                    )
-                    .await
-                } else {
-                    invite_one_with_email(
-                        database,
-                        platform,
-                        candidate.course_id,
-                        candidate.profile_id,
-                        InvitationMethod::Email,
-                        None,
-                    )
-                    .await
-                }
-            }
-            Err(error) => Err(error),
+        let Some(job) =
+            database::claim_invitation(database, platform.kind(), course_id, profile_id).await?
+        else {
+            break;
         };
-
-        match invitation_started {
-            Ok(()) => summary.started += 1,
-            Err(error) => {
-                tracing::warn!(
-                    course_id = %candidate.course_id,
-                    profile_id = %candidate.profile_id,
-                    error = %error,
-                    "external invitation could not be started"
-                );
-                database::record_status(
-                    database,
-                    candidate.course_id,
-                    candidate.profile_id,
-                    "failed",
-                    Some("external_invitation_failed"),
-                )
-                .await?;
-                summary.failed += 1;
-            }
+        let data = database::invitation_data(database, job.course_id, job.profile_id).await?;
+        let method = match job.invitation_method.as_str() {
+            "external_user_id" => InvitationMethod::ExternalUserId,
+            "email" => InvitationMethod::Email,
+            _ => return Err("invalid_invitation_method".into()),
+        };
+        let result = if !platform.supports(&data.provider_kind, &data.provider_issuer) {
+            Err(ProviderError::Semantic(
+                SemanticCode::UnsupportedExternalProvider,
+            ))
+        } else if let Ok(target) = invitation_target(&data, method, None) {
+            prepare_invitation(platform, &data, method, &target, false).await
+        } else {
+            Err(ProviderError::Semantic(
+                SemanticCode::InvalidInvitationTarget,
+            ))
+        };
+        let (invitation, login, error) = match result {
+            Ok(InvitationOutcome::Member(login)) => (None, Some(login), None),
+            Ok(InvitationOutcome::Pending(id)) => (Some(id), None, None),
+            Err(error) => (None, None, Some(error)),
+        };
+        database::complete_invitation(
+            database,
+            &job,
+            invitation.as_deref(),
+            login.as_deref(),
+            error.as_ref(),
+        )
+        .await?;
+        if error.is_some() {
+            summary.failed += 1;
+        } else {
+            summary.started += 1;
         }
     }
-
     Ok(summary)
 }
 
-/// The username to match pending invitations against: the recorded handle
-/// when known, otherwise resolved from the stable external user ID.
-async fn resolve_username<'a, P: ExternalPlatform>(
-    data: &'a database::InvitationData,
-    platform: &P,
-) -> Result<Option<Cow<'a, str>>, Box<dyn Error>> {
-    if let Some(handle) = data.external_user_handle.as_deref() {
-        return Ok(Some(Cow::Borrowed(handle)));
-    }
-    match data.external_user_id.as_deref() {
-        Some(external_user_id) => Ok(Some(Cow::Owned(
-            platform.user_login_by_id(external_user_id).await?,
-        ))),
-        None => Ok(None),
-    }
-}
-
-fn target<'a>(
-    data: &'a database::InvitationData,
-    method: InvitationMethod,
-    email: Option<&'a str>,
-) -> Result<&'a str, Box<dyn Error>> {
-    let target = match method {
-        InvitationMethod::Email => email
-            .or(data.invitation_target.as_deref())
-            .or(data.external_email.as_deref()),
-        InvitationMethod::ExternalUserId => data.external_user_id.as_deref(),
-    };
-    target
-        .ok_or_else(|| format!("verified external identity for {method:?} is not available").into())
-}
-
-fn ensure_email_override(
+fn invitation_target(
     data: &database::InvitationData,
+    method: InvitationMethod,
     email: Option<&str>,
-) -> Result<(), Box<dyn Error>> {
-    if let (Some(requested), Some(recorded)) = (email, data.invitation_target.as_deref())
-        && requested != recorded
-    {
-        return Err("email override does not match the recorded invitation target".into());
+) -> Result<String, Box<dyn Error>> {
+    match method {
+        InvitationMethod::ExternalUserId => data
+            .external_user_id
+            .clone()
+            .ok_or_else(|| "external_identity_missing".into()),
+        InvitationMethod::Email => {
+            let target = email
+                .or(data.invitation_target.as_deref())
+                .or(data.external_email.as_deref())
+                .ok_or("invitation_email_missing")?;
+            validate_email(
+                target,
+                data.email_domain_enforced,
+                &data.email_domain_suffixes,
+            )
+        }
     }
-    Ok(())
 }
 
 fn validate_email(

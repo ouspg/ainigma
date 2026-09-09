@@ -9,8 +9,7 @@ sidebar:
 
 The course access worker manages GitHub access for approved course records.
 It sends or adopts invitations, reconciles membership, and creates private
-submission repositories for explicit requests or opt-in automatic
-provisioning.
+submission repositories only for explicit learner or operator requests.
 
 Offerings using `approval_only` membership verification create local course
 membership in the database and produce no GitHub access work. The worker may
@@ -26,9 +25,9 @@ student memberships or authenticate students.
 `supabase/functions/github-webhook` is intentionally only an authenticated
 durable handoff. It validates `X-Hub-Signature-256`, deduplicates by
 `X-GitHub-Delivery`, and stores the verified event payload in the provider-neutral inbox.
-The Rust worker claims those hints and performs the normal authoritative GitHub
-snapshot reconciliation; it does not trust webhook payloads to grant or revoke
-access. This split is important because an Edge Function is a short-lived HTTP
+The Rust worker claims those hints and performs authoritative GitHub
+membership verification by stored stable user ID. Periodic snapshots recover
+missed webhooks and detect removals. Webhook payloads never authorize access. This split is important because an Edge Function is a short-lived HTTP
 handler, while the worker owns provider rate limits, leases, retries, and
 idempotent database transitions.
 
@@ -64,10 +63,20 @@ npx supabase functions deploy github-webhook
   takes precedence when present.
 
 For deployment, connect with a dedicated `LOGIN` role that is a member of the
-schema-provided `ainigma_external_provisioning_worker` role. That role can execute only
-the external-access and repository-provisioning RPCs; it has no direct table
-access. The login role itself should be `NOSUPERUSER`, `NOCREATEDB`,
-`NOCREATEROLE`, `NOREPLICATION`, and `NOBYPASSRLS`.
+schema-provided `ainigma_external_provisioning_worker` role. That role can execute
+the external-access, repository-provisioning, and webhook RPCs, and it reads only the
+three small configuration tables needed to build an invitation (`public.courses`,
+`private.course_definition_external_groups`, and `private.course_definition_external_email_domains`);
+it has no other direct table access. Its `public.courses` read is RLS-restricted to
+courses with a configured external platform. The login role itself should be
+`NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, and `NOBYPASSRLS`.
+
+Webhook deliveries are processed by the worker, not by the Edge Function: the function
+only validates and stores the delivery, and the worker claims them with a lease,
+reconciles the provider state, and acknowledges them only after an authoritative pass.
+Failed passes leave the delivery leased for a bounded retry (eight attempts, then
+`blocked`). Terminal (`processed`/`blocked`) deliveries are purged nightly by a `pg_cron`
+job after a seven-day retention window (`private.purge_external_platform_webhook_events`).
 
 ## Commands
 
@@ -86,14 +95,6 @@ export GITHUB_APP_PRIVATE_KEY_PATH='/run/secrets/ainigma-github-app.pem'
 
 # Process invitations, reconcile access, and provision requested repositories once.
 cargo run -p ainigma-course-access-worker -- poll
-
-# Also queue a repository whenever external course access is confirmed.
-cargo run -p ainigma-course-access-worker -- poll \
-  --auto-request-repository
-
-# Limit automatic repository requests to one offering while testing.
-cargo run -p ainigma-course-access-worker -- poll \
-  --course-id COURSE_UUID --auto-request-repository --watch
 
 # Keep polling. The interval is clamped to at least one second.
 cargo run -p ainigma-course-access-worker -- poll --watch --interval-seconds 30
@@ -117,8 +118,8 @@ cargo run -p ainigma-course-access-worker -- mark-invited \
   --course-id COURSE_UUID --profile-id PROFILE_UUID
 ```
 
-Use `--by external-user-id` when an explicit invitation should target the
-stable GitHub user ID instead of an email address. `--course-id` and
+Invitations default to `--by external-user-id`. Email requires explicit `--by email`;
+normal approval requires a verified external ID and never falls back to email. `--course-id` and
 `--profile-id` can also filter a polling run.
 
 ## GitHub App authentication
@@ -146,157 +147,48 @@ client ID (or numeric App ID), a positive installation ID, and a readable PEM
 private key. If a non-empty `GITHUB_TOKEN` is set, the App settings are not
 needed and the pre-issued-token flow takes precedence.
 
-## Real GitHub email-batch test
+## Delivery and recovery
 
-This test runs the production worker against real GitHub. Use a disposable
-GitHub organization and a public template repository. The setup SQL creates
-the configured disposable offering if it is absent, configures the target
-organization and template, enables an exact allowed email domain, creates
-local Auth users and profiles, seeds approved access requests, and queues the
-repository jobs.
+PGMQ (1.5 or newer) owns delivery and visibility for three separate queues:
+`course_invitations`, `external_webhooks`, and `course_repositories`.
+Enqueueing and domain changes commit together. Outcome writes and queue
+acknowledgements also commit together. A five-minute visibility window and
+receipt fencing reject stale workers; retryable invitations and repository
+jobs use bounded exponential backoff (eight attempts). Terminal domain rows
+retain the result after the queue message is deleted.
 
-The setup file is
-[`real_github_email_repository_setup.sql`](tests/real_github_email_repository_setup.sql).
-It is a disposable fixture, not a schema migration. Do not run it against a
-production offering or commit real student addresses.
+This is a pre-deployment, breaking queue migration. Recreate disposable
+development data after migrating; old custom-queue rows are not backfilled
+into PGMQ.
 
-### 1. Prepare GitHub
+Delivery is **at least once**, not exactly-once external execution. Retries adopt
+existing invitations and verify deterministic repository ownership/template
+provenance. HTTP side effects cannot be atomic with Postgres. Repository grants
+recheck local authorization and resolve the current login by stable ID, and
+completion rechecks authorization. A revocation racing an already-issued HTTP
+request cannot undo that remote side effect.
 
-Create or select:
+Existing organization members are confirmed without sending invitations.
+Three consecutive complete snapshots missing an active member revoke local
+course access; provider errors do not count as absence. Local revocation does
+not delete GitHub membership. Only a new approved request restores revoked
+access. Repository creation is never implicitly coupled to confirmation.
 
-- a disposable target organization, for example `ainigma-course-access-test`;
-- a public repository marked as a template, for example
-  `ainigma-course-templates/course-submission-template`;
-- test mailboxes that can receive GitHub invitations, such as
-  `student-01@students.example.edu` through `student-50@students.example.edu`.
+`invitation_retention_days` on the external-group configuration defaults to 14.
+Unaccepted ID invitations become locally terminal after that deadline. This
+does not cancel an invitation or remove a user on GitHub. Email is an optional,
+explicit manual flow; only its unresolved acceptance uses audit-log correlation.
+The separate real-GitHub email fixture under `tests/` is for manual checks, not
+required durability testing.
 
-Install the GitHub App in the target organization with Organization members:
-read and write, Repository administration: write, and Repository contents:
-read. These permissions cover invitation/member reconciliation, template
-repository generation, and granting repository access. A pre-issued token may
-be used for local testing instead, but it must have equivalent permissions.
+Future task/provisioning workers should get separate capability queues and
+least-privilege domain RPCs. PGMQ is transport, not the source of authorization
+or the record of provisioned resources. Long-running task workers will need
+visibility renewal and durable resource lifecycle state; those are deliberately
+not built into this course-access worker.
 
-### 2. Configure the database and worker
+## Tests
 
-For the local Supabase database:
-
-```sh
-export DATABASE_ADMIN_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
-export DATABASE_URL="$DATABASE_ADMIN_URL"
-
-# Use either a GitHub App or a disposable token.
-export GITHUB_APP_CLIENT_ID='Iv23abc123...'
-export GITHUB_APP_INSTALLATION_ID='78901234'
-export GITHUB_APP_PRIVATE_KEY_PATH='/run/secrets/ainigma-github-app.pem'
-# export GITHUB_TOKEN='ghp_...'
-
-export TEST_OFFERING_KEY='test-course-a-local'
-export TEST_ORGANIZATION_ID='12345678'
-export TEST_ORGANIZATION_HANDLE='ainigma-course-access-test'
-export TEST_TEMPLATE_OWNER='ainigma-course-templates'
-export TEST_TEMPLATE_REPOSITORY='course-submission-template'
-export TEST_EMAIL_DOMAIN='students.example.edu'
-export TEST_OWNER_AUTH_USER_ID='50000000-0000-0000-0000-000000000001'
-export TEST_EMAILS='student-01@students.example.edu
-student-02@students.example.edu
-student-03@students.example.edu'
-```
-
-`TEST_OWNER_AUTH_USER_ID` is the seeded course-owner Auth user. For another
-database, replace it with the Auth user ID of an owner profile for the selected
-offering. The worker connection used in deployment should be the restricted
-login role that is a member of `ainigma_external_provisioning_worker`; the
-admin connection is only for this fixture.
-
-### 3. Seed the real application tables
-
-Reset a disposable local database, then run the fixture:
-
-```sh
-npm run supabase:reset
-
-psql "$DATABASE_ADMIN_URL" \
-  -v ON_ERROR_STOP=1 \
-  -v test_offering_key="$TEST_OFFERING_KEY" \
-  -v test_organization_id="$TEST_ORGANIZATION_ID" \
-  -v test_organization_handle="$TEST_ORGANIZATION_HANDLE" \
-  -v test_template_owner="$TEST_TEMPLATE_OWNER" \
-  -v test_template_repository="$TEST_TEMPLATE_REPOSITORY" \
-  -v test_email_domain="$TEST_EMAIL_DOMAIN" \
-  -v test_owner_auth_user_id="$TEST_OWNER_AUTH_USER_ID" \
-  -v test_emails="$TEST_EMAILS" \
-  -f crates/ainigma-course-access-worker/tests/real_github_email_repository_setup.sql
-```
-
-`TEST_EMAILS` is a newline-separated list. Add all 50 addresses to that value;
-every address must end in `$TEST_EMAIL_DOMAIN`. The fixture, worker, and
-database all enforce that filter.
-
-The fixture seeds approved rows directly instead of calling the browser
-approval RPC. That isolates the worker flow; the approval RPC stays covered
-by the SQL authorization tests.
-
-### 4. Run the worker and accept invitations
-
-```sh
-case "$TEST_OFFERING_KEY" in
-  [a-z][a-z0-9-]*) ;;
-  *) echo "TEST_OFFERING_KEY is not a valid offering key" >&2; exit 1 ;;
-esac
-COURSE_ID="$(psql "$DATABASE_ADMIN_URL" -AtX -v ON_ERROR_STOP=1 \
-  -c "select id from public.courses where offering_key = '$TEST_OFFERING_KEY'")"
-
-cargo run -p ainigma-course-access-worker -- poll \
-  --course-id "$COURSE_ID" \
-  --auto-request-repository \
-  --watch \
-  --interval-seconds 60
-```
-
-The worker sends one email invitation per seeded profile. When a recipient
-accepts the GitHub invitation, the next poll observes the accepted invitation
-and the active organization member. The worker then binds the GitHub user ID
-to the existing `profile_id`, activates course membership, queues the
-repository through the private enqueue RPC, and provisions a private
-repository from the public template. Repository creation and collaborator
-granting are idempotent. A GitHub `201 Created`
-response from collaborator granting means GitHub created a repository invitation,
-not active access; the worker records the job as retryable instead of marking it
-ready. The recipient must accept that repository invitation before a later retry
-can mark provisioning complete.
-
-Inspect progress with:
-
-```sh
-psql "$DATABASE_ADMIN_URL" -c "
-select profile_id,
-       state,
-       invitation_target,
-       external_invitation_id,
-       external_user_id,
-       external_user_handle
-from private.external_course_access
-where course_id = '$COURSE_ID'::uuid
-order by invitation_target;
-
-select profile_id,
-       state,
-       repository_name,
-       external_repository_url,
-       last_error
-from private.course_repository_provisioning
-where course_id = '$COURSE_ID'::uuid
-order by profile_id;
-"
-```
-
-Expected states are `invitation_pending` before acceptance, then `active` and
-`ready` after acceptance and successful provisioning. Resetting the database
-removes local test users, memberships, and jobs, but does not remove GitHub
-organization members or repositories; clean those up separately in GitHub.
-
-Run tests with:
-
-```sh
-cargo test -p ainigma-course-access-worker
-```
+See [the test guide](src/tests/README.md) for setup and the coverage boundary.
+The fake is test-only and implements the provider contract; it is not a mock
+GitHub HTTP server and is not shipped in the binary.

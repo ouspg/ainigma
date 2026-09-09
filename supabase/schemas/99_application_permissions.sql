@@ -63,6 +63,19 @@ grant select, insert, update on private.external_platform_webhook_events to aini
 
 -- ============================================================================
 -- SECURITY DEFINER FUNCTION OWNERSHIP
+alter function private.start_external_course_access(uuid) owner to ainigma_function_owner;
+alter function private.schedule_course_repository() owner to ainigma_function_owner;
+revoke all on function private.schedule_course_repository() from public, anon, authenticated, service_role, ainigma_maintenance;
+alter function private.schedule_external_invitation() owner to ainigma_function_owner;
+alter function private.claim_external_invitation(text, uuid, uuid) owner to ainigma_function_owner;
+alter function private.complete_external_invitation(uuid, uuid, bigint, integer, text, text, text, boolean) owner to ainigma_function_owner;
+revoke all on function private.start_external_course_access(uuid), private.schedule_external_invitation(),
+  private.claim_external_invitation(text, uuid, uuid),
+  private.complete_external_invitation(uuid, uuid, bigint, integer, text, text, text, boolean)
+  from public, anon, authenticated, service_role, ainigma_maintenance;
+grant execute on function private.claim_external_invitation(text, uuid, uuid),
+  private.complete_external_invitation(uuid, uuid, bigint, integer, text, text, text, boolean)
+  to ainigma_external_provisioning_worker;
 -- Ownership is separate from application login roles and is never a runtime connection identity.
 alter function private.has_course_role(uuid, private.course_membership_role[]) owner to ainigma_function_owner;
 alter function private.can_view_profile(uuid) owner to ainigma_function_owner;
@@ -74,6 +87,9 @@ alter function private.transition_course_membership(uuid, uuid, private.course_m
 alter function private.transfer_course_ownership(uuid, uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.activate_course_membership_from_request(uuid, text) owner to ainigma_function_owner;
 alter function private.enqueue_course_repository_provisioning(uuid, uuid) owner to ainigma_function_owner;
+alter function private.repository_provisioning_identity(uuid, uuid, uuid) owner to ainigma_function_owner;
+revoke all on function private.repository_provisioning_identity(uuid, uuid, uuid) from public, anon, authenticated, service_role;
+grant execute on function private.repository_provisioning_identity(uuid, uuid, uuid) to ainigma_external_provisioning_worker;
 alter function private.list_external_course_access_to_reconcile() owner to ainigma_function_owner;
 alter function private.record_external_course_access_invitation(uuid, uuid, private.external_invitation_method, text, text) owner to ainigma_function_owner;
 alter function private.record_external_course_access_status(uuid, uuid, private.external_course_access_state, text) owner to ainigma_function_owner;
@@ -124,6 +140,7 @@ revoke all on function
   public.receive_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name, private.external_webhook_action, jsonb),
   private.claim_external_platform_webhook(private.external_provider_kind),
   private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid),
+  private.purge_external_platform_webhook_events(interval),
   public.list_available_courses(),
   public.get_my_profile(),
   public.update_my_profile(text),
@@ -179,12 +196,19 @@ grant execute on function private.record_external_course_access_status(uuid, uui
 grant execute on function private.record_external_course_access_check_failure(uuid, uuid, text) to ainigma_external_provisioning_worker;
 grant execute on function private.record_external_course_access_membership_absence(uuid, uuid) to ainigma_external_provisioning_worker;
 grant execute on function private.confirm_external_course_access(uuid, uuid, text, text, text, text, text) to ainigma_external_provisioning_worker;
-grant execute on function private.enqueue_course_repository_provisioning(uuid, uuid) to ainigma_external_provisioning_worker;
 grant execute on function private.claim_course_repository_provisioning(integer, uuid, uuid, text) to ainigma_external_provisioning_worker;
 grant execute on function private.complete_course_repository_provisioning(uuid, uuid, uuid, text, text, text) to ainigma_external_provisioning_worker;
 grant execute on function private.record_course_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) to ainigma_external_provisioning_worker;
+grant execute on function private.purge_external_platform_webhook_events(interval) to ainigma_maintenance;
 grant execute on function private.claim_external_platform_webhook(private.external_provider_kind) to ainigma_external_provisioning_worker;
 grant execute on function private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid) to ainigma_external_provisioning_worker;
+-- The invitation workflow validates email-domain overrides against the course
+-- configuration before recording an invitation. Read-only access to those
+-- configuration tables; the same data is already exposed to the worker
+-- through the security-definer RPCs above.
+grant select on table public.courses to ainigma_external_provisioning_worker;
+grant select on table private.course_definition_external_groups to ainigma_external_provisioning_worker;
+grant select on table private.course_definition_external_email_domains to ainigma_external_provisioning_worker;
 
 -- The Edge Function calls this public RPC with the service-role key. It is
 -- intentionally not part of the browser API; signature validation happens at
@@ -238,6 +262,20 @@ for all
 to ainigma_function_owner
 using (true)
 with check (true);
+
+-- The provisioning worker reads course rows only for courses with a
+-- configured external platform (its direct configuration query).
+create policy courses_select_external_provisioning
+on public.courses
+for select
+to ainigma_external_provisioning_worker
+using (
+  exists (
+    select 1
+    from private.course_definition_external_groups as organization
+    where organization.course_definition_key = courses.course_definition_key
+  )
+);
 
 create policy course_memberships_function_owner_access
 on public.course_memberships

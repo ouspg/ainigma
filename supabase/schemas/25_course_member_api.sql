@@ -169,7 +169,6 @@ declare
   v_course_id uuid;
   v_enrollment_mode text;
   v_membership_verification private.course_membership_verification;
-  v_provider_issuer text;
   v_auto_approved boolean;
   v_request private.course_access_requests%rowtype;
   v_membership public.course_memberships%rowtype;
@@ -180,12 +179,9 @@ begin
 
   select course.id,
          course.enrollment_mode::text,
-         course.membership_verification,
-         organization.provider_issuer
-  into v_course_id, v_enrollment_mode, v_membership_verification, v_provider_issuer
+         course.membership_verification
+  into v_course_id, v_enrollment_mode, v_membership_verification
   from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
   where course.offering_key = p_offering_key
     and course.status = 'published'
   for update of course;
@@ -216,7 +212,15 @@ begin
   order by request_row.requested_at desc
   limit 1;
 
-  if found and v_request.status in ('pending', 'approved') then
+  if v_membership.status = 'suspended' then
+    raise sqlstate 'PT403' using message = 'course_membership_suspended';
+  end if;
+
+  if found and (v_request.status = 'pending' or (v_request.status = 'approved'
+    and v_membership.status is distinct from 'revoked'
+    and not exists (select 1 from private.external_course_access a
+      where a.course_id = v_course_id and a.profile_id = v_profile_id
+        and (a.state = 'revoked' or a.failure_code = 'invitation_expired')))) then
     return jsonb_build_object(
       'state', case
         when v_request.status = 'approved'
@@ -232,6 +236,9 @@ begin
 
   select
       v_enrollment_mode = 'allowlist_auto'
+    and v_membership.status is distinct from 'revoked'
+    and not exists (select 1 from private.external_course_access a where a.course_id = v_course_id
+      and a.profile_id = v_profile_id and a.state = 'revoked')
     and exists (
       select 1
       from private.course_roster_allowlist as allowlist
@@ -279,27 +286,7 @@ begin
       );
     end if;
 
-    insert into private.external_course_access (
-      course_id,
-      profile_id,
-      access_request_id,
-      external_user_id,
-      invitation_method,
-      invitation_target,
-      state
-    )
-    values (
-      v_course_id,
-      v_profile_id,
-      v_request.id,
-      private.unique_active_profile_identifier(v_profile_id, 'external_user_id', v_provider_issuer),
-      case when private.unique_active_profile_identifier(v_profile_id, 'external_user_id', v_provider_issuer) is null
-        then 'email'::private.external_invitation_method
-        else 'external_user_id'::private.external_invitation_method
-      end,
-      private.unique_active_profile_identifier(v_profile_id, 'email', null),
-      'not_started'
-    );
+    perform private.start_external_course_access(v_request.id);
 
     return jsonb_build_object(
       'state', 'awaiting_external_access',

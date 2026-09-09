@@ -7,7 +7,7 @@ use std::error::Error;
 use uuid::Uuid;
 
 #[derive(Debug, Default)]
-pub struct ProvisioningSummary {
+pub(crate) struct ProvisioningSummary {
     pub ready: usize,
     pub failed: usize,
 }
@@ -24,6 +24,7 @@ enum JobError {
     /// The repository was provisioned but the completion could not be
     /// recorded.
     CompletionFailed,
+    AccessRevoked,
     /// The external provider operation failed.
     Provider(ProviderError),
 }
@@ -34,13 +35,16 @@ impl JobError {
             Self::MissingExternalUserHandle => "external_user_handle_not_found".to_owned(),
             Self::MissingRepositoryName => "external_repository_name_not_generated".to_owned(),
             Self::CompletionFailed => "repository_completion_failed".to_owned(),
+            Self::AccessRevoked => "course_membership_revoked".to_owned(),
             Self::Provider(error) => error.code(),
         }
     }
 
     fn is_retryable(&self) -> bool {
         match self {
-            Self::MissingExternalUserHandle | Self::MissingRepositoryName => false,
+            Self::MissingExternalUserHandle | Self::MissingRepositoryName | Self::AccessRevoked => {
+                false
+            }
             // A database failure means the provisioning may have succeeded;
             // the lease expires and the retry re-checks idempotently.
             Self::CompletionFailed => true,
@@ -49,7 +53,7 @@ impl JobError {
     }
 }
 
-pub async fn provision_repositories<P: ExternalPlatform>(
+pub(crate) async fn provision_repositories<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
     course_id: Option<Uuid>,
@@ -140,7 +144,7 @@ async fn try_provision_repository<P: ExternalPlatform>(
     platform: &P,
     job: &database::RepositoryJob,
 ) -> Result<(), JobError> {
-    let username = job
+    let _cached_username = job
         .external_user_handle
         .as_deref()
         .ok_or(JobError::MissingExternalUserHandle)?;
@@ -156,12 +160,26 @@ async fn try_provision_repository<P: ExternalPlatform>(
             &job.repository_template_owner,
             &job.repository_template_name,
             repository_name,
-            marker,
+            &marker,
         )
         .await
         .map_err(JobError::Provider)?;
+    let user_id = sqlx::query_scalar::<_, Option<String>>(
+        "select private.repository_provisioning_identity($1, $2, $3)",
+    )
+    .bind(job.course_id)
+    .bind(job.profile_id)
+    .bind(job.lease_token)
+    .fetch_one(database)
+    .await
+    .map_err(|_| JobError::CompletionFailed)?
+    .ok_or(JobError::AccessRevoked)?;
+    let username = platform
+        .user_login_by_id(&user_id)
+        .await
+        .map_err(JobError::Provider)?;
     platform
-        .grant_maintain(&job.external_group_handle, &repository.name, username)
+        .grant_maintain(&job.external_group_handle, &repository.name, &username)
         .await
         .map_err(JobError::Provider)?;
     database::complete_repository_job(
@@ -184,10 +202,8 @@ async fn try_provision_repository<P: ExternalPlatform>(
     Ok(())
 }
 
-// TODO must make customizable description - currently the description is hardcoded and goes to the repository description.
-fn repository_marker(_course_id: Uuid, _profile_id: Uuid) -> &'static str {
-    // format!("ainigma:course_id={course_id};profile_id={profile_id}")
-    r#"A place for your private work in IC00AJ74"#
+fn repository_marker(course_id: Uuid, profile_id: Uuid) -> String {
+    format!("ainigma:course_id={course_id};profile_id={profile_id}")
 }
 
 #[cfg(test)]

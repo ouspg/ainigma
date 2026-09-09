@@ -109,6 +109,7 @@ set search_path = ''
 as $function$
 declare
   v_request private.course_access_requests%rowtype;
+  v_previous public.course_memberships%rowtype;
 begin
   if p_access_request_id is null then
     raise exception using errcode = 'null_value_not_allowed', message = 'access_request_id_required';
@@ -143,24 +144,37 @@ begin
     raise exception using errcode = 'invalid_parameter_value', message = 'requested_role_not_supported';
   end if;
 
+  select * into v_previous from public.course_memberships
+  where course_id = v_request.course_id and profile_id = v_request.requester_profile_id for update;
+
   insert into public.course_memberships (
     course_id, profile_id, role, status, created_from_access_request_id
   ) values (
     v_request.course_id, v_request.requester_profile_id, 'learner', 'active', v_request.id
   )
-  on conflict (course_id, profile_id) do nothing;
+  on conflict (course_id, profile_id) do update
+  set status = 'active', revoked_at = null, suspended_at = null,
+      created_from_access_request_id = excluded.created_from_access_request_id
+  -- Only a NEW approved request can restore revoked membership. Replaying an
+  -- old GitHub confirmation must never undo an instructor's revocation.
+  where course_memberships.status = 'revoked'
+    and course_memberships.created_from_access_request_id is distinct from excluded.created_from_access_request_id;
 
   if not found then
     return;
   end if;
 
   insert into private.course_membership_events (
-    course_id, profile_id, event_kind, new_role, new_status, actor_profile_id, reason
+    course_id, profile_id, event_kind, previous_role, previous_status,
+    new_role, new_status, actor_profile_id, reason
   ) values (
     v_request.course_id,
     v_request.requester_profile_id,
-    'created',
-    'learner',
+    case when v_previous.profile_id is null then 'created'
+      else 'transitioned' end,
+    v_previous.role,
+    v_previous.status,
+    coalesce(v_previous.role, 'learner'),
     'active',
     null,
     p_reason

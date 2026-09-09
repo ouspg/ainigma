@@ -536,12 +536,12 @@ select extensions.ok(
   'anonymous users cannot request course repositories'
 );
 select extensions.ok(
-  has_function_privilege(
+  not has_function_privilege(
     'ainigma_external_provisioning_worker',
     'private.enqueue_course_repository_provisioning(uuid, uuid)',
     'EXECUTE'
   ),
-  'the external provisioning worker can enqueue confirmed repositories'
+  'the external provisioning worker cannot request repositories on behalf of learners'
 );
 select extensions.ok(
   not has_function_privilege(

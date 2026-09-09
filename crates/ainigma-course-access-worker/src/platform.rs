@@ -81,6 +81,9 @@ pub(crate) enum ProviderError {
 /// provider's state, distinct from transport or HTTP failures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SemanticCode {
+    PendingInvitationNotFound,
+    InvalidInvitationTarget,
+    UnsupportedExternalProvider,
     /// The configured application credentials are invalid (e.g. the App
     /// private key does not produce a JWT the provider accepts).
     InvalidCredentials,
@@ -114,6 +117,9 @@ impl SemanticCode {
     /// The stable code persisted to job tables and used in logs.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
+            Self::PendingInvitationNotFound => "pending_invitation_not_found",
+            Self::InvalidInvitationTarget => "invalid_invitation_target",
+            Self::UnsupportedExternalProvider => "unsupported_external_provider",
             Self::InvalidCredentials => "invalid_credentials",
             Self::InvalidExternalUserId => "invalid_external_user_id",
             Self::InvitationAlreadyExists => "invitation_already_exists",
@@ -262,6 +268,25 @@ pub(crate) trait ExternalPlatform {
     }
 
     async fn user_login_by_id(&self, user_id: &str) -> Result<String, ProviderError>;
+
+    /// Extract stable group/user IDs only as a hint for a fresh provider check.
+    fn membership_hint(
+        &self,
+        _event: &str,
+        _action: Option<&str>,
+        _payload: &serde_json::Value,
+    ) -> Option<(String, String)> {
+        None
+    }
+
+    /// Verify both the stored group ID and user ID, returning the current login
+    /// only for active membership. Absence here must not revoke local access.
+    async fn active_member(
+        &self,
+        organization: &str,
+        group_id: &str,
+        user_id: &str,
+    ) -> Result<Option<String>, ProviderError>;
 
     async fn find_pending_invitation(
         &self,

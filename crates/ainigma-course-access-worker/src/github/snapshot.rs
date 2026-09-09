@@ -20,9 +20,53 @@ pub(crate) async fn user_login_by_id(
     if !response.status().is_success() {
         return Err(failed_response("lookup_github_user", &response));
     }
-    decode_body::<User>("lookup_github_user", response)
-        .await
-        .map(|user| user.login)
+    let user = decode_body::<User>("lookup_github_user", response).await?;
+    if user.id.to_string() != github_user_id {
+        return Err(ProviderError::InvalidResponse {
+            operation: "lookup_github_user",
+        });
+    }
+    Ok(user.login)
+}
+
+pub(super) async fn active_member(
+    github: &Client,
+    api_url: &str,
+    organization: &str,
+    group_id: &str,
+    user_id: &str,
+) -> Result<Option<String>, ProviderError> {
+    const OP: &str = "lookup_github_membership";
+    // Resolve the stored ID, never a webhook-supplied or cached login.
+    let login = user_login_by_id(github, api_url, user_id).await?;
+    let response = send(
+        OP,
+        github.get(format!("{api_url}/orgs/{organization}/memberships/{login}")),
+    )
+    .await?;
+    if response.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !response.status().is_success() {
+        return Err(failed_response(OP, &response));
+    }
+    #[derive(serde::Deserialize)]
+    struct Membership {
+        state: String,
+        user: User,
+        organization: Organization,
+    }
+    let membership: Membership = decode_body(OP, response).await?;
+    if membership.user.id.to_string() != user_id
+        || membership.organization.id.to_string() != group_id
+    {
+        return Err(ProviderError::InvalidResponse { operation: OP });
+    }
+    match membership.state.as_str() {
+        "active" => Ok(Some(membership.user.login)),
+        "pending" => Ok(None),
+        _ => Err(ProviderError::InvalidResponse { operation: OP }),
+    }
 }
 
 /// Collect the member-group snapshot: the organization ID, active members,

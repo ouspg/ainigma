@@ -183,6 +183,31 @@ pub(crate) fn log_failed_status(
 }
 
 impl ExternalPlatform for GithubPlatform {
+    fn membership_hint(
+        &self,
+        event: &str,
+        action: Option<&str>,
+        payload: &serde_json::Value,
+    ) -> Option<(String, String)> {
+        github_membership_hint(event, action, payload)
+    }
+
+    async fn active_member(
+        &self,
+        organization: &str,
+        group_id: &str,
+        user_id: &str,
+    ) -> Result<Option<String>, ProviderError> {
+        snapshot::active_member(
+            &self.authorized_client().await?,
+            &self.api_url,
+            organization,
+            group_id,
+            user_id,
+        )
+        .await
+    }
+
     fn kind(&self) -> &'static str {
         "github"
     }
@@ -266,5 +291,50 @@ impl ExternalPlatform for GithubPlatform {
         let client = self.authorized_client().await?;
         repositories::grant_maintain(&client, &self.api_url, organization, repository, username)
             .await
+    }
+}
+
+fn github_membership_hint(
+    event: &str,
+    action: Option<&str>,
+    payload: &serde_json::Value,
+) -> Option<(String, String)> {
+    if event != "organization" || action != Some("member_added") {
+        return None;
+    }
+    Some((
+        payload
+            .get("organization")?
+            .get("id")?
+            .as_u64()?
+            .to_string(),
+        payload
+            .get("membership")?
+            .get("user")?
+            .get("id")?
+            .as_u64()?
+            .to_string(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::github_membership_hint;
+    use serde_json::json;
+
+    #[test]
+    fn membership_webhook_hint_uses_only_stable_ids() {
+        let payload = json!({
+            "organization": {"id": 123},
+            "membership": {"user": {"id": 456, "login": "untrusted-login"}}
+        });
+        assert_eq!(
+            github_membership_hint("organization", Some("member_added"), &payload),
+            Some(("123".to_owned(), "456".to_owned()))
+        );
+        assert_eq!(
+            github_membership_hint("organization", Some("member_invited"), &payload),
+            None
+        );
     }
 }

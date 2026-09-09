@@ -17,8 +17,8 @@ create table private.course_repository_provisioning (
   state text not null default 'queued',
   attempt_count integer not null default 0,
   lease_token uuid,
-  lease_expires_at timestamptz,
-  next_attempt_at timestamptz default clock_timestamp(),
+  work_message_id bigint,
+  work_receipt integer,
   last_error text,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
@@ -77,8 +77,8 @@ create table private.course_repository_provisioning (
   ),
   constraint course_repository_provisioning_attempt_check check (attempt_count >= 0),
   constraint course_repository_provisioning_lease_check check (
-    (state = 'provisioning' and lease_token is not null and lease_expires_at is not null)
-    or (state <> 'provisioning' and lease_token is null and lease_expires_at is null)
+    (state = 'provisioning' and lease_token is not null)
+    or (state <> 'provisioning' and lease_token is null)
   ),
   constraint course_repository_provisioning_ready_shape_check check (
     (state = 'ready'
@@ -86,10 +86,6 @@ create table private.course_repository_provisioning (
       and external_repository_id is not null
       and external_repository_url is not null)
     or state <> 'ready'
-  ),
-  constraint course_repository_provisioning_next_attempt_check check (
-    (state in ('queued', 'retry_wait', 'provisioning') and next_attempt_at is not null)
-    or (state in ('ready', 'blocked') and next_attempt_at is null)
   ),
   constraint course_repository_provisioning_error_check check (
     (
@@ -113,8 +109,22 @@ comment on column private.course_repository_provisioning.repository_template_own
 comment on column private.course_repository_provisioning.repository_template_name is
   'Snapshot of the public repository template name used for this job.';
 
--- Enqueue one repository after trusted course access has been activated. This
--- is shared by the learner-facing request and opt-in worker automation.
+create function private.schedule_course_repository()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.state = 'ready' then return new; end if;
+  update private.course_repository_provisioning set work_message_id = private.send_work('course_repositories', jsonb_build_object(
+    'course_id', new.course_id, 'profile_id', new.profile_id,
+    'provider_kind', (select provider_kind from private.course_definition_external_groups
+                      where course_definition_key = new.course_definition_key)))
+    where course_id = new.course_id and profile_id = new.profile_id;
+  return new;
+end
+$$;
+create trigger course_repository_enqueue after insert or update of access_request_id on private.course_repository_provisioning
+for each row execute function private.schedule_course_repository();
+
+-- Enqueue one repository only after an explicit learner or operator request.
 create function private.enqueue_course_repository_provisioning(
   p_course_id uuid,
   p_profile_id uuid
@@ -198,7 +208,11 @@ begin
     v_repository_template_owner,
     v_repository_template_name
   )
-  on conflict (course_id, profile_id) do nothing;
+  on conflict (course_id, profile_id) do update
+  set access_request_id = excluded.access_request_id,
+      state = case when course_repository_provisioning.state = 'ready' then 'ready' else 'queued' end,
+      lease_token = null, attempt_count = 0, last_error = null
+  where course_repository_provisioning.access_request_id <> excluded.access_request_id;
 
   return true;
 end
@@ -207,11 +221,11 @@ $function$;
 create unique index course_repository_provisioning_repository_id_uidx
   on private.course_repository_provisioning (external_repository_id)
   where external_repository_id is not null;
+create unique index course_repository_provisioning_work_uidx
+  on private.course_repository_provisioning (work_message_id);
 create unique index course_repository_provisioning_org_name_uidx
   on private.course_repository_provisioning (external_group_id, repository_name)
   where repository_name is not null;
-create index course_repository_provisioning_claim_idx
-  on private.course_repository_provisioning (state, next_attempt_at, lease_expires_at, updated_at);
 create trigger course_repository_provisioning_set_updated_at
 before update on private.course_repository_provisioning
 for each row execute function private.set_updated_at();
@@ -247,182 +261,115 @@ language plpgsql
 security definer
 set search_path = ''
 as $function$
+declare
+  v_work record;
+  v_job private.course_repository_provisioning%rowtype;
+  v_context record;
+  v_filter jsonb := jsonb_strip_nulls(jsonb_build_object(
+    'course_id', p_course_id, 'profile_id', p_profile_id, 'provider_kind', p_provider_kind));
 begin
   if p_limit is null or p_limit < 1 or p_limit > 100 then
     raise exception using errcode = 'invalid_parameter_value', message = 'invalid_repository_claim_limit';
   end if;
 
-  return query
-  with candidates as (
-    select
-      repository.course_id,
-      repository.profile_id,
-      repository.access_request_id,
-      course.offering_key,
-      organization.provider_kind,
-      organization.provider_issuer,
-      repository.external_group_id,
-      repository.external_group_handle,
-      repository.repository_template_owner,
-      repository.repository_template_name,
-      repository.external_repository_id,
-      repository.external_repository_url,
-      resolved_identity.external_user_id,
-      resolved_identity.external_user_handle,
-      case
-        when resolved_identity.external_user_handle is null then null
-        when char_length('submissions-' || course.offering_key || '-' || resolved_identity.external_user_handle) <= 100
-          then 'submissions-' || course.offering_key || '-' || resolved_identity.external_user_handle
-        else
-          'submissions-' || left(course.offering_key, 58) || '-' ||
-          right(md5(course.offering_key || ':' || resolved_identity.external_user_handle), 8) || '-' ||
-          left(resolved_identity.external_user_handle, 20)
-      end as generated_repository_name
-    from private.course_repository_provisioning as repository
-    join private.course_access_requests as request_row
-      on request_row.id = repository.access_request_id
-     and request_row.course_id = repository.course_id
-     and request_row.requester_profile_id = repository.profile_id
-    join public.course_memberships as membership
-      on membership.course_id = repository.course_id
-     and membership.profile_id = repository.profile_id
-     and membership.created_from_access_request_id = repository.access_request_id
-     and membership.status = 'active'
-    join public.courses as course on course.id = repository.course_id
-     and course.course_definition_key = repository.course_definition_key
-    join private.course_definition_external_groups as organization
-      on organization.course_definition_key = repository.course_definition_key
-    left join private.external_course_access as access_row
-      on access_row.course_id = repository.course_id
-     and access_row.profile_id = repository.profile_id
-     and access_row.access_request_id = repository.access_request_id
-     and access_row.external_group_id = repository.external_group_id
-     and access_row.external_group_handle = repository.external_group_handle
-    left join lateral (
-      select
-        -- The membership mode is the source-of-truth boundary. An external
-        -- membership snapshot must not override a first-party profile fact,
-        -- and an unexpected stale access row must not override approval-only
-        -- provisioning.
-        case
-          when course.membership_verification = 'external_membership'
-            then access_row.external_user_id
-          when course.membership_verification = 'approval_only'
-            then private.unique_active_profile_identifier(
-              repository.profile_id,
-              'external_user_id',
-              organization.provider_issuer
-            )
-          else null
-        end as external_user_id,
-        case
-          when course.membership_verification = 'external_membership'
-            then access_row.external_user_handle
-          when course.membership_verification = 'approval_only'
-            then private.unique_active_profile_identifier(
-              repository.profile_id,
-              'external_user_handle',
-              organization.provider_issuer
-            )
-          else null
-        end as external_user_handle
-    ) as resolved_identity on true
-    where request_row.status = 'approved'
-      and (
-        course.membership_verification = 'approval_only'
-        or (
-          access_row.state = 'active'
-          and access_row.external_user_handle is not null
-          and access_row.failure_code is null
-          and access_row.last_checked_at >= clock_timestamp() - interval '5 minutes'
-        )
-      )
-      and resolved_identity.external_user_id is not null
-      and resolved_identity.external_user_handle is not null
-      and (p_course_id is null or repository.course_id = p_course_id)
-      and (p_profile_id is null or repository.profile_id = p_profile_id)
-      and (p_provider_kind is null or organization.provider_kind = p_provider_kind)
-      and (
-        repository.state = 'queued'
-        or (repository.state = 'retry_wait' and repository.next_attempt_at <= clock_timestamp())
-        or (repository.state = 'provisioning' and repository.lease_expires_at <= clock_timestamp())
-      )
-    order by repository.updated_at, repository.created_at
-    limit p_limit
-    for update of repository skip locked
-  ), claimed as (
-    update private.course_repository_provisioning as repository
-    set state = 'provisioning',
-        lease_token = gen_random_uuid(),
-        lease_expires_at = clock_timestamp() + interval '5 minutes',
-        attempt_count = repository.attempt_count + 1,
-        repository_name = coalesce(repository.repository_name, candidates.generated_repository_name),
-        last_error = null,
-        updated_at = clock_timestamp()
-    from candidates
-    where repository.course_id = candidates.course_id
-      and repository.profile_id = candidates.profile_id
-    returning repository.*
-  )
-  select
-    claimed.course_id,
-    claimed.profile_id,
-    claimed.access_request_id,
-    course.offering_key,
-    organization.provider_kind,
-    organization.provider_issuer,
-    claimed.external_group_id,
-    claimed.external_group_handle,
-    claimed.repository_template_owner,
-    claimed.repository_template_name,
-    claimed.repository_name,
-    claimed.external_repository_id,
-    claimed.external_repository_url,
-    resolved_identity.external_user_handle,
-    resolved_identity.external_user_id,
-    claimed.lease_token,
-    claimed.attempt_count
-  from claimed
-  join public.courses as course on course.id = claimed.course_id
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  left join private.external_course_access as access_row
-    on access_row.course_id = claimed.course_id
-   and access_row.profile_id = claimed.profile_id
-   and access_row.access_request_id = claimed.access_request_id
-   and access_row.external_group_id = claimed.external_group_id
-   and access_row.external_group_handle = claimed.external_group_handle
-  left join lateral (
-    select
-      case
-        when course.membership_verification = 'external_membership'
-          then access_row.external_user_id
-        when course.membership_verification = 'approval_only'
-          then private.unique_active_profile_identifier(
-            claimed.profile_id,
-            'external_user_id',
-            organization.provider_issuer
-          )
-        else null
-      end as external_user_id,
-      case
-        when course.membership_verification = 'external_membership'
-          then access_row.external_user_handle
-        when course.membership_verification = 'approval_only'
-          then private.unique_active_profile_identifier(
-            claimed.profile_id,
-            'external_user_handle',
-            organization.provider_issuer
-          )
-        else null
-      end as external_user_handle
-  ) as resolved_identity on true
-  ;
+  for i in 1..p_limit loop
+    select * into v_work from private.read_work('course_repositories', v_filter);
+    if not found then return; end if;
+    select r.* into v_job from private.course_repository_provisioning r
+    where r.work_message_id = v_work.message_id for update;
+    if not found then
+      perform private.finish_work('course_repositories', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+
+    select c.offering_key, c.status as course_status, c.membership_verification,
+      g.provider_kind, g.provider_issuer,
+      m.status as membership_status, a.state as access_state,
+      a.failure_code, a.last_checked_at,
+      case when c.membership_verification = 'external_membership' then a.external_user_id
+        else private.unique_active_profile_identifier(v_job.profile_id, 'external_user_id', g.provider_issuer)
+      end as user_id,
+      case when c.membership_verification = 'external_membership' then a.external_user_handle
+        else private.unique_active_profile_identifier(v_job.profile_id, 'external_user_handle', g.provider_issuer)
+      end as user_handle
+    into v_context
+    from public.courses c
+    join private.course_definition_external_groups g on g.course_definition_key = c.course_definition_key
+    join private.course_access_requests r on r.id = v_job.access_request_id and r.status = 'approved'
+    join public.course_memberships m on m.course_id = c.id and m.profile_id = v_job.profile_id
+      and m.created_from_access_request_id = r.id
+    left join private.external_course_access a on a.course_id = c.id and a.profile_id = v_job.profile_id
+      and a.access_request_id = r.id
+      and a.external_group_id = v_job.external_group_id
+      and a.external_group_handle = v_job.external_group_handle
+    where c.id = v_job.course_id;
+
+    if not found or v_context.membership_status <> 'active' or v_context.course_status <> 'published'
+      or (v_context.membership_verification = 'external_membership' and v_context.access_state = 'revoked')
+      or v_job.attempt_count >= 8
+      or v_job.state in ('ready', 'blocked') then
+      if v_job.state not in ('ready', 'blocked') then
+        update private.course_repository_provisioning r
+        set state = 'blocked', last_error = 'repository_access_or_attempts_exhausted', lease_token = null
+        where r.course_id = v_job.course_id and r.profile_id = v_job.profile_id;
+      end if;
+      perform private.finish_work('course_repositories', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+    if v_context.user_id is null or v_context.user_handle is null
+      or (v_context.membership_verification = 'external_membership' and
+        (v_context.access_state is distinct from 'active' or v_context.failure_code is not null
+         or v_context.last_checked_at is null
+         or v_context.last_checked_at < clock_timestamp() - interval '5 minutes')) then
+      -- Waiting for identity/reconciliation is not a provisioning attempt.
+      perform private.finish_work('course_repositories', v_work.message_id, v_work.receipt, 30);
+      continue;
+    end if;
+
+    update private.course_repository_provisioning r
+    set state = 'provisioning', lease_token = gen_random_uuid(), work_receipt = v_work.receipt,
+      attempt_count = r.attempt_count + 1, last_error = null,
+      repository_name = coalesce(r.repository_name,
+        case when char_length('submissions-' || v_context.offering_key || '-' || v_context.user_handle) <= 100
+          then 'submissions-' || v_context.offering_key || '-' || v_context.user_handle
+          else 'submissions-' || left(v_context.offering_key, 58) || '-' ||
+            right(md5(v_context.offering_key || ':' || v_context.user_handle), 8) || '-' ||
+            left(v_context.user_handle, 20) end)
+    where r.course_id = v_job.course_id and r.profile_id = v_job.profile_id
+    returning r.* into v_job;
+
+    return query select v_job.course_id, v_job.profile_id, v_job.access_request_id,
+      v_context.offering_key, v_context.provider_kind::text, v_context.provider_issuer,
+      v_job.external_group_id, v_job.external_group_handle,
+      v_job.repository_template_owner, v_job.repository_template_name,
+      v_job.repository_name, v_job.external_repository_id, v_job.external_repository_url,
+      v_context.user_handle, v_context.user_id, v_job.lease_token, v_job.attempt_count;
+  end loop;
 end
 $function$;
 
 -- Complete a repository job only with the lease that claimed it. Repeating a
 -- completion for a repository already marked ready is harmless.
+-- Also used immediately before granting provider access: a job claim is not
+-- authorization forever. Remote HTTP and local revocation cannot be atomic.
+create function private.repository_provisioning_identity(p_course_id uuid, p_profile_id uuid, p_lease_token uuid)
+returns text language sql security definer set search_path = ''
+begin atomic
+  select private.unique_active_profile_identifier(p_profile_id, 'external_user_id', g.provider_issuer)
+  from private.course_repository_provisioning j
+  join public.courses c on c.id = j.course_id and c.status = 'published'
+  join private.course_definition_external_groups g on g.course_definition_key = c.course_definition_key
+  join public.course_memberships m on m.course_id = j.course_id and m.profile_id = j.profile_id
+    and m.status = 'active' and m.created_from_access_request_id = j.access_request_id
+  join private.course_access_requests r on r.id = j.access_request_id and r.status = 'approved'
+  where j.course_id = p_course_id and j.profile_id = p_profile_id
+    and j.state = 'provisioning' and j.lease_token = p_lease_token
+    and private.lock_work('course_repositories', j.work_message_id, j.work_receipt)
+    and (c.membership_verification = 'approval_only' or exists (
+      select 1 from private.external_course_access a where a.course_id = j.course_id and a.profile_id = j.profile_id
+        and a.access_request_id = j.access_request_id and a.state = 'active' and a.failure_code is null));
+end;
+
 create function private.complete_course_repository_provisioning(
   p_course_id uuid,
   p_profile_id uuid,
@@ -452,6 +399,11 @@ begin
     raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_repository';
   end if;
 
+  -- Use the same queue-before-domain lock order as claim.
+  perform private.lock_work('course_repositories', r.work_message_id, r.work_receipt)
+  from private.course_repository_provisioning r
+  where r.course_id = p_course_id and r.profile_id = p_profile_id;
+
   select repository.*
   into v_repository
   from private.course_repository_provisioning as repository
@@ -475,6 +427,7 @@ begin
 
   if v_repository.state <> 'provisioning'
     or v_repository.lease_token is distinct from p_lease_token
+    or not private.lock_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt)
   then
     raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_lease_invalid';
   end if;
@@ -483,13 +436,16 @@ begin
     raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_name_mismatch';
   end if;
 
+  -- A local revocation after claim must not publish a successful result.
+  if private.repository_provisioning_identity(p_course_id, p_profile_id, p_lease_token) is null then
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_membership_revoked';
+  end if;
+  perform private.finish_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt);
   update private.course_repository_provisioning
   set state = 'ready',
       external_repository_id = p_external_repository_id,
       external_repository_url = p_external_repository_url,
       lease_token = null,
-      lease_expires_at = null,
-      next_attempt_at = null,
       last_error = null,
       updated_at = clock_timestamp()
   where course_id = p_course_id and profile_id = p_profile_id;
@@ -522,6 +478,11 @@ begin
     raise exception using errcode = 'invalid_parameter_value', message = 'invalid_repository_failure';
   end if;
 
+  -- Use the same queue-before-domain lock order as claim.
+  perform private.lock_work('course_repositories', r.work_message_id, r.work_receipt)
+  from private.course_repository_provisioning r
+  where r.course_id = p_course_id and r.profile_id = p_profile_id;
+
   select repository.*
   into v_repository
   from private.course_repository_provisioning as repository
@@ -541,6 +502,7 @@ begin
 
   if v_repository.state <> 'provisioning'
     or v_repository.lease_token is distinct from p_lease_token
+    or not private.lock_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt)
   then
     raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_lease_invalid';
   end if;
@@ -550,18 +512,14 @@ begin
     30 * (2 ^ least(greatest(v_repository.attempt_count - 1, 0), 7))::integer
   );
 
+  perform private.finish_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt,
+    case when p_retryable and v_repository.attempt_count < 8 then v_retry_after_seconds else null end);
   update private.course_repository_provisioning
   set state = case
         when p_retryable and v_repository.attempt_count < 8 then 'retry_wait'
         else 'blocked'
       end,
       lease_token = null,
-      lease_expires_at = null,
-      next_attempt_at = case
-        when p_retryable and v_repository.attempt_count < 8
-          then clock_timestamp() + make_interval(secs => v_retry_after_seconds)
-        else null
-      end,
       last_error = p_error_code,
       updated_at = clock_timestamp()
   where course_id = p_course_id and profile_id = p_profile_id;

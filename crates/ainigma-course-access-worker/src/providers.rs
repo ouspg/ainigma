@@ -21,6 +21,36 @@ pub(crate) struct ConfiguredPlatform {
 }
 
 impl ExternalPlatform for ConfiguredPlatform {
+    fn membership_hint(
+        &self,
+        event: &str,
+        action: Option<&str>,
+        payload: &serde_json::Value,
+    ) -> Option<(String, String)> {
+        match &self.adapter {
+            ProviderAdapter::Github(platform) => platform.membership_hint(event, action, payload),
+        }
+    }
+
+    async fn active_member(
+        &self,
+        organization: &str,
+        group_id: &str,
+        user_id: &str,
+    ) -> Result<Option<String>, ProviderError> {
+        self.cooldown
+            .run(async {
+                match &self.adapter {
+                    ProviderAdapter::Github(platform) => {
+                        platform
+                            .active_member(organization, group_id, user_id)
+                            .await
+                    }
+                }
+            })
+            .await
+    }
+
     fn kind(&self) -> &'static str {
         match &self.adapter {
             ProviderAdapter::Github(platform) => platform.kind(),

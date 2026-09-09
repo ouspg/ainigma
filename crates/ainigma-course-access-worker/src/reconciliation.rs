@@ -9,16 +9,135 @@ use std::{
 };
 use uuid::Uuid;
 
-pub async fn poll_once<P: ExternalPlatform>(
+#[derive(Default)]
+pub(crate) struct ReconciliationOutcome {
+    /// The access records reconciled in this pass.
+    pub reconciled: usize,
+    /// Whether every snapshot in this pass was authoritative. A failed
+    /// or skipped snapshot (including SSO-required, where the member
+    /// state is not observable) means the provider's current state was
+    /// not fully observed, so webhook deliveries must remain leased for
+    /// a later retry.
+    pub authoritative: bool,
+    /// Webhook deliveries acknowledged after an authoritative pass.
+    pub webhooks_acknowledged: usize,
+    /// Webhook deliveries left leased for a later retry.
+    pub webhooks_leased: usize,
+}
+
+/// Process bounded durable hints, then run one recovery sweep if necessary.
+/// Delivery accounting is based on final disposition, never intermediate errors.
+pub(crate) async fn poll_with_webhooks<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
     course_id: Option<Uuid>,
     profile_id: Option<Uuid>,
-    auto_request_repository: bool,
-) -> Result<usize, Box<dyn Error>> {
+    force_full_reconciliation: bool,
+) -> Result<ReconciliationOutcome, Box<dyn Error>> {
+    let mut outcome = ReconciliationOutcome {
+        authoritative: !platform.is_rate_limited(),
+        ..Default::default()
+    };
+    let mut remaining = Vec::new();
+    if course_id.is_none() && profile_id.is_none() && !platform.is_rate_limited() {
+        let accesses = database::access_to_reconcile(database, platform.kind()).await?;
+        for _ in 0..25 {
+            if platform.is_rate_limited() {
+                break;
+            }
+            let Some(event) = database::claim_webhook_event(database, platform.kind()).await?
+            else {
+                break;
+            };
+            if let Some(count) =
+                confirm_membership_hint(database, platform, &event, &accesses).await?
+            {
+                database::complete_webhook_event(database, &event).await?;
+                outcome.reconciled += count;
+                outcome.webhooks_acknowledged += 1;
+            } else {
+                remaining.push(event);
+            }
+        }
+    }
+    if force_full_reconciliation || !remaining.is_empty() {
+        let full = poll_once(database, platform, course_id, profile_id).await?;
+        outcome.reconciled += full.reconciled;
+        outcome.authoritative = full.authoritative && !platform.is_rate_limited();
+        if outcome.authoritative {
+            for event in &remaining {
+                database::complete_webhook_event(database, event).await?;
+            }
+            outcome.webhooks_acknowledged += remaining.len();
+        } else {
+            outcome.webhooks_leased = remaining.len();
+        }
+    }
+    Ok(outcome)
+}
+
+/// Webhook values select candidates only. Authorization comes from fresh
+/// provider membership plus the database's approved request and identity checks.
+async fn confirm_membership_hint<P: ExternalPlatform>(
+    database: &PgPool,
+    platform: &P,
+    event: &database::WebhookEvent,
+    accesses: &[database::AccessToReconcile],
+) -> Result<Option<usize>, Box<dyn Error>> {
+    let Some((group_id, user_id)) =
+        platform.membership_hint(&event.event_name, event.action.as_deref(), &event.payload)
+    else {
+        return Ok(None);
+    };
+    let matches: Vec<_> = accesses
+        .iter()
+        .filter(|access| {
+            access.invitation_method == "external_user_id"
+                && access.expected_external_group_id == group_id
+                && access.external_user_id.as_deref() == Some(user_id.as_str())
+                && platform.supports(&access.provider_kind, &access.provider_issuer)
+        })
+        .collect();
+    let Some(first) = matches.first() else {
+        return Ok(None);
+    };
+    let login = match platform
+        .active_member(&first.expected_external_group_handle, &group_id, &user_id)
+        .await
+    {
+        Ok(Some(login)) => login,
+        result => {
+            tracing::debug!(?result, delivery = %event.delivery_id, attempt = event.attempt_count, "membership hint needs reconciliation");
+            return Ok(None);
+        }
+    };
+    for access in &matches {
+        database::confirm_access(
+            database,
+            access.course_id,
+            access.profile_id,
+            &group_id,
+            &access.expected_external_group_handle,
+            access.external_invitation_id.as_deref(),
+            &user_id,
+            &login,
+        )
+        .await?;
+    }
+    Ok(Some(matches.len()))
+}
+
+pub(crate) async fn poll_once<P: ExternalPlatform>(
+    database: &PgPool,
+    platform: &P,
+    course_id: Option<Uuid>,
+    profile_id: Option<Uuid>,
+) -> Result<ReconciliationOutcome, Box<dyn Error>> {
     let records = database::access_to_reconcile(database, platform.kind()).await?;
+    // Keep email invitation/audit work in its own batch. A failed audit-log
+    // request must not prevent stable-ID membership checks in the same group.
     let mut records_by_organization: HashMap<
-        (&str, &str, &str, &str),
+        (&str, &str, &str, &str, bool),
         Vec<&database::AccessToReconcile>,
     > = HashMap::new();
     for access in &records {
@@ -55,27 +174,45 @@ pub async fn poll_once<P: ExternalPlatform>(
                 access.provider_issuer.as_str(),
                 access.expected_external_group_id.as_str(),
                 access.expected_external_group_handle.as_str(),
+                access.invitation_method == "email"
+                    && access.state != "active"
+                    && access.external_invitation_id.is_some(),
             ))
             .or_default()
             .push(access);
     }
 
     let mut reconciled = 0;
+    // The pass is authoritative only while every snapshot it owes
+    // succeeds: a failed or skipped snapshot means the provider's current
+    // state was not fully observed.
+    let mut authoritative = true;
 
-    for ((_provider_kind, _provider_issuer, _expected_group_id, organization), accesses) in
-        records_by_organization
+    // Run ID-only batches first; optional email audit rate limits must not
+    // consume the pass before ordinary membership recovery gets a turn.
+    let mut batches: Vec<_> = records_by_organization.into_iter().collect();
+    batches.sort_by_key(|(key, _)| key.4);
+    for (
+        (_provider_kind, _provider_issuer, _expected_group_id, organization, _audit_required),
+        accesses,
+    ) in batches
     {
         if platform.is_rate_limited() {
+            authoritative = false;
             break;
         }
         let unresolved_invitation_ids: HashSet<&str> = accesses
             .iter()
             .filter(|access| access.state != "active")
+            .filter(|access| access.invitation_method == "email")
             .filter_map(|access| access.external_invitation_id.as_deref())
             .collect();
         let snapshot = platform
             .organization_snapshot(organization, &unresolved_invitation_ids)
             .await;
+        if snapshot.is_err() {
+            authoritative = false;
+        }
 
         for access in accesses {
             reconcile_one(
@@ -83,14 +220,18 @@ pub async fn poll_once<P: ExternalPlatform>(
                 access,
                 access.expected_external_group_id.as_str(),
                 &snapshot,
-                auto_request_repository,
             )
             .await?;
             reconciled += 1;
         }
     }
 
-    Ok(reconciled)
+    Ok(ReconciliationOutcome {
+        reconciled,
+        authoritative,
+        webhooks_acknowledged: 0,
+        webhooks_leased: 0,
+    })
 }
 
 async fn reconcile_one(
@@ -98,7 +239,6 @@ async fn reconcile_one(
     access: &database::AccessToReconcile,
     expected_group_id: &str,
     snapshot: &Result<OrganizationSnapshot, ProviderError>,
-    auto_request_repository: bool,
 ) -> Result<(), Box<dyn Error>> {
     let snapshot = match snapshot {
         Ok(snapshot) => snapshot,
@@ -154,7 +294,6 @@ async fn reconcile_one(
                     username,
                 )
                 .await?;
-                enqueue_repository_if_enabled(database, access, auto_request_repository).await?;
                 if access.external_user_handle.as_deref() != Some(username) {
                     tracing::info!(offering = %access.offering_key, "external username cache refreshed");
                 } else {
@@ -191,7 +330,6 @@ async fn reconcile_one(
                     username,
                 )
                 .await?;
-                enqueue_repository_if_enabled(database, access, auto_request_repository).await?;
                 tracing::info!(offering = %access.offering_key, "existing external membership confirmed");
             }
         } else {
@@ -223,8 +361,6 @@ async fn reconcile_one(
                         username,
                     )
                     .await?;
-                    enqueue_repository_if_enabled(database, access, auto_request_repository)
-                        .await?;
                     tracing::info!(offering = %access.offering_key, "external invitation and membership confirmed");
                 } else {
                     record_status(
@@ -254,9 +390,12 @@ async fn reconcile_one(
                     username,
                 )
                 .await?;
-                enqueue_repository_if_enabled(database, access, auto_request_repository).await?;
                 tracing::info!(offering = %access.offering_key, "external invitation confirmed by active membership");
-            } else if snapshot.pending_invitation(invitation_id).is_some() {
+            } else if access.invitation_expired {
+                record_status(database, access, "failed", Some("invitation_expired")).await?;
+            } else if access.invitation_method == "external_user_id"
+                || snapshot.pending_invitation(invitation_id).is_some()
+            {
                 record_status(database, access, "invitation_pending", None).await?;
             } else {
                 record_status(
@@ -273,24 +412,6 @@ async fn reconcile_one(
     Ok(())
 }
 
-async fn enqueue_repository_if_enabled(
-    database: &PgPool,
-    access: &database::AccessToReconcile,
-    enabled: bool,
-) -> Result<(), Box<dyn Error>> {
-    if enabled {
-        let eligible =
-            database::enqueue_repository_job(database, access.course_id, access.profile_id).await?;
-        if !eligible {
-            tracing::debug!(
-                offering = %access.offering_key,
-                "external access was not eligible for automatic repository provisioning"
-            );
-        }
-    }
-    Ok(())
-}
-
 /// The fallback for providers that do not expose invitation acceptance by
 /// invitation ID (e.g. Forgejo): the invited identity being an active
 /// member under its stable external user ID confirms the access. The
@@ -300,6 +421,9 @@ fn invited_identity_is_active_member<'a>(
     snapshot: &'a OrganizationSnapshot,
     access: &'a database::AccessToReconcile,
 ) -> Option<(&'a str, &'a str)> {
+    if access.invitation_method != "external_user_id" {
+        return None;
+    }
     let external_user_id = access.external_user_id.as_deref()?;
     let username = snapshot.active_member_username(external_user_id)?;
     Some((external_user_id, username))
@@ -362,6 +486,8 @@ mod tests {
             provider_issuer: "issuer".to_owned(),
             expected_external_group_id: "group-1".to_owned(),
             expected_external_group_handle: "group".to_owned(),
+            invitation_method: "external_user_id".to_owned(),
+            invitation_expired: false,
             external_user_id: external_user_id.map(str::to_owned),
             external_user_handle: None,
             external_invitation_id: Some("invitation-1".to_owned()),

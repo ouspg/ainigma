@@ -174,8 +174,8 @@ select set_config(
   true
 );
 
--- A trusted external roster match is useful for the owner filter, but grants nothing.
-set role ainigma_maintenance;
+-- Identity fixture setup uses the schema administrator; maintenance is not an identity issuer.
+reset role;
 select private.upsert_verified_identifier(
   current_setting('ainigma_access_test.email_requester_profile_id')::uuid,
   'email',
@@ -186,6 +186,7 @@ select private.upsert_verified_identifier(
   '70000000-0000-0000-0000-000000000002',
   null
 );
+set role ainigma_maintenance;
 insert into private.course_roster_allowlist (
   course_id,
   identifier_kind,
@@ -623,10 +624,11 @@ select extensions.is(
   'retry_wait'::text,
   'a retryable repository failure waits with bounded backoff'
 );
-update private.course_repository_provisioning
-set next_attempt_at = clock_timestamp()
-where course_id = current_setting('ainigma_access_test.course_id')::uuid
-  and profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid;
+update pgmq.q_course_repositories
+set vt = clock_timestamp()
+where msg_id = (select work_message_id from private.course_repository_provisioning
+  where course_id = current_setting('ainigma_access_test.course_id')::uuid
+    and profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid);
 update private.external_course_access
 set external_user_handle = 'requester-renamed'
 where course_id = current_setting('ainigma_access_test.course_id')::uuid
@@ -765,23 +767,31 @@ select extensions.is(
   'pending'::text,
   'a profile without an external identity can request course access'
 );
-select extensions.is(
-  (select public.request_course_access('access-gate-auto-course-test', null)->>'state'),
-  'awaiting_external_access'::text,
-  'an email allowlist can auto-approve without a pre-linked external identity'
+select extensions.throws_ok(
+  $$select public.request_course_access('access-gate-auto-course-test', null)$$,
+  'PT403', 'external_identity_not_provisioned',
+  'an email allowlist does not implicitly select email invitation dispatch'
 );
 reset role;
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000001', true);
-select extensions.is(
-  (select public.approve_course_access_requests(
+select extensions.throws_ok(
+  $$select public.approve_course_access_requests(
     'access-gate-course-test',
     array[current_setting('ainigma_access_test.email_request_id')::uuid]
-  )),
-  1,
-  'approval creates external access for a profile without an external identity'
+  )$$,
+  'PT403', 'external_identity_not_provisioned',
+  'ordinary approval requires a stable external identity'
 );
 reset role;
+-- Explicit administrator-selected email flow. Normal approval never creates it.
+update private.course_access_requests set status = 'approved', decided_at = clock_timestamp(),
+  decided_by = current_setting('ainigma_access_test.owner_profile_id')::uuid
+where id = current_setting('ainigma_access_test.email_request_id')::uuid;
+insert into private.external_course_access(course_id, profile_id, access_request_id, invitation_method, invitation_target)
+values(current_setting('ainigma_access_test.course_id')::uuid,
+  current_setting('ainigma_access_test.email_requester_profile_id')::uuid,
+  current_setting('ainigma_access_test.email_request_id')::uuid, 'email', 'email-requester@student.oulu.fi');
 grant ainigma_maintenance to postgres;
 select extensions.is(
   (select external_user_id
@@ -895,6 +905,7 @@ select extensions.is(
 );
 revoke ainigma_maintenance from postgres;
 set local role authenticated;
+select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000001', true);
 select extensions.is(
   (select jsonb_array_length(public.list_my_courses()->'courses')),
   1,

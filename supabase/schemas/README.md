@@ -4,6 +4,7 @@ These ordered files are the declarative source of truth for the application data
 
 - `00_identity_foundation.sql` — profiles, Auth-account links, and verified external identifiers.
 - `01_course_workflow_types.sql` — stable workflow enums and the extensible provider domain.
+- `02_worker_queues.sql` — private PGMQ transport helpers; domain RPCs own authorization and outcomes.
 - `04_course_definition_external_groups.sql` — trusted external provider group per reusable course definition.
 - `05_course_definition_releases.sql` — immutable compiler-built course-definition releases.
 - `10_course_offerings.sql` — operational course offerings and their lifecycle fields.
@@ -15,6 +16,7 @@ These ordered files are the declarative source of truth for the application data
 - `25_course_member_api.sql` — published-course discovery plus authenticated course, roster, access, and repository self-service RPCs.
 - `26_course_staff_api.sql` — authenticated access-request administration RPCs.
 - `27_external_platform_webhooks.sql` — durable, deduplicated provider webhook inbox.
+- `30_cron_jobs.sql` — scheduled terminal-webhook retention.
 - `99_application_permissions.sql` — final ownership, grants, RLS policies, and table restrictions.
 
 `roles.sql` and the first schema file enable `plpgsql.extra_errors = 'all'`. This makes ambiguous
@@ -57,7 +59,7 @@ authoritative; the slug is retained for display and diagnostics. Confirmed exter
 the offering membership but does not create a repository. An authenticated learner may separately
 call `request_my_course_repository(offering_key)`; only then does
 `course_repository_provisioning` store one durable repository job for that offering/profile.
-Trusted workers claim jobs with leases, create a private repository from the configured public
+Trusted workers claim PGMQ deliveries with visibility leases, create a private repository from the configured public
 repository template (or reuse the marked repository), grant the user `maintain` permission, and
 complete or retry the job through private RPCs. The template owner and name are snapshotted on the
 job, so the source may differ from the access group and queued jobs remain deterministic. The
@@ -78,6 +80,12 @@ failures preserve confirmed access, and three consecutive complete snapshots mus
 before the database revokes offering membership. Repository names become immutable when first
 claimed, retries use bounded exponential backoff, and permanent or exhausted failures become
 `blocked` for operator review.
+
+Approval, webhook receipt, and explicit repository requests enqueue work in the
+same transaction as their domain rows. Outcome recording acknowledges or delays
+that delivery atomically. The worker has no arbitrary queue access and cannot
+enqueue repositories. New worker capabilities should use separate queues and
+role-scoped RPCs, not a shared unrestricted task dispatcher.
 
 The `public.list_available_courses()` RPC is the learner discovery endpoint. It returns metadata
 for published offerings only, including the `offering_key` needed by

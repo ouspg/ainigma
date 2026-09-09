@@ -9,6 +9,9 @@ create table private.course_definition_external_groups (
   repository_template_owner text not null,
   repository_template_name text not null,
   email_domain_enforced boolean not null default true,
+  -- Local pending/cancelled invitation cleanup policy, independent of provider
+  -- retention. Expiry preserves approval history and permits a fresh request.
+  invitation_retention_days integer not null default 14 check (invitation_retention_days between 1 and 365),
   created_at timestamptz not null default clock_timestamp(),
   constraint course_definition_external_groups_definition_key_check check (
     course_definition_key ~ '^[a-z][a-z0-9-]{2,63}$'

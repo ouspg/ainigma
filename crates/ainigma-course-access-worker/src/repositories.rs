@@ -57,9 +57,17 @@ pub async fn provision_repositories<P: ExternalPlatform>(
 ) -> Result<ProvisioningSummary, Box<dyn Error>> {
     let mut summary = ProvisioningSummary::default();
 
-    while let Some(job) =
-        database::claim_repository_job(database, platform.kind(), course_id, profile_id).await?
-    {
+    // Bound each pass so reconciliation and invitations get another turn.
+    for _ in 0..25 {
+        if platform.is_rate_limited() {
+            break;
+        }
+        let Some(job) =
+            database::claim_repository_job(database, platform.kind(), course_id, profile_id)
+                .await?
+        else {
+            break;
+        };
         match provision_repository(database, platform, &job).await {
             Ok(true) => summary.ready += 1,
             Ok(false) => summary.failed += 1,
@@ -189,33 +197,35 @@ mod tests {
 
     #[test]
     fn classifies_repository_failures_for_bounded_retry() {
-        assert!(ProviderError::Http {
-            operation: "repository_template_generate",
-            status: 500
-        }
-        .is_retryable());
-        assert!(ProviderError::Http {
-            operation: "repository_template_generate",
-            status: 429
-        }
-        .is_retryable());
-        assert!(ProviderError::Http {
-            operation: "repository_collaborator",
-            status: 403
-        }
-        .is_retryable());
         assert!(
-            ProviderError::Semantic(SemanticCode::RepositoryContentMissing).is_retryable()
+            ProviderError::Http {
+                operation: "repository_template_generate",
+                status: 500
+            }
+            .is_retryable()
         );
-        assert!(ProviderError::Semantic(
-            SemanticCode::RepositoryTemplateProvenanceUnavailable
-        )
-        .is_retryable());
+        assert!(
+            ProviderError::Http {
+                operation: "repository_template_generate",
+                status: 429
+            }
+            .is_retryable()
+        );
+        assert!(
+            !ProviderError::Http {
+                operation: "repository_collaborator",
+                status: 403
+            }
+            .is_retryable()
+        );
+        assert!(ProviderError::Semantic(SemanticCode::RepositoryContentMissing).is_retryable());
+        assert!(
+            ProviderError::Semantic(SemanticCode::RepositoryTemplateProvenanceUnavailable)
+                .is_retryable()
+        );
         assert!(!ProviderError::Semantic(SemanticCode::RepositoryNameCollision).is_retryable());
         assert!(!ProviderError::Semantic(SemanticCode::RepositoryTemplateMismatch).is_retryable());
-        assert!(
-            !ProviderError::Semantic(SemanticCode::RepositoryTemplateNotPublic).is_retryable()
-        );
+        assert!(!ProviderError::Semantic(SemanticCode::RepositoryTemplateNotPublic).is_retryable());
         assert!(!JobError::MissingExternalUserHandle.is_retryable());
         assert!(!JobError::MissingRepositoryName.is_retryable());
         assert!(JobError::CompletionFailed.is_retryable());

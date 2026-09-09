@@ -70,7 +70,11 @@ async fn invitation_response(
                 SemanticCode::InvitationAlreadyExists,
             ));
         }
-        log_failed_status("create_organization_invitation", status.as_u16(), diagnostics);
+        log_failed_status(
+            "create_organization_invitation",
+            status.as_u16(),
+            diagnostics,
+        );
         return Err(ProviderError::Http {
             operation: "create_organization_invitation",
             status: status.as_u16(),
@@ -92,8 +96,7 @@ pub(crate) async fn find_pending_invitation(
     github_username: Option<&str>,
     github_email: Option<&str>,
 ) -> Result<Option<PendingInvitation>, ProviderError> {
-    let invitations =
-        snapshot::list_pending_invitations(github, api_url, organization).await?;
+    let invitations = snapshot::list_pending_invitations(github, api_url, organization).await?;
     Ok(invitations.into_iter().find(|invitation| {
         github_username.is_some_and(|username| invitation.login.as_deref() == Some(username))
             || invitation

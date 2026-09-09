@@ -1,7 +1,8 @@
 use crate::{
     github::GithubPlatform,
     platform::{
-        ExternalPlatform, OrganizationSnapshot, PendingInvitation, ProviderError, Repository,
+        ExternalPlatform, OrganizationSnapshot, PendingInvitation, ProviderCooldown, ProviderError,
+        Repository,
     },
 };
 use std::{collections::HashSet, error::Error};
@@ -9,27 +10,41 @@ use std::{collections::HashSet, error::Error};
 /// The dispatch boundary over the concrete provider adapters. Adding a
 /// provider means adding its tested adapter here, not changing the
 /// workflow modules.
-pub(crate) enum ConfiguredPlatform {
+enum ProviderAdapter {
     Github(GithubPlatform),
+}
+
+/// Every configured adapter gets the same cooldown policy.
+pub(crate) struct ConfiguredPlatform {
+    adapter: ProviderAdapter,
+    cooldown: ProviderCooldown,
 }
 
 impl ExternalPlatform for ConfiguredPlatform {
     fn kind(&self) -> &'static str {
-        match self {
-            Self::Github(platform) => platform.kind(),
+        match &self.adapter {
+            ProviderAdapter::Github(platform) => platform.kind(),
         }
     }
 
+    fn is_rate_limited(&self) -> bool {
+        self.cooldown.retry_at().is_some()
+    }
+
     fn supports(&self, provider_kind: &str, provider_issuer: &str) -> bool {
-        match self {
-            Self::Github(platform) => platform.supports(provider_kind, provider_issuer),
+        match &self.adapter {
+            ProviderAdapter::Github(platform) => platform.supports(provider_kind, provider_issuer),
         }
     }
 
     async fn user_login_by_id(&self, user_id: &str) -> Result<String, ProviderError> {
-        match self {
-            Self::Github(platform) => platform.user_login_by_id(user_id).await,
-        }
+        self.cooldown
+            .run(async {
+                match &self.adapter {
+                    ProviderAdapter::Github(platform) => platform.user_login_by_id(user_id).await,
+                }
+            })
+            .await
     }
 
     async fn find_pending_invitation(
@@ -38,13 +53,17 @@ impl ExternalPlatform for ConfiguredPlatform {
         username: Option<&str>,
         email: Option<&str>,
     ) -> Result<Option<PendingInvitation>, ProviderError> {
-        match self {
-            Self::Github(platform) => {
-                platform
-                    .find_pending_invitation(organization, username, email)
-                    .await
-            }
-        }
+        self.cooldown
+            .run(async {
+                match &self.adapter {
+                    ProviderAdapter::Github(platform) => {
+                        platform
+                            .find_pending_invitation(organization, username, email)
+                            .await
+                    }
+                }
+            })
+            .await
     }
 
     async fn invite_by_email(
@@ -52,9 +71,15 @@ impl ExternalPlatform for ConfiguredPlatform {
         organization: &str,
         email: &str,
     ) -> Result<PendingInvitation, ProviderError> {
-        match self {
-            Self::Github(platform) => platform.invite_by_email(organization, email).await,
-        }
+        self.cooldown
+            .run(async {
+                match &self.adapter {
+                    ProviderAdapter::Github(platform) => {
+                        platform.invite_by_email(organization, email).await
+                    }
+                }
+            })
+            .await
     }
 
     async fn invite_by_user_id(
@@ -62,9 +87,15 @@ impl ExternalPlatform for ConfiguredPlatform {
         organization: &str,
         user_id: &str,
     ) -> Result<PendingInvitation, ProviderError> {
-        match self {
-            Self::Github(platform) => platform.invite_by_user_id(organization, user_id).await,
-        }
+        self.cooldown
+            .run(async {
+                match &self.adapter {
+                    ProviderAdapter::Github(platform) => {
+                        platform.invite_by_user_id(organization, user_id).await
+                    }
+                }
+            })
+            .await
     }
 
     async fn organization_snapshot<'a>(
@@ -72,13 +103,17 @@ impl ExternalPlatform for ConfiguredPlatform {
         organization: &str,
         unresolved_invitation_ids: &'a HashSet<&'a str>,
     ) -> Result<OrganizationSnapshot, ProviderError> {
-        match self {
-            Self::Github(platform) => {
-                platform
-                    .organization_snapshot(organization, unresolved_invitation_ids)
-                    .await
-            }
-        }
+        self.cooldown
+            .run(async {
+                match &self.adapter {
+                    ProviderAdapter::Github(platform) => {
+                        platform
+                            .organization_snapshot(organization, unresolved_invitation_ids)
+                            .await
+                    }
+                }
+            })
+            .await
     }
 
     async fn find_or_create_repository(
@@ -89,19 +124,23 @@ impl ExternalPlatform for ConfiguredPlatform {
         repository_name: &str,
         expected_description: &str,
     ) -> Result<Repository, ProviderError> {
-        match self {
-            Self::Github(platform) => {
-                platform
-                    .find_or_create_repository(
-                        organization,
-                        template_owner,
-                        template_name,
-                        repository_name,
-                        expected_description,
-                    )
-                    .await
-            }
-        }
+        self.cooldown
+            .run(async {
+                match &self.adapter {
+                    ProviderAdapter::Github(platform) => {
+                        platform
+                            .find_or_create_repository(
+                                organization,
+                                template_owner,
+                                template_name,
+                                repository_name,
+                                expected_description,
+                            )
+                            .await
+                    }
+                }
+            })
+            .await
     }
 
     async fn grant_maintain(
@@ -110,11 +149,17 @@ impl ExternalPlatform for ConfiguredPlatform {
         repository: &str,
         username: &str,
     ) -> Result<(), ProviderError> {
-        match self {
-            Self::Github(platform) => {
-                platform.grant_maintain(organization, repository, username).await
-            }
-        }
+        self.cooldown
+            .run(async {
+                match &self.adapter {
+                    ProviderAdapter::Github(platform) => {
+                        platform
+                            .grant_maintain(organization, repository, username)
+                            .await
+                    }
+                }
+            })
+            .await
     }
 }
 
@@ -128,9 +173,10 @@ impl PlatformRegistry {
         let mut platforms = Vec::new();
 
         if GithubPlatform::is_configured() {
-            platforms.push(ConfiguredPlatform::Github(
-                GithubPlatform::from_env().await?,
-            ));
+            platforms.push(ConfiguredPlatform {
+                adapter: ProviderAdapter::Github(GithubPlatform::from_env().await?),
+                cooldown: ProviderCooldown::default(),
+            });
         }
 
         if platforms.is_empty() {

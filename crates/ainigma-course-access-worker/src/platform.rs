@@ -1,4 +1,11 @@
-use std::{collections::HashSet, error::Error, fmt};
+use std::{
+    collections::HashSet,
+    error::Error,
+    fmt,
+    future::Future,
+    sync::Mutex,
+    time::{Duration, SystemTime},
+};
 
 /// Provider-neutral result shapes used by the course access workflow.
 /// Provider-specific HTTP details stay inside the adapter.
@@ -54,8 +61,13 @@ pub(crate) struct Repository {
 /// policy is the same for every provider.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProviderError {
+    /// The provider must not be contacted before this deadline.
+    RateLimited { retry_at: SystemTime },
     /// The provider API answered with a non-success HTTP status.
-    Http { operation: &'static str, status: u16 },
+    Http {
+        operation: &'static str,
+        status: u16,
+    },
     /// The request did not complete at the transport level
     /// (timeout, DNS failure, connection error).
     Transport { operation: &'static str },
@@ -137,13 +149,24 @@ impl SemanticCode {
 }
 
 impl ProviderError {
+    /// Use the provider's deadline when known, with a conservative fallback.
+    pub(crate) fn rate_limited(retry_at: Option<SystemTime>) -> Self {
+        let now = SystemTime::now();
+        Self::RateLimited {
+            retry_at: retry_at
+                .unwrap_or(now + Duration::from_secs(60))
+                .max(now + Duration::from_secs(1)),
+        }
+    }
+
     /// Whether retrying the same operation can plausibly succeed.
     ///
-    /// GitHub can rate limit with either 403 or 429. Conservatively allow
-    /// bounded retries for 403 too, including permission failures.
+    /// HTTP failures are retryable only for 429 and 5xx. Explicit rate-limit
+    /// responses carry a deadline in `ProviderError::RateLimited`.
     pub(crate) fn is_retryable(&self) -> bool {
         match self {
-            Self::Http { status, .. } => matches!(*status, 403 | 429 | 500..=599),
+            Self::RateLimited { .. } => true,
+            Self::Http { status, .. } => matches!(*status, 429 | 500..=599),
             Self::Transport { .. } => true,
             Self::InvalidResponse { .. } => false,
             Self::Semantic(code) => code.is_retryable(),
@@ -153,6 +176,7 @@ impl ProviderError {
     /// The stable code persisted to job tables and used in logs.
     pub(crate) fn code(&self) -> String {
         match self {
+            Self::RateLimited { .. } => "rate_limited".to_owned(),
             Self::Http { operation, status } => format!("{operation}_http_{status}"),
             Self::Transport { operation } => format!("{operation}_transport"),
             Self::InvalidResponse { operation } => format!("{operation}_response_invalid"),
@@ -168,6 +192,45 @@ impl fmt::Display for ProviderError {
 }
 
 impl Error for ProviderError {}
+
+/// Per-provider cooldown shared across workflows. Rejects calls until the
+/// deadline instead of sleeping while a repository job's lease is held.
+/// Kept in memory; durable job retries remain in the database.
+#[derive(Default)]
+pub(crate) struct ProviderCooldown {
+    retry_at: Mutex<Option<SystemTime>>,
+}
+
+impl ProviderCooldown {
+    pub(crate) fn retry_at(&self) -> Option<SystemTime> {
+        self.retry_at
+            .lock()
+            .expect("provider cooldown lock poisoned")
+            .filter(|deadline| *deadline > SystemTime::now())
+    }
+
+    pub(crate) async fn run<T>(
+        &self,
+        operation: impl Future<Output = Result<T, ProviderError>>,
+    ) -> Result<T, ProviderError> {
+        if let Some(retry_at) = self.retry_at() {
+            return Err(ProviderError::RateLimited { retry_at });
+        }
+        let result = operation.await;
+        if let Err(ProviderError::RateLimited { retry_at }) = &result {
+            let mut deadline = self
+                .retry_at
+                .lock()
+                .expect("provider cooldown lock poisoned");
+            *deadline = Some(deadline.map_or(*retry_at, |previous| previous.max(*retry_at)));
+            tracing::warn!(
+                ?retry_at,
+                "Provider requests paused until rate-limit cooldown expires"
+            );
+        }
+        result
+    }
+}
 
 /// The contract the course workflow uses to talk to an external provider.
 /// A new provider is an adapter that implements this trait; the workflow
@@ -186,6 +249,11 @@ impl Error for ProviderError {}
 /// `find_or_create_repository`; the worker's idempotency depends on them.
 pub(crate) trait ExternalPlatform {
     fn kind(&self) -> &'static str;
+
+    /// Workflows check this before claiming work or processing another record.
+    fn is_rate_limited(&self) -> bool {
+        false
+    }
 
     /// A provider kind may have several configured instances. An adapter can
     /// override this when it only supports selected ones.

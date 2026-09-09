@@ -9,6 +9,7 @@ mod repositories;
 
 use clap::{Parser, Subcommand};
 use invitations::InvitationMethod;
+use platform::ExternalPlatform;
 use providers::PlatformRegistry;
 use sqlx::postgres::PgPoolOptions;
 use std::{env, error::Error, time::Duration};
@@ -161,6 +162,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let mut invitation_summary = invitations::InvitationSummary::default();
             let mut repository_summary = repositories::ProvisioningSummary::default();
             for platform in platforms.iter() {
+                if platform.is_rate_limited() {
+                    continue;
+                }
                 count += reconciliation::poll_once(
                     &database,
                     platform,

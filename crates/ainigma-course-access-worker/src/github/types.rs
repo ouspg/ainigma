@@ -52,10 +52,14 @@ pub(crate) fn validate_public_template(
     template: &GithubTemplateRepository,
 ) -> Result<(), ProviderError> {
     if template.private || template.visibility.as_deref() != Some("public") {
-        return Err(ProviderError::Semantic(SemanticCode::RepositoryTemplateNotPublic));
+        return Err(ProviderError::Semantic(
+            SemanticCode::RepositoryTemplateNotPublic,
+        ));
     }
     if !template.is_template {
-        return Err(ProviderError::Semantic(SemanticCode::RepositoryTemplateNotEnabled));
+        return Err(ProviderError::Semantic(
+            SemanticCode::RepositoryTemplateNotEnabled,
+        ));
     }
     Ok(())
 }
@@ -71,7 +75,9 @@ impl GithubRepository {
         expected_description: &str,
     ) -> Result<(), ProviderError> {
         if !self.private || self.description.as_deref() != Some(expected_description) {
-            return Err(ProviderError::Semantic(SemanticCode::RepositoryNameCollision));
+            return Err(ProviderError::Semantic(
+                SemanticCode::RepositoryNameCollision,
+            ));
         }
 
         let expected_template = format!("{template_owner}/{template_name}");
@@ -217,10 +223,9 @@ mod tests {
         assert!(!invalid.is_already_exists());
         assert!(!invalid.is_name_conflict());
 
-        let conflict: GithubErrorBody = serde_json::from_str(
-            r#"{"message":"name already exists on this account"}"#,
-        )
-        .expect("GitHub error body should decode");
+        let conflict: GithubErrorBody =
+            serde_json::from_str(r#"{"message":"name already exists on this account"}"#)
+                .expect("GitHub error body should decode");
         assert!(conflict.is_name_conflict());
     }
 
@@ -297,7 +302,9 @@ mod tests {
                 "SoftwareHardwareSec-template",
                 "expected description"
             ),
-            Err(ProviderError::Semantic(SemanticCode::RepositoryTemplateMismatch))
+            Err(ProviderError::Semantic(
+                SemanticCode::RepositoryTemplateMismatch
+            ))
         );
     }
 
@@ -317,7 +324,9 @@ mod tests {
         };
         assert_eq!(
             validate_public_template(&private_template),
-            Err(ProviderError::Semantic(SemanticCode::RepositoryTemplateNotPublic))
+            Err(ProviderError::Semantic(
+                SemanticCode::RepositoryTemplateNotPublic
+            ))
         );
 
         let internal_template = GithubTemplateRepository {
@@ -327,7 +336,9 @@ mod tests {
         };
         assert_eq!(
             validate_public_template(&internal_template),
-            Err(ProviderError::Semantic(SemanticCode::RepositoryTemplateNotPublic))
+            Err(ProviderError::Semantic(
+                SemanticCode::RepositoryTemplateNotPublic
+            ))
         );
 
         let ordinary_repository = GithubTemplateRepository {
@@ -337,7 +348,9 @@ mod tests {
         };
         assert_eq!(
             validate_public_template(&ordinary_repository),
-            Err(ProviderError::Semantic(SemanticCode::RepositoryTemplateNotEnabled))
+            Err(ProviderError::Semantic(
+                SemanticCode::RepositoryTemplateNotEnabled
+            ))
         );
     }
 }

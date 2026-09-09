@@ -1,8 +1,6 @@
 use crate::{
     database,
-    platform::{
-        ExternalPlatform, OrganizationSnapshot, ProviderError, SemanticCode,
-    },
+    platform::{ExternalPlatform, OrganizationSnapshot, ProviderError, SemanticCode},
 };
 use sqlx::PgPool;
 use std::{
@@ -67,6 +65,9 @@ pub async fn poll_once<P: ExternalPlatform>(
     for ((_provider_kind, _provider_issuer, _expected_group_id, organization), accesses) in
         records_by_organization
     {
+        if platform.is_rate_limited() {
+            break;
+        }
         let unresolved_invitation_ids: HashSet<&str> = accesses
             .iter()
             .filter(|access| access.state != "active")
@@ -253,8 +254,7 @@ async fn reconcile_one(
                     username,
                 )
                 .await?;
-                enqueue_repository_if_enabled(database, access, auto_request_repository)
-                    .await?;
+                enqueue_repository_if_enabled(database, access, auto_request_repository).await?;
                 tracing::info!(offering = %access.offering_key, "external invitation confirmed by active membership");
             } else if snapshot.pending_invitation(invitation_id).is_some() {
                 record_status(database, access, "invitation_pending", None).await?;

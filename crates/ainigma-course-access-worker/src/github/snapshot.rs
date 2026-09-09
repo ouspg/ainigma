@@ -1,11 +1,9 @@
-use crate::github::types::{
-    AuditLogEntry, GithubPendingInvitation, Organization, User,
-};
+use super::failed_response;
+use crate::github::types::{AuditLogEntry, GithubPendingInvitation, Organization, User};
 use crate::http::{decode_body, send};
 use crate::platform::{
     AcceptedInvitation, OrganizationSnapshot, PendingInvitation, ProviderError, SemanticCode,
 };
-use super::failed_response;
 use reqwest::{Client, StatusCode, header};
 use std::collections::{HashMap, HashSet};
 

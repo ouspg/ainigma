@@ -8,7 +8,13 @@ use crate::platform::{
     ExternalPlatform, OrganizationSnapshot, PendingInvitation, ProviderError, Repository,
 };
 use reqwest::Client;
-use std::{collections::HashSet, env, error::Error, sync::Arc, time::Instant};
+use std::{
+    collections::HashSet,
+    env,
+    error::Error,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 use tokio::sync::Mutex;
 
 const DEFAULT_API_URL: &str = "https://api.github.com";
@@ -136,11 +142,35 @@ pub(crate) fn failed_response(
     operation: &'static str,
     response: &reqwest::Response,
 ) -> ProviderError {
-    crate::http::failed_response(
-        operation,
-        response.status().as_u16(),
-        &github_diagnostics(response),
-    )
+    let status = response.status().as_u16();
+    let retry_after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .and_then(|seconds| SystemTime::now().checked_add(Duration::from_secs(seconds)));
+    let primary_limit_exceeded = response
+        .headers()
+        .get("x-ratelimit-remaining")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value == "0");
+    crate::http::log_failed_status(operation, status, &github_diagnostics(response));
+    if status == 429 || (status == 403 && (primary_limit_exceeded || retry_after.is_some())) {
+        let retry_at = retry_after.or_else(|| {
+            if !primary_limit_exceeded {
+                return None;
+            }
+            response
+                .headers()
+                .get("x-ratelimit-reset")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<u64>().ok())
+                .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
+        });
+        ProviderError::rate_limited(retry_at)
+    } else {
+        ProviderError::Http { operation, status }
+    }
 }
 
 /// Log a failed GitHub response whose body has already been consumed.

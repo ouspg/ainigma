@@ -222,6 +222,9 @@ pub async fn invite_pending<P: ExternalPlatform>(
     let mut summary = InvitationSummary::default();
 
     for candidate in candidates {
+        if platform.is_rate_limited() {
+            break;
+        }
         if course_id.is_some_and(|id| id != candidate.course_id)
             || profile_id.is_some_and(|id| id != candidate.profile_id)
         {
@@ -317,9 +320,8 @@ fn target<'a>(
             .or(data.external_email.as_deref()),
         InvitationMethod::ExternalUserId => data.external_user_id.as_deref(),
     };
-    target.ok_or_else(|| {
-        format!("verified external identity for {method:?} is not available").into()
-    })
+    target
+        .ok_or_else(|| format!("verified external identity for {method:?} is not available").into())
 }
 
 fn ensure_email_override(

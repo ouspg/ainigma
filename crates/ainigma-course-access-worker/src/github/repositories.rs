@@ -34,8 +34,7 @@ pub(crate) async fn find_or_create_repository(
     repository_name: &str,
     expected_description: &str,
 ) -> Result<Repository, ProviderError> {
-    let repository = match lookup_repository(github, api_url, organization, repository_name)
-        .await?
+    let repository = match lookup_repository(github, api_url, organization, repository_name).await?
     {
         RepositoryLookup::Found(repository) => repository,
         RepositoryLookup::NotFound => {
@@ -89,8 +88,7 @@ async fn generate_from_template(
     expected_description: &str,
 ) -> Result<GithubRepository, ProviderError> {
     // The template must exist, be public, and be enabled as a template.
-    let template =
-        lookup_template(github, api_url, template_owner, template_name).await?;
+    let template = lookup_template(github, api_url, template_owner, template_name).await?;
     validate_public_template(&template)?;
 
     let response = send(
@@ -109,8 +107,7 @@ async fn generate_from_template(
     )
     .await?;
 
-    let conflict =
-        ProviderError::Semantic(SemanticCode::RepositoryCreateConflict);
+    let conflict = ProviderError::Semantic(SemanticCode::RepositoryCreateConflict);
     match response.status() {
         StatusCode::CREATED => {
             tracing::info!(
@@ -166,7 +163,9 @@ async fn lookup_template(
     )
     .await?;
     if response.status() == StatusCode::NOT_FOUND {
-        return Err(ProviderError::Semantic(SemanticCode::RepositoryTemplateNotFound));
+        return Err(ProviderError::Semantic(
+            SemanticCode::RepositoryTemplateNotFound,
+        ));
     }
     if !response.status().is_success() {
         return Err(failed_response("repository_template_lookup", &response));
@@ -189,7 +188,9 @@ async fn verify_repository_has_content(
     .await?;
 
     if response.status() == StatusCode::CONFLICT {
-        return Err(ProviderError::Semantic(SemanticCode::RepositoryContentMissing));
+        return Err(ProviderError::Semantic(
+            SemanticCode::RepositoryContentMissing,
+        ));
     }
     if !response.status().is_success() {
         return Err(failed_response("repository_content_lookup", &response));
@@ -198,7 +199,9 @@ async fn verify_repository_has_content(
     let commits: Vec<serde_json::Value> =
         decode_body("repository_content_lookup", response).await?;
     if commits.is_empty() {
-        return Err(ProviderError::Semantic(SemanticCode::RepositoryContentMissing));
+        return Err(ProviderError::Semantic(
+            SemanticCode::RepositoryContentMissing,
+        ));
     }
 
     Ok(())

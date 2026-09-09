@@ -34,7 +34,10 @@ pub(crate) async fn send(
 /// HTTP status classes a provider may return for a well-formed request.
 /// Any other non-success status is unexpected and logged distinctly.
 fn is_expected_failure_status(status: u16) -> bool {
-    matches!(status, 401 | 402 | 403 | 404 | 405 | 409 | 422 | 429 | 500..=599)
+    matches!(
+        status,
+        401 | 402 | 403 | 404 | 405 | 409 | 422 | 429 | 500..=599
+    )
 }
 
 /// Log a non-success provider response. `diagnostics` are
@@ -58,16 +61,6 @@ pub(crate) fn log_failed_status(
         %extra,
         "External HTTP request failed"
     );
-}
-
-/// Explicitly classify a non-success provider response and log it.
-pub(crate) fn failed_response(
-    operation: &'static str,
-    status: u16,
-    diagnostics: &[(&str, String)],
-) -> ProviderError {
-    log_failed_status(operation, status, diagnostics);
-    ProviderError::Http { operation, status }
 }
 
 /// Decode a response body that is already known to be successful. A body

@@ -25,9 +25,9 @@ binary.
 - Node.js and the project dependencies for `npx --no-install supabase`.
 - Rust and Cargo.
 
-WARNING: The procedures in this document reset the local database. They delete
-all local development rows. Do not run them against a hosted or shared
-database.
+WARNING: The reset procedure in section 4 deletes all local development rows.
+The template procedure in section 5 deletes only the disposable test
+databases. Do not run either procedure against a hosted or shared database.
 
 ## 3. Run the unit tests
 
@@ -83,7 +83,8 @@ Notes:
 
 - The fixture is not idempotent. Reset the database and apply the fixture
   again before each full run. A second run fails because the first run changes
-  the fixture rows.
+  the fixture rows. For repeated full runs, use the template database in
+  section 5 instead.
 - Run the durability tests one at a time. The tests share fixture rows and
   queue state.
 - You can run one durability test. Add the test name or a name prefix after
@@ -98,7 +99,82 @@ Notes:
 - The SQL contract tests run in transactions and roll back. They do not change
   application data.
 
-## 5. What the tests prove
+## 5. Faster repeated runs with a template database
+
+Section 4 resets the whole local database before each full run. That step is
+slow, and it deletes local development data. This section describes a faster
+procedure for repeated runs. The durability tests run against a disposable
+copy of the fixture. The main database stays untouched.
+
+The copy is a separate database. The main Supabase services always use the
+`postgres` database. The base database has no connections, so PostgreSQL can
+clone it with `createdb -T`.
+
+### One-time setup, and after each migration or fixture change
+
+Run these commands from the repository root.
+
+1. Dump the migrated database. Leave out pg_cron. PostgreSQL can install
+   pg_cron only in the database that `cron.database_name` names, so a copy can
+   never have it.
+
+   ```sh
+   pg_dump 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
+     --exclude-schema=cron --exclude-extension=pg_cron \
+     -Fc -f /tmp/ainigma-durability.dump
+   ```
+
+2. Set the connection values for the commands below. A new shell loses this
+   setting.
+
+   ```sh
+   export PGHOST=127.0.0.1 PGPORT=54322 PGPASSWORD=postgres
+   ```
+
+3. Create the base database and restore the dump. Restore as
+   `supabase_admin`, because the dump contains default privileges of that
+   role. Do not use `--no-owner`: the ownership of `SECURITY DEFINER`
+   functions must stay correct.
+
+   ```sh
+   dropdb --if-exists --force -U postgres ainigma_durability_base
+   createdb -U postgres ainigma_durability_base
+   pg_restore -U supabase_admin -d ainigma_durability_base /tmp/ainigma-durability.dump
+   ```
+
+4. Apply the fixture to the base database.
+
+   ```sh
+   psql -U postgres -d ainigma_durability_base --set=ON_ERROR_STOP=1 \
+     --file crates/ainigma-external-access-worker/src/tests/fixtures/platform.sql
+   ```
+
+### Before each test run
+
+Clone the base database. Then run the tests against the clone.
+
+```sh
+dropdb --if-exists --force -U postgres ainigma_durability
+createdb -U postgres -T ainigma_durability_base ainigma_durability
+DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/ainigma_durability' \
+  cargo test -p ainigma-external-access-worker -- --ignored --test-threads=1
+```
+
+### Notes
+
+- The clone starts from the fixture every time. A previous test run cannot
+  change the next run. No reset of the main database is necessary.
+- The main `postgres` database keeps all local development data.
+- The SQL contract tests (`npx --no-install supabase test db --local`) still
+  use the main database and stay independent.
+- The clone has no pg_cron schema. The durability tests do not use scheduled
+  jobs.
+- Build the dump again after each migration or fixture change. A stale dump
+  does not contain the new schema or the new fixture data.
+- Do not commit the dump file. It is a local, disposable artifact.
+- This procedure is for the local database only.
+
+## 6. What the tests prove
 
 - The worker and the database agree on every recorded state change.
 - Every covered provider effect is idempotent. A retry or a restart does not
@@ -113,7 +189,7 @@ Notes:
 - The worker operations run with the restricted role
   `ainigma_external_provisioning_worker`.
 
-## 6. What the tests do not prove
+## 7. What the tests do not prove
 
 - The GitHub HTTP adapter. The tests use the fake platform. The adapter unit
   tests cover selected JSON and error contracts only. Live GitHub behavior is
@@ -121,13 +197,14 @@ Notes:
 - The production provider cooldown and dispatch layer
   (`platform.rs::ProviderCooldown` and `providers.rs::ConfiguredPlatform`).
   The fake has its own rate-limit model.
-- The command-line entry points in `main.rs`.
+- Live process startup, credentials and deployment. CLI parsing and the watch
+  loop's recovery/backoff policy are covered by fast tests using virtual time.
 - Network timing, pagination, live permissions, and a deployed SSO login.
 - The SQL tests do not cover every error branch of the worker RPCs.
 
-Section 11 lists the known gaps in more detail.
+Section 12 lists the known gaps in more detail.
 
-## 7. Fixture layout
+## 8. Fixture layout
 
 The fixture `src/tests/fixtures/platform.sql` reads
 `src/tests/fixtures/platform.json`. The JSON is the single source of the test
@@ -156,7 +233,7 @@ The fixture seeds these offerings:
 | ------ | ----------------------------- | -------------------------------------- |
 | 1      | not_started, email            | Invitation idempotency across restarts |
 | 2      | not_started, email            | Manual invitation adoption             |
-| 3      | not_started, email            | Duplicate provider invitation          |
+| 3      | not_started, email            | Recovery after an unrecorded email send |
 | 4      | not_started, email            | Transient invitation failure           |
 | 5      | not_started, email            | Acceptance, activation, and repository |
 | 6      | not_started, external_user_id | Retryable repository failure           |
@@ -175,7 +252,7 @@ The fixture seeds these offerings:
 | 19     | active, external_user_id      | Grant failure after creation           |
 | 20     | active, external_user_id      | Completion binding mismatch            |
 | 21     | active, external_user_id      | Unsupported provider instance          |
-| 22     | active, external_user_id      | Identity RPC database failure          |
+| 22     | active, external_user_id      | Identity RPC permission failure and recovery |
 
 ### Add a scenario
 
@@ -206,7 +283,7 @@ The tests read fixture values only through the helpers in
 `fixture_email_domain`, `fixture_template`, `fixture_owner_auth_id`, and
 `fixture_platform`.
 
-## 8. Test isolation
+## 9. Test isolation
 
 Each webhook orchestration test has its own offering, provider kind, and
 group. An unfiltered `poll_with_webhooks` pass in one test cannot change the
@@ -215,7 +292,7 @@ rows of another test.
 The other durability tests use one fixture scenario each, or a fresh learner
 that no other test uses. They filter the worker calls by course and profile.
 
-## 9. Add a test
+## 10. Add a test
 
 1. Select the file that matches the contract: `lifecycle.rs`, `invitations.rs`,
    `repositories.rs`, `reconciliation.rs`, or `webhooks.rs`.
@@ -236,7 +313,7 @@ that no other test uses. They filter the worker calls by course and profile.
 The test comment must state the contract in one or two sentences. State the
 failure that the test simulates and the result that the worker must record.
 
-## 10. Failure codes
+## 11. Failure codes
 
 The tests assert these stable codes.
 
@@ -279,15 +356,17 @@ important codes are `invitation_attempts_exhausted`,
 `repository_access_or_attempts_exhausted`, and `external_identity_conflict`.
 The tests currently do not reach these branches.
 
-## 11. Known gaps
+## 12. Known gaps
 
 - GitHub HTTP behavior is not tested. Only the adapter JSON contracts have
   unit tests. Per project decision, this is out of scope at this time.
 - `ProviderCooldown` and `ConfiguredPlatform` have no tests. The fake
   implements its own rate-limit pause. A defect in the production cooldown
   logic will not fail these tests.
-- The command-line guards and the watch loop in `main.rs` have no tests.
-  `database.rs::external_provider_for_access` has no tests.
+- Live process startup and database reconnection timing have no end-to-end
+  tests. Fast tests cover CLI parsing, transient/permanent error classification,
+  watch-loop recovery, backoff/reset, and failed-sweep scheduling. The removed
+  manual invitation commands have been replaced by queued-email tests.
 - The durability tests and the SQL contract tests do not run in CI. The CI
   workflow runs `cargo test` only, and that command skips the ignored tests.
 - The SQL contract tests do not cover every error branch of the worker RPCs.
@@ -299,7 +378,7 @@ The tests currently do not reach these branches.
 - The fake models provider state. If the GitHub adapter changes, you must
   check the fake and update it.
 
-## 12. Troubleshoot
+## 13. Troubleshoot
 
 | Symptom                                               | Cause                                                  | Action                                                                          |
 | ----------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------- |

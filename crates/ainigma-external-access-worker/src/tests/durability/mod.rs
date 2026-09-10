@@ -1,7 +1,7 @@
 //! Database durability tests for the course access workflow.
 //!
 //! The tests call the same workflow functions as the worker binary
-//! (`invite_pending`, `invite_one_with_email`, `poll_once`,
+//! (`invite_pending`, `poll_once`,
 //! `poll_with_webhooks`, `provision_repositories`, and the durable webhook
 //! RPCs). A [`FakePlatform`] replaces the external provider. The tests
 //! assert the durable database results: state transitions, bounded retries,
@@ -37,7 +37,7 @@
 
 use crate::{
     database,
-    invitations::{InvitationMethod, invite_one_with_email, invite_pending},
+    invitations::invite_pending,
     platform::{ProviderError, SemanticCode},
     reconciliation::{poll_once, poll_with_webhooks},
     repositories::provision_repositories,

@@ -1,5 +1,6 @@
 use crate::{
     database,
+    database::{DatabaseErrorKind, DatabaseRecovery},
     platform::{ExternalPlatform, ProviderError},
 };
 use sqlx::PgPool;
@@ -13,18 +14,20 @@ pub(crate) struct ProvisioningSummary {
     pub failed: usize,
 }
 
-/// Failure of a single repository job. Provider failures are wrapped; the
-/// worker adds its own deterministic data failures. The worker decides the
-/// durability policy (bounded retry vs. permanent failure) for every
-/// provider from this type.
+/// The failure of one repository job. The type holds a provider failure or a
+/// local data failure. The worker selects the durability policy from this
+/// type: a bounded retry or a permanent failure.
 enum JobError {
-    /// The job is missing the external user handle to grant access to.
+    /// The job has no external user handle. The worker cannot grant access.
     MissingExternalUserHandle,
-    /// The repository name has not been generated for the job yet.
+    /// The worker has not generated the repository name for the job.
     MissingRepositoryName,
-    /// The repository was provisioned but the completion could not be
-    /// recorded.
+    /// The provider created the repository, but the worker did not record the
+    /// completion.
     CompletionFailed,
+    /// An infrastructure failure. The polling loop needs the original cause.
+    Database(Box<dyn Error>),
+    /// The course membership is no longer active. The job is blocked.
     AccessRevoked,
     /// The external provider operation failed.
     Provider(ProviderError),
@@ -37,12 +40,13 @@ impl JobError {
             Self::MissingExternalUserHandle => "external_user_handle_not_found".to_owned(),
             Self::MissingRepositoryName => "external_repository_name_not_generated".to_owned(),
             Self::CompletionFailed => "repository_completion_failed".to_owned(),
+            Self::Database(_) => "repository_database_error".to_owned(),
             Self::AccessRevoked => "course_membership_revoked".to_owned(),
             Self::Provider(error) => error.code(),
         }
     }
 
-    /// Return `true` only when a retry can plausibly succeed.
+    /// Return `true` only when a retry can succeed.
     fn is_retryable(&self) -> bool {
         match self {
             Self::MissingExternalUserHandle | Self::MissingRepositoryName | Self::AccessRevoked => {
@@ -51,13 +55,15 @@ impl JobError {
             // A database failure means the provisioning may have succeeded;
             // the lease expires and the retry re-checks idempotently.
             Self::CompletionFailed => true,
+            Self::Database(error) => DatabaseErrorKind::classify(error.as_ref())
+                .is_some_and(|kind| kind.recovery() == DatabaseRecovery::RetryPass),
             Self::Provider(error) => error.is_retryable(),
         }
     }
 }
 
-/// Process bounded repository jobs for one provider and record each outcome.
-/// Return the pass summary.
+/// Process a limited number of repository jobs for one provider. Record each
+/// result. Return the pass summary.
 pub(crate) async fn provision_repositories<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -77,28 +83,18 @@ pub(crate) async fn provision_repositories<P: ExternalPlatform>(
         else {
             break;
         };
-        match provision_repository(database, platform, &job).await {
-            Ok(true) => summary.ready += 1,
-            Ok(false) => summary.failed += 1,
-            Err(error) => {
-                summary.failed += 1;
-                tracing::error!(
-                    offering = %job.offering_key,
-                    course_id = %job.course_id,
-                    profile_id = %job.profile_id,
-                    %error,
-                    "repository job could not record its outcome and its lease will expire"
-                );
-            }
+        match provision_repository(database, platform, &job).await? {
+            true => summary.ready += 1,
+            false => summary.failed += 1,
         }
     }
 
     Ok(summary)
 }
 
-/// Provision one claimed repository job and record its outcome. Exposed to
-/// the durability tests so they can drive the exact worker step with a job
-/// whose lease was invalidated or whose local recording must fail.
+/// Provision one claimed repository job and record the result. The durability
+/// tests use this function to run one worker step. The tests use a job with an
+/// invalid lease or with a local recording failure.
 pub(crate) async fn provision_repository<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -124,6 +120,11 @@ pub(crate) async fn provision_repository<P: ExternalPlatform>(
     let result = try_provision_repository(database, platform, job).await;
 
     if let Err(error) = result {
+        if let JobError::Database(error) = error {
+            // Do not turn a database outage or missing grant into a provider
+            // failure. Leave the lease intact for recovery on a later pass.
+            return Err(error);
+        }
         let code = error.code();
         let retryable = error.is_retryable();
         database::fail_repository_job(database, job, &code, retryable).await?;
@@ -147,8 +148,8 @@ pub(crate) async fn provision_repository<P: ExternalPlatform>(
     Ok(true)
 }
 
-/// Run the provider operations for one claimed job and record the result. The
-/// provider verifies the repository before this function returns it.
+/// Run the provider operations for one claimed job. Record the result. The
+/// provider checks the repository before this function returns it.
 async fn try_provision_repository<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -182,7 +183,7 @@ async fn try_provision_repository<P: ExternalPlatform>(
     .bind(job.lease_token)
     .fetch_one(database)
     .await
-    .map_err(|_| JobError::CompletionFailed)?
+    .map_err(|error| JobError::Database(error.into()))?
     .ok_or(JobError::AccessRevoked)?;
     let username = platform
         .user_login_by_id(&user_id)
@@ -201,19 +202,28 @@ async fn try_provision_repository<P: ExternalPlatform>(
     )
     .await
     .map_err(|error| {
+        let database_error = DatabaseErrorKind::classify(error.as_ref());
         tracing::error!(
             course_id = %job.course_id,
             profile_id = %job.profile_id,
             %error,
+            ?database_error,
             "Repository completion could not be recorded"
         );
-        JobError::CompletionFailed
+        // Binding/lease validation is a job outcome. Infrastructure failures
+        // retain their SQLSTATE so the watch loop can retry or stop correctly.
+        if database_error.is_some_and(|kind| kind.recovery() == DatabaseRecovery::RejectedOperation)
+        {
+            JobError::CompletionFailed
+        } else {
+            JobError::Database(error)
+        }
     })?;
     Ok(())
 }
 
-/// Build the repository marker that binds a generated repository to one
-/// course and profile.
+/// Build the repository marker for one course and one profile. The marker
+/// binds a generated repository to them.
 fn repository_marker(course_id: Uuid, profile_id: Uuid) -> String {
     format!("ainigma:course_id={course_id};profile_id={profile_id}")
 }

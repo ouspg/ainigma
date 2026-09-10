@@ -342,18 +342,11 @@ async fn existing_membership_confirms_without_an_invitation() {
     assert_eq!(fake.call_count(op::INVITE_BY_USER_ID), 0);
     assert_eq!(fake.call_count(op::INVITE_BY_EMAIL), 0);
 
-    // Mentioning an active access again is a no-op, not another provider call.
+    // Polling the queued invitation after confirmation makes no provider call.
     let calls_after_confirmation = fake.calls().len();
-    invite_one_with_email(
-        &h.worker,
-        &fake,
-        course_id,
-        profile_id,
-        InvitationMethod::ExternalUserId,
-        None,
-    )
-    .await
-    .expect("active access invite is a no-op");
+    invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
+        .await
+        .expect("active access invite is a no-op");
     assert_eq!(fake.calls().len(), calls_after_confirmation);
 }
 

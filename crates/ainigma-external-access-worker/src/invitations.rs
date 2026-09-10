@@ -2,7 +2,6 @@ use crate::{
     database,
     platform::{ExternalPlatform, ProviderError, SemanticCode},
 };
-use clap::ValueEnum;
 use sqlx::PgPool;
 use std::error::Error;
 use uuid::Uuid;
@@ -14,37 +13,30 @@ pub(crate) struct InvitationSummary {
     pub failed: usize,
 }
 
-/// The invitation delivery method. The value matches the database enum.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub(crate) enum InvitationMethod {
+/// The invitation delivery method. The value is the same as the database
+/// enum value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InvitationMethod {
     Email,
     ExternalUserId,
 }
-impl InvitationMethod {
-    /// The database enum value.
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Email => "email",
-            Self::ExternalUserId => "external_user_id",
-        }
-    }
-}
 
-/// Provider effects are prepared separately from recording their outcome. A
-/// queue retry adopts existing invitations or confirms existing membership.
+/// The result of one provider invitation step. The worker records the result
+/// in a separate step. After a queue retry, the worker adopts an existing
+/// invitation or confirms an existing membership.
 enum InvitationOutcome {
     Member(String),
     Pending(String),
 }
 
-/// Prepare a provider effect for one invitation. Return the active member or
-/// the pending invitation ID. The worker records the outcome separately.
+/// Prepare the provider effect for one invitation. Return the active member,
+/// or the ID of the pending invitation. The worker records the result in a
+/// separate step.
 async fn prepare_invitation<P: ExternalPlatform>(
     platform: &P,
     data: &database::InvitationData,
     method: InvitationMethod,
     target: &str,
-    adopt_only: bool,
 ) -> Result<InvitationOutcome, ProviderError> {
     let login = if method == InvitationMethod::ExternalUserId {
         if let Some(login) = platform
@@ -63,11 +55,6 @@ async fn prepare_invitation<P: ExternalPlatform>(
         .await?
     {
         return Ok(InvitationOutcome::Pending(pending.id));
-    }
-    if adopt_only {
-        return Err(ProviderError::Semantic(
-            SemanticCode::PendingInvitationNotFound,
-        ));
     }
     let sent = match method {
         InvitationMethod::Email => {
@@ -97,88 +84,9 @@ async fn prepare_invitation<P: ExternalPlatform>(
     }
 }
 
-/// Record a manually sent invitation that already exists at the provider.
-/// This function never sends an invitation.
-pub(crate) async fn mark_invited_with_email<P: ExternalPlatform>(
-    database: &PgPool,
-    platform: &P,
-    course_id: Uuid,
-    profile_id: Uuid,
-    method: InvitationMethod,
-    email: Option<&str>,
-) -> Result<(), Box<dyn Error>> {
-    invite_manually(
-        database, platform, course_id, profile_id, method, email, true,
-    )
-    .await
-}
-
-/// Send one idempotent invitation for one access record, or adopt an existing
-/// invitation.
-pub(crate) async fn invite_one_with_email<P: ExternalPlatform>(
-    database: &PgPool,
-    platform: &P,
-    course_id: Uuid,
-    profile_id: Uuid,
-    method: InvitationMethod,
-    email: Option<&str>,
-) -> Result<(), Box<dyn Error>> {
-    invite_manually(
-        database, platform, course_id, profile_id, method, email, false,
-    )
-    .await
-}
-
-/// Run the shared manual invitation flow. `adopt_only` rejects a missing
-/// provider invitation instead of sending one.
-async fn invite_manually<P: ExternalPlatform>(
-    database: &PgPool,
-    platform: &P,
-    course_id: Uuid,
-    profile_id: Uuid,
-    method: InvitationMethod,
-    email: Option<&str>,
-    adopt_only: bool,
-) -> Result<(), Box<dyn Error>> {
-    let data = database::invitation_data(database, course_id, profile_id).await?;
-    if !platform.supports(&data.provider_kind, &data.provider_issuer) {
-        return Err("unsupported_external_provider".into());
-    }
-    if data.state == "active" {
-        return Ok(());
-    }
-    let target = invitation_target(&data, method, email)?;
-    match prepare_invitation(platform, &data, method, &target, adopt_only).await? {
-        InvitationOutcome::Member(login) => {
-            database::confirm_access(
-                database,
-                course_id,
-                profile_id,
-                &data.external_group_id,
-                &data.external_group_handle,
-                data.external_invitation_id.as_deref(),
-                &target,
-                &login,
-            )
-            .await?
-        }
-        InvitationOutcome::Pending(id) => {
-            database::record_invitation(
-                database,
-                course_id,
-                profile_id,
-                method.as_str(),
-                &target,
-                &id,
-            )
-            .await?
-        }
-    }
-    Ok(())
-}
-
-/// Process bounded PGMQ deliveries. Sending failures retain their classification
-/// and receive bounded delayed retries; database failures leave delivery pending.
+/// Process a limited number of PGMQ deliveries. A send failure keeps its
+/// error class and gets a delayed retry. A database failure leaves the
+/// delivery in the queue.
 pub(crate) async fn invite_pending<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -205,8 +113,8 @@ pub(crate) async fn invite_pending<P: ExternalPlatform>(
             Err(ProviderError::Semantic(
                 SemanticCode::UnsupportedExternalProvider,
             ))
-        } else if let Ok(target) = invitation_target(&data, method, None) {
-            prepare_invitation(platform, &data, method, &target, false).await
+        } else if let Ok(target) = invitation_target(&data, method) {
+            prepare_invitation(platform, &data, method, &target).await
         } else {
             Err(ProviderError::Semantic(
                 SemanticCode::InvalidInvitationTarget,
@@ -234,12 +142,11 @@ pub(crate) async fn invite_pending<P: ExternalPlatform>(
     Ok(summary)
 }
 
-/// Return the invitation target for one access record: the stable external
-/// user ID or a validated email address.
+/// Return the invitation target for one access record. The target is the
+/// stable external user ID or a checked email address.
 fn invitation_target(
     data: &database::InvitationData,
     method: InvitationMethod,
-    email: Option<&str>,
 ) -> Result<String, Box<dyn Error>> {
     match method {
         InvitationMethod::ExternalUserId => data
@@ -247,9 +154,9 @@ fn invitation_target(
             .clone()
             .ok_or_else(|| "external_identity_missing".into()),
         InvitationMethod::Email => {
-            let target = email
-                .or(data.invitation_target.as_deref())
-                .or(data.external_email.as_deref())
+            let target = data
+                .invitation_target
+                .as_deref()
                 .ok_or("invitation_email_missing")?;
             validate_email(
                 target,
@@ -260,8 +167,9 @@ fn invitation_target(
     }
 }
 
-/// Normalize and validate an email invitation target. Return an error when the
-/// address is malformed or when the course does not allow its domain.
+/// Check an email invitation target. Remove outer spaces and convert the
+/// address to lowercase. Return an error when the address is not valid or
+/// when the course does not allow its domain.
 fn validate_email(
     email: &str,
     domain_enforced: bool,

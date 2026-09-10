@@ -739,12 +739,13 @@ async fn unsupported_provider_instance_blocks_repository_jobs() {
     assert_eq!(summary.ready + summary.failed, 0);
 }
 
-/// The identity RPC itself fails (not: returns no identity), as during a
-/// database fault or a missing grant. The provider already succeeded, so the
-/// job must remain retryable and recover once the database works again.
+/// A missing identity RPC grant must stop the polling loop with the original
+/// database error. The provider step already succeeded. After the grant is
+/// restored, the worker must reclaim the lease and reuse the existing
+/// repository. It must not create a second repository.
 #[tokio::test]
 #[ignore = "requires a disposable local Supabase database"]
-async fn identity_rpc_failure_after_provider_success_is_recorded_as_retryable() {
+async fn identity_rpc_permission_failure_stops_polling_without_losing_provider_work() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 22).await;
     refresh_check(&h.admin, course_id, profile_id).await;
@@ -779,18 +780,19 @@ async fn identity_rpc_failure_after_provider_success_is_recorded_as_retryable() 
     .await
     .expect("restore identity RPC grant");
 
-    let recorded = recorded.expect("the database failure must be recorded");
-    assert!(!recorded);
+    let error = recorded.expect_err("the missing grant must reach the polling loop");
+    let kind = database::DatabaseErrorKind::classify(error.as_ref()).unwrap();
+    assert_eq!(kind, database::DatabaseErrorKind::InsufficientPrivilege);
+    assert_eq!(kind.recovery(), database::DatabaseRecovery::Stop);
     assert!(
         fake.has_repository(&expected_repository_name),
         "the provider side effect still happened"
     );
     let job = job_state(&h.admin, course_id, profile_id).await;
-    assert_eq!(job.state, "retry_wait");
+    assert_eq!(job.state, "provisioning");
     assert_eq!(
-        job.last_error.as_deref(),
-        Some("repository_completion_failed"),
-        "a database failure after provider success is retryable"
+        job.last_error, None,
+        "a permission error is not a provider failure"
     );
 
     // The database works again: the retry reuses the repository and completes.

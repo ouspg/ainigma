@@ -99,28 +99,44 @@ cargo run -p ainigma-external-access-worker -- poll
 # Keep polling. The interval is clamped to at least one second.
 cargo run -p ainigma-external-access-worker -- poll --watch --interval-seconds 30
 
-# Retry one approved access record using its verified email.
-cargo run -p ainigma-external-access-worker -- invite \
-  --by email --course-id COURSE_UUID --profile-id PROFILE_UUID
-
-# Invite an approved profile to a different configured email domain.
-cargo run -p ainigma-external-access-worker -- invite \
-  --by email --email person@student.oulu.fi \
-  --course-id COURSE_UUID --profile-id PROFILE_UUID
-
-# Adopt an invitation sent manually in GitHub.
-cargo run -p ainigma-external-access-worker -- mark-invited \
-  --course-id COURSE_UUID --profile-id PROFILE_UUID
-
-# Adopt one sent to an alternate configured email domain.
-cargo run -p ainigma-external-access-worker -- mark-invited \
-  --by email --email person@student.oulu.fi \
-  --course-id COURSE_UUID --profile-id PROFILE_UUID
 ```
 
-Invitations default to `--by external-user-id`. Email requires explicit `--by email`;
-normal approval requires a verified external ID and never falls back to email. `--course-id` and
-`--profile-id` can also filter a polling run.
+The only command is `poll`, with optional `--watch`, `--interval-seconds`, and
+`--full-sweep-seconds`.
+Every run processes all queued work for the configured providers. Course,
+profile, email and invitation method are database values, not CLI overrides.
+Normal approval requires a verified external ID and never falls back to email.
+Email dispatch requires an explicitly provisioned database row with
+`invitation_method = 'email'` and a non-empty `invitation_target`; its trigger
+enqueues a `course_invitations` job. The worker validates the target and allowed
+domains before contacting GitHub. A profile's email is never used as a fallback.
+Retries adopt pending provider invitations automatically, including invitations
+sent outside the worker. There is no separate manual-dispatch command.
+
+### Polling failures and logs
+
+Watch mode retries temporary database failures, including an unavailable
+database on startup, with exponential backoff and 20% jitter: initially 4–5
+seconds, capped at 48–60 seconds. A successful pass resets this backoff.
+Interrupted jobs retain their leases and recover through the normal queue
+claim/adoption path. Invalid configuration, credentials, permissions and schema
+errors terminate the process; one-shot polling returns an error without retrying.
+Provider failures keep their existing per-job retry and cooldown policies.
+
+SQLx and PostgreSQL errors are classified centrally in `src/database.rs`.
+`DatabaseErrorKind` names each recognized condition, and `DatabaseRecovery`
+defines its handling policy. Rejected RPC operations are handled by repository
+completion as job outcomes; they are not blindly retried by the polling loop.
+Unknown database errors stop polling, with their original diagnostic cause intact.
+
+Only an authoritative full reconciliation schedules the next sweep after
+`--full-sweep-seconds` (default 300). Failed sweeps use the same capped backoff
+and are retried on a subsequent poll once due. Provider cooldowns still apply.
+
+Both modes emit structured pass summaries with duration, invitation/repository
+outcomes, reconciled records, webhook dispositions and reconciliation authority.
+Active passes and recovery are logged at `info`; idle passes use `debug` with an
+`info` heartbeat at least every five minutes while passes keep completing.
 
 ## GitHub App authentication
 
@@ -176,9 +192,10 @@ access. Repository creation is never implicitly coupled to confirmation.
 
 `invitation_retention_days` on the external-group configuration defaults to 7.
 Unaccepted invitations become locally terminal after that deadline. This does
-not cancel an invitation or remove a user on GitHub; a fresh approved/manual
-attempt is needed to retry one after local expiry. Email is an optional,
-explicit manual flow; only its unresolved acceptance uses audit-log correlation.
+not cancel an invitation or remove a user on GitHub; a fresh approved request
+or explicitly queued email attempt is needed to retry one after local expiry.
+Email is an optional database-driven flow; only its unresolved acceptance uses
+audit-log correlation.
 The separate real-GitHub email fixture under `tests/` is for manual checks, not
 required durability testing.
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::invitations::mark_invited_with_email;
+use crate::platform::ExternalPlatform;
 
 // --- Invitation durability ---
 
@@ -25,18 +25,17 @@ async fn invitation_is_idempotent_across_worker_restarts() {
         .clone()
         .expect("the provider invitation is recorded");
 
-    // A restarted worker, retried manually by an operator: the recorded
-    // invitation is adopted, not re-sent.
-    invite_one_with_email(
+    // A restarted worker polls the same queue; the acknowledged delivery
+    // cannot cause a second invitation.
+    let summary = invite_pending(
         &h.worker,
         &fake.restart(),
-        course_id,
-        profile_id,
-        InvitationMethod::Email,
-        None,
+        Some(course_id),
+        Some(profile_id),
     )
     .await
-    .expect("manual retry");
+    .expect("restart pass");
+    assert_eq!(summary.started + summary.failed, 0);
     assert_eq!(
         fake.call_count(op::INVITE_BY_EMAIL),
         1,
@@ -81,42 +80,53 @@ async fn manual_invitation_is_adopted_without_sending() {
     );
 }
 
-/// The `invite` command on a record the worker believes is not started:
-/// the provider rejects the duplicate, and the worker adopts the existing
-/// pending invitation instead of failing the record.
+/// An explicit email job reaches the provider, but the worker does not record
+/// the result. After the lease expires, the worker must adopt the existing
+/// invitation. It must not send a second invitation.
 #[tokio::test]
 #[ignore = "requires a disposable local Supabase database"]
-async fn duplicate_provider_invitation_is_adopted_not_failed() {
+async fn queued_email_recovers_an_unrecorded_send_without_duplicate_effects() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 3).await;
     let fake = fixture_platform(OFFERING_KEY);
     let invitation_email = fixture_invitation_target(OFFERING_KEY, 3);
-    let (_group_id, group_handle) = fixture_group(OFFERING_KEY);
-    let invitation_id = fake.seed_pending_invitation(&group_handle, &invitation_email);
-
-    invite_one_with_email(
+    let (_, group_handle) = fixture_group(OFFERING_KEY);
+    let claim = database::claim_invitation(
         &h.worker,
-        &fake,
-        course_id,
-        profile_id,
-        InvitationMethod::Email,
-        None,
+        &fixture_provider_kind(OFFERING_KEY),
+        Some(course_id),
+        Some(profile_id),
     )
     .await
-    .expect("the duplicate is adopted, not failed");
-    assert_eq!(
-        fake.call_count(op::INVITE_BY_EMAIL),
-        0,
-        "existing invitation is adopted before sending"
-    );
+    .unwrap()
+    .unwrap();
+    assert_eq!(claim.invitation_method, "email");
+    let invitation = fake
+        .invite_by_email(&group_handle, &invitation_email)
+        .await
+        .unwrap();
+
+    // The process died before complete_invitation. Only the provider knows
+    // the invitation ID; the next worker must find and adopt it.
+    expire_invitation(&h, course_id, profile_id).await;
+    let summary = invite_pending(
+        &h.worker,
+        &fake.restart(),
+        Some(course_id),
+        Some(profile_id),
+    )
+    .await
+    .unwrap();
+    assert_eq!(summary.started, 1);
+    assert_eq!(fake.call_count(op::INVITE_BY_EMAIL), 1);
+    assert_eq!(fake.call_count(op::INVITE_BY_USER_ID), 0);
     let access = access_state(&h.admin, course_id, profile_id).await;
     assert_eq!(access.state, "invitation_pending");
-    assert_eq!(access.failure_code, None, "no failure is recorded");
     assert_eq!(
         access.external_invitation_id.as_deref(),
-        Some(invitation_id.as_str()),
-        "the existing invitation is adopted"
+        Some(invitation.id.as_str())
     );
+    assert_eq!(access.failure_code, None);
 }
 
 /// A transient send failure is retried only after PGMQ backoff. Restarting
@@ -237,67 +247,35 @@ async fn invitation_failures_exhaust_after_bounded_attempts_with_growing_backoff
     );
 }
 
-/// The `mark-invited` command is adoption-only: it records an invitation a
-/// human already sent and never sends one itself.
+/// The worker sends an email only for an email job with an explicit target.
+/// A missing target must not use the profile email. The worker must reject a
+/// domain that the course does not allow before it contacts the provider.
 #[tokio::test]
 #[ignore = "requires a disposable local Supabase database"]
-async fn mark_invited_adopts_a_pending_invitation_and_fails_without_one() {
+async fn queued_email_requires_an_explicit_allowed_target() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
-    request_and_approve(&h, auth_id).await;
-    let fake = fixture_platform(OFFERING_KEY);
-    let invitation_email = format!(
-        "adopt-{}@{}",
-        auth_id.simple(),
-        fixture_email_domain(OFFERING_KEY)
-    );
-
-    // No provider invitation exists: adoption fails without sending.
-    let error = mark_invited_with_email(
-        &h.worker,
-        &fake,
-        course_id,
-        profile_id,
-        InvitationMethod::Email,
-        Some(&invitation_email),
-    )
-    .await
-    .expect_err("there is nothing to adopt");
-    assert!(
-        error.to_string().contains("pending_invitation_not_found"),
-        "unexpected error: {error}"
-    );
-    assert_eq!(
-        access_state(&h.admin, course_id, profile_id).await.state,
-        "not_started"
-    );
-    assert_eq!(fake.call_count(op::INVITE_BY_EMAIL), 0);
-
-    // A manually sent invitation is adopted verbatim.
-    let (_group_id, group_handle) = fixture_group(OFFERING_KEY);
-    let invitation_id = fake.seed_pending_invitation(&group_handle, &invitation_email);
-    mark_invited_with_email(
-        &h.worker,
-        &fake,
-        course_id,
-        profile_id,
-        InvitationMethod::Email,
-        Some(&invitation_email),
-    )
-    .await
-    .expect("the manual invitation is adopted");
-    let access = access_state(&h.admin, course_id, profile_id).await;
-    assert_eq!(access.state, "invitation_pending");
-    assert_eq!(access.failure_code, None);
-    assert_eq!(
-        access.external_invitation_id.as_deref(),
-        Some(invitation_id.as_str())
-    );
-    assert_eq!(
-        fake.call_count(op::INVITE_BY_EMAIL),
-        0,
-        "adoption never sends"
-    );
+    for target in [None, Some("student@not-allowed.invalid")] {
+        let (auth_id, course_id, profile_id) = learner(&h).await;
+        request_and_approve(&h, auth_id).await;
+        // Model a malformed privileged email enqueue. Even if a bad row
+        // reaches the queue, dispatch must validate it before contacting GitHub.
+        sqlx::query("update private.external_course_access set invitation_method = 'email', invitation_target = $3 where course_id = $1 and profile_id = $2")
+            .bind(course_id).bind(profile_id).bind(target).execute(&h.admin).await.unwrap();
+        let fake = fixture_platform(OFFERING_KEY);
+        let summary = invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
+            .await
+            .unwrap();
+        assert_eq!(summary.failed, 1);
+        let access = access_state(&h.admin, course_id, profile_id).await;
+        assert_eq!(
+            access.failure_code.as_deref(),
+            Some("invalid_invitation_target")
+        );
+        assert!(
+            fake.calls().is_empty(),
+            "invalid targets never contact the provider"
+        );
+    }
 }
 
 /// A competing operator can send an invitation between the worker's pending
@@ -341,9 +319,8 @@ async fn a_raced_duplicate_invitation_is_adopted_without_sending_again() {
     );
 }
 
-/// A provider instance the worker does not support fails the invitation
-/// record instead of sending, and the manual command refuses the same
-/// configuration without changing any record.
+/// The worker does not support a provider instance. The worker records the
+/// invitation as failed and does not send it.
 #[tokio::test]
 #[ignore = "requires a disposable local Supabase database"]
 async fn unsupported_provider_instance_is_recorded_and_never_sent() {
@@ -365,17 +342,4 @@ async fn unsupported_provider_instance_is_recorded_and_never_sent() {
     );
     assert_eq!(fake.call_count(op::INVITE_BY_USER_ID), 0);
     assert_eq!(fake.call_count(op::ACTIVE_MEMBER), 0);
-
-    // The manual command refuses the unsupported instance before any call.
-    let error = invite_one_with_email(
-        &h.worker,
-        &fake,
-        course_id,
-        profile_id,
-        InvitationMethod::ExternalUserId,
-        None,
-    )
-    .await
-    .expect_err("unsupported provider");
-    assert!(error.to_string().contains("unsupported_external_provider"));
 }

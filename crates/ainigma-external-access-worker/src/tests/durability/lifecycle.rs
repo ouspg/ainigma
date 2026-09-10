@@ -273,16 +273,12 @@ async fn cancelled_id_invitation_expires_after_configured_days() {
     let h = harness().await;
     let (auth_id, course_id, profile_id) = learner(&h).await;
     request_and_approve(&h, auth_id).await;
-    database::record_invitation(
-        &h.worker,
-        course_id,
-        profile_id,
-        "external_user_id",
-        &auth_id.to_string(),
-        "cancelled-invitation",
-    )
-    .await
-    .unwrap();
+    let sender = fixture_platform(OFFERING_KEY);
+    sender.add_user(&auth_id.to_string(), "expiry-student");
+    invite_pending(&h.worker, &sender, Some(course_id), Some(profile_id))
+        .await
+        .unwrap();
+    // A fresh provider snapshot with no invitation simulates cancellation.
     let fake = fixture_platform(OFFERING_KEY);
     poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
         .await

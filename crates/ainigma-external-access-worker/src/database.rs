@@ -2,6 +2,157 @@ use sqlx::{PgPool, Row};
 use std::error::Error;
 use uuid::Uuid;
 
+/// The recovery policy for the database error handlers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DatabaseRecovery {
+    /// The connection failed, or the server is temporarily unavailable.
+    /// Retry the pass after a backoff delay. The queue leases control the
+    /// recovery.
+    RetryPass,
+    /// The server rejected the input or the current domain state. A workflow
+    /// can record a bounded job retry. The polling loop must not retry this
+    /// error.
+    RejectedOperation,
+    /// The configuration, the permissions, the schema, or the client is
+    /// wrong, or the error is unknown. Keep the cause and stop polling.
+    Stop,
+}
+
+/// The database conditions that this worker identifies. Unknown server errors
+/// and unknown SQLx errors have their own variants. The default policy for
+/// those variants is to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DatabaseErrorKind {
+    Transport,
+    PoolTimedOut,
+    PoolClosed,
+    ClientConfiguration,
+    ClientError,
+    ConnectionException,
+    UnableToEstablishConnection,
+    ConnectionDoesNotExist,
+    ConnectionFailure,
+    TransactionResolutionUnknown,
+    SerializationFailure,
+    StatementCompletionUnknown,
+    DeadlockDetected,
+    TooManyConnections,
+    LockNotAvailable,
+    QueryCanceled,
+    AdminShutdown,
+    CrashShutdown,
+    CannotConnectNow,
+    IdleSessionTimeout,
+    /// The lease, the repository binding, or an authorization precondition is
+    /// no longer correct. This condition alone does not show that the database
+    /// is unavailable.
+    ObjectNotInPrerequisiteState,
+    /// The RPC rejected one of its arguments.
+    InvalidParameterValue,
+    /// The RPC did not find the database record that it needs.
+    NoDataFound,
+    InvalidPassword,
+    InsufficientPrivilege,
+    UndefinedTable,
+    UndefinedFunction,
+    InvalidCatalogName,
+    ProtocolViolation,
+    UnknownSqlState,
+}
+
+impl DatabaseErrorKind {
+    /// Inspect the error chain at the handling boundary. The function returns
+    /// `None` for an error that is not from the database. It maps each SQLx
+    /// error to a named condition.
+    pub(crate) fn classify(mut error: &(dyn Error + 'static)) -> Option<Self> {
+        loop {
+            if let Some(error) = error.downcast_ref::<sqlx::Error>() {
+                return Some(match error {
+                    sqlx::Error::Io(_) => Self::Transport,
+                    sqlx::Error::PoolTimedOut => Self::PoolTimedOut,
+                    sqlx::Error::PoolClosed => Self::PoolClosed,
+                    sqlx::Error::Configuration(_) => Self::ClientConfiguration,
+                    sqlx::Error::Database(error) => error
+                        .code()
+                        .map_or(Self::UnknownSqlState, |code| Self::from_sqlstate(&code)),
+                    _ => Self::ClientError,
+                });
+            }
+            error = error.source()?;
+        }
+    }
+
+    /// The SQLSTATE literals occur only in this decoder and in its contract
+    /// tests.
+    fn from_sqlstate(code: &str) -> Self {
+        match code {
+            "08000" => Self::ConnectionException,
+            "08001" => Self::UnableToEstablishConnection,
+            "08003" => Self::ConnectionDoesNotExist,
+            "08006" => Self::ConnectionFailure,
+            "08007" => Self::TransactionResolutionUnknown,
+            "40001" => Self::SerializationFailure,
+            "40003" => Self::StatementCompletionUnknown,
+            "40P01" => Self::DeadlockDetected,
+            "53300" => Self::TooManyConnections,
+            "55P03" => Self::LockNotAvailable,
+            "57014" => Self::QueryCanceled,
+            "57P01" => Self::AdminShutdown,
+            "57P02" => Self::CrashShutdown,
+            "57P03" => Self::CannotConnectNow,
+            "57P05" => Self::IdleSessionTimeout,
+            "55000" => Self::ObjectNotInPrerequisiteState,
+            "22023" => Self::InvalidParameterValue,
+            "P0002" => Self::NoDataFound,
+            "28P01" => Self::InvalidPassword,
+            "42501" => Self::InsufficientPrivilege,
+            "42P01" => Self::UndefinedTable,
+            "42883" => Self::UndefinedFunction,
+            "3D000" => Self::InvalidCatalogName,
+            "08P01" => Self::ProtocolViolation,
+            _ => Self::UnknownSqlState,
+        }
+    }
+
+    /// Match every condition. A new condition needs an explicit policy.
+    pub(crate) fn recovery(self) -> DatabaseRecovery {
+        match self {
+            Self::Transport
+            | Self::PoolTimedOut
+            | Self::ConnectionException
+            | Self::UnableToEstablishConnection
+            | Self::ConnectionDoesNotExist
+            | Self::ConnectionFailure
+            | Self::TransactionResolutionUnknown
+            | Self::SerializationFailure
+            | Self::StatementCompletionUnknown
+            | Self::DeadlockDetected
+            | Self::TooManyConnections
+            | Self::LockNotAvailable
+            | Self::QueryCanceled
+            | Self::AdminShutdown
+            | Self::CrashShutdown
+            | Self::CannotConnectNow
+            | Self::IdleSessionTimeout => DatabaseRecovery::RetryPass,
+
+            Self::ObjectNotInPrerequisiteState
+            | Self::InvalidParameterValue
+            | Self::NoDataFound => DatabaseRecovery::RejectedOperation,
+
+            Self::PoolClosed
+            | Self::ClientConfiguration
+            | Self::ClientError
+            | Self::InvalidPassword
+            | Self::InsufficientPrivilege
+            | Self::UndefinedTable
+            | Self::UndefinedFunction
+            | Self::InvalidCatalogName
+            | Self::ProtocolViolation
+            | Self::UnknownSqlState => DatabaseRecovery::Stop,
+        }
+    }
+}
+
 /// The invitation fields for one approved external access record.
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct InvitationData {
@@ -13,11 +164,9 @@ pub(crate) struct InvitationData {
     pub external_group_id: String,
     /// The approved stable external user ID, if the request has one.
     pub external_user_id: Option<String>,
-    pub external_email: Option<String>,
-    /// The recorded invitation target. The value can be null for email rows.
+    /// An email job needs an explicit target. An ID job uses the
+    /// `external_user_id` value.
     pub invitation_target: Option<String>,
-    pub external_invitation_id: Option<String>,
-    pub state: String,
     pub email_domain_enforced: bool,
     pub email_domain_suffixes: Vec<String>,
 }
@@ -35,8 +184,10 @@ pub(crate) struct AccessToReconcile {
     pub provider_issuer: String,
     pub expected_external_group_id: String,
     pub expected_external_group_handle: String,
+    /// The invitation delivery method of the queued job.
     pub invitation_method: String,
     pub external_user_id: Option<String>,
+    /// The cached provider handle. The handle can change.
     pub external_user_handle: Option<String>,
     pub external_invitation_id: Option<String>,
     pub state: String,
@@ -94,8 +245,7 @@ pub(crate) async fn invitation_data(
         r#"select a.provider_kind, a.provider_issuer,
                   a.expected_external_group_handle as external_group_handle,
                   a.expected_external_group_id as external_group_id,
-                  a.external_user_id, a.external_invitation_id,
-                  a.external_email, a.invitation_target, a.state::text,
+                  a.external_user_id, a.invitation_target,
                   g.email_domain_enforced,
                   array(select d.domain_suffix from private.course_definition_external_email_domains d
                     where d.course_definition_key = g.course_definition_key) as email_domain_suffixes
@@ -105,29 +255,6 @@ pub(crate) async fn invitation_data(
            where a.course_id = $1 and a.profile_id = $2"#
     ).bind(course_id).bind(profile_id).fetch_optional(database).await?
         .ok_or("approved external access record not found")?)
-}
-
-/// Record a sent or adopted provider invitation. A repeated call with the
-/// same values is a no-op.
-pub(crate) async fn record_invitation(
-    database: &PgPool,
-    course_id: Uuid,
-    profile_id: Uuid,
-    method: &str,
-    target: &str,
-    external_invitation_id: &str,
-) -> Result<(), Box<dyn Error>> {
-    sqlx::query!(
-        "select private.record_external_course_access_invitation($1, $2, $3::text::private.external_invitation_method, $4, $5)",
-        course_id,
-        profile_id,
-        method,
-        target,
-        external_invitation_id
-    )
-    .execute(database)
-    .await?;
-    Ok(())
 }
 
 /// List the access records for one provider kind. Revoked records are
@@ -333,32 +460,6 @@ pub(crate) async fn claim_repository_job(
     .transpose()
 }
 
-/// Read the provider kind and issuer for one approved access record. The
-/// command-line tools use this function to select an adapter.
-pub(crate) async fn external_provider_for_access(
-    database: &PgPool,
-    course_id: Uuid,
-    profile_id: Uuid,
-) -> Result<(String, String), Box<dyn Error>> {
-    let row = sqlx::query!(
-        r#"select provider_kind, provider_issuer
-           from private.list_external_course_access_to_reconcile()
-           where course_id = $1 and profile_id = $2"#,
-        course_id,
-        profile_id
-    )
-    .fetch_optional(database)
-    .await?
-    .ok_or("approved external access record not found")?;
-
-    Ok((
-        row.provider_kind
-            .ok_or("database returned no external provider kind")?,
-        row.provider_issuer
-            .ok_or("database returned no external provider issuer")?,
-    ))
-}
-
 /// Record a completed repository job for the given lease. The database rejects
 /// a stale lease and a different repository binding.
 pub(crate) async fn complete_repository_job(
@@ -447,4 +548,106 @@ pub(crate) async fn complete_webhook_event(
     .execute(database)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::{DatabaseErrorKind as Kind, DatabaseRecovery as Recovery};
+
+    /// Keep the server contract stable. A connection failure and a contention
+    /// failure are retryable. An RPC rejection is a workflow decision. An
+    /// unknown code stops the work.
+    #[test]
+    fn sqlstates_have_named_conditions_and_explicit_recovery() {
+        let cases = [
+            ("08000", Kind::ConnectionException, Recovery::RetryPass),
+            (
+                "08001",
+                Kind::UnableToEstablishConnection,
+                Recovery::RetryPass,
+            ),
+            ("08003", Kind::ConnectionDoesNotExist, Recovery::RetryPass),
+            ("08006", Kind::ConnectionFailure, Recovery::RetryPass),
+            (
+                "08007",
+                Kind::TransactionResolutionUnknown,
+                Recovery::RetryPass,
+            ),
+            ("40001", Kind::SerializationFailure, Recovery::RetryPass),
+            (
+                "40003",
+                Kind::StatementCompletionUnknown,
+                Recovery::RetryPass,
+            ),
+            ("40P01", Kind::DeadlockDetected, Recovery::RetryPass),
+            ("53300", Kind::TooManyConnections, Recovery::RetryPass),
+            ("55P03", Kind::LockNotAvailable, Recovery::RetryPass),
+            ("57014", Kind::QueryCanceled, Recovery::RetryPass),
+            ("57P01", Kind::AdminShutdown, Recovery::RetryPass),
+            ("57P02", Kind::CrashShutdown, Recovery::RetryPass),
+            ("57P03", Kind::CannotConnectNow, Recovery::RetryPass),
+            ("57P05", Kind::IdleSessionTimeout, Recovery::RetryPass),
+            (
+                "55000",
+                Kind::ObjectNotInPrerequisiteState,
+                Recovery::RejectedOperation,
+            ),
+            (
+                "22023",
+                Kind::InvalidParameterValue,
+                Recovery::RejectedOperation,
+            ),
+            ("P0002", Kind::NoDataFound, Recovery::RejectedOperation),
+            ("28P01", Kind::InvalidPassword, Recovery::Stop),
+            ("42501", Kind::InsufficientPrivilege, Recovery::Stop),
+            ("42P01", Kind::UndefinedTable, Recovery::Stop),
+            ("42883", Kind::UndefinedFunction, Recovery::Stop),
+            ("3D000", Kind::InvalidCatalogName, Recovery::Stop),
+            ("08P01", Kind::ProtocolViolation, Recovery::Stop),
+            ("XX000", Kind::UnknownSqlState, Recovery::Stop),
+            ("ZZ999", Kind::UnknownSqlState, Recovery::Stop),
+        ];
+        for (code, kind, recovery) in cases {
+            assert_eq!(Kind::from_sqlstate(code), kind, "{code}");
+            assert_eq!(kind.recovery(), recovery, "{code}");
+        }
+    }
+
+    /// Check that SQLx transport errors and pool errors use the same policy as
+    /// server errors. Check also that an unrelated error does not look like a
+    /// database outage.
+    #[test]
+    fn classifies_client_errors_without_losing_the_source() {
+        let cases = [
+            (
+                sqlx::Error::Io(std::io::ErrorKind::ConnectionReset.into()),
+                Kind::Transport,
+                Recovery::RetryPass,
+            ),
+            (
+                sqlx::Error::PoolTimedOut,
+                Kind::PoolTimedOut,
+                Recovery::RetryPass,
+            ),
+            (sqlx::Error::PoolClosed, Kind::PoolClosed, Recovery::Stop),
+            (
+                sqlx::Error::Configuration("bad URL".into()),
+                Kind::ClientConfiguration,
+                Recovery::Stop,
+            ),
+            (
+                sqlx::Error::ColumnNotFound("missing".into()),
+                Kind::ClientError,
+                Recovery::Stop,
+            ),
+        ];
+        for (error, kind, recovery) in cases {
+            assert_eq!(Kind::classify(&error), Some(kind));
+            assert_eq!(kind.recovery(), recovery);
+        }
+        assert_eq!(
+            Kind::classify(&std::io::Error::from(std::io::ErrorKind::TimedOut)),
+            None
+        );
+    }
 }

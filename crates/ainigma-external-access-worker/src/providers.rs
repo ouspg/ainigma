@@ -222,15 +222,4 @@ impl PlatformRegistry {
     pub(crate) fn iter(&self) -> impl Iterator<Item = &ConfiguredPlatform> {
         self.platforms.iter()
     }
-
-    /// Return the adapter for one provider instance, if the registry has one.
-    pub(crate) fn find(
-        &self,
-        provider_kind: &str,
-        provider_issuer: &str,
-    ) -> Option<&ConfiguredPlatform> {
-        self.platforms
-            .iter()
-            .find(|platform| platform.supports(provider_kind, provider_issuer))
-    }
 }

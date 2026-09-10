@@ -3,6 +3,7 @@ mod github;
 mod http;
 mod invitations;
 mod platform;
+mod polling;
 mod providers;
 mod reconciliation;
 mod repositories;
@@ -10,218 +11,105 @@ mod repositories;
 mod tests;
 
 use clap::{Parser, Subcommand};
-use invitations::InvitationMethod;
-use platform::ExternalPlatform;
 use providers::PlatformRegistry;
 use sqlx::postgres::PgPoolOptions;
-use std::{
-    env,
-    error::Error,
-    time::{Duration, Instant},
-};
-use uuid::Uuid;
+use std::{env, error::Error, time::Duration};
 
-/// The worker command line.
+/// All work and invitation targets come from the database queues.
 #[derive(Debug, Parser)]
 #[command(
     name = "ainigma-external-access-worker",
-    about = "Start external course invitations and reconcile course access"
+    about = "Process queued external course access and repository work"
 )]
 struct Arguments {
     #[command(subcommand)]
     command: Command,
 }
 
-/// The supported worker commands.
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Send one idempotent external-provider group invitation by email or stable user ID.
-    Invite {
-        #[arg(long)]
-        course_id: Uuid,
-        #[arg(long)]
-        profile_id: Uuid,
-        /// Override the target email for an approved profile. The address is
-        /// domain-limited and recorded as the invitation target.
-        #[arg(long)]
-        email: Option<String>,
-        #[arg(long, value_enum, default_value_t = InvitationMethod::ExternalUserId)]
-        by: InvitationMethod,
-    },
-    /// Record a manually sent invitation found in the provider's pending invitations.
-    MarkInvited {
-        #[arg(long)]
-        course_id: Uuid,
-        #[arg(long)]
-        profile_id: Uuid,
-        /// Override the target email when adopting a manually sent invitation.
-        #[arg(long)]
-        email: Option<String>,
-        #[arg(long, value_enum, default_value_t = InvitationMethod::ExternalUserId)]
-        by: InvitationMethod,
-    },
-    /// Reconcile external-provider access and requested repositories once, or watch continuously.
+    /// Process the queued work one time, or watch continuously.
     Poll {
-        #[arg(long, default_value_t = false)]
+        /// Keep polling after the first pass.
+        #[arg(long)]
         watch: bool,
+        /// The number of seconds between passes in watch mode. The minimum
+        /// value is one second.
         #[arg(long, default_value_t = 30)]
         interval_seconds: u64,
-        #[arg(long)]
-        course_id: Option<Uuid>,
-        #[arg(long)]
-        profile_id: Option<Uuid>,
+        /// The number of seconds between complete reconciliation sweeps. The
+        /// minimum value is one second.
+        #[arg(long, default_value_t = 300)]
+        full_sweep_seconds: u64,
     },
 }
 
-/// Run the selected worker command.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    tracing_subscriber::fmt::init();
-
-    let arguments = Arguments::parse();
-    let database_url = required_env("DATABASE_URL")?;
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+    let Arguments {
+        command:
+            Command::Poll {
+                watch,
+                interval_seconds,
+                full_sweep_seconds,
+            },
+    } = Arguments::parse();
+    // Parse configuration immediately, but let the polling loop handle an
+    // unavailable database on the first pass just like a later outage.
     let database = PgPoolOptions::new()
         .max_connections(5)
-        .connect(&database_url)
-        .await?;
+        .connect_lazy(&required_env("DATABASE_URL")?)?;
     let platforms = PlatformRegistry::from_env().await?;
-
-    match arguments.command {
-        Command::Invite {
-            course_id,
-            profile_id,
-            email,
-            by,
-        } => {
-            if email.is_some() && by != InvitationMethod::Email {
-                return Err("--email can only be used with --by email".into());
-            }
-            let (provider_kind, provider_issuer) =
-                database::external_provider_for_access(&database, course_id, profile_id).await?;
-            let platform = platforms
-                .find(&provider_kind, &provider_issuer)
-                .ok_or_else(|| {
-                    format!(
-                        "no configured adapter supports provider {provider_kind} ({provider_issuer})"
-                    )
-                })?;
-            invitations::invite_one_with_email(
+    let mut schedules = Default::default();
+    let full_sweep_interval = Duration::from_secs(full_sweep_seconds.max(1));
+    polling::run(
+        watch,
+        Duration::from_secs(interval_seconds.max(1)),
+        async || {
+            polling::poll_pass(
                 &database,
-                platform,
-                course_id,
-                profile_id,
-                by,
-                email.as_deref(),
+                platforms.iter(),
+                &mut schedules,
+                full_sweep_interval,
             )
-            .await?;
-            println!(
-                "processed {provider_kind} {by:?} invitation for course {course_id}, profile {profile_id}"
-            );
-        }
-        Command::MarkInvited {
-            course_id,
-            profile_id,
-            email,
-            by,
-        } => {
-            if email.is_some() && by != InvitationMethod::Email {
-                return Err("--email can only be used with --by email".into());
-            }
-            let (provider_kind, provider_issuer) =
-                database::external_provider_for_access(&database, course_id, profile_id).await?;
-            let platform = platforms
-                .find(&provider_kind, &provider_issuer)
-                .ok_or_else(|| {
-                    format!(
-                        "no configured adapter supports provider {provider_kind} ({provider_issuer})"
-                    )
-                })?;
-            invitations::mark_invited_with_email(
-                &database,
-                platform,
-                course_id,
-                profile_id,
-                by,
-                email.as_deref(),
-            )
-            .await?;
-            println!(
-                "marked {provider_kind} invitation pending for course {course_id}, profile {profile_id}"
-            );
-        }
-        Command::Poll {
-            watch,
-            interval_seconds,
-            course_id,
-            profile_id,
-        } => {
-            let mut last_full_reconciliation = std::collections::HashMap::new();
-            loop {
-                let mut count = 0;
-                let mut webhook_acknowledged = 0;
-                let mut webhook_leased = 0;
-                let mut invitation_summary = invitations::InvitationSummary::default();
-                let mut repository_summary = repositories::ProvisioningSummary::default();
-                for platform in platforms.iter() {
-                    if platform.is_rate_limited() {
-                        continue;
-                    }
-                    // Process durable hints immediately; stable-ID hints use
-                    // a direct provider check. A periodic full pass recovers
-                    // missed webhooks and membership removals. Failed or
-                    // rate-limited work remains leased for retry.
-                    let force_full_reconciliation = last_full_reconciliation
-                        .get(platform.kind())
-                        .is_none_or(|last: &Instant| last.elapsed() >= Duration::from_secs(5 * 60));
-                    let outcome = reconciliation::poll_with_webhooks(
-                        &database,
-                        platform,
-                        course_id,
-                        profile_id,
-                        force_full_reconciliation,
-                    )
-                    .await?;
-                    if force_full_reconciliation {
-                        last_full_reconciliation.insert(platform.kind(), Instant::now());
-                    }
-                    count += outcome.reconciled;
-                    webhook_acknowledged += outcome.webhooks_acknowledged;
-                    webhook_leased += outcome.webhooks_leased;
-                    let summary =
-                        invitations::invite_pending(&database, platform, course_id, profile_id)
-                            .await?;
-                    invitation_summary.started += summary.started;
-                    invitation_summary.failed += summary.failed;
-                    let summary = repositories::provision_repositories(
-                        &database, platform, course_id, profile_id,
-                    )
-                    .await?;
-                    repository_summary.ready += summary.ready;
-                    repository_summary.failed += summary.failed;
-                }
-
-                if !watch {
-                    println!(
-                        "processed {} invitation(s), recorded {} invitation failure(s), reconciled {count} external access record(s); {} requested repository job(s) became ready and {} recorded a failure; acknowledged {} webhook delivery(ies) and kept {} leased for retry",
-                        invitation_summary.started,
-                        invitation_summary.failed,
-                        repository_summary.ready,
-                        repository_summary.failed,
-                        webhook_acknowledged,
-                        webhook_leased
-                    );
-                    break;
-                }
-
-                tokio::time::sleep(Duration::from_secs(interval_seconds.max(1))).await;
-            }
-        }
-    }
-
-    Ok(())
+            .await
+        },
+    )
+    .await
 }
 
-/// Read a required environment variable. Return an error when it is absent.
+/// Read a required environment variable. Return an error when the variable is
+/// absent.
 fn required_env(name: &str) -> Result<String, Box<dyn Error>> {
     env::var(name).map_err(|_| format!("{name} must be set").into())
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    /// The CLI can only poll the queues. An operator command cannot set an
+    /// identity or a delivery method.
+    #[test]
+    fn accepts_polling_and_rejects_manual_dispatch_and_filters() {
+        assert!(Arguments::try_parse_from(["worker", "poll"]).is_ok());
+        assert!(
+            Arguments::try_parse_from(["worker", "poll", "--watch", "--interval-seconds", "5"])
+                .is_ok()
+        );
+        assert!(
+            Arguments::try_parse_from(["worker", "poll", "--full-sweep-seconds", "60"]).is_ok()
+        );
+        for command in ["invite", "mark-invited"] {
+            assert!(Arguments::try_parse_from(["worker", command]).is_err());
+        }
+        for option in ["--course-id", "--profile-id", "--email", "--by"] {
+            assert!(Arguments::try_parse_from(["worker", "poll", option, "value"]).is_err());
+        }
+    }
 }

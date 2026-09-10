@@ -88,9 +88,9 @@ impl GithubRepository {
 
         let expected_template = format!("{template_owner}/{template_name}");
         let Some(template) = &self.template_repository else {
+            // Do not log the repository name. It contains the provider handle.
             tracing::warn!(
                 expected_template,
-                repository = self.name,
                 "GitHub repository response does not include template provenance"
             );
             return Err(ProviderError::Semantic(
@@ -98,10 +98,10 @@ impl GithubRepository {
             ));
         };
         if !template.full_name.eq_ignore_ascii_case(&expected_template) {
+            // Do not log the repository name. It contains the provider handle.
             tracing::warn!(
                 expected_template,
                 actual_template = template.full_name,
-                repository = self.name,
                 "GitHub repository was generated from an unexpected template"
             );
             return Err(ProviderError::Semantic(

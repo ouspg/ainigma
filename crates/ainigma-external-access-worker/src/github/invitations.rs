@@ -90,15 +90,20 @@ async fn invitation_response(
         .map(GithubPendingInvitation::into_platform)
 }
 
-/// Find a pending organization invitation for a username or email.
+/// Find a pending organization invitation for a username or email. The
+/// conditional cache supplies the invitation pages.
 pub(crate) async fn find_pending_invitation(
     github: &Client,
+    cache: &snapshot::ConditionalCache,
+    max_list_pages: u32,
     api_url: &str,
     organization: &str,
     github_username: Option<&str>,
     github_email: Option<&str>,
 ) -> Result<Option<PendingInvitation>, ProviderError> {
-    let invitations = snapshot::list_pending_invitations(github, api_url, organization).await?;
+    let invitations =
+        snapshot::list_pending_invitations(github, cache, max_list_pages, api_url, organization)
+            .await?;
     Ok(invitations.into_iter().find(|invitation| {
         github_username.is_some_and(|username| invitation.login.as_deref() == Some(username))
             || invitation

@@ -148,6 +148,10 @@ struct State {
     /// a competing operator creates at the same time (see
     /// [`FakePlatform::race_next_invitation`]).
     pending_races: Vec<String>,
+    /// Members that an organization snapshot omits while a direct membership
+    /// check still reports them. This models a page boundary that moves while
+    /// the worker reads the member list.
+    snapshot_omissions: Vec<String>,
     sequence: u64,
 }
 
@@ -173,6 +177,7 @@ impl Default for State {
             rate_limited_until: None,
             rejected_issuer: None,
             pending_races: Vec::new(),
+            snapshot_omissions: Vec::new(),
             sequence: 0,
         }
     }
@@ -296,6 +301,12 @@ impl FakePlatform {
     /// Remove every organization member. The users and the invitations stay.
     pub(super) fn remove_all_members(&self) {
         self.state().members.clear();
+    }
+
+    /// Omit a member from organization snapshots only. A direct `active_member`
+    /// check still reports the membership, as during page-number drift.
+    pub(super) fn omit_from_snapshot(&self, user_id: &str) {
+        self.state().snapshot_omissions.push(user_id.to_owned());
     }
 
     /// A pending invitation sent outside the worker, e.g. manually in the
@@ -752,7 +763,17 @@ impl ExternalPlatform for FakePlatform {
                 status: 404,
             });
         }
-        let active_members = state.members.clone();
+        let active_members = state
+            .members
+            .iter()
+            .filter(|(user_id, _)| {
+                !state
+                    .snapshot_omissions
+                    .iter()
+                    .any(|omitted| omitted == *user_id)
+            })
+            .map(|(user_id, login)| (user_id.to_string(), login.to_string()))
+            .collect();
         let pending_invitations = state
             .invitations
             .iter()

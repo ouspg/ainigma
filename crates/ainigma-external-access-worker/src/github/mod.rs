@@ -19,12 +19,37 @@ use tokio::sync::Mutex;
 
 const DEFAULT_API_URL: &str = "https://api.github.com";
 
+/// The runtime limits for one GitHub adapter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GithubLimits {
+    /// The maximum pages one provider listing may read. A listing that needs
+    /// more pages fails with `provider_pagination_limit_exceeded`.
+    pub(crate) max_list_pages: u32,
+    /// The maximum pages that one worker process keeps in the conditional
+    /// cache.
+    pub(crate) max_cache_pages: usize,
+}
+
+impl Default for GithubLimits {
+    fn default() -> Self {
+        Self {
+            max_list_pages: 50,
+            max_cache_pages: 512,
+        }
+    }
+}
+
 /// The GitHub adapter: an authenticated API client and, for App
 /// authentication, the installation-token refresh state.
 pub(crate) struct GithubPlatform {
     client: Client,
     app_auth: Option<Arc<Mutex<auth::AppAuthentication>>>,
     api_url: String,
+    /// Page validators for conditional requests. A 304 response does not
+    /// consume the provider rate limit.
+    snapshot_cache: snapshot::ConditionalCache,
+    /// The maximum pages one provider listing may read.
+    max_list_pages: u32,
 }
 
 impl GithubPlatform {
@@ -49,7 +74,7 @@ impl GithubPlatform {
 
     /// Build the adapter from the environment. Use `GITHUB_TOKEN` when it is
     /// set. Otherwise use a GitHub App.
-    pub(crate) async fn from_env() -> Result<Self, Box<dyn Error>> {
+    pub(crate) async fn from_env(limits: GithubLimits) -> Result<Self, Box<dyn Error>> {
         let api_url = api_url();
         if let Ok(token) = env::var("GITHUB_TOKEN")
             && !token.trim().is_empty()
@@ -59,6 +84,8 @@ impl GithubPlatform {
                 client: auth::client(&token)?,
                 app_auth: None,
                 api_url,
+                snapshot_cache: snapshot::ConditionalCache::new(limits.max_cache_pages),
+                max_list_pages: limits.max_list_pages,
             });
         }
 
@@ -81,6 +108,8 @@ impl GithubPlatform {
             client,
             app_auth,
             api_url,
+            snapshot_cache: snapshot::ConditionalCache::new(limits.max_cache_pages),
+            max_list_pages: limits.max_list_pages,
         })
     }
 
@@ -232,8 +261,16 @@ impl ExternalPlatform for GithubPlatform {
         email: Option<&str>,
     ) -> Result<Option<PendingInvitation>, ProviderError> {
         let client = self.authorized_client().await?;
-        invitations::find_pending_invitation(&client, &self.api_url, organization, username, email)
-            .await
+        invitations::find_pending_invitation(
+            &client,
+            &self.snapshot_cache,
+            self.max_list_pages,
+            &self.api_url,
+            organization,
+            username,
+            email,
+        )
+        .await
     }
 
     async fn invite_by_email(
@@ -262,6 +299,8 @@ impl ExternalPlatform for GithubPlatform {
         let client = self.authorized_client().await?;
         snapshot::organization_snapshot(
             &client,
+            &self.snapshot_cache,
+            self.max_list_pages,
             &self.api_url,
             organization,
             unresolved_invitation_ids,

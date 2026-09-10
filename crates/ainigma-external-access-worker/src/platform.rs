@@ -99,6 +99,8 @@ pub(crate) enum SemanticCode {
     InvitationAlreadyExists,
     /// The organization requires SSO, so its members cannot be listed.
     SingleSignOnRequired,
+    /// A provider listing did not end before the adapter page limit.
+    PaginationLimitExceeded,
     /// A repository with this name exists but does not match our marker.
     RepositoryNameCollision,
     /// The template repository does not exist.
@@ -130,6 +132,7 @@ impl SemanticCode {
             Self::InvalidExternalUserId => "invalid_external_user_id",
             Self::InvitationAlreadyExists => "invitation_already_exists",
             Self::SingleSignOnRequired => "sso_required",
+            Self::PaginationLimitExceeded => "provider_pagination_limit_exceeded",
             Self::RepositoryNameCollision => "repository_name_collision",
             Self::RepositoryTemplateNotFound => "repository_template_not_found",
             Self::RepositoryTemplateNotPublic => "repository_template_not_public",

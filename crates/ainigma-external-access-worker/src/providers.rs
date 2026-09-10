@@ -1,5 +1,5 @@
 use crate::{
-    github::GithubPlatform,
+    github::{GithubLimits, GithubPlatform},
     platform::{
         ExternalPlatform, OrganizationSnapshot, PendingInvitation, ProviderCooldown, ProviderError,
         Repository,
@@ -201,12 +201,12 @@ pub(crate) struct PlatformRegistry {
 impl PlatformRegistry {
     /// Build the registry from the environment. Return an error when no
     /// adapter is configured.
-    pub(crate) async fn from_env() -> Result<Self, Box<dyn Error>> {
+    pub(crate) async fn from_env(limits: GithubLimits) -> Result<Self, Box<dyn Error>> {
         let mut platforms = Vec::new();
 
         if GithubPlatform::is_configured() {
             platforms.push(ConfiguredPlatform {
-                adapter: ProviderAdapter::Github(GithubPlatform::from_env().await?),
+                adapter: ProviderAdapter::Github(GithubPlatform::from_env(limits).await?),
                 cooldown: ProviderCooldown::default(),
             });
         }

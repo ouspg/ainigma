@@ -11,6 +11,7 @@ mod repositories;
 mod tests;
 
 use clap::{Parser, Subcommand};
+use github::GithubLimits;
 use providers::PlatformRegistry;
 use sqlx::postgres::PgPoolOptions;
 use std::{env, error::Error, time::Duration};
@@ -41,6 +42,14 @@ enum Command {
         /// minimum value is one second.
         #[arg(long, default_value_t = 300)]
         full_sweep_seconds: u64,
+        /// The maximum pages one provider listing may read. The minimum value
+        /// is one page.
+        #[arg(long, default_value_t = 50)]
+        max_list_pages: u32,
+        /// The maximum provider pages kept in the in-memory conditional cache.
+        /// The minimum value is one page.
+        #[arg(long, default_value_t = 512)]
+        max_cached_pages: usize,
     },
 }
 
@@ -57,6 +66,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 watch,
                 interval_seconds,
                 full_sweep_seconds,
+                max_list_pages,
+                max_cached_pages,
             },
     } = Arguments::parse();
     // Parse configuration immediately, but let the polling loop handle an
@@ -64,7 +75,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let database = PgPoolOptions::new()
         .max_connections(5)
         .connect_lazy(&required_env("DATABASE_URL")?)?;
-    let platforms = PlatformRegistry::from_env().await?;
+    let limits = GithubLimits {
+        max_list_pages: max_list_pages.max(1),
+        max_cache_pages: max_cached_pages.max(1),
+    };
+    let platforms = PlatformRegistry::from_env(limits).await?;
     let mut schedules = Default::default();
     let full_sweep_interval = Duration::from_secs(full_sweep_seconds.max(1));
     polling::run(
@@ -104,6 +119,17 @@ mod cli_tests {
         );
         assert!(
             Arguments::try_parse_from(["worker", "poll", "--full-sweep-seconds", "60"]).is_ok()
+        );
+        assert!(
+            Arguments::try_parse_from([
+                "worker",
+                "poll",
+                "--max-list-pages",
+                "25",
+                "--max-cached-pages",
+                "128"
+            ])
+            .is_ok()
         );
         for command in ["invite", "mark-invited"] {
             assert!(Arguments::try_parse_from(["worker", command]).is_err());

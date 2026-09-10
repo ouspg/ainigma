@@ -192,8 +192,9 @@ DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/ainigma_durability'
 ## 7. What the tests do not prove
 
 - The GitHub HTTP adapter. The tests use the fake platform. The adapter unit
-  tests cover selected JSON and error contracts only. Live GitHub behavior is
-  out of scope at this time.
+  tests cover selected JSON and error contracts, and a loopback HTTP server
+  covers the cache conditional requests (`If-None-Match`, `304` reuse, page
+  isolation). Other live GitHub behavior is out of scope at this time.
 - The production provider cooldown and dispatch layer
   (`platform.rs::ProviderCooldown` and `providers.rs::ConfiguredPlatform`).
   The fake has its own rate-limit model.
@@ -229,29 +230,29 @@ The fixture seeds these offerings:
 
 ### Main offering scenarios
 
-| Number | Start state                   | Test contract                          |
-| ------ | ----------------------------- | -------------------------------------- |
-| 1      | not_started, email            | Invitation idempotency across restarts |
-| 2      | not_started, email            | Manual invitation adoption             |
-| 3      | not_started, email            | Recovery after an unrecorded email send |
-| 4      | not_started, email            | Transient invitation failure           |
-| 5      | not_started, email            | Acceptance, activation, and repository |
-| 6      | not_started, external_user_id | Retryable repository failure           |
-| 7      | not_started, external_user_id | Terminal repository failure            |
-| 8      | active, external_user_id      | Job recovery after lease expiry        |
-| 9      | active, external_user_id      | Rate-limit pause                       |
-| 10     | active, external_user_id      | Completion idempotency                 |
-| 11     | active, external_user_id      | Snapshot failure keeps access          |
-| 12     | active, external_user_id      | Membership absence revocation          |
-| 13     | active, external_user_id      | SSO check failure                      |
-| 14     | invitation_pending, email     | SSO state recording                    |
-| 15     | active, external_user_id      | Group ID mismatch                      |
-| 16     | active, external_user_id      | Revocation after provider success      |
-| 17     | active, external_user_id      | Stale worker after provider success    |
-| 18     | active, external_user_id      | Login lookup failure after creation    |
-| 19     | active, external_user_id      | Grant failure after creation           |
-| 20     | active, external_user_id      | Completion binding mismatch            |
-| 21     | active, external_user_id      | Unsupported provider instance          |
+| Number | Start state                   | Test contract                                |
+| ------ | ----------------------------- | -------------------------------------------- |
+| 1      | not_started, email            | Invitation idempotency across restarts       |
+| 2      | not_started, email            | Manual invitation adoption                   |
+| 3      | not_started, email            | Recovery after an unrecorded email send      |
+| 4      | not_started, email            | Transient invitation failure                 |
+| 5      | not_started, email            | Acceptance, activation, and repository       |
+| 6      | not_started, external_user_id | Retryable repository failure                 |
+| 7      | not_started, external_user_id | Terminal repository failure                  |
+| 8      | active, external_user_id      | Job recovery after lease expiry              |
+| 9      | active, external_user_id      | Rate-limit pause                             |
+| 10     | active, external_user_id      | Completion idempotency                       |
+| 11     | active, external_user_id      | Snapshot failure keeps access                |
+| 12     | active, external_user_id      | Membership absence revocation                |
+| 13     | active, external_user_id      | SSO check failure                            |
+| 14     | invitation_pending, email     | SSO state recording                          |
+| 15     | active, external_user_id      | Group ID mismatch                            |
+| 16     | active, external_user_id      | Revocation after provider success            |
+| 17     | active, external_user_id      | Stale worker after provider success          |
+| 18     | active, external_user_id      | Login lookup failure after creation          |
+| 19     | active, external_user_id      | Grant failure after creation                 |
+| 20     | active, external_user_id      | Completion binding mismatch                  |
+| 21     | active, external_user_id      | Unsupported provider instance                |
 | 22     | active, external_user_id      | Identity RPC permission failure and recovery |
 
 ### Add a scenario
@@ -358,8 +359,9 @@ The tests currently do not reach these branches.
 
 ## 12. Known gaps
 
-- GitHub HTTP behavior is not tested. Only the adapter JSON contracts have
-  unit tests. Per project decision, this is out of scope at this time.
+- GitHub HTTP behavior is mostly not tested. Adapter unit tests cover the JSON
+  contracts and the cache conditional requests; the remaining live behavior is
+  out of scope at this time.
 - `ProviderCooldown` and `ConfiguredPlatform` have no tests. The fake
   implements its own rate-limit pause. A defect in the production cooldown
   logic will not fail these tests.

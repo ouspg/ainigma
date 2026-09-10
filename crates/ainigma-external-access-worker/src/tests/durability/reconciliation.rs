@@ -66,7 +66,8 @@ async fn transient_snapshot_failure_preserves_active_access() {
 }
 
 /// Absence from one snapshot is inconclusive: three consecutive complete
-/// snapshots must omit an active member before local access is revoked.
+/// snapshots must omit an active member before local access is revoked. A
+/// direct membership check confirms each absence.
 #[tokio::test]
 #[ignore = "requires a disposable local Supabase database"]
 async fn member_absence_requires_three_consecutive_snapshots_before_revocation() {
@@ -74,6 +75,10 @@ async fn member_absence_requires_three_consecutive_snapshots_before_revocation()
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 12).await;
     refresh_check(&h.admin, course_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY); // the member is absent from every snapshot
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 12);
+    // Register the account without a membership: the direct check reports an
+    // absent member, not an unknown account.
+    fake.add_user(&external_user_id, &user_handle);
 
     // First and second consecutive absences: the access is preserved.
     poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
@@ -112,6 +117,52 @@ async fn member_absence_requires_three_consecutive_snapshots_before_revocation()
             .as_deref(),
         Some("revoked"),
         "course membership is revoked"
+    );
+    assert_eq!(
+        fake.call_count(op::ACTIVE_MEMBER),
+        3,
+        "each absence uses one direct membership check"
+    );
+}
+
+/// A snapshot can omit an active member when the member list changes while
+/// the worker reads the pages. A direct membership check must prevent a
+/// false absence.
+#[tokio::test]
+#[ignore = "requires a disposable local Supabase database"]
+async fn pagination_drift_does_not_count_as_absence() {
+    let h = harness().await;
+    let (auth_id, course_id, profile_id) = learner(&h).await;
+    request_and_approve(&h, auth_id).await;
+    let external_user_id = auth_id.to_string();
+    let fake = fixture_platform(OFFERING_KEY);
+    fake.add_member(&external_user_id, "drift-student");
+
+    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+        .await
+        .expect("activation pass");
+    assert_eq!(
+        access_state(&h.admin, course_id, profile_id).await.state,
+        "active"
+    );
+
+    // The next sweep omits the member, but the direct check confirms it.
+    fake.omit_from_snapshot(&external_user_id);
+    let active_member_checks_before = fake.call_count(op::ACTIVE_MEMBER);
+    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+        .await
+        .expect("drift pass");
+    let access = access_state(&h.admin, course_id, profile_id).await;
+    assert_eq!(access.state, "active");
+    assert_eq!(
+        access.consecutive_membership_absences, 0,
+        "a direct check prevents a false absence"
+    );
+    assert_eq!(access.failure_code, None);
+    assert_eq!(
+        fake.call_count(op::ACTIVE_MEMBER),
+        active_member_checks_before + 1,
+        "the worker confirms one absent member directly"
     );
 }
 

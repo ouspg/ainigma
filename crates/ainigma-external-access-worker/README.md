@@ -101,8 +101,9 @@ cargo run -p ainigma-external-access-worker -- poll --watch --interval-seconds 3
 
 ```
 
-The only command is `poll`, with optional `--watch`, `--interval-seconds`, and
-`--full-sweep-seconds`.
+The only command is `poll`, with optional `--watch`, `--interval-seconds`,
+`--full-sweep-seconds`, `--max-list-pages` (default 50), and
+`--max-cached-pages` (default 512).
 Every run processes all queued work for the configured providers. Course,
 profile, email and invitation method are database values, not CLI overrides.
 Normal approval requires a verified external ID and never falls back to email.
@@ -132,6 +133,22 @@ Unknown database errors stop polling, with their original diagnostic cause intac
 Only an authoritative full reconciliation schedules the next sweep after
 `--full-sweep-seconds` (default 300). Failed sweeps use the same capped backoff
 and are retried on a subsequent poll once due. Provider cooldowns still apply.
+
+Member, invitation and audit-log listings use ETag conditional requests. A
+`304 Not Modified` response does not consume the GitHub rate limit. A listing
+stops at `--max-list-pages` pages, and the process keeps at most
+`--max-cached-pages` pages in memory. List requests use 100 items per page, the
+GitHub maximum.
+
+### Log fields and privacy
+
+Logs contain offering keys, course and profile IDs, job states, failure codes
+and provider error classes. They never contain email addresses, provider
+logins or handles, invitation targets, webhook payloads, tokens or private
+keys. A submission repository name never appears in a log line because it
+contains the provider handle. Keep `RUST_LOG` at `info` in deployment: a
+dependency at `trace` level can log request paths that contain a provider
+login.
 
 Both modes emit structured pass summaries with duration, invitation/repository
 outcomes, reconciled records, webhook dispositions and reconciliation authority.

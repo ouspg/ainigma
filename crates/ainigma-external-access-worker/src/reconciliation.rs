@@ -217,13 +217,9 @@ pub(crate) async fn poll_once<P: ExternalPlatform>(
         }
 
         for access in accesses {
-            reconcile_one(
-                database,
-                access,
-                access.expected_external_group_id.as_str(),
-                &snapshot,
-            )
-            .await?;
+            // An inconclusive provider check makes the pass non-authoritative,
+            // so webhook deliveries stay leased for a later attempt.
+            authoritative &= reconcile_one(database, platform, access, &snapshot).await?;
             reconciled += 1;
         }
     }
@@ -237,13 +233,16 @@ pub(crate) async fn poll_once<P: ExternalPlatform>(
 }
 
 /// Reconcile one access record against the provider snapshot. Record the
-/// result; never change the local state from a failed check.
-async fn reconcile_one(
+/// result. Never change the local state from a failed check. Return `true`
+/// when every provider check was conclusive. An inconclusive check makes the
+/// pass non-authoritative, so webhook deliveries stay leased for a later
+/// attempt.
+async fn reconcile_one<P: ExternalPlatform>(
     database: &PgPool,
+    platform: &P,
     access: &database::AccessToReconcile,
-    expected_group_id: &str,
     snapshot: &Result<OrganizationSnapshot, ProviderError>,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<bool, Box<dyn Error>> {
     let snapshot = match snapshot {
         Ok(snapshot) => snapshot,
         Err(ProviderError::Semantic(SemanticCode::SingleSignOnRequired)) => {
@@ -252,18 +251,18 @@ async fn reconcile_one(
             } else if access.external_invitation_id.is_some() {
                 record_status(database, access, "sso_required", None).await?;
             }
-            return Ok(());
+            return Ok(true);
         }
         Err(error) => {
             if access.state == "active" || access.external_invitation_id.is_some() {
                 let code = error.code();
                 record_check_failure(database, access, code.as_str()).await?;
             }
-            return Ok(());
+            return Ok(true);
         }
     };
 
-    if snapshot.organization_id() != expected_group_id {
+    if snapshot.organization_id() != access.expected_external_group_id {
         if access.state == "active" {
             record_check_failure(database, access, "external_group_id_mismatch").await?;
         } else if access.external_invitation_id.is_some() {
@@ -275,146 +274,228 @@ async fn reconcile_one(
             )
             .await?;
         }
-    } else {
-        let active_username = access
-            .external_user_id
-            .as_deref()
-            .and_then(|external_user_id| snapshot.active_member_username(external_user_id));
-
-        if access.state == "active" {
-            let Some(external_user_id) = access.external_user_id.as_deref() else {
-                record_check_failure(database, access, "external_identity_missing").await?;
-                return Ok(());
-            };
-            if let Some(username) = active_username {
-                database::confirm_access(
-                    database,
-                    access.course_id,
-                    access.profile_id,
-                    &access.expected_external_group_id,
-                    &access.expected_external_group_handle,
-                    access.external_invitation_id.as_deref(),
-                    external_user_id,
-                    username,
-                )
-                .await?;
-                if access.external_user_handle.as_deref() != Some(username) {
-                    tracing::info!(offering = %access.offering_key, "external username cache refreshed");
-                } else {
-                    tracing::debug!(offering = %access.offering_key, "external provider membership remains active");
-                }
-            } else {
-                let revoked = database::record_membership_absence(
-                    database,
-                    access.course_id,
-                    access.profile_id,
-                )
-                .await?;
-                if revoked {
-                    tracing::info!(offering = %access.offering_key, "external provider membership absence confirmed; offering access revoked");
-                } else {
-                    tracing::warn!(offering = %access.offering_key, "external provider member absent from snapshot; waiting for confirmation");
-                }
-            }
-        } else if access.external_invitation_id.is_none() {
-            // A student may already belong to the organization, so there is
-            // no invitation audit record to match in that case.
-            if let Some(username) = active_username {
-                database::confirm_access(
-                    database,
-                    access.course_id,
-                    access.profile_id,
-                    &access.expected_external_group_id,
-                    &access.expected_external_group_handle,
-                    None,
-                    access
-                        .external_user_id
-                        .as_deref()
-                        .ok_or("external identity missing")?,
-                    username,
-                )
-                .await?;
-                tracing::info!(offering = %access.offering_key, "existing external membership confirmed");
-            }
-        } else {
-            let invitation_id = access.external_invitation_id.as_deref().unwrap();
-
-            if let Some(invitation) = snapshot.accepted_invitation(invitation_id) {
-                if access
-                    .external_user_id
-                    .as_deref()
-                    .is_some_and(|external_user_id| invitation.user_id != external_user_id)
-                {
-                    record_status(
-                        database,
-                        access,
-                        "failed",
-                        Some("external_invitation_identity_mismatch"),
-                    )
-                    .await?;
-                } else if let Some(username) = snapshot.active_member_username(&invitation.user_id)
-                {
-                    database::confirm_access(
-                        database,
-                        access.course_id,
-                        access.profile_id,
-                        &access.expected_external_group_id,
-                        &access.expected_external_group_handle,
-                        Some(invitation_id),
-                        &invitation.user_id,
-                        username,
-                    )
-                    .await?;
-                    tracing::info!(offering = %access.offering_key, "external invitation and membership confirmed");
-                } else {
-                    record_status(
-                        database,
-                        access,
-                        "failed",
-                        Some("external_membership_not_found"),
-                    )
-                    .await?;
-                }
-            } else if let Some((external_user_id, username)) =
-                invited_identity_is_active_member(snapshot, access)
-            {
-                // Provider-neutral fallback for providers that do not
-                // expose invitation acceptance by invitation ID (e.g.
-                // Forgejo): the invited identity being an active member
-                // under its stable external user ID confirms the access,
-                // even when a redundant invitation is still pending. The
-                // database still fences the recorded invitation ID against
-                // this access row; it is not a provider-side audit match.
-                database::confirm_access(
-                    database,
-                    access.course_id,
-                    access.profile_id,
-                    &access.expected_external_group_id,
-                    &access.expected_external_group_handle,
-                    Some(invitation_id),
-                    external_user_id,
-                    username,
-                )
-                .await?;
-                tracing::info!(offering = %access.offering_key, "external invitation confirmed by active membership");
-            } else if access.invitation_expired {
-                record_status(database, access, "failed", Some("invitation_expired")).await?;
-            } else if access.invitation_method == "external_user_id"
-                || snapshot.pending_invitation(invitation_id).is_some()
-            {
-                record_status(database, access, "invitation_pending", None).await?;
-            } else {
-                record_status(
-                    database,
-                    access,
-                    "failed",
-                    Some("external_invitation_acceptance_not_confirmed"),
-                )
-                .await?;
-            }
-        }
+        return Ok(true);
     }
 
+    let active_username = access
+        .external_user_id
+        .as_deref()
+        .and_then(|external_user_id| snapshot.active_member_username(external_user_id));
+
+    if access.state == "active" {
+        return reconcile_active_membership(database, platform, access, active_username).await;
+    }
+    if access.external_invitation_id.is_none() {
+        reconcile_existing_member(database, access, active_username).await?;
+        return Ok(true);
+    }
+    reconcile_invitation(database, access, snapshot).await?;
+    Ok(true)
+}
+
+/// Record a confirmed active membership for one access record. The database
+/// fences the group ID and the identity values.
+async fn confirm_membership(
+    database: &PgPool,
+    access: &database::AccessToReconcile,
+    invitation_id: Option<&str>,
+    external_user_id: &str,
+    username: &str,
+) -> Result<(), Box<dyn Error>> {
+    database::confirm_access(
+        database,
+        access.course_id,
+        access.profile_id,
+        &access.expected_external_group_id,
+        &access.expected_external_group_handle,
+        invitation_id,
+        external_user_id,
+        username,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Reconcile one active access record. A snapshot omission is confirmed with a
+/// direct provider check before an absence. Return `false` when that check
+/// fails.
+async fn reconcile_active_membership<P: ExternalPlatform>(
+    database: &PgPool,
+    platform: &P,
+    access: &database::AccessToReconcile,
+    active_username: Option<&str>,
+) -> Result<bool, Box<dyn Error>> {
+    let Some(external_user_id) = access.external_user_id.as_deref() else {
+        record_check_failure(database, access, "external_identity_missing").await?;
+        return Ok(true);
+    };
+    let Some(username) = active_username else {
+        return confirm_absent_member(database, platform, access, external_user_id).await;
+    };
+    confirm_membership(
+        database,
+        access,
+        access.external_invitation_id.as_deref(),
+        external_user_id,
+        username,
+    )
+    .await?;
+    if access.external_user_handle.as_deref() != Some(username) {
+        tracing::info!(offering = %access.offering_key, "external username cache refreshed");
+    } else {
+        tracing::debug!(offering = %access.offering_key, "external provider membership remains active");
+    }
+    Ok(true)
+}
+
+/// Confirm one member that the snapshot omitted with a direct provider check.
+/// A confirmed member keeps access. A failed check is inconclusive: keep the
+/// state and do not count an absence.
+async fn confirm_absent_member<P: ExternalPlatform>(
+    database: &PgPool,
+    platform: &P,
+    access: &database::AccessToReconcile,
+    external_user_id: &str,
+) -> Result<bool, Box<dyn Error>> {
+    // Page-number pagination can omit a member when the member list changes
+    // during the sweep. Confirm one absent member with a direct check before
+    // an absence.
+    match platform
+        .active_member(
+            &access.expected_external_group_handle,
+            &access.expected_external_group_id,
+            external_user_id,
+        )
+        .await
+    {
+        Ok(Some(username)) => {
+            confirm_membership(
+                database,
+                access,
+                access.external_invitation_id.as_deref(),
+                external_user_id,
+                &username,
+            )
+            .await?;
+            tracing::info!(offering = %access.offering_key, "snapshot omitted an active member; direct check confirmed access");
+            Ok(true)
+        }
+        Ok(None) => {
+            let revoked =
+                database::record_membership_absence(database, access.course_id, access.profile_id)
+                    .await?;
+            if revoked {
+                tracing::info!(offering = %access.offering_key, "external provider membership absence confirmed; offering access revoked");
+            } else {
+                tracing::warn!(offering = %access.offering_key, "external provider member absent from snapshot; waiting for confirmation");
+            }
+            Ok(true)
+        }
+        Err(error) => {
+            // A failed check is inconclusive. Keep the state and do not count
+            // an absence.
+            let code = error.code();
+            record_check_failure(database, access, code.as_str()).await?;
+            Ok(false)
+        }
+    }
+}
+
+/// Confirm an access record without an invitation. A student can already be an
+/// organization member.
+async fn reconcile_existing_member(
+    database: &PgPool,
+    access: &database::AccessToReconcile,
+    active_username: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    let Some(username) = active_username else {
+        return Ok(());
+    };
+    let external_user_id = access
+        .external_user_id
+        .as_deref()
+        .ok_or("external identity missing")?;
+    confirm_membership(database, access, None, external_user_id, username).await?;
+    tracing::info!(offering = %access.offering_key, "existing external membership confirmed");
+    Ok(())
+}
+
+/// Reconcile an access record with a recorded invitation.
+async fn reconcile_invitation(
+    database: &PgPool,
+    access: &database::AccessToReconcile,
+    snapshot: &OrganizationSnapshot,
+) -> Result<(), Box<dyn Error>> {
+    let invitation_id = access
+        .external_invitation_id
+        .as_deref()
+        .expect("the invitation branch has an invitation ID");
+
+    if let Some(invitation) = snapshot.accepted_invitation(invitation_id) {
+        if access
+            .external_user_id
+            .as_deref()
+            .is_some_and(|external_user_id| invitation.user_id != external_user_id)
+        {
+            record_status(
+                database,
+                access,
+                "failed",
+                Some("external_invitation_identity_mismatch"),
+            )
+            .await?;
+        } else if let Some(username) = snapshot.active_member_username(&invitation.user_id) {
+            confirm_membership(
+                database,
+                access,
+                Some(invitation_id),
+                &invitation.user_id,
+                username,
+            )
+            .await?;
+            tracing::info!(offering = %access.offering_key, "external invitation and membership confirmed");
+        } else {
+            record_status(
+                database,
+                access,
+                "failed",
+                Some("external_membership_not_found"),
+            )
+            .await?;
+        }
+    } else if let Some((external_user_id, username)) =
+        invited_identity_is_active_member(snapshot, access)
+    {
+        // Provider-neutral fallback for providers that do not expose
+        // invitation acceptance by invitation ID (e.g. Forgejo): the invited
+        // identity being an active member under its stable external user ID
+        // confirms the access, even when a redundant invitation is still
+        // pending. The database still fences the recorded invitation ID
+        // against this access row; it is not a provider-side audit match.
+        confirm_membership(
+            database,
+            access,
+            Some(invitation_id),
+            external_user_id,
+            username,
+        )
+        .await?;
+        tracing::info!(offering = %access.offering_key, "external invitation confirmed by active membership");
+    } else if access.invitation_expired {
+        record_status(database, access, "failed", Some("invitation_expired")).await?;
+    } else if access.invitation_method == "external_user_id"
+        || snapshot.pending_invitation(invitation_id).is_some()
+    {
+        record_status(database, access, "invitation_pending", None).await?;
+    } else {
+        record_status(
+            database,
+            access,
+            "failed",
+            Some("external_invitation_acceptance_not_confirmed"),
+        )
+        .await?;
+    }
     Ok(())
 }
 

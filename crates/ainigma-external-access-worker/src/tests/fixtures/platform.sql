@@ -16,10 +16,12 @@
 --
 -- JSON offering object:
 --   provider_kind      the provider kind (for example 'fake')
---   provider_issuer    optional, default 'fake-issuer'
+--   provider_issuer    optional, default from `__defaults__`
 --   group_id           the stable member group ID
 --   group_handle       the member group handle (for example the GitHub org)
---   email_domain       optional, default 'fake.example.edu'
+--   email_domain       optional, default from `__defaults__`
+--   template_owner     optional, default from `__defaults__`
+--   template_name      optional, default from `__defaults__`
 --   repository_jobs    optional, default false. When true, the fixture queues
 --                      one repository job for each scenario.
 --   scenarios          the approved access rows. Each scenario has:
@@ -31,6 +33,11 @@
 --                        external_user_id          optional stable ID
 --                        provider_user_handle      optional provider handle
 --                        external_invitation_id   optional recorded invitation
+--
+-- The `__defaults__` object holds the values that the offerings share. An
+-- offering can override each default. It also holds the fixture owner:
+--   owner_email        the owner account email
+--   owner_auth_user_id the owner auth user ID (the approver of the requests)
 --
 -- Examples:
 --   'fake-durability-test'    the main offering with the scenarios 1 to 22
@@ -51,10 +58,16 @@ create temporary table fake_scenarios as
 select
   offering.key as offering_key,
   offering.value->>'provider_kind' as provider_kind,
-  coalesce(offering.value->>'provider_issuer', 'fake-issuer') as provider_issuer,
+  coalesce(offering.value->>'provider_issuer',
+           defaults.value->>'provider_issuer') as provider_issuer,
   offering.value->>'group_id' as group_id,
   offering.value->>'group_handle' as group_handle,
-  coalesce(offering.value->>'email_domain', 'fake.example.edu') as email_domain,
+  coalesce(offering.value->>'email_domain',
+           defaults.value->>'email_domain') as email_domain,
+  coalesce(offering.value->>'template_owner',
+           defaults.value->>'template_owner') as template_owner,
+  coalesce(offering.value->>'template_name',
+           defaults.value->>'template_name') as template_name,
   coalesce((offering.value->>'repository_jobs')::boolean, false) as repository_jobs,
   (row->>'scenario')::smallint as number,
   row->>'target' as email,
@@ -64,7 +77,15 @@ select
   coalesce(row->>'external_user_handle', row->>'provider_user_handle') as external_user_handle,
   row->>'external_invitation_id' as external_invitation_id
 from jsonb_each(:'fixture_json'::jsonb) as offering(key, value)
-cross join lateral jsonb_array_elements(offering.value->'scenarios') as entries(row);
+cross join (select :'fixture_json'::jsonb->'__defaults__' as value) as defaults
+cross join lateral jsonb_array_elements(offering.value->'scenarios') as entries(row)
+where offering.value ? 'scenarios';
+
+create temporary table fake_defaults as
+select
+  defaults.value->>'owner_email' as owner_email,
+  (defaults.value->>'owner_auth_user_id')::uuid as owner_auth_user_id
+from (select :'fixture_json'::jsonb->'__defaults__' as value) as defaults;
 
 do $fixture$
 declare
@@ -80,28 +101,28 @@ insert into auth.users (
   raw_app_meta_data, raw_user_meta_data, created_at, updated_at
 ) values (
   '00000000-0000-0000-0000-000000000000'::uuid,
-  md5('fake-durability-owner')::uuid,
-  'authenticated', 'authenticated', 'fake-durability-owner@example.com',
+  (select owner_auth_user_id from fake_defaults),
+  'authenticated', 'authenticated', (select owner_email from fake_defaults),
   '', '', '', '', '', '', '', '',
   '{"provider":"email","providers":["email"]}'::jsonb,
   '{}'::jsonb,
   clock_timestamp(), clock_timestamp()
 ) on conflict (id) do nothing;
 
-perform private.ensure_auth_user_profile(md5('fake-durability-owner')::uuid);
+perform private.ensure_auth_user_profile((select owner_auth_user_id from fake_defaults));
 
 create temporary table fake_owner on commit drop as
 select link.profile_id
 from private.auth_user_links as link
-where link.auth_user_id = md5('fake-durability-owner')::uuid;
+where link.auth_user_id = (select owner_auth_user_id from fake_defaults);
 
 -- One definition, release, and published offering for each JSON offering.
 for v_offering in
   select offering_key, provider_kind, provider_issuer, group_id, group_handle,
-         email_domain
+         email_domain, template_owner, template_name
   from fake_scenarios
   group by offering_key, provider_kind, provider_issuer, group_id, group_handle,
-           email_domain
+           email_domain, template_owner, template_name
   order by offering_key
 loop
   insert into private.course_definition_external_groups (
@@ -119,8 +140,8 @@ loop
     v_offering.provider_issuer,
     v_offering.group_id,
     v_offering.group_handle,
-    'fake-templates',
-    'fake-submission-template',
+    v_offering.template_owner,
+    v_offering.template_name,
     true
   ) on conflict (course_definition_key) do nothing;
 
@@ -299,8 +320,8 @@ select
   request.id,
   s.group_id,
   s.group_handle,
-  'fake-templates',
-  'fake-submission-template'
+  s.template_owner,
+  s.template_name
 from fake_scenarios as s
 join public.courses as course on course.offering_key = s.offering_key
 join private.auth_user_links as link on link.auth_user_id = md5(s.email)::uuid

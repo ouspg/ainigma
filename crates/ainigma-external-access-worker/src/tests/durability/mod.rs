@@ -50,50 +50,96 @@ use std::env;
 use std::error::Error;
 use uuid::Uuid;
 
-/// One offering in the fixture JSON: provider metadata and scenarios.
+/// The fixture file: shared defaults plus one object per offering.
 #[derive(Clone, serde::Deserialize)]
+struct FixtureFile {
+    #[serde(rename = "__defaults__")]
+    defaults: FixtureDefaults,
+    #[serde(flatten)]
+    offerings: std::collections::BTreeMap<String, FixtureOfferingJson>,
+}
+
+/// Values that every offering shares unless the offering overrides them.
+#[derive(Clone, serde::Deserialize)]
+struct FixtureDefaults {
+    provider_issuer: String,
+    email_domain: String,
+    template_owner: String,
+    template_name: String,
+    owner_auth_user_id: String,
+}
+
+/// One offering as it appears in the fixture JSON.
+#[derive(Clone, serde::Deserialize)]
+struct FixtureOfferingJson {
+    provider_kind: String,
+    #[serde(default)]
+    provider_issuer: Option<String>,
+    group_id: String,
+    group_handle: String,
+    #[serde(default)]
+    email_domain: Option<String>,
+    #[serde(default)]
+    template_owner: Option<String>,
+    #[serde(default)]
+    template_name: Option<String>,
+    scenarios: Vec<FixtureScenario>,
+}
+
+/// One offering with the shared defaults resolved.
+#[derive(Clone)]
 struct FixtureOffering {
     provider_kind: String,
-    #[serde(default = "fixture_default_issuer")]
     provider_issuer: String,
     group_id: String,
     group_handle: String,
-    #[serde(default = "fixture_default_email_domain")]
     email_domain: String,
-    scenarios: Vec<FixtureTarget>,
-}
-
-fn fixture_default_issuer() -> String {
-    "fake-issuer".to_owned()
-}
-
-fn fixture_default_email_domain() -> String {
-    "fake.example.edu".to_owned()
+    template_owner: String,
+    template_name: String,
+    scenarios: Vec<FixtureScenario>,
 }
 
 /// One scenario in one fixture offering.
 #[derive(Clone, serde::Deserialize)]
-struct FixtureTarget {
+struct FixtureScenario {
     scenario: u8,
+    /// The invitation target email.
     target: String,
     external_user_id: Option<String>,
-    external_user_handle: Option<String>,
+    /// The provider user handle. The alias `external_user_handle` is accepted
+    /// for compatibility with older fixture rows.
+    #[serde(alias = "external_user_handle")]
     provider_user_handle: Option<String>,
+}
+
+/// Parse the fixture JSON.
+fn fixture_file() -> FixtureFile {
+    serde_json::from_str(include_str!("../fixtures/platform.json"))
+        .expect("durability fixture JSON is valid")
 }
 
 /// Read one offering from the fixture JSON. Panic if the offering is absent.
 fn fixture_offering(offering_key: &str) -> FixtureOffering {
-    let fixtures: std::collections::BTreeMap<String, FixtureOffering> =
-        serde_json::from_str(include_str!("../fixtures/platform.json"))
-            .expect("durability fixture JSON is valid");
-    fixtures
+    let file = fixture_file();
+    let raw = file
+        .offerings
         .get(offering_key)
         .cloned()
-        .unwrap_or_else(|| panic!("missing fixture offering {offering_key}"))
+        .unwrap_or_else(|| panic!("missing fixture offering {offering_key}"));
+    FixtureOffering {
+        provider_kind: raw.provider_kind,
+        provider_issuer: raw.provider_issuer.unwrap_or(file.defaults.provider_issuer),
+        group_id: raw.group_id,
+        group_handle: raw.group_handle,
+        email_domain: raw.email_domain.unwrap_or(file.defaults.email_domain),
+        template_owner: raw.template_owner.unwrap_or(file.defaults.template_owner),
+        template_name: raw.template_name.unwrap_or(file.defaults.template_name),
+        scenarios: raw.scenarios,
+    }
 }
 
 /// Read one scenario from one offering. Panic if the scenario is absent.
-fn fixture_case(offering_key: &str, scenario: u8) -> FixtureTarget {
+fn fixture_scenario(offering_key: &str, scenario: u8) -> FixtureScenario {
     fixture_offering(offering_key)
         .scenarios
         .into_iter()
@@ -101,37 +147,34 @@ fn fixture_case(offering_key: &str, scenario: u8) -> FixtureTarget {
         .unwrap_or_else(|| panic!("missing fixture scenario {offering_key}:{scenario}"))
 }
 
-/// Return the invitation target for one fixture scenario.
-fn fixture_target(offering_key: &str, scenario: u8) -> String {
-    fixture_case(offering_key, scenario).target
+/// Return the invitation target email for one fixture scenario.
+fn fixture_invitation_target(offering_key: &str, scenario: u8) -> String {
+    fixture_scenario(offering_key, scenario).target
 }
 
-/// Return the stable external user ID and the provider handle for one
-/// scenario.
-fn fixture_user(offering_key: &str, scenario: u8) -> (String, String) {
-    let row = fixture_case(offering_key, scenario);
+/// Return the stable external user ID and the provider user handle for one
+/// scenario. The stable ID is the identity key; the handle can change.
+fn fixture_external_identity(offering_key: &str, scenario: u8) -> (String, String) {
+    let row = fixture_scenario(offering_key, scenario);
     (
         row.external_user_id.expect("fixture external user id"),
         row.provider_user_handle
-            .or(row.external_user_handle)
-            .expect("fixture provider handle"),
+            .expect("fixture provider user handle"),
     )
 }
 
 /// Return the provider login for one scenario. Email invitations have no
 /// handle in the fixture: the fake derives the account login from the email
 /// local part, so this function does the same.
-fn fixture_login(offering_key: &str, scenario: u8) -> String {
-    let row = fixture_case(offering_key, scenario);
-    row.provider_user_handle
-        .or(row.external_user_handle)
-        .unwrap_or_else(|| {
-            row.target
-                .split('@')
-                .next()
-                .expect("fixture target email")
-                .to_owned()
-        })
+fn fixture_provider_login(offering_key: &str, scenario: u8) -> String {
+    let row = fixture_scenario(offering_key, scenario);
+    row.provider_user_handle.unwrap_or_else(|| {
+        row.target
+            .split('@')
+            .next()
+            .expect("fixture target email")
+            .to_owned()
+    })
 }
 
 /// Return the stable group ID and the group handle of one offering.
@@ -141,14 +184,24 @@ fn fixture_group(offering_key: &str) -> (String, String) {
 }
 
 /// Return the provider kind of one offering.
-fn fixture_kind(offering_key: &str) -> String {
+fn fixture_provider_kind(offering_key: &str) -> String {
     fixture_offering(offering_key).provider_kind
 }
 
 /// Return the provider kind of one offering as a `'static` string. The fake
 /// requires a `'static` kind. The tests leak this small value one time.
-fn fixture_kind_static(offering_key: &str) -> &'static str {
-    Box::leak(fixture_kind(offering_key).into_boxed_str())
+fn fixture_provider_kind_static(offering_key: &str) -> &'static str {
+    Box::leak(fixture_provider_kind(offering_key).into_boxed_str())
+}
+
+/// The auth user ID of the fixture owner. The owner approves the fixture
+/// requests.
+fn fixture_owner_auth_id() -> Uuid {
+    fixture_file()
+        .defaults
+        .owner_auth_user_id
+        .parse()
+        .expect("fixture owner auth user id")
 }
 
 /// Return the provider issuer of one offering.
@@ -156,12 +209,24 @@ fn fixture_issuer(offering_key: &str) -> String {
     fixture_offering(offering_key).provider_issuer
 }
 
-/// Create a fake platform that matches the provider kind and the group of one
-/// fixture offering.
+/// Return the allowed invitation email domain of one offering.
+fn fixture_email_domain(offering_key: &str) -> String {
+    fixture_offering(offering_key).email_domain
+}
+
+/// Return the repository template owner and name of one offering.
+fn fixture_template(offering_key: &str) -> (String, String) {
+    let offering = fixture_offering(offering_key);
+    (offering.template_owner, offering.template_name)
+}
+
+/// Create a fake platform that matches the provider kind, the group, and the
+/// repository template of one fixture offering.
 fn fixture_platform(offering_key: &str) -> FakePlatform {
-    let (group_id, group_handle) = fixture_group(offering_key);
-    let fake = FakePlatform::with_kind(fixture_kind_static(offering_key));
-    fake.set_group(&group_id, &group_handle);
+    let offering = fixture_offering(offering_key);
+    let fake = FakePlatform::with_kind(fixture_provider_kind_static(offering_key));
+    fake.set_group(&offering.group_id, &offering.group_handle);
+    fake.set_template(&offering.template_owner, &offering.template_name);
     fake
 }
 
@@ -178,8 +243,8 @@ const ORCH_HINT_FAILURE_OFFERING_KEY: &str = "fake-durability-orch-4";
 
 // One student enrolled in two offerings of the same group: a single webhook
 // membership hint matches both access rows.
-const MULTI_OFFERING_KEY_A: &str = "fake-durability-multi-1";
-const MULTI_OFFERING_KEY_B: &str = "fake-durability-multi-2";
+const MULTI_OFFERING_KEY_FIRST: &str = "fake-durability-multi-1";
+const MULTI_OFFERING_KEY_SECOND: &str = "fake-durability-multi-2";
 
 /// Create a learner with a verified stable external ID and an approved
 /// request, returning the auth user, course, and profile IDs. Only fixture
@@ -236,8 +301,11 @@ async fn request_and_approve(h: &Harness, auth_id: Uuid) {
             .await
             .unwrap();
     assert_eq!(request["state"], "pending");
-    sqlx::query("select set_config('request.jwt.claim.sub', md5('fake-durability-owner')::uuid::text, true)")
-        .execute(&mut *tx).await.unwrap();
+    sqlx::query("select set_config('request.jwt.claim.sub', $1, true)")
+        .bind(fixture_owner_auth_id().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     sqlx::query("select public.approve_course_access_requests($1, array[$2::uuid])")
         .bind(OFFERING_KEY)
         .bind(request["request_id"].as_str().unwrap())
@@ -250,10 +318,11 @@ async fn request_and_approve(h: &Harness, auth_id: Uuid) {
 /// Revoke a localized course membership through the real transition RPC.
 async fn revoke_membership(database: &PgPool, course_id: Uuid, profile_id: Uuid) {
     sqlx::query(
-        "select private.transition_course_membership($1, $2, 'learner', 'revoked', (select profile_id from private.auth_user_links where auth_user_id = md5('fake-durability-owner')::uuid), 'durability test revocation')",
+        "select private.transition_course_membership($1, $2, 'learner', 'revoked', (select profile_id from private.auth_user_links where auth_user_id = $3), 'durability test revocation')",
     )
     .bind(course_id)
     .bind(profile_id)
+    .bind(fixture_owner_auth_id())
     .execute(database)
     .await
     .expect("membership revocation");
@@ -292,7 +361,7 @@ async fn enqueue_repository_job(
     database: &PgPool,
     course_id: Uuid,
     profile_id: Uuid,
-) -> Result<bool, Box<dyn Error>> {
+) -> Result<(), Box<dyn Error>> {
     // Authenticate as the fixture learner through the real public RPC. The
     // worker role deliberately cannot request repositories on a learner's behalf.
     let mut tx = database.begin().await?;
@@ -311,7 +380,7 @@ async fn enqueue_repository_job(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(())
 }
 
 /// The test scaffolding and the worker connection.
@@ -353,7 +422,7 @@ async fn harness() -> Harness {
 
 /// Resolve the fixture identity without querying the database for test data.
 async fn profile(database: &PgPool, offering_key: &str, scenario: u8) -> (Uuid, Uuid) {
-    let target = fixture_target(offering_key, scenario);
+    let target = fixture_invitation_target(offering_key, scenario);
     let row = sqlx::query(
         "select access.course_id, access.profile_id
          from private.external_course_access as access
@@ -369,11 +438,6 @@ async fn profile(database: &PgPool, offering_key: &str, scenario: u8) -> (Uuid, 
     let course_id = row.try_get::<Uuid, _>("course_id").expect("course id");
     let profile_id = row.try_get::<Uuid, _>("profile_id").expect("profile id");
     (course_id, profile_id)
-}
-
-/// Read the provider target from the canonical raw fixture.
-fn invitation_target(offering_key: &str, scenario: u8) -> String {
-    fixture_target(offering_key, scenario)
 }
 
 /// The access record fields that the tests assert.
@@ -492,8 +556,8 @@ async fn expire_repository_lease(database: &PgPool, course_id: Uuid, profile_id:
 
 /// Build the repository name that the worker must generate for this offering
 /// and login.
-fn repository_name(login: &str) -> String {
-    format!("submissions-{OFFERING_KEY}-{login}")
+fn repository_name(provider_login: &str) -> String {
+    format!("submissions-{OFFERING_KEY}-{provider_login}")
 }
 
 /// Insert a webhook delivery that has no membership hint.
@@ -515,7 +579,7 @@ async fn seed_member_webhook(
     provider_kind: &str,
     delivery_id: &str,
     group_id: &str,
-    user_id: &str,
+    external_user_id: &str,
 ) {
     sqlx::query(
         "select public.receive_external_platform_webhook($1::private.external_provider_kind, $2::private.external_webhook_delivery_id, 'organization', 'member_added',
@@ -527,7 +591,7 @@ async fn seed_member_webhook(
     .bind(provider_kind)
     .bind(delivery_id)
     .bind(group_id)
-    .bind(user_id)
+    .bind(external_user_id)
     .execute(database)
     .await
     .expect("member webhook seed");

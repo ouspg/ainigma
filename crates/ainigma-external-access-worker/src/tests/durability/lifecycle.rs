@@ -11,34 +11,43 @@ async fn id_enrollment_recovers_an_unrecorded_send_and_requires_a_repository_req
     let h = harness().await;
     let (auth_id, course_id, profile_id) = learner(&h).await;
     request_and_approve(&h, auth_id).await;
-    let fake = FakePlatform::new();
-    let user_id = auth_id.to_string();
-    fake.add_user(&user_id, "lifecycle-student");
-    let (a, b) = tokio::join!(
-        database::claim_invitation(&h.worker, "fake", Some(course_id), Some(profile_id)),
-        database::claim_invitation(&h.worker, "fake", Some(course_id), Some(profile_id)),
+    let fake = fixture_platform(OFFERING_KEY);
+    let provider_kind = fixture_provider_kind(OFFERING_KEY);
+    let (group_id, group_handle) = fixture_group(OFFERING_KEY);
+    let external_user_id = auth_id.to_string();
+    fake.add_user(&external_user_id, "lifecycle-student");
+    let (first_claim, second_claim) = tokio::join!(
+        database::claim_invitation(&h.worker, &provider_kind, Some(course_id), Some(profile_id)),
+        database::claim_invitation(&h.worker, &provider_kind, Some(course_id), Some(profile_id)),
     );
-    let (a, b) = (a.unwrap(), b.unwrap());
+    let (first_claim, second_claim) = (first_claim.unwrap(), second_claim.unwrap());
     assert_ne!(
-        a.is_some(),
-        b.is_some(),
+        first_claim.is_some(),
+        second_claim.is_some(),
         "only one worker receives the delivery"
     );
-    let stale = a.or(b).unwrap();
-    let invitation = fake
-        .invite_by_user_id("fake-group", &user_id)
+    let stale_claim = first_claim.or(second_claim).unwrap();
+    let provider_invitation = fake
+        .invite_by_user_id(&group_handle, &external_user_id)
         .await
         .unwrap();
     // Provider committed; the process died before recording its result.
     expire_invitation(&h, course_id, profile_id).await;
-    let current = database::claim_invitation(&h.worker, "fake", Some(course_id), Some(profile_id))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(current.receipt > stale.receipt);
-    database::complete_invitation(&h.worker, &stale, Some(&invitation.id), None, None)
-        .await
-        .unwrap();
+    let current_claim =
+        database::claim_invitation(&h.worker, &provider_kind, Some(course_id), Some(profile_id))
+            .await
+            .unwrap()
+            .unwrap();
+    assert!(current_claim.receipt > stale_claim.receipt);
+    database::complete_invitation(
+        &h.worker,
+        &stale_claim,
+        Some(&provider_invitation.id),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         access_state(&h.admin, course_id, profile_id).await.state,
         "not_started"
@@ -67,10 +76,10 @@ async fn id_enrollment_recovers_an_unrecorded_send_and_requires_a_repository_req
     );
     seed_member_webhook(
         &h.admin,
-        "fake",
+        &provider_kind,
         &Uuid::new_v4().to_string(),
-        "fake-group-1",
-        &user_id,
+        &group_id,
+        &external_user_id,
     )
     .await;
     let result = poll_with_webhooks(&h.worker, &fake, None, None, false)
@@ -113,9 +122,11 @@ async fn independent_id_membership_confirms_without_invitation_audit() {
     let h = harness().await;
     let (auth_id, course_id, profile_id) = learner(&h).await;
     request_and_approve(&h, auth_id).await;
-    let user_id = auth_id.to_string();
-    let fake = FakePlatform::new();
-    fake.add_user(&user_id, "independently-joined-student");
+    let external_user_id = auth_id.to_string();
+    let fake = fixture_platform(OFFERING_KEY);
+    let provider_kind = fixture_provider_kind(OFFERING_KEY);
+    let (group_id, _group_handle) = fixture_group(OFFERING_KEY);
+    fake.add_user(&external_user_id, "independently-joined-student");
 
     // The worker sends and records one invitation, but the student joins by
     // another route. This leaves no provider-side acceptance for that ID.
@@ -123,7 +134,7 @@ async fn independent_id_membership_confirms_without_invitation_audit() {
         .await
         .unwrap();
     let active_member_checks_before_webhook = fake.call_count(op::ACTIVE_MEMBER);
-    fake.add_member(&user_id, "independently-joined-student");
+    fake.add_member(&external_user_id, "independently-joined-student");
     sqlx::query(
         "update private.external_course_access
          set invited_at = clock_timestamp() - interval '8 days'
@@ -137,10 +148,10 @@ async fn independent_id_membership_confirms_without_invitation_audit() {
 
     seed_member_webhook(
         &h.admin,
-        "fake",
+        &provider_kind,
         &Uuid::new_v4().to_string(),
-        "fake-group-1",
-        &user_id,
+        &group_id,
+        &external_user_id,
     )
     .await;
     let outcome = poll_with_webhooks(&h.worker, &fake, None, None, false)
@@ -180,9 +191,9 @@ async fn independent_id_membership_confirms_without_invitation_audit() {
 async fn existing_member_revocation_and_fresh_reapproval() {
     let h = harness().await;
     let (auth_id, course_id, profile_id) = learner(&h).await;
-    let user_id = auth_id.to_string();
-    let fake = FakePlatform::new();
-    fake.add_member(&user_id, "existing-student");
+    let external_user_id = auth_id.to_string();
+    let fake = fixture_platform(OFFERING_KEY);
+    fake.add_member(&external_user_id, "existing-student");
     request_and_approve(&h, auth_id).await;
     invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
         .await
@@ -191,20 +202,25 @@ async fn existing_member_revocation_and_fresh_reapproval() {
     enqueue_repository_job(&h.admin, course_id, profile_id)
         .await
         .unwrap();
-    let job = database::claim_repository_job(&h.worker, "fake", Some(course_id), Some(profile_id))
-        .await
-        .unwrap()
-        .unwrap();
-    sqlx::query("select private.transition_course_membership($1, $2, 'learner', 'revoked', (select profile_id from private.auth_user_links where auth_user_id = md5('fake-durability-owner')::uuid), 'local revocation test')")
-        .bind(course_id).bind(profile_id).execute(&h.admin).await.unwrap();
+    let job = database::claim_repository_job(
+        &h.worker,
+        &fixture_provider_kind(OFFERING_KEY),
+        Some(course_id),
+        Some(profile_id),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    revoke_membership(&h.admin, course_id, profile_id).await;
+    let (group_id, group_handle) = fixture_group(OFFERING_KEY);
     database::confirm_access(
         &h.worker,
         course_id,
         profile_id,
-        "fake-group-1",
-        "fake-group",
+        &group_id,
+        &group_handle,
         None,
-        &user_id,
+        &external_user_id,
         "existing-student",
     )
     .await
@@ -267,7 +283,7 @@ async fn cancelled_id_invitation_expires_after_configured_days() {
     )
     .await
     .unwrap();
-    let fake = FakePlatform::new();
+    let fake = fixture_platform(OFFERING_KEY);
     poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
         .await
         .unwrap();
@@ -288,7 +304,7 @@ async fn cancelled_id_invitation_expires_after_configured_days() {
         Some("invitation_expired")
     );
     assert!(
-        database::access_to_reconcile(&h.worker, "fake")
+        database::access_to_reconcile(&h.worker, &fixture_provider_kind(OFFERING_KEY))
             .await
             .unwrap()
             .iter()

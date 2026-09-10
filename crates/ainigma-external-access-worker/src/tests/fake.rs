@@ -369,6 +369,17 @@ impl FakePlatform {
         self.state().group_id = group_id.to_owned();
     }
 
+    /// Replace the template that the fake generates repositories from.
+    pub(super) fn set_template(&self, owner: &str, name: &str) {
+        self.state().template = Some(Template {
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+            public: true,
+            is_template: true,
+            has_content: true,
+        });
+    }
+
     /// Refuse to support one provider instance issuer, as an adapter that
     /// only handles selected configured instances would.
     pub(super) fn reject_issuer(&self, issuer: &str) {

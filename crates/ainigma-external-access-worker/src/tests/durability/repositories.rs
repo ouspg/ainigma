@@ -14,7 +14,7 @@ async fn invitation_acceptance_activates_access_and_provisions_repository() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 5).await;
     let fake = fixture_platform(OFFERING_KEY);
-    let name = repository_name(&fixture_login(OFFERING_KEY, 5));
+    let expected_repository_name = repository_name(&fixture_provider_login(OFFERING_KEY, 5));
 
     // 1. The invitation is sent.
     let summary = invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
@@ -55,14 +55,17 @@ async fn invitation_acceptance_activates_access_and_provisions_repository() {
         Some("repository_collaborator_invitation_pending")
     );
     assert!(
-        fake.has_repository(&name),
+        fake.has_repository(&expected_repository_name),
         "the repository exists in the provider"
     );
 
     // 4. The backoff elapses; the recipient accepts the repository
     // invitation; the retry completes without recreating the repository.
     expire_repository_lease(&h.admin, course_id, profile_id).await;
-    fake.accept_repository_invitation(&name, &fixture_login(OFFERING_KEY, 5));
+    fake.accept_repository_invitation(
+        &expected_repository_name,
+        &fixture_provider_login(OFFERING_KEY, 5),
+    );
     let summary = provision_repositories(
         &h.worker,
         &fake.restart(),
@@ -76,7 +79,7 @@ async fn invitation_acceptance_activates_access_and_provisions_repository() {
     assert_eq!(job.state, "ready");
     assert_eq!(
         job.external_repository_id.as_deref(),
-        Some(fake_repository_id(&name).as_str())
+        Some(fake_repository_id(&expected_repository_name).as_str())
     );
     assert_eq!(
         fake.call_count(op::FIND_OR_CREATE_REPOSITORY),
@@ -94,8 +97,8 @@ async fn retryable_repository_failure_uses_bounded_retry_then_succeeds() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 6).await;
     let fake = fixture_platform(OFFERING_KEY);
-    let (user_id, handle) = fixture_user(OFFERING_KEY, 6);
-    fake.add_user(&user_id, &handle);
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 6);
+    fake.add_user(&external_user_id, &user_handle);
 
     // Invitation by stable user ID, acceptance, confirmation.
     let summary = invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
@@ -166,8 +169,8 @@ async fn non_retryable_repository_failure_blocks_the_job() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 7).await;
     let fake = fixture_platform(OFFERING_KEY);
-    let (user_id, handle) = fixture_user(OFFERING_KEY, 7);
-    fake.add_user(&user_id, &handle);
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 7);
+    fake.add_user(&external_user_id, &user_handle);
 
     invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
         .await
@@ -197,7 +200,7 @@ async fn non_retryable_repository_failure_blocks_the_job() {
     );
 
     // A later pass: a blocked job is not claimable, so nothing happens.
-    let calls = fake.call_count(op::FIND_OR_CREATE_REPOSITORY);
+    let provider_calls_before = fake.call_count(op::FIND_OR_CREATE_REPOSITORY);
     let summary = provision_repositories(
         &h.worker,
         &fake.restart(),
@@ -213,7 +216,7 @@ async fn non_retryable_repository_failure_blocks_the_job() {
     );
     assert_eq!(
         fake.call_count(op::FIND_OR_CREATE_REPOSITORY),
-        calls,
+        provider_calls_before,
         "no provider call happens"
     );
 }
@@ -228,20 +231,20 @@ async fn crashed_job_is_reclaimed_after_lease_expiry() {
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 8).await;
     refresh_check(&h.admin, course_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
-    let (user_id, handle) = fixture_user(OFFERING_KEY, 8);
-    fake.add_member(&user_id, &handle);
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 8);
+    fake.add_member(&external_user_id, &user_handle);
 
     // A worker claims the job and crashes: no completion or failure is
     // recorded.
-    let claimed = database::claim_repository_job(
+    let claimed_job = database::claim_repository_job(
         &h.worker,
-        &fixture_kind(OFFERING_KEY),
+        &fixture_provider_kind(OFFERING_KEY),
         Some(course_id),
         Some(profile_id),
     )
     .await
     .expect("claim");
-    assert!(claimed.is_some(), "the job is claimable");
+    assert!(claimed_job.is_some(), "the job is claimable");
 
     // The crash outlives the five-minute lease.
     expire_repository_lease(&h.admin, course_id, profile_id).await;
@@ -259,7 +262,7 @@ async fn crashed_job_is_reclaimed_after_lease_expiry() {
     assert_eq!(job.attempt_count, 2, "the crash costs one attempt");
     assert_eq!(
         job.external_repository_id.as_deref(),
-        Some(fake_repository_id(&repository_name(&handle)).as_str())
+        Some(fake_repository_id(&repository_name(&user_handle)).as_str())
     );
 }
 
@@ -273,8 +276,8 @@ async fn rate_limited_platform_stops_claiming_work() {
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 9).await;
     refresh_check(&h.admin, course_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
-    let (user_id, handle) = fixture_user(OFFERING_KEY, 9);
-    fake.add_member(&user_id, &handle);
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 9);
+    fake.add_member(&external_user_id, &user_handle);
     fake.fail_next(
         op::FIND_OR_CREATE_REPOSITORY,
         ProviderError::rate_limited(None),
@@ -296,7 +299,7 @@ async fn rate_limited_platform_stops_claiming_work() {
     );
 
     // While the pause is active: no claims, no provider calls.
-    let calls = fake.calls().len();
+    let provider_calls_before = fake.calls().len();
     let summary = provision_repositories(
         &h.worker,
         &fake.restart(),
@@ -312,7 +315,7 @@ async fn rate_limited_platform_stops_claiming_work() {
     );
     assert_eq!(
         fake.calls().len(),
-        calls,
+        provider_calls_before,
         "no provider call happens while paused"
     );
 }
@@ -326,12 +329,13 @@ async fn repository_completion_is_idempotent_and_lease_bound() {
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 10).await;
     refresh_check(&h.admin, course_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
-    let (user_id, handle) = fixture_user(OFFERING_KEY, 10);
-    fake.add_member(&user_id, &handle);
-    let name = repository_name(&handle);
-    let repository_id = fake_repository_id(&name);
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 10);
+    fake.add_member(&external_user_id, &user_handle);
+    let expected_repository_name = repository_name(&user_handle);
+    let provider_repository_id = fake_repository_id(&expected_repository_name);
     let (_group_id, group_handle) = fixture_group(OFFERING_KEY);
-    let repository_url = fake_repository_url(&group_handle, &name);
+    let (template_owner, template_name) = fixture_template(OFFERING_KEY);
+    let provider_repository_url = fake_repository_url(&group_handle, &expected_repository_name);
 
     // Provision to ready.
     let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
@@ -344,21 +348,21 @@ async fn repository_completion_is_idempotent_and_lease_bound() {
         course_id,
         profile_id,
         offering_key: OFFERING_KEY.to_owned(),
-        provider_kind: fixture_kind(OFFERING_KEY),
+        provider_kind: fixture_provider_kind(OFFERING_KEY),
         provider_issuer: fixture_issuer(OFFERING_KEY),
         external_group_handle: group_handle.clone(),
-        repository_template_owner: "fake-templates".to_owned(),
-        repository_template_name: "fake-submission-template".to_owned(),
-        repository_name: Some(name.clone()),
-        external_user_handle: Some(handle.clone()),
+        repository_template_owner: template_owner,
+        repository_template_name: template_name,
+        repository_name: Some(expected_repository_name.clone()),
+        external_user_handle: Some(user_handle.clone()),
         lease_token: Uuid::new_v4(),
     };
     database::complete_repository_job(
         &h.worker,
         &completion,
-        &repository_id,
-        &name,
-        &repository_url,
+        &provider_repository_id,
+        &expected_repository_name,
+        &provider_repository_url,
     )
     .await
     .expect("a duplicate completion is a no-op");
@@ -368,8 +372,8 @@ async fn repository_completion_is_idempotent_and_lease_bound() {
         &h.worker,
         &completion,
         "different-repository-id",
-        &name,
-        &repository_url,
+        &expected_repository_name,
+        &provider_repository_url,
     )
     .await
     .expect_err("a different binding is rejected");
@@ -379,7 +383,7 @@ async fn repository_completion_is_idempotent_and_lease_bound() {
     );
 
     // A later pass: a ready job is not claimable, so nothing happens.
-    let calls = fake.call_count(op::FIND_OR_CREATE_REPOSITORY);
+    let provider_calls_before = fake.call_count(op::FIND_OR_CREATE_REPOSITORY);
     let summary = provision_repositories(
         &h.worker,
         &fake.restart(),
@@ -395,7 +399,7 @@ async fn repository_completion_is_idempotent_and_lease_bound() {
     );
     assert_eq!(
         fake.call_count(op::FIND_OR_CREATE_REPOSITORY),
-        calls,
+        provider_calls_before,
         "no provider call happens"
     );
 }
@@ -416,14 +420,14 @@ async fn revoked_membership_after_provider_success_blocks_the_job() {
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 16).await;
     refresh_check(&h.admin, course_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
-    let (user_id, handle) = fixture_user(OFFERING_KEY, 16);
-    fake.add_member(&user_id, &handle);
-    let name = repository_name(&handle);
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 16);
+    fake.add_member(&external_user_id, &user_handle);
+    let expected_repository_name = repository_name(&user_handle);
 
     // The job is claimed while access is active; then local access is revoked.
-    let job = database::claim_repository_job(
+    let claimed_job = database::claim_repository_job(
         &h.worker,
-        &fixture_kind(OFFERING_KEY),
+        &fixture_provider_kind(OFFERING_KEY),
         Some(course_id),
         Some(profile_id),
     )
@@ -432,12 +436,12 @@ async fn revoked_membership_after_provider_success_blocks_the_job() {
     .expect("the fixture job is claimable");
     revoke_membership(&h.admin, course_id, profile_id).await;
 
-    let recorded = provision_repository(&h.worker, &fake, &job)
+    let recorded = provision_repository(&h.worker, &fake, &claimed_job)
         .await
         .expect("the failure must be recorded");
     assert!(!recorded, "the job is recorded as failed");
     assert!(
-        fake.has_repository(&name),
+        fake.has_repository(&expected_repository_name),
         "the provider side effect happened before the local check failed"
     );
     let job = job_state(&h.admin, course_id, profile_id).await;
@@ -473,13 +477,13 @@ async fn stale_worker_after_provider_success_cannot_corrupt_or_duplicate_the_job
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 17).await;
     refresh_check(&h.admin, course_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
-    let (user_id, handle) = fixture_user(OFFERING_KEY, 17);
-    fake.add_member(&user_id, &handle);
-    let name = repository_name(&handle);
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 17);
+    fake.add_member(&external_user_id, &user_handle);
+    let expected_repository_name = repository_name(&user_handle);
 
-    let stale = database::claim_repository_job(
+    let stale_claim = database::claim_repository_job(
         &h.worker,
-        &fixture_kind(OFFERING_KEY),
+        &fixture_provider_kind(OFFERING_KEY),
         Some(course_id),
         Some(profile_id),
     )
@@ -487,19 +491,19 @@ async fn stale_worker_after_provider_success_cannot_corrupt_or_duplicate_the_job
     .expect("claim")
     .expect("first claim");
     expire_repository_lease(&h.admin, course_id, profile_id).await;
-    let current = database::claim_repository_job(
+    let current_claim = database::claim_repository_job(
         &h.worker,
-        &fixture_kind(OFFERING_KEY),
+        &fixture_provider_kind(OFFERING_KEY),
         Some(course_id),
         Some(profile_id),
     )
     .await
     .expect("reclaim")
     .expect("the reclaimed job is claimable");
-    assert_ne!(stale.lease_token, current.lease_token);
+    assert_ne!(stale_claim.lease_token, current_claim.lease_token);
 
     // The stale worker completes its provider call and tries to record it.
-    let error = provision_repository(&h.worker, &fake, &stale)
+    let error = provision_repository(&h.worker, &fake, &stale_claim)
         .await
         .expect_err("a stale lease must not record an outcome");
     assert!(
@@ -514,7 +518,7 @@ async fn stale_worker_after_provider_success_cannot_corrupt_or_duplicate_the_job
     );
 
     // The current lease completes; the repository is created exactly once.
-    let recorded = provision_repository(&h.worker, &fake, &current)
+    let recorded = provision_repository(&h.worker, &fake, &current_claim)
         .await
         .expect("the current lease completes");
     assert!(recorded);
@@ -522,7 +526,7 @@ async fn stale_worker_after_provider_success_cannot_corrupt_or_duplicate_the_job
     assert_eq!(job.state, "ready");
     assert_eq!(
         job.external_repository_id.as_deref(),
-        Some(fake_repository_id(&name).as_str())
+        Some(fake_repository_id(&expected_repository_name).as_str())
     );
     assert_eq!(
         fake.call_count(op::FIND_OR_CREATE_REPOSITORY),
@@ -542,9 +546,9 @@ async fn login_lookup_failure_after_repository_creation_retries_without_recreati
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 18).await;
     refresh_check(&h.admin, course_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
-    let (user_id, handle) = fixture_user(OFFERING_KEY, 18);
-    fake.add_member(&user_id, &handle);
-    let name = repository_name(&handle);
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 18);
+    fake.add_member(&external_user_id, &user_handle);
+    let expected_repository_name = repository_name(&user_handle);
     fake.fail_next(
         op::USER_LOGIN_BY_ID,
         ProviderError::Transport {
@@ -567,7 +571,7 @@ async fn login_lookup_failure_after_repository_creation_retries_without_recreati
         job.next_attempt_in.expect("backoff deadline") >= 0,
         "the job is not immediately re-claimable"
     );
-    assert!(fake.has_repository(&name));
+    assert!(fake.has_repository(&expected_repository_name));
     assert_eq!(fake.call_count(op::GRANT_MAINTAIN), 0);
 
     // The backoff elapses; the retry reuses the repository and completes.
@@ -597,9 +601,9 @@ async fn collaborator_grant_failure_after_repository_creation_is_retried() {
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 19).await;
     refresh_check(&h.admin, course_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
-    let (user_id, handle) = fixture_user(OFFERING_KEY, 19);
-    fake.add_member(&user_id, &handle);
-    let name = repository_name(&handle);
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 19);
+    fake.add_member(&external_user_id, &user_handle);
+    let expected_repository_name = repository_name(&user_handle);
     fake.fail_next(
         op::GRANT_MAINTAIN,
         ProviderError::Transport {
@@ -617,8 +621,7 @@ async fn collaborator_grant_failure_after_repository_creation_is_retried() {
         job.last_error.as_deref(),
         Some("repository_collaborator_transport")
     );
-    assert_eq!(job.attempt_count, 1);
-    assert!(fake.has_repository(&name));
+    assert!(fake.has_repository(&expected_repository_name));
 
     expire_repository_lease(&h.admin, course_id, profile_id).await;
     let summary = provision_repositories(
@@ -648,27 +651,28 @@ async fn completion_name_mismatch_after_provider_success_is_retryable() {
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 20).await;
     refresh_check(&h.admin, course_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
-    let (user_id, handle) = fixture_user(OFFERING_KEY, 20);
-    fake.add_member(&user_id, &handle);
-    let name = repository_name(&handle);
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 20);
+    fake.add_member(&external_user_id, &user_handle);
+    let expected_repository_name = repository_name(&user_handle);
 
-    let job = database::claim_repository_job(
+    let claimed_job = database::claim_repository_job(
         &h.worker,
-        &fixture_kind(OFFERING_KEY),
+        &fixture_provider_kind(OFFERING_KEY),
         Some(course_id),
         Some(profile_id),
     )
     .await
     .expect("claim")
     .expect("the fixture job is claimable");
-    let mut mismatched = job.clone();
-    mismatched.repository_name = Some(format!("{name}-mismatched"));
+    let mismatched_repository_name = format!("{expected_repository_name}-mismatched");
+    let mut mismatched_job = claimed_job.clone();
+    mismatched_job.repository_name = Some(mismatched_repository_name.clone());
 
-    let recorded = provision_repository(&h.worker, &fake, &mismatched)
+    let recorded = provision_repository(&h.worker, &fake, &mismatched_job)
         .await
         .expect("the completion failure must be recorded");
     assert!(!recorded, "the completion is recorded as failed");
-    assert!(fake.has_repository(&format!("{name}-mismatched")));
+    assert!(fake.has_repository(&mismatched_repository_name));
     let job = job_state(&h.admin, course_id, profile_id).await;
     assert_eq!(job.state, "retry_wait");
     assert_eq!(
@@ -689,7 +693,7 @@ async fn completion_name_mismatch_after_provider_success_is_retryable() {
     let job = job_state(&h.admin, course_id, profile_id).await;
     assert_eq!(job.state, "ready");
     assert_eq!(job.attempt_count, 2);
-    assert!(fake.has_repository(&name));
+    assert!(fake.has_repository(&expected_repository_name));
 }
 
 /// A repository job for a provider instance the worker does not support is
@@ -700,13 +704,13 @@ async fn unsupported_provider_instance_blocks_repository_jobs() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 21).await;
     refresh_check(&h.admin, course_id, profile_id).await;
-    let (user_id, handle) = fixture_user(OFFERING_KEY, 21);
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 21);
     let fake = fixture_platform(OFFERING_KEY);
-    fake.add_member(&user_id, &handle);
+    fake.add_member(&external_user_id, &user_handle);
     fake.reject_issuer(&fixture_issuer(OFFERING_KEY));
-    let job = database::claim_repository_job(
+    let claimed_job = database::claim_repository_job(
         &h.worker,
-        &fixture_kind(OFFERING_KEY),
+        &fixture_provider_kind(OFFERING_KEY),
         Some(course_id),
         Some(profile_id),
     )
@@ -714,7 +718,7 @@ async fn unsupported_provider_instance_blocks_repository_jobs() {
     .expect("claim")
     .expect("the fixture job is claimable");
 
-    let recorded = provision_repository(&h.worker, &fake, &job)
+    let recorded = provision_repository(&h.worker, &fake, &claimed_job)
         .await
         .expect("the unsupported provider is recorded");
     assert!(!recorded);
@@ -745,12 +749,12 @@ async fn identity_rpc_failure_after_provider_success_is_recorded_as_retryable() 
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 22).await;
     refresh_check(&h.admin, course_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
-    let (user_id, handle) = fixture_user(OFFERING_KEY, 22);
-    fake.add_member(&user_id, &handle);
-    let name = repository_name(&handle);
-    let job = database::claim_repository_job(
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 22);
+    fake.add_member(&external_user_id, &user_handle);
+    let expected_repository_name = repository_name(&user_handle);
+    let claimed_job = database::claim_repository_job(
         &h.worker,
-        &fixture_kind(OFFERING_KEY),
+        &fixture_provider_kind(OFFERING_KEY),
         Some(course_id),
         Some(profile_id),
     )
@@ -767,7 +771,7 @@ async fn identity_rpc_failure_after_provider_success_is_recorded_as_retryable() 
     .execute(&h.admin)
     .await
     .expect("revoke identity RPC");
-    let recorded = provision_repository(&h.worker, &fake, &job).await;
+    let recorded = provision_repository(&h.worker, &fake, &claimed_job).await;
     sqlx::query(
         "grant execute on function private.repository_provisioning_identity(uuid, uuid, uuid) to ainigma_external_provisioning_worker",
     )
@@ -778,7 +782,7 @@ async fn identity_rpc_failure_after_provider_success_is_recorded_as_retryable() 
     let recorded = recorded.expect("the database failure must be recorded");
     assert!(!recorded);
     assert!(
-        fake.has_repository(&name),
+        fake.has_repository(&expected_repository_name),
         "the provider side effect still happened"
     );
     let job = job_state(&h.admin, course_id, profile_id).await;

@@ -14,13 +14,13 @@ use super::*;
 async fn webhook_delivery_stays_leased_after_transient_snapshot_failure() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, ORCH_TRANSIENT_OFFERING_KEY, 1).await;
-    let (user_id, handle) = fixture_user(ORCH_TRANSIENT_OFFERING_KEY, 1);
-    let kind = fixture_kind(ORCH_TRANSIENT_OFFERING_KEY);
+    let (external_user_id, user_handle) = fixture_external_identity(ORCH_TRANSIENT_OFFERING_KEY, 1);
+    let provider_kind = fixture_provider_kind(ORCH_TRANSIENT_OFFERING_KEY);
     refresh_check(&h.admin, course_id, profile_id).await;
-    seed_webhook(&h.admin, &kind, "orch-delivery-1").await;
+    seed_webhook(&h.admin, &provider_kind, "orch-delivery-1").await;
 
     let fake = fixture_platform(ORCH_TRANSIENT_OFFERING_KEY);
-    fake.add_member(&user_id, &handle);
+    fake.add_member(&external_user_id, &user_handle);
     fake.fail_next(
         op::ORGANIZATION_SNAPSHOT,
         ProviderError::Http {
@@ -36,7 +36,7 @@ async fn webhook_delivery_stays_leased_after_transient_snapshot_failure() {
     assert!(!outcome.authoritative);
     assert_eq!(outcome.webhooks_leased, 1);
     assert_eq!(outcome.webhooks_acknowledged, 0);
-    let (state, _) = webhook_state(&h.admin, &kind, "orch-delivery-1").await;
+    let (state, _) = webhook_state(&h.admin, &provider_kind, "orch-delivery-1").await;
     assert_eq!(
         state, "processing",
         "the delivery stays leased after a transient failure"
@@ -44,13 +44,13 @@ async fn webhook_delivery_stays_leased_after_transient_snapshot_failure() {
 
     // The lease expires; the provider has recovered: the retry re-claims
     // and completes the delivery.
-    expire_webhook_lease(&h.admin, &kind, "orch-delivery-1").await;
+    expire_webhook_lease(&h.admin, &provider_kind, "orch-delivery-1").await;
     let outcome = poll_with_webhooks(&h.worker, &fake.restart(), None, None, false)
         .await
         .expect("retry pass");
     assert!(outcome.authoritative);
     assert_eq!(outcome.webhooks_acknowledged, 1);
-    let (state, _) = webhook_state(&h.admin, &kind, "orch-delivery-1").await;
+    let (state, _) = webhook_state(&h.admin, &provider_kind, "orch-delivery-1").await;
     assert_eq!(state, "processed");
 }
 
@@ -60,14 +60,22 @@ async fn webhook_delivery_stays_leased_after_transient_snapshot_failure() {
 async fn webhook_delivery_is_completed_after_authoritative_pass() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, ORCH_AUTHORITATIVE_OFFERING_KEY, 1).await;
-    let (user_id, handle) = fixture_user(ORCH_AUTHORITATIVE_OFFERING_KEY, 1);
-    let kind = fixture_kind(ORCH_AUTHORITATIVE_OFFERING_KEY);
+    let (external_user_id, user_handle) =
+        fixture_external_identity(ORCH_AUTHORITATIVE_OFFERING_KEY, 1);
+    let provider_kind = fixture_provider_kind(ORCH_AUTHORITATIVE_OFFERING_KEY);
     let (group_id, _) = fixture_group(ORCH_AUTHORITATIVE_OFFERING_KEY);
     refresh_check(&h.admin, course_id, profile_id).await;
-    seed_member_webhook(&h.admin, &kind, "orch-delivery-2", &group_id, &user_id).await;
+    seed_member_webhook(
+        &h.admin,
+        &provider_kind,
+        "orch-delivery-2",
+        &group_id,
+        &external_user_id,
+    )
+    .await;
 
     let fake = fixture_platform(ORCH_AUTHORITATIVE_OFFERING_KEY);
-    fake.add_member(&user_id, &handle);
+    fake.add_member(&external_user_id, &user_handle);
 
     let outcome = poll_with_webhooks(&h.worker, &fake, None, None, false)
         .await
@@ -81,7 +89,7 @@ async fn webhook_delivery_is_completed_after_authoritative_pass() {
         0,
         "a stable-ID webhook does not need the full snapshot or audit log"
     );
-    let (state, _) = webhook_state(&h.admin, &kind, "orch-delivery-2").await;
+    let (state, _) = webhook_state(&h.admin, &provider_kind, "orch-delivery-2").await;
     assert_eq!(state, "processed");
     assert_eq!(
         access_state(&h.admin, course_id, profile_id).await.state,
@@ -132,13 +140,14 @@ async fn webhook_delivery_is_completed_after_authoritative_pass() {
 async fn webhook_delivery_stays_leased_while_rate_limited() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, ORCH_RATE_LIMITED_OFFERING_KEY, 1).await;
-    let (user_id, handle) = fixture_user(ORCH_RATE_LIMITED_OFFERING_KEY, 1);
-    let kind = fixture_kind(ORCH_RATE_LIMITED_OFFERING_KEY);
+    let (external_user_id, user_handle) =
+        fixture_external_identity(ORCH_RATE_LIMITED_OFFERING_KEY, 1);
+    let provider_kind = fixture_provider_kind(ORCH_RATE_LIMITED_OFFERING_KEY);
     refresh_check(&h.admin, course_id, profile_id).await;
-    seed_webhook(&h.admin, &kind, "orch-delivery-3").await;
+    seed_webhook(&h.admin, &provider_kind, "orch-delivery-3").await;
 
     let fake = fixture_platform(ORCH_RATE_LIMITED_OFFERING_KEY);
-    fake.add_member(&user_id, &handle);
+    fake.add_member(&external_user_id, &user_handle);
     fake.fail_next(op::ORGANIZATION_SNAPSHOT, ProviderError::rate_limited(None));
 
     let outcome = poll_with_webhooks(&h.worker, &fake, None, None, false)
@@ -151,7 +160,7 @@ async fn webhook_delivery_stays_leased_while_rate_limited() {
     );
     assert_eq!(outcome.webhooks_leased, 1);
     assert_eq!(outcome.webhooks_acknowledged, 0);
-    let (state, _) = webhook_state(&h.admin, &kind, "orch-delivery-3").await;
+    let (state, _) = webhook_state(&h.admin, &provider_kind, "orch-delivery-3").await;
     assert_eq!(
         state, "processing",
         "the delivery stays leased while the platform is paused"
@@ -166,14 +175,22 @@ async fn webhook_delivery_stays_leased_while_rate_limited() {
 async fn failed_membership_hint_falls_back_to_full_reconciliation() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, ORCH_HINT_FAILURE_OFFERING_KEY, 1).await;
-    let (user_id, handle) = fixture_user(ORCH_HINT_FAILURE_OFFERING_KEY, 1);
-    let kind = fixture_kind(ORCH_HINT_FAILURE_OFFERING_KEY);
+    let (external_user_id, user_handle) =
+        fixture_external_identity(ORCH_HINT_FAILURE_OFFERING_KEY, 1);
+    let provider_kind = fixture_provider_kind(ORCH_HINT_FAILURE_OFFERING_KEY);
     let (group_id, _) = fixture_group(ORCH_HINT_FAILURE_OFFERING_KEY);
     refresh_check(&h.admin, course_id, profile_id).await;
-    seed_member_webhook(&h.admin, &kind, "orch-delivery-4", &group_id, &user_id).await;
+    seed_member_webhook(
+        &h.admin,
+        &provider_kind,
+        "orch-delivery-4",
+        &group_id,
+        &external_user_id,
+    )
+    .await;
 
     let fake = fixture_platform(ORCH_HINT_FAILURE_OFFERING_KEY);
-    fake.add_member(&user_id, &handle);
+    fake.add_member(&external_user_id, &user_handle);
     fake.fail_next(
         op::ACTIVE_MEMBER,
         ProviderError::Transport {
@@ -200,7 +217,7 @@ async fn failed_membership_hint_falls_back_to_full_reconciliation() {
         1,
         "the failed hint falls back to one full snapshot"
     );
-    let (state, _) = webhook_state(&h.admin, &kind, "orch-delivery-4").await;
+    let (state, _) = webhook_state(&h.admin, &provider_kind, "orch-delivery-4").await;
     assert_eq!(state, "processed");
     assert_eq!(
         access_state(&h.admin, course_id, profile_id).await.state,
@@ -214,21 +231,29 @@ async fn failed_membership_hint_falls_back_to_full_reconciliation() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn member_hint_confirms_multiple_course_accesses() {
     let h = harness().await;
-    let (course_a, profile_a) = profile(&h.admin, MULTI_OFFERING_KEY_A, 1).await;
-    let (course_b, profile_b) = profile(&h.admin, MULTI_OFFERING_KEY_B, 1).await;
+    let (first_course_id, first_profile_id) = profile(&h.admin, MULTI_OFFERING_KEY_FIRST, 1).await;
+    let (second_course_id, second_profile_id) =
+        profile(&h.admin, MULTI_OFFERING_KEY_SECOND, 1).await;
     assert_eq!(
-        profile_a, profile_b,
+        first_profile_id, second_profile_id,
         "the multi offering fixture is one student in two courses"
     );
-    let (user_id, handle) = fixture_user(MULTI_OFFERING_KEY_A, 1);
-    let kind = fixture_kind(MULTI_OFFERING_KEY_A);
-    let (group_id, _) = fixture_group(MULTI_OFFERING_KEY_A);
-    refresh_check(&h.admin, course_a, profile_a).await;
-    refresh_check(&h.admin, course_b, profile_b).await;
-    seed_member_webhook(&h.admin, &kind, "multi-delivery-1", &group_id, &user_id).await;
+    let (external_user_id, user_handle) = fixture_external_identity(MULTI_OFFERING_KEY_FIRST, 1);
+    let provider_kind = fixture_provider_kind(MULTI_OFFERING_KEY_FIRST);
+    let (group_id, _) = fixture_group(MULTI_OFFERING_KEY_FIRST);
+    refresh_check(&h.admin, first_course_id, first_profile_id).await;
+    refresh_check(&h.admin, second_course_id, second_profile_id).await;
+    seed_member_webhook(
+        &h.admin,
+        &provider_kind,
+        "multi-delivery-1",
+        &group_id,
+        &external_user_id,
+    )
+    .await;
 
-    let fake = fixture_platform(MULTI_OFFERING_KEY_A);
-    fake.add_member(&user_id, &handle);
+    let fake = fixture_platform(MULTI_OFFERING_KEY_FIRST);
+    fake.add_member(&external_user_id, &user_handle);
 
     let outcome = poll_with_webhooks(&h.worker, &fake, None, None, false)
         .await
@@ -248,7 +273,10 @@ async fn member_hint_confirms_multiple_course_accesses() {
         0,
         "a stable-ID hint needs no snapshot"
     );
-    for (course_id, profile_id) in [(course_a, profile_a), (course_b, profile_b)] {
+    for (course_id, profile_id) in [
+        (first_course_id, first_profile_id),
+        (second_course_id, second_profile_id),
+    ] {
         assert_eq!(
             access_state(&h.admin, course_id, profile_id).await.state,
             "active"
@@ -288,9 +316,9 @@ async fn webhook_delivery_is_lease_bound_and_completion_is_idempotent() {
     );
 
     // A stale lease token cannot acknowledge the delivery.
-    let mut stale = event.clone();
-    stale.lease_token = Uuid::new_v4();
-    database::complete_webhook_event(&h.worker, &stale)
+    let mut stale_event = event.clone();
+    stale_event.lease_token = Uuid::new_v4();
+    database::complete_webhook_event(&h.worker, &stale_event)
         .await
         .expect("a stale completion is a no-op");
     let (state, _) = webhook_state(&h.admin, "fake-webhook-a", "fake-delivery-1").await;

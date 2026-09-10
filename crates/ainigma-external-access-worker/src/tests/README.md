@@ -130,7 +130,16 @@ Section 11 lists the known gaps in more detail.
 ## 7. Fixture layout
 
 The fixture `src/tests/fixtures/platform.sql` reads
-`src/tests/fixtures/platform.json` and seeds these offerings:
+`src/tests/fixtures/platform.json`. The JSON is the single source of the test
+data: the SQL fixture and the Rust tests read all values from it. Do not write
+fixture values in the SQL file or in a test.
+
+The JSON has a `__defaults__` object and one object per offering. The
+defaults object holds `provider_issuer`, `email_domain`, `template_owner`,
+`template_name`, `owner_email`, and `owner_auth_user_id`. An offering can
+override each default.
+
+The fixture seeds these offerings:
 
 - `fake-durability-test` — the main offering with the provider kind `fake`.
   The scenarios 1 to 22 cover invitations, reconciliation, and repository
@@ -170,20 +179,32 @@ The fixture `src/tests/fixtures/platform.sql` reads
 
 ### Add a scenario
 
-1. Add an object to the `fake-durability-test` array in `platform.json`.
+1. Add an object to the `scenarios` array of the offering in `platform.json`.
 2. Set `scenario` to the next unused number.
-3. Set `target`, `method`, `state`, and the external identity fields.
+3. Set `target`, `method`, `state`, and the external identity fields. Set
+   `external_invitation_id` when the scenario starts with a recorded
+   invitation.
 4. Update the scenario table in this document and the header of
    `platform.sql`.
 5. Use each scenario in one test only. The fixture is one-shot, and two tests
    must not change the same row.
 
-The fixture JSON also uses these fields for the webhook offerings:
-`provider_kind`, `group_id`, `group_handle`, and `state`. The SQL fixture
-derives the definition key, the release, and the offering code from the JSON
-key. For example, the key `fake-durability-orch-1` becomes the offering
-`fake-durability-orch-1` with the definition
+An offering object has these fields: `provider_kind`, `group_id`,
+`group_handle`, `repository_jobs`, and `scenarios`. The optional
+`provider_issuer`, `email_domain`, `template_owner`, and `template_name`
+fields override the defaults.
+
+The SQL fixture derives the definition key, the release, and the offering
+code from the JSON key. For example, the key `fake-durability-orch-1` becomes
+the offering `fake-durability-orch-1` with the definition
 `fake-durability-orch-1-definition`.
+
+The tests read fixture values only through the helpers in
+`durability/mod.rs`: `fixture_scenario`, `fixture_invitation_target`,
+`fixture_external_identity`, `fixture_provider_login`, `fixture_group`,
+`fixture_provider_kind`, `fixture_provider_kind_static`, `fixture_issuer`,
+`fixture_email_domain`, `fixture_template`, `fixture_owner_auth_id`, and
+`fixture_platform`.
 
 ## 8. Test isolation
 
@@ -201,13 +222,15 @@ that no other test uses. They filter the worker calls by course and profile.
 2. Add the test to that file. Use a name that describes the contract, not the
    implementation.
 3. Add `#[ignore = "requires a disposable local Supabase database"]`.
-4. Assert the provider effects and the database state:
+4. Use the `fixture_*` helpers for every fixture value. Do not write provider
+   kinds, group names, handles, or domains in the test.
+5. Assert the provider effects and the database state:
    - Use `fake.call_count(...)` and `fake.repository_count()` to prove that no
      effect occurred twice.
    - Use `access_state(...)` and `job_state(...)` to prove the recorded state.
-5. Use `refresh_check(...)` before you claim a repository job. A job is
+6. Use `refresh_check(...)` before you claim a repository job. A job is
    claimable only if the access record was checked in the last five minutes.
-6. Use `expire_repository_lease(...)`, `expire_invitation(...)`, and
+7. Use `expire_repository_lease(...)`, `expire_invitation(...)`, and
    `expire_webhook_lease(...)` to simulate a lease timeout. Do not sleep.
 
 The test comment must state the contract in one or two sentences. State the

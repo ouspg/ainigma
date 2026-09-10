@@ -10,7 +10,7 @@ use crate::invitations::mark_invited_with_email;
 async fn invitation_is_idempotent_across_worker_restarts() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 1).await;
-    let fake = FakePlatform::new();
+    let fake = fixture_platform(OFFERING_KEY);
 
     // First worker pass: the invitation is sent once.
     let summary = invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
@@ -58,9 +58,10 @@ async fn invitation_is_idempotent_across_worker_restarts() {
 async fn manual_invitation_is_adopted_without_sending() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 2).await;
-    let fake = FakePlatform::new();
-    let target = invitation_target(OFFERING_KEY, 2);
-    let invitation_id = fake.seed_pending_invitation("fake-group", &target);
+    let fake = fixture_platform(OFFERING_KEY);
+    let invitation_email = fixture_invitation_target(OFFERING_KEY, 2);
+    let (_group_id, group_handle) = fixture_group(OFFERING_KEY);
+    let invitation_id = fake.seed_pending_invitation(&group_handle, &invitation_email);
 
     let summary = invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
         .await
@@ -88,9 +89,10 @@ async fn manual_invitation_is_adopted_without_sending() {
 async fn duplicate_provider_invitation_is_adopted_not_failed() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 3).await;
-    let fake = FakePlatform::new();
-    let target = invitation_target(OFFERING_KEY, 3);
-    let invitation_id = fake.seed_pending_invitation("fake-group", &target);
+    let fake = fixture_platform(OFFERING_KEY);
+    let invitation_email = fixture_invitation_target(OFFERING_KEY, 3);
+    let (_group_id, group_handle) = fixture_group(OFFERING_KEY);
+    let invitation_id = fake.seed_pending_invitation(&group_handle, &invitation_email);
 
     invite_one_with_email(
         &h.worker,
@@ -124,7 +126,7 @@ async fn duplicate_provider_invitation_is_adopted_not_failed() {
 async fn transient_invitation_failure_retries_after_backoff() {
     let h = harness().await;
     let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 4).await;
-    let fake = FakePlatform::new();
+    let fake = fixture_platform(OFFERING_KEY);
     fake.fail_next(
         op::INVITE_BY_EMAIL,
         ProviderError::Transport {
@@ -181,9 +183,9 @@ async fn invitation_failures_exhaust_after_bounded_attempts_with_growing_backoff
     let h = harness().await;
     let (auth_id, course_id, profile_id) = learner(&h).await;
     request_and_approve(&h, auth_id).await;
-    let fake = FakePlatform::new();
-    let user_id = auth_id.to_string();
-    fake.add_user(&user_id, "exhaustion-student");
+    let fake = fixture_platform(OFFERING_KEY);
+    let external_user_id = auth_id.to_string();
+    fake.add_user(&external_user_id, "exhaustion-student");
     fake.fail_always(
         op::INVITE_BY_USER_ID,
         ProviderError::Transport {
@@ -193,8 +195,10 @@ async fn invitation_failures_exhaust_after_bounded_attempts_with_growing_backoff
 
     // Attempts 1..=7 are retryable: the delivery is deferred with an
     // exponentially growing deadline (30 * 2^(attempt - 1) seconds).
-    for (index, expected_seconds) in [30_i64, 60, 120, 240, 480, 960, 1920].iter().enumerate() {
-        let attempt = index + 1;
+    for (attempt_index, expected_seconds) in
+        [30_i64, 60, 120, 240, 480, 960, 1920].iter().enumerate()
+    {
+        let attempt = attempt_index + 1;
         let summary = invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
             .await
             .expect("invitation pass");
@@ -241,8 +245,12 @@ async fn mark_invited_adopts_a_pending_invitation_and_fails_without_one() {
     let h = harness().await;
     let (auth_id, course_id, profile_id) = learner(&h).await;
     request_and_approve(&h, auth_id).await;
-    let fake = FakePlatform::new();
-    let target = format!("adopt-{}@fake.example.edu", auth_id.simple());
+    let fake = fixture_platform(OFFERING_KEY);
+    let invitation_email = format!(
+        "adopt-{}@{}",
+        auth_id.simple(),
+        fixture_email_domain(OFFERING_KEY)
+    );
 
     // No provider invitation exists: adoption fails without sending.
     let error = mark_invited_with_email(
@@ -251,7 +259,7 @@ async fn mark_invited_adopts_a_pending_invitation_and_fails_without_one() {
         course_id,
         profile_id,
         InvitationMethod::Email,
-        Some(&target),
+        Some(&invitation_email),
     )
     .await
     .expect_err("there is nothing to adopt");
@@ -266,14 +274,15 @@ async fn mark_invited_adopts_a_pending_invitation_and_fails_without_one() {
     assert_eq!(fake.call_count(op::INVITE_BY_EMAIL), 0);
 
     // A manually sent invitation is adopted verbatim.
-    let invitation_id = fake.seed_pending_invitation("fake-group", &target);
+    let (_group_id, group_handle) = fixture_group(OFFERING_KEY);
+    let invitation_id = fake.seed_pending_invitation(&group_handle, &invitation_email);
     mark_invited_with_email(
         &h.worker,
         &fake,
         course_id,
         profile_id,
         InvitationMethod::Email,
-        Some(&target),
+        Some(&invitation_email),
     )
     .await
     .expect("the manual invitation is adopted");
@@ -300,9 +309,9 @@ async fn a_raced_duplicate_invitation_is_adopted_without_sending_again() {
     let h = harness().await;
     let (auth_id, course_id, profile_id) = learner(&h).await;
     request_and_approve(&h, auth_id).await;
-    let fake = FakePlatform::new();
-    let user_id = auth_id.to_string();
-    fake.add_user(&user_id, "race-student");
+    let fake = fixture_platform(OFFERING_KEY);
+    let external_user_id = auth_id.to_string();
+    fake.add_user(&external_user_id, "race-student");
     fake.race_next_invitation("race-student");
 
     let summary = invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
@@ -341,8 +350,8 @@ async fn unsupported_provider_instance_is_recorded_and_never_sent() {
     let h = harness().await;
     let (auth_id, course_id, profile_id) = learner(&h).await;
     request_and_approve(&h, auth_id).await;
-    let fake = FakePlatform::new();
-    fake.reject_issuer("fake-issuer");
+    let fake = fixture_platform(OFFERING_KEY);
+    fake.reject_issuer(&fixture_issuer(OFFERING_KEY));
 
     let summary = invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
         .await

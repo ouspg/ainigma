@@ -1,10 +1,16 @@
 {
+  "__defaults__": {
+    "provider_issuer": "fake-issuer",
+    "email_domain": "fake.example.edu",
+    "template_owner": "fake-templates",
+    "template_name": "fake-submission-template",
+    "owner_email": "fake-durability-owner@example.com",
+    "owner_auth_user_id": "f815d5a2-aa92-0c69-1991-717a6edf1e56"
+  },
   "fake-durability-test": {
     "provider_kind": "fake",
-    "provider_issuer": "fake-issuer",
     "group_id": "fake-group-1",
     "group_handle": "fake-group",
-    "email_domain": "fake.example.edu",
     "repository_jobs": true,
     "scenarios": [
       {

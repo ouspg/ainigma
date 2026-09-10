@@ -1,13 +1,13 @@
 ---
-title: Ainigma course access worker
+title: Ainigma external access worker
 description: Invitations, access reconciliation, and repository provisioning.
 sidebar:
   order: 1
 ---
 
-<!--# Ainigma course access worker-->
+<!--# Ainigma external access worker-->
 
-The course access worker manages GitHub access for approved course records.
+The external access worker manages provider access for approved course records.
 It sends or adopts invitations, reconciles membership, and creates private
 submission repositories only for explicit learner or operator requests.
 
@@ -94,26 +94,26 @@ export GITHUB_APP_PRIVATE_KEY_PATH='/run/secrets/ainigma-github-app.pem'
 # export GITHUB_TOKEN='...'
 
 # Process invitations, reconcile access, and provision requested repositories once.
-cargo run -p ainigma-course-access-worker -- poll
+cargo run -p ainigma-external-access-worker -- poll
 
 # Keep polling. The interval is clamped to at least one second.
-cargo run -p ainigma-course-access-worker -- poll --watch --interval-seconds 30
+cargo run -p ainigma-external-access-worker -- poll --watch --interval-seconds 30
 
 # Retry one approved access record using its verified email.
-cargo run -p ainigma-course-access-worker -- invite \
+cargo run -p ainigma-external-access-worker -- invite \
   --by email --course-id COURSE_UUID --profile-id PROFILE_UUID
 
 # Invite an approved profile to a different configured email domain.
-cargo run -p ainigma-course-access-worker -- invite \
+cargo run -p ainigma-external-access-worker -- invite \
   --by email --email person@student.oulu.fi \
   --course-id COURSE_UUID --profile-id PROFILE_UUID
 
 # Adopt an invitation sent manually in GitHub.
-cargo run -p ainigma-course-access-worker -- mark-invited \
+cargo run -p ainigma-external-access-worker -- mark-invited \
   --course-id COURSE_UUID --profile-id PROFILE_UUID
 
 # Adopt one sent to an alternate configured email domain.
-cargo run -p ainigma-course-access-worker -- mark-invited \
+cargo run -p ainigma-external-access-worker -- mark-invited \
   --by email --email person@student.oulu.fi \
   --course-id COURSE_UUID --profile-id PROFILE_UUID
 ```
@@ -174,9 +174,10 @@ course access; provider errors do not count as absence. Local revocation does
 not delete GitHub membership. Only a new approved request restores revoked
 access. Repository creation is never implicitly coupled to confirmation.
 
-`invitation_retention_days` on the external-group configuration defaults to 14.
-Unaccepted ID invitations become locally terminal after that deadline. This
-does not cancel an invitation or remove a user on GitHub. Email is an optional,
+`invitation_retention_days` on the external-group configuration defaults to 7.
+Unaccepted invitations become locally terminal after that deadline. This does
+not cancel an invitation or remove a user on GitHub; a fresh approved/manual
+attempt is needed to retry one after local expiry. Email is an optional,
 explicit manual flow; only its unresolved acceptance uses audit-log correlation.
 The separate real-GitHub email fixture under `tests/` is for manual checks, not
 required durability testing.

@@ -165,6 +165,75 @@ async fn id_enrollment_recovers_an_unrecorded_send_and_requires_a_repository_req
     assert_eq!(fake.call_count(op::FIND_OR_CREATE_REPOSITORY), 1);
 }
 
+/// A stable-ID learner may become an organization member through another
+/// route while the worker's invitation is still pending. Current membership
+/// for the approved external ID is authoritative; the provider does not need
+/// to prove that this particular invitation caused the membership.
+#[tokio::test]
+#[ignore = "requires a disposable local Supabase database"]
+async fn independent_id_membership_confirms_without_invitation_audit() {
+    let h = harness().await;
+    let (auth_id, course_id, profile_id) = learner(&h).await;
+    request_and_approve(&h, auth_id).await;
+    let user_id = auth_id.to_string();
+    let fake = FakePlatform::new();
+    fake.add_user(&user_id, "independently-joined-student");
+
+    // The worker sends and records one invitation, but the student joins by
+    // another route. This leaves no provider-side acceptance for that ID.
+    invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
+        .await
+        .unwrap();
+    let active_member_checks_before_webhook = fake.call_count(op::ACTIVE_MEMBER);
+    fake.add_member(&user_id, "independently-joined-student");
+    sqlx::query(
+        "update private.external_course_access
+         set invited_at = clock_timestamp() - interval '8 days'
+         where course_id = $1 and profile_id = $2",
+    )
+    .bind(course_id)
+    .bind(profile_id)
+    .execute(&h.admin)
+    .await
+    .unwrap();
+
+    seed_member_webhook(
+        &h.admin,
+        "fake",
+        &Uuid::new_v4().to_string(),
+        "fake-group-1",
+        &user_id,
+    )
+    .await;
+    let outcome = poll_with_webhooks(&h.worker, &fake, None, None, false)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (outcome.webhooks_acknowledged, outcome.webhooks_leased),
+        (1, 0)
+    );
+    assert_eq!(
+        fake.call_count(op::ACTIVE_MEMBER),
+        active_member_checks_before_webhook + 1,
+        "the webhook path revalidates current membership by stable ID"
+    );
+    assert_eq!(
+        fake.call_count(op::ORGANIZATION_SNAPSHOT),
+        0,
+        "stable-ID membership confirmation does not require invitation audit correlation"
+    );
+    let access = access_state(&h.admin, course_id, profile_id).await;
+    assert_eq!(access.state, "active");
+    assert_eq!(access.failure_code, None);
+    assert_eq!(
+        membership_status(&h.admin, course_id, profile_id)
+            .await
+            .as_deref(),
+        Some("active")
+    );
+}
+
 /// Existing organization membership skips invitation delivery. Local revocation
 /// defeats stale confirmations and an in-flight repository job; only a NEW
 /// owner-approved request restores access. No GitHub removal is required.
@@ -268,7 +337,7 @@ async fn cancelled_id_invitation_expires_after_configured_days() {
         access_state(&h.admin, course_id, profile_id).await.state,
         "invitation_pending"
     );
-    sqlx::query("update private.external_course_access set invited_at = clock_timestamp() - interval '15 days' where course_id=$1 and profile_id=$2")
+    sqlx::query("update private.external_course_access set invited_at = clock_timestamp() - interval '8 days' where course_id=$1 and profile_id=$2")
         .bind(course_id).bind(profile_id).execute(&h.admin).await.unwrap();
     poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
         .await

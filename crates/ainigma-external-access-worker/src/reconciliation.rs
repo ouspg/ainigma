@@ -378,7 +378,9 @@ async fn reconcile_one(
                 // expose invitation acceptance by invitation ID (e.g.
                 // Forgejo): the invited identity being an active member
                 // under its stable external user ID confirms the access,
-                // even when a redundant invitation is still pending.
+                // even when a redundant invitation is still pending. The
+                // database still fences the recorded invitation ID against
+                // this access row; it is not a provider-side audit match.
                 database::confirm_access(
                     database,
                     access.course_id,

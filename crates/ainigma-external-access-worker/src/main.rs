@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "ainigma-course-access-worker",
+    name = "ainigma-external-access-worker",
     about = "Start external course invitations and reconcile course access"
 )]
 struct Arguments {

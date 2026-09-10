@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/ainigma", "crates/ainigma-course-access-worker"]
+members = ["crates/ainigma", "crates/ainigma-external-access-worker"]
 resolver = "3"
 
 [profile.dev.package]

@@ -24,7 +24,7 @@
 --   15 active (external_user_id)       group ID mismatch
 --
 -- Apply against a disposable database, then run the ignored tests with:
---   cargo test -p ainigma-course-access-worker -- --ignored --test-threads=1
+--   cargo test -p ainigma-external-access-worker -- --ignored --test-threads=1
 
 do $fixture$
 begin

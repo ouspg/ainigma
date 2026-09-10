@@ -77,7 +77,7 @@ pub(crate) fn client(token: &str) -> Result<Client, Box<dyn Error>> {
 
     Ok(configure_client(
         Client::builder()
-            .user_agent("ainigma-course-access-worker/0.1")
+            .user_agent("ainigma-external-access-worker/0.1")
             .default_headers(headers),
     )
     .build()?)
@@ -230,7 +230,7 @@ pub(crate) async fn installation_token(
         "create_installation_access_token",
         configure_client(
             Client::builder()
-                .user_agent("ainigma-course-access-worker/0.1")
+                .user_agent("ainigma-external-access-worker/0.1")
                 .default_headers(headers),
         )
         .build()

@@ -7,7 +7,7 @@ It may or may not be completed. Heavily work-in-progress.
 
 ## Manual GitHub access polling
 
-The `ainigma-course-access-worker` binary is a trusted control-plane helper for the current manual
+The `ainigma-external-access-worker` binary is a trusted control-plane helper for the current manual
 invitation workflow. It does not create student memberships directly and it does not require a
 student website auth link. It loads one paginated snapshot of each relevant GitHub organization
 (active members and pending invitations), then uses the database confirmation RPC only after
@@ -47,9 +47,9 @@ export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
 export GITHUB_APP_CLIENT_ID='Iv23abc123...'
 export GITHUB_APP_INSTALLATION_ID='78901234'
 export GITHUB_APP_PRIVATE_KEY_PATH='/run/secrets/ainigma-github-app.pem'
-cargo run -p ainigma-course-access-worker -- \
+cargo run -p ainigma-external-access-worker -- \
   poll
-cargo run -p ainigma-course-access-worker -- \
+cargo run -p ainigma-external-access-worker -- \
   invite --by external-user-id --course-id COURSE_UUID --profile-id PROFILE_UUID
 ```
 
@@ -60,7 +60,7 @@ If the invitation was sent outside the worker, let the worker find the matching 
 invitation and record its invitation ID:
 
 ```sh
-cargo run -p ainigma-course-access-worker -- \
+cargo run -p ainigma-external-access-worker -- \
   mark-invited --course-id COURSE_UUID --profile-id PROFILE_UUID
 ```
 

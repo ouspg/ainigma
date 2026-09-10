@@ -1,10 +1,10 @@
 [package]
-name = "ainigma-course-access-worker"
+name = "ainigma-external-access-worker"
 version = "0.1.0"
 edition = "2024"
 
 [[bin]]
-name = "ainigma-course-access-worker"
+name = "ainigma-external-access-worker"
 path = "src/main.rs"
 
 [dependencies]

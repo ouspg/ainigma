@@ -19,9 +19,9 @@
 //!
 //! ```sh
 //! npx --no-install supabase db query --local \
-//!   --file crates/ainigma-course-access-worker/src/tests/fixtures/platform.sql
+//!   --file crates/ainigma-external-access-worker/src/tests/fixtures/platform.sql
 //! DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
-//!   cargo test -p ainigma-course-access-worker -- --ignored --test-threads=1
+//!   cargo test -p ainigma-external-access-worker -- --ignored --test-threads=1
 //! ```
 //!
 //! These tests are ignored by default because they mutate a disposable

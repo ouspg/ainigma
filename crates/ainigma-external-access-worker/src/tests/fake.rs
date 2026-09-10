@@ -1,23 +1,37 @@
-//! Test-only external platform state.
+//! Test-only external provider state for the durability tests.
 //!
-//! [`FakePlatform`] implements the same [`ExternalPlatform`] contract as the
-//! real adapters, but its "provider" is in-memory state. It simulates the
-//! provider semantics the worker's durability policy depends on:
+//! [`FakePlatform`] implements the [`ExternalPlatform`] contract with
+//! in-memory state. It models the provider rules that the durability policy
+//! depends on:
 //!
-//! - Invitations are persistent provider state: they survive a worker
-//!   "restart" (a new handle over the same state) and a duplicate send is
-//!   rejected with [`SemanticCode::InvitationAlreadyExists`].
-//! - Repository generation is idempotent: an existing repository is
-//!   verified (marker, template provenance, content) before it is returned,
-//!   upholding the same obligations as the real adapters.
-//! - A collaborator grant for a non-member stays pending until the
-//!   recipient accepts it ([`SemanticCode::RepositoryCollaboratorInvitationPending`]).
+//! - An invitation is provider state. It survives a worker restart because
+//!   the tests reuse the same state. A second send for the same identity
+//!   returns [`SemanticCode::InvitationAlreadyExists`].
+//! - Repository generation is idempotent. The fake verifies an existing
+//!   repository (marker, template, and content) before it returns the
+//!   repository. The real adapters must do the same.
+//! - A collaborator grant for a non-member stays pending until the recipient
+//!   accepts the repository invitation
+//!   ([`SemanticCode::RepositoryCollaboratorInvitationPending`]).
 //!
-//! Tests inject bounded failures per operation to simulate transient
-//! outages, rate limits with a deadline, and deterministic semantic
-//! outcomes. The fake never performs I/O and is not part of the production
-//! [`PlatformRegistry`](crate::providers::PlatformRegistry); integration
-//! tests pass it to the same workflow functions the binary calls.
+//! The tests use these controls:
+//!
+//! - `fail_next` and `fail_always` inject a failure for one operation.
+//! - `reject_issuer` makes the fake refuse one provider instance. Use it to
+//!   test the unsupported-provider paths.
+//! - `race_next_invitation` simulates a competing invitation that appears
+//!   between the pending lookup and the send.
+//! - `accept_all_invitations`, `accept_repository_invitation`, `add_member`,
+//!   and `set_group` change the provider state.
+//!
+//! The fake models only the provider rules that the worker depends on. It
+//! does not model pagination, rate-limit headers, the audit log, SSO, or
+//! pending membership states. The GitHub adapter unit tests own those
+//! details.
+//!
+//! The fake never performs I/O. It is not part of the production
+//! [`PlatformRegistry`](crate::providers::PlatformRegistry). The tests pass
+//! the fake to the same workflow functions that the binary calls.
 
 use crate::platform::{
     AcceptedInvitation, ExternalPlatform, OrganizationSnapshot, PendingInvitation, ProviderError,
@@ -39,6 +53,16 @@ pub(super) mod op {
     pub const ACTIVE_MEMBER: &str = "active_member";
     pub const FIND_OR_CREATE_REPOSITORY: &str = "find_or_create_repository";
     pub const GRANT_MAINTAIN: &str = "grant_maintain";
+}
+
+/// The repository ID that the fake returns for one repository name.
+pub(super) fn fake_repository_id(name: &str) -> String {
+    format!("fake-repository-{name}")
+}
+
+/// The repository URL that the fake returns for one organization and name.
+pub(super) fn fake_repository_url(organization: &str, name: &str) -> String {
+    format!("https://fake.example/repos/{organization}/{name}")
 }
 
 /// Bounded, per-operation failure injection.
@@ -63,6 +87,7 @@ impl Failure {
         }
     }
 
+    /// Return `true` when a bounded injection has no calls left.
     fn is_exhausted(&self) -> bool {
         matches!(self, Failure::Next(_, 0))
     }
@@ -116,6 +141,13 @@ struct State {
     failures: HashMap<&'static str, Failure>,
     calls: Vec<String>,
     rate_limited_until: Option<SystemTime>,
+    /// A provider instance issuer this fake refuses to support, so tests can
+    /// reach the worker's unsupported-provider paths.
+    rejected_issuer: Option<String>,
+    /// Logins or emails whose next pending lookup must miss an invitation that
+    /// a competing operator creates at the same time (see
+    /// [`FakePlatform::race_next_invitation`]).
+    pending_races: Vec<String>,
     sequence: u64,
 }
 
@@ -139,12 +171,15 @@ impl Default for State {
             failures: HashMap::new(),
             calls: Vec::new(),
             rate_limited_until: None,
+            rejected_issuer: None,
+            pending_races: Vec::new(),
             sequence: 0,
         }
     }
 }
 
 impl State {
+    /// Return the next deterministic invitation ID.
     fn next_invitation_id(&mut self) -> String {
         self.sequence += 1;
         format!("fake-invitation-{}", self.sequence)
@@ -166,28 +201,36 @@ impl State {
         (format!("fake-user-{}", self.sequence), login)
     }
 
+    /// Append one call to the call log.
     fn record_call(&mut self, operation: &str, target: &str) {
         self.calls.push(format!("{operation}:{target}"));
     }
 
+    /// Return the injected failure for one operation. Remove an exhausted
+    /// injection. A rate-limit failure also pauses the fake.
     fn next_failure(&mut self, operation: &'static str) -> Option<ProviderError> {
-        let error = self.failures.get_mut(operation)?.take();
-        if self
-            .failures
-            .get(operation)
-            .is_some_and(Failure::is_exhausted)
-        {
-            self.failures.remove(operation);
-        }
-        // A rate-limited outcome pauses the platform until its deadline,
-        // like the production cooldown does.
-        if let ProviderError::RateLimited { retry_at } = &error {
-            let until = self.rate_limited_until.get_or_insert(*retry_at);
-            if *retry_at > *until {
-                *until = *retry_at;
+        if let Some(failure) = self.failures.get_mut(operation) {
+            let error = failure.take();
+            if self
+                .failures
+                .get(operation)
+                .is_some_and(Failure::is_exhausted)
+            {
+                self.failures.remove(operation);
             }
+            if let ProviderError::RateLimited { retry_at } = &error {
+                let until = self.rate_limited_until.get_or_insert(*retry_at);
+                if *retry_at > *until {
+                    *until = *retry_at;
+                }
+            }
+            return Some(error);
         }
-        Some(error)
+        // Match the production cooldown: while a deadline is active, the
+        // provider rejects every call until the deadline.
+        self.rate_limited_until
+            .filter(|until| *until > SystemTime::now())
+            .map(|retry_at| ProviderError::RateLimited { retry_at })
     }
 }
 
@@ -199,6 +242,7 @@ pub(super) struct FakePlatform {
 }
 
 impl FakePlatform {
+    /// Create a fake for the provider kind `fake`.
     pub(super) fn new() -> Self {
         Self::with_kind("fake")
     }
@@ -215,14 +259,16 @@ impl FakePlatform {
         }
     }
 
-    /// A new handle over the same provider state: simulates a worker
-    /// restart. The provider's persistent state (invitations, members,
-    /// repositories, call log) survives; only the in-memory cooldown
-    /// deadline is part of the provider state here, as in production.
+    /// Return a new handle to the same provider state. Use this function to
+    /// simulate a worker restart. The provider state (invitations, members,
+    /// repositories, and the call log) survives. The injected failures and the
+    /// rate-limit deadline also survive because the handle shares the state.
+    /// A real worker restart clears its in-memory cooldown.
     pub(super) fn restart(&self) -> Self {
         self.clone()
     }
 
+    /// Lock and return the provider state.
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state
             .lock()
@@ -239,6 +285,7 @@ impl FakePlatform {
             .insert(user_id.to_owned(), login.to_owned());
     }
 
+    /// Register a user and add the user as an organization member.
     pub(super) fn add_member(&self, user_id: &str, login: &str) {
         self.add_user(user_id, login);
         self.state()
@@ -246,6 +293,7 @@ impl FakePlatform {
             .insert(user_id.to_owned(), login.to_owned());
     }
 
+    /// Remove every organization member. The users and the invitations stay.
     pub(super) fn remove_all_members(&self) {
         self.state().members.clear();
     }
@@ -267,6 +315,7 @@ impl FakePlatform {
         id
     }
 
+    /// Accept every pending invitation and add each recipient as a member.
     pub(super) fn accept_all_invitations(&self) {
         let mut state = self.state();
         let accepted: Vec<(String, String)> = state
@@ -284,7 +333,8 @@ impl FakePlatform {
         }
     }
 
-    /// The recipient accepts a repository collaborator invitation.
+    /// The recipient accepts a repository collaborator invitation. Panic when
+    /// the repository does not exist: the setup of the test is then wrong.
     pub(super) fn accept_repository_invitation(&self, repository_name: &str, login: &str) {
         let mut state = self.state();
         let Some(repository) = state
@@ -292,7 +342,7 @@ impl FakePlatform {
             .iter_mut()
             .find(|repository| repository.name == repository_name)
         else {
-            return;
+            panic!("fake repository {repository_name} does not exist");
         };
         repository
             .pending_collaborators
@@ -314,8 +364,22 @@ impl FakePlatform {
         state.group_handle = group_handle.to_owned();
     }
 
+    /// Point the fake at a different group ID to simulate a mismatch.
     pub(super) fn set_group_id(&self, group_id: &str) {
         self.state().group_id = group_id.to_owned();
+    }
+
+    /// Refuse to support one provider instance issuer, as an adapter that
+    /// only handles selected configured instances would.
+    pub(super) fn reject_issuer(&self, issuer: &str) {
+        self.state().rejected_issuer = Some(issuer.to_owned());
+    }
+
+    /// Simulate a competing operator creating an invitation between the
+    /// worker's pending lookup and its send: the next lookup for this login or
+    /// email misses the invitation, which then exists for the send attempt.
+    pub(super) fn race_next_invitation(&self, login_or_email: &str) {
+        self.state().pending_races.push(login_or_email.to_owned());
     }
 
     // --- failure injection ---
@@ -336,6 +400,7 @@ impl FakePlatform {
 
     // --- inspection ---
 
+    /// Count the calls whose name starts with the operation name.
     pub(super) fn call_count(&self, operation: &str) -> u32 {
         self.state()
             .calls
@@ -344,10 +409,12 @@ impl FakePlatform {
             .count() as u32
     }
 
+    /// Return the call log as `operation:target` strings.
     pub(super) fn calls(&self) -> Vec<String> {
         self.state().calls.clone()
     }
 
+    /// Return `true` when a repository with this name exists.
     pub(super) fn has_repository(&self, name: &str) -> bool {
         self.state()
             .repositories
@@ -355,6 +422,26 @@ impl FakePlatform {
             .any(|repository| repository.name == name)
     }
 
+    /// The number of repositories in the provider state.
+    pub(super) fn repository_count(&self) -> usize {
+        self.state().repositories.len()
+    }
+
+    /// The number of invitations in the provider state.
+    pub(super) fn invitation_count(&self) -> usize {
+        self.state().invitations.len()
+    }
+
+    /// The IDs of all provider invitations, in creation order.
+    pub(super) fn invitation_ids(&self) -> Vec<String> {
+        self.state()
+            .invitations
+            .iter()
+            .map(|invitation| invitation.id.clone())
+            .collect()
+    }
+
+    /// Return `true` while the rate-limit deadline is active.
     pub(super) fn is_rate_limited(&self) -> bool {
         self.state()
             .rate_limited_until
@@ -430,6 +517,11 @@ impl ExternalPlatform for FakePlatform {
         self.state().kind
     }
 
+    fn supports(&self, provider_kind: &str, provider_issuer: &str) -> bool {
+        self.state().kind == provider_kind
+            && self.state().rejected_issuer.as_deref() != Some(provider_issuer)
+    }
+
     fn is_rate_limited(&self) -> bool {
         self.is_rate_limited()
     }
@@ -445,12 +537,31 @@ impl ExternalPlatform for FakePlatform {
         if let Some(error) = state.next_failure(op::ACTIVE_MEMBER) {
             return Err(error);
         }
-        if organization != state.group_handle || group_id != state.group_id {
-            return Err(ProviderError::InvalidResponse {
-                operation: "active_member",
+        // The real adapter resolves the stored user ID first. An unknown ID is
+        // an HTTP 404, not an absent member.
+        if !state.users.contains_key(user_id) {
+            return Err(ProviderError::Http {
+                operation: "lookup_github_user",
+                status: 404,
             });
         }
-        Ok(state.members.get(user_id).cloned())
+        // A handle the fake does not know is an unknown organization, like a
+        // deleted group. The real membership lookup then returns 404, which
+        // the adapter maps to an empty result.
+        if organization != state.group_handle {
+            return Ok(None);
+        }
+        // The real adapter treats a missing membership as an empty result and
+        // verifies the returned group ID.
+        let Some(login) = state.members.get(user_id).cloned() else {
+            return Ok(None);
+        };
+        if group_id != state.group_id {
+            return Err(ProviderError::InvalidResponse {
+                operation: "lookup_github_membership",
+            });
+        }
+        Ok(Some(login))
     }
 
     async fn user_login_by_id(&self, user_id: &str) -> Result<String, ProviderError> {
@@ -480,6 +591,47 @@ impl ExternalPlatform for FakePlatform {
         if let Some(error) = state.next_failure(op::FIND_PENDING_INVITATION) {
             return Err(error);
         }
+        // Simulate a competing invitation created at the same time as this
+        // lookup: the lookup observes an empty page, while the following send
+        // observes the invitation already exists. The invitation is seeded
+        // now so the send's duplicate check and the worker's fallback lookup
+        // both see real provider state.
+        let raced = state.pending_races.iter().position(|candidate| {
+            Some(candidate.as_str()) == username || Some(candidate.as_str()) == email
+        });
+        if let Some(index) = raced {
+            let key = state.pending_races.remove(index);
+            if Some(key.as_str()) == username {
+                let user_id = state
+                    .users
+                    .iter()
+                    .find(|(_, login)| login.as_str() == key)
+                    .map(|(user_id, _)| user_id.clone());
+                if let Some(user_id) = user_id {
+                    let id = state.next_invitation_id();
+                    state.invitations.push(Invitation {
+                        id,
+                        organization: organization.to_owned(),
+                        email: None,
+                        user_id,
+                        login: key,
+                        accepted: false,
+                    });
+                }
+            } else {
+                let (user_id, login) = state.identity_for_email(&key);
+                let id = state.next_invitation_id();
+                state.invitations.push(Invitation {
+                    id,
+                    organization: organization.to_owned(),
+                    email: Some(key),
+                    user_id,
+                    login,
+                    accepted: false,
+                });
+            }
+            return Ok(None);
+        }
         Ok(state
             .invitations
             .iter()
@@ -491,7 +643,8 @@ impl ExternalPlatform for FakePlatform {
             })
             .map(|invitation| PendingInvitation {
                 id: invitation.id.clone(),
-                login: Some(invitation.login.clone()),
+                // Like GitHub, an email invitation has no account login yet.
+                login: invitation.email.is_none().then(|| invitation.login.clone()),
                 email: invitation.email.clone(),
             }))
     }
@@ -527,7 +680,8 @@ impl ExternalPlatform for FakePlatform {
         });
         Ok(PendingInvitation {
             id,
-            login: Some(login),
+            // Like GitHub, an email invitation has no account login yet.
+            login: None,
             email: Some(email.to_owned()),
         })
     }
@@ -583,7 +737,7 @@ impl ExternalPlatform for FakePlatform {
         // A handle the provider does not know is a 404, like a deleted group.
         if organization != state.group_handle {
             return Err(ProviderError::Http {
-                operation: "organization_snapshot",
+                operation: "lookup_github_organization",
                 status: 404,
             });
         }
@@ -597,7 +751,9 @@ impl ExternalPlatform for FakePlatform {
                     invitation.id.clone(),
                     PendingInvitation {
                         id: invitation.id.clone(),
-                        login: Some(invitation.login.clone()),
+                        // Like GitHub, an email invitation has no account login
+                        // yet.
+                        login: invitation.email.is_none().then(|| invitation.login.clone()),
                         email: invitation.email.clone(),
                     },
                 )
@@ -668,10 +824,10 @@ impl ExternalPlatform for FakePlatform {
                 ));
             }
             let repository = FakeRepository {
-                id: format!("fake-repository-{repository_name}"),
+                id: fake_repository_id(repository_name),
                 name: repository_name.to_owned(),
                 organization: organization.to_owned(),
-                html_url: format!("https://fake.example/repos/{organization}/{repository_name}"),
+                html_url: fake_repository_url(organization, repository_name),
                 description: expected_description.to_owned(),
                 template: Some((template_owner.to_owned(), template_name.to_owned())),
                 has_content: template.has_content,
@@ -745,6 +901,7 @@ impl ExternalPlatform for FakePlatform {
 }
 
 impl FakeRepository {
+    /// Convert the repository to the platform contract type.
     fn into_provider(self) -> Repository {
         Repository {
             id: self.id,
@@ -766,6 +923,8 @@ mod tests {
             .invite_by_email("fake-group", "student@example.edu")
             .await
             .expect("invitation");
+        assert_eq!(invitation.login, None, "an email invitation has no login");
+        assert_eq!(invitation.email.as_deref(), Some("student@example.edu"));
         assert!(matches!(
             fake.invite_by_email("fake-group", "student@example.edu")
                 .await,
@@ -785,7 +944,8 @@ mod tests {
             .expect("accepted invitation");
         assert_eq!(
             snapshot.active_member_username(&accepted.user_id),
-            invitation.login.as_deref()
+            Some("student"),
+            "acceptance is bound to the invited identity"
         );
     }
 
@@ -853,5 +1013,44 @@ mod tests {
             .organization_snapshot("fake-group", &HashSet::new())
             .await;
         assert!(fake.is_rate_limited());
+    }
+
+    #[tokio::test]
+    async fn a_raced_invitation_is_missed_by_the_lookup_and_exists_for_the_send() {
+        let fake = FakePlatform::new();
+        fake.add_user("7", "racer");
+        fake.race_next_invitation("racer");
+
+        assert!(
+            fake.find_pending_invitation("fake-group", Some("racer"), None)
+                .await
+                .expect("lookup")
+                .is_none(),
+            "the racing invitation is invisible to this lookup"
+        );
+        assert!(matches!(
+            fake.invite_by_user_id("fake-group", "7").await,
+            Err(ProviderError::Semantic(
+                SemanticCode::InvitationAlreadyExists
+            ))
+        ));
+        assert!(
+            fake.find_pending_invitation("fake-group", Some("racer"), None)
+                .await
+                .expect("fallback lookup")
+                .is_some(),
+            "the invitation is visible to the fallback lookup"
+        );
+        assert_eq!(fake.invitation_count(), 1, "no duplicate invitation");
+    }
+
+    #[test]
+    fn a_rejected_issuer_is_not_supported() {
+        let fake = FakePlatform::new();
+        assert!(fake.supports("fake", "fake-issuer"));
+        assert!(!fake.supports("other", "fake-issuer"));
+
+        fake.reject_issuer("fake-issuer");
+        assert!(!fake.supports("fake", "fake-issuer"));
     }
 }

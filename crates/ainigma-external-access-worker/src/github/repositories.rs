@@ -8,12 +8,14 @@ use crate::platform::{ProviderError, Repository, SemanticCode};
 use reqwest::{Client, StatusCode};
 use serde_json::json;
 
+/// The result of a repository lookup.
 enum RepositoryLookup {
     Found(GithubRepository),
     NotFound,
 }
 
 impl RepositoryLookup {
+    /// Return the repository, or the given error when the lookup found nothing.
     fn found_or(self, missing: ProviderError) -> Result<GithubRepository, ProviderError> {
         match self {
             Self::Found(repository) => Ok(repository),
@@ -56,6 +58,7 @@ pub(crate) async fn find_or_create_repository(
     Ok(repository.into_platform())
 }
 
+/// Look up one repository. A 404 result is `NotFound`, not an error.
 async fn lookup_repository(
     github: &Client,
     api_url: &str,
@@ -78,6 +81,7 @@ async fn lookup_repository(
         .map(RepositoryLookup::Found)
 }
 
+/// Generate the repository from the template. Verify the template first.
 async fn generate_from_template(
     github: &Client,
     api_url: &str,
@@ -151,6 +155,8 @@ async fn generate_from_template(
     }
 }
 
+/// Look up the template repository. A 404 result is
+/// `RepositoryTemplateNotFound`.
 async fn lookup_template(
     github: &Client,
     api_url: &str,
@@ -173,6 +179,7 @@ async fn lookup_template(
     decode_body("repository_template_lookup", response).await
 }
 
+/// Verify that the repository has at least one commit.
 async fn verify_repository_has_content(
     github: &Client,
     api_url: &str,
@@ -258,6 +265,8 @@ pub(crate) async fn grant_maintain(
     }
 }
 
+/// Classify the collaborator grant status: 204 grants access now, and 201
+/// creates an invitation that still needs acceptance.
 fn collaborator_grant_result(status: StatusCode) -> Result<(), ProviderError> {
     match status {
         StatusCode::NO_CONTENT => Ok(()),

@@ -21,6 +21,7 @@ use std::{
 };
 use uuid::Uuid;
 
+/// The worker command line.
 #[derive(Debug, Parser)]
 #[command(
     name = "ainigma-external-access-worker",
@@ -31,6 +32,7 @@ struct Arguments {
     command: Command,
 }
 
+/// The supported worker commands.
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Send one idempotent external-provider group invitation by email or stable user ID.
@@ -71,6 +73,7 @@ enum Command {
     },
 }
 
+/// Run the selected worker command.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     tracing_subscriber::fmt::init();
@@ -218,6 +221,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Read a required environment variable. Return an error when it is absent.
 fn required_env(name: &str) -> Result<String, Box<dyn Error>> {
     env::var(name).map_err(|_| format!("{name} must be set").into())
 }

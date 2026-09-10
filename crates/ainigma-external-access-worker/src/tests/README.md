@@ -1,61 +1,288 @@
 # Worker tests
 
-Run fast unit tests with:
+This document describes the tests for `ainigma-external-access-worker`. It
+explains how to run the tests, what the tests prove, and how to add a test.
+
+## 1. Test groups
+
+The crate has three test groups.
+
+| Group              | Location                                                        | Database | Default                |
+| ------------------ | --------------------------------------------------------------- | -------- | ---------------------- |
+| Unit tests         | `#[cfg(test)]` modules in `src/`, including `src/tests/fake.rs` | No       | Runs with `cargo test` |
+| Durability tests   | `src/tests/durability/`                                         | Yes      | Ignored; run manually  |
+| SQL contract tests | `supabase/tests/`                                               | Yes      | Run manually           |
+
+The durability tests use the real database, the real PGMQ queues, and the real
+SQL functions. Only the external provider is a fake. The fake is
+`src/tests/fake.rs`. The fake is test-only code and is not part of the worker
+binary.
+
+## 2. Requirements
+
+- A local Supabase instance.
+- `psql`.
+- Node.js and the project dependencies for `npx --no-install supabase`.
+- Rust and Cargo.
+
+WARNING: The procedures in this document reset the local database. They delete
+all local development rows. Do not run them against a hosted or shared
+database.
+
+## 3. Run the unit tests
+
+Run this command:
 
 ```sh
 cargo test -p ainigma-external-access-worker
 ```
 
-Database tests use the normal local Supabase `postgres` database after a full
-local reset. This is the original development workflow and is intentionally
-destructive to local development data.
+All unit tests must pass. The database tests are shown as ignored.
 
-```sh
-npx --no-install supabase db reset --local --yes
+## 4. Run the database tests
 
-npx --no-install supabase db query --local \
-  --file crates/ainigma-external-access-worker/src/tests/fixtures/platform.sql
+Do these steps in this sequence.
 
-DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
-  cargo test -p ainigma-external-access-worker -- --ignored --test-threads=1
+1. Reset the local database.
 
-npx --no-install supabase test db --local
-```
+   ```sh
+   npx --no-install supabase db reset --local --yes
+   ```
 
-`supabase db reset --local --yes` reapplies the repository migrations, including
-PGMQ, and may restart local Supabase containers. It also removes all local
-development rows in `postgres`. Do not use this workflow against a hosted or
-shared database.
+   This command applies the migrations, including PGMQ, and loads the seed
+   data. It can restart the local Supabase containers.
 
-For non-destructive testing, use a separately initialized database or a safe
-template clone instead; those are different workflows and are not covered by
-the commands above.
+2. Apply the durability fixture. Run the command from the repository root.
 
-`DATABASE_URL` supplies fixture/assertion privileges. Worker operations always
-`SET ROLE ainigma_external_provisioning_worker`, including when
-`DATABASE_WORKER_URL` is omitted. Authenticated test sessions are confined to
-the test module; there is no production authentication bypass or public test
-library.
+   ```sh
+   psql \
+     'postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
+     --set=ON_ERROR_STOP=1 \
+     --file crates/ainigma-external-access-worker/src/tests/fixtures/platform.sql
+   ```
 
-Tests are grouped by contract:
+   Use `psql`. Do not use the Supabase CLI. The fixture contains a `\set`
+   command with a `cat` call. The Supabase CLI cannot run this command. The
+   `cat` path is relative, so you must run the command from the repository
+   root.
 
-- `durability/lifecycle.rs`: request/approval, ID invitations, existing
-  members, concurrent claims, uncertain-send recovery, stale receipts,
-  explicit repository requests, revocation/reapproval, and expiry.
-- `durability/invitations.rs`: explicit email adoption, duplicate sends,
-  restart idempotency, and delayed retries.
-- `durability/repositories.rs`: crash recovery, completion fencing, retries,
-  terminal failures, and rate limits.
-- `durability/reconciliation.rs`: provider errors, membership absence,
-  SSO errors, and organization mismatch.
-- `durability/webhooks.rs`: hint verification, acknowledgement accounting,
-  deduplication, visibility expiry, attempt limits, and retention.
-- `supabase/tests/`: authorization/RLS, approvals, allowlists, `approval_only`
-  access, explicit repository requests, and queue permissions.
+3. Run the durability tests one at a time.
 
-The database/PGMQ and production orchestration are real. Only external
-provider state is fake. These tests do not prove live GitHub HTTP behavior,
-permissions, pagination, actual webhook delivery, network timing, or a
-deployed SSO login. Adapter unit tests cover selected JSON/error contracts;
-live smoke tests remain optional. No test needs GitHub accounts or a new CI
-service.
+   ```sh
+   DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
+     cargo test -p ainigma-external-access-worker -- --ignored --test-threads=1
+   ```
+
+4. Optional: run the SQL contract tests.
+
+   ```sh
+   npx --no-install supabase test db --local
+   ```
+
+Notes:
+
+- The fixture is not idempotent. Reset the database and apply the fixture
+  again before each full run. A second run fails because the first run changes
+  the fixture rows.
+- Run the durability tests one at a time. The tests share fixture rows and
+  queue state.
+- You can run one durability test. Add the test name or a name prefix after
+  `--`, for example `tests::durability::repositories::login_lookup_failure`.
+  Reset the database and apply the fixture first.
+- Set `DATABASE_WORKER_URL` to a login role that is a member of
+  `ainigma_external_provisioning_worker` to test the production grant
+  boundary. If you do not set this variable, the tests use `DATABASE_URL` and
+  run the worker operations with `SET ROLE`.
+- `DATABASE_URL` supplies the fixture and assertion privileges. The `postgres`
+  user has these privileges.
+- The SQL contract tests run in transactions and roll back. They do not change
+  application data.
+
+## 5. What the tests prove
+
+- The worker and the database agree on every recorded state change.
+- Every covered provider effect is idempotent. A retry or a restart does not
+  send a second invitation and does not create a second repository.
+- A failure records a stable code, a state, and a retry decision.
+- A job lease, a PGMQ receipt, or a webhook lease fences stale work.
+- The worker cannot write a result after a revocation.
+- The worker cannot record a wrong repository binding.
+- Rate limits pause the work without data loss.
+- Webhook deliveries are deduplicated, acknowledged only after an
+  authoritative pass, and blocked after the attempt limit.
+- The worker operations run with the restricted role
+  `ainigma_external_provisioning_worker`.
+
+## 6. What the tests do not prove
+
+- The GitHub HTTP adapter. The tests use the fake platform. The adapter unit
+  tests cover selected JSON and error contracts only. Live GitHub behavior is
+  out of scope at this time.
+- The production provider cooldown and dispatch layer
+  (`platform.rs::ProviderCooldown` and `providers.rs::ConfiguredPlatform`).
+  The fake has its own rate-limit model.
+- The command-line entry points in `main.rs`.
+- Network timing, pagination, live permissions, and a deployed SSO login.
+- The SQL tests do not cover every error branch of the worker RPCs.
+
+Section 11 lists the known gaps in more detail.
+
+## 7. Fixture layout
+
+The fixture `src/tests/fixtures/platform.sql` reads
+`src/tests/fixtures/platform.json` and seeds these offerings:
+
+- `fake-durability-test` — the main offering with the provider kind `fake`.
+  The scenarios 1 to 22 cover invitations, reconciliation, and repository
+  provisioning.
+- `fake-durability-orch-1` to `fake-durability-orch-4` — one offering for each
+  webhook orchestration test. Each offering has its own provider kind and
+  group.
+- `fake-durability-multi-1` and `fake-durability-multi-2` — two offerings for
+  one student in two courses. One webhook hint can match both access rows.
+
+### Main offering scenarios
+
+| Number | Start state                   | Test contract                          |
+| ------ | ----------------------------- | -------------------------------------- |
+| 1      | not_started, email            | Invitation idempotency across restarts |
+| 2      | not_started, email            | Manual invitation adoption             |
+| 3      | not_started, email            | Duplicate provider invitation          |
+| 4      | not_started, email            | Transient invitation failure           |
+| 5      | not_started, email            | Acceptance, activation, and repository |
+| 6      | not_started, external_user_id | Retryable repository failure           |
+| 7      | not_started, external_user_id | Terminal repository failure            |
+| 8      | active, external_user_id      | Job recovery after lease expiry        |
+| 9      | active, external_user_id      | Rate-limit pause                       |
+| 10     | active, external_user_id      | Completion idempotency                 |
+| 11     | active, external_user_id      | Snapshot failure keeps access          |
+| 12     | active, external_user_id      | Membership absence revocation          |
+| 13     | active, external_user_id      | SSO check failure                      |
+| 14     | invitation_pending, email     | SSO state recording                    |
+| 15     | active, external_user_id      | Group ID mismatch                      |
+| 16     | active, external_user_id      | Revocation after provider success      |
+| 17     | active, external_user_id      | Stale worker after provider success    |
+| 18     | active, external_user_id      | Login lookup failure after creation    |
+| 19     | active, external_user_id      | Grant failure after creation           |
+| 20     | active, external_user_id      | Completion binding mismatch            |
+| 21     | active, external_user_id      | Unsupported provider instance          |
+| 22     | active, external_user_id      | Identity RPC database failure          |
+
+### Add a scenario
+
+1. Add an object to the `fake-durability-test` array in `platform.json`.
+2. Set `scenario` to the next unused number.
+3. Set `target`, `method`, `state`, and the external identity fields.
+4. Update the scenario table in this document and the header of
+   `platform.sql`.
+5. Use each scenario in one test only. The fixture is one-shot, and two tests
+   must not change the same row.
+
+The fixture JSON also uses these fields for the webhook offerings:
+`provider_kind`, `group_id`, `group_handle`, and `state`. The SQL fixture
+derives the definition key, the release, and the offering code from the JSON
+key. For example, the key `fake-durability-orch-1` becomes the offering
+`fake-durability-orch-1` with the definition
+`fake-durability-orch-1-definition`.
+
+## 8. Test isolation
+
+Each webhook orchestration test has its own offering, provider kind, and
+group. An unfiltered `poll_with_webhooks` pass in one test cannot change the
+rows of another test.
+
+The other durability tests use one fixture scenario each, or a fresh learner
+that no other test uses. They filter the worker calls by course and profile.
+
+## 9. Add a test
+
+1. Select the file that matches the contract: `lifecycle.rs`, `invitations.rs`,
+   `repositories.rs`, `reconciliation.rs`, or `webhooks.rs`.
+2. Add the test to that file. Use a name that describes the contract, not the
+   implementation.
+3. Add `#[ignore = "requires a disposable local Supabase database"]`.
+4. Assert the provider effects and the database state:
+   - Use `fake.call_count(...)` and `fake.repository_count()` to prove that no
+     effect occurred twice.
+   - Use `access_state(...)` and `job_state(...)` to prove the recorded state.
+5. Use `refresh_check(...)` before you claim a repository job. A job is
+   claimable only if the access record was checked in the last five minutes.
+6. Use `expire_repository_lease(...)`, `expire_invitation(...)`, and
+   `expire_webhook_lease(...)` to simulate a lease timeout. Do not sleep.
+
+The test comment must state the contract in one or two sentences. State the
+failure that the test simulates and the result that the worker must record.
+
+## 10. Failure codes
+
+The tests assert these stable codes.
+
+Repository jobs (`private.course_repository_provisioning.last_error`):
+
+| Code                                         | Meaning                                   | Retry |
+| -------------------------------------------- | ----------------------------------------- | ----- |
+| `repository_generate_http_500`               | Provider HTTP failure                     | Yes   |
+| `repository_collaborator_invitation_pending` | The grant waits for acceptance            | Yes   |
+| `lookup_github_user_transport`               | Login lookup transport failure            | Yes   |
+| `repository_collaborator_transport`          | Grant transport failure                   | Yes   |
+| `repository_completion_failed`               | Database failure after provider success   | Yes   |
+| `repository_name_collision`                  | The repository exists but is not ours     | No    |
+| `course_membership_revoked`                  | Local access was revoked before recording | No    |
+| `unsupported_external_provider`              | No adapter supports the provider instance | No    |
+| `rate_limited`                               | Provider rate limit                       | Yes   |
+
+Access records (`private.external_course_access.failure_code`):
+
+| Code                                           | Meaning                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------ |
+| `invite_transport`                             | The invitation send failed. The worker retries up to 8 times.      |
+| `invitation_expired`                           | The retention window passed. The record is terminal.               |
+| `external_sso_required`                        | The provider requires SSO. Active access keeps its state.          |
+| `external_group_id_mismatch`                   | The provider group ID differs from the database value.             |
+| `external_invitation_identity_mismatch`        | The accepted invitation belongs to another account.                |
+| `external_membership_not_found`                | The invitation was accepted, but the user is not an active member. |
+| `external_invitation_acceptance_not_confirmed` | The provider has no pending or accepted record.                    |
+| `unsupported_external_provider`                | No adapter supports the provider instance.                         |
+| `external_membership_temporarily_missing`      | The absence count is below the revocation threshold.               |
+
+Webhook deliveries (`private.external_platform_webhook_events.last_error`):
+
+| Code                         | Meaning                                           |
+| ---------------------------- | ------------------------------------------------- |
+| `webhook_attempts_exhausted` | All 8 attempts are used. The delivery is blocked. |
+
+The database functions also produce codes that the tests do not assert. The
+important codes are `invitation_attempts_exhausted`,
+`repository_access_or_attempts_exhausted`, and `external_identity_conflict`.
+The tests currently do not reach these branches.
+
+## 11. Known gaps
+
+- GitHub HTTP behavior is not tested. Only the adapter JSON contracts have
+  unit tests. Per project decision, this is out of scope at this time.
+- `ProviderCooldown` and `ConfiguredPlatform` have no tests. The fake
+  implements its own rate-limit pause. A defect in the production cooldown
+  logic will not fail these tests.
+- The command-line guards and the watch loop in `main.rs` have no tests.
+  `database.rs::external_provider_for_access` has no tests.
+- The durability tests and the SQL contract tests do not run in CI. The CI
+  workflow runs `cargo test` only, and that command skips the ignored tests.
+- The SQL contract tests do not cover every error branch of the worker RPCs.
+  Examples: the invalid-state checks in `record_external_course_access_status`
+  and the error branches in `record_external_course_access_check_failure` and
+  `record_external_course_access_membership_absence`.
+- The unit tests for `validate_email` do not cover the length limits, the
+  control characters, and the empty local part.
+- The fake models provider state. If the GitHub adapter changes, you must
+  check the fake and update it.
+
+## 12. Troubleshoot
+
+| Symptom                                               | Cause                                                  | Action                                                                          |
+| ----------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `DATABASE_URL is required`                            | The ignored run has no `DATABASE_URL`                  | Use the command in section 4.                                                   |
+| A test fails with an unexpected state                 | The fixture was not applied, or a previous run used it | Reset the database and apply the fixture again.                                 |
+| `relation "pgmq.q_course_invitations" does not exist` | The migrations are not applied                         | Reset the database.                                                             |
+| `permission denied for function ...`                  | The grants are out of date                             | Reset the database. Check the role membership if you use `DATABASE_WORKER_URL`. |
+| `psql` cannot read `platform.json`                    | `psql` does not run from the repository root           | Run the command from the repository root.                                       |
+| A test passes alone but fails in a full run           | The fixture is one-shot, or the runs were parallel     | Reset, apply the fixture, and use `--test-threads=1`.                           |

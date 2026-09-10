@@ -49,6 +49,8 @@ pub(crate) async fn user_id_invitation(
     invitation_response(response).await
 }
 
+/// Classify an invitation response. A 422 `already_exists` result means that an
+/// invitation for this identity is already pending.
 async fn invitation_response(
     response: reqwest::Response,
 ) -> Result<PendingInvitation, ProviderError> {

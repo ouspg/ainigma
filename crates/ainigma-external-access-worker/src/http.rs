@@ -6,6 +6,7 @@ use std::time::Duration;
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
 
+/// Apply the shared timeouts to one HTTP client.
 pub(crate) fn configure_client(builder: ClientBuilder) -> ClientBuilder {
     builder
         .connect_timeout(CONNECT_TIMEOUT)
@@ -33,6 +34,8 @@ pub(crate) async fn send(
 
 /// HTTP status classes a provider may return for a well-formed request.
 /// Any other non-success status is unexpected and logged distinctly.
+/// Return `true` for the status codes that a well-formed provider request can
+/// return.
 fn is_expected_failure_status(status: u16) -> bool {
     matches!(
         status,

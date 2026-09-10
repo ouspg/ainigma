@@ -28,6 +28,8 @@ pub(crate) struct GithubPlatform {
 }
 
 impl GithubPlatform {
+    /// Return `true` when the environment has credentials for a GitHub
+    /// adapter.
     pub(crate) fn is_configured() -> bool {
         [
             "GITHUB_TOKEN",
@@ -45,6 +47,8 @@ impl GithubPlatform {
         })
     }
 
+    /// Build the adapter from the environment. Use `GITHUB_TOKEN` when it is
+    /// set. Otherwise use a GitHub App.
     pub(crate) async fn from_env() -> Result<Self, Box<dyn Error>> {
         let api_url = api_url();
         if let Ok(token) = env::var("GITHUB_TOKEN")
@@ -80,6 +84,8 @@ impl GithubPlatform {
         })
     }
 
+    /// Return a client with a current token. Refresh an App installation token
+    /// before it expires.
     async fn authorized_client(&self) -> Result<Client, ProviderError> {
         let Some(app_auth) = &self.app_auth else {
             return Ok(self.client.clone());
@@ -103,6 +109,7 @@ impl GithubPlatform {
     }
 }
 
+/// The configured API base URL, without a trailing slash.
 fn api_url() -> String {
     env::var("GITHUB_API_URL")
         .unwrap_or_else(|_| DEFAULT_API_URL.to_owned())
@@ -128,6 +135,7 @@ pub(crate) fn github_diagnostics(response: &reqwest::Response) -> [(&'static str
     ]
 }
 
+/// Read one response header, or return `unknown`.
 fn header_value(response: &reqwest::Response, name: &str) -> String {
     response
         .headers()
@@ -294,6 +302,8 @@ impl ExternalPlatform for GithubPlatform {
     }
 }
 
+/// Extract the stable organization and user IDs from a `member_added` event.
+/// All other events return `None`.
 fn github_membership_hint(
     event: &str,
     action: Option<&str>,

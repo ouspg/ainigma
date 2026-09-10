@@ -6,6 +6,7 @@ use sqlx::PgPool;
 use std::error::Error;
 use uuid::Uuid;
 
+/// The result of one repository provisioning pass.
 #[derive(Debug, Default)]
 pub(crate) struct ProvisioningSummary {
     pub ready: usize,
@@ -30,6 +31,7 @@ enum JobError {
 }
 
 impl JobError {
+    /// The stable code that the worker records and logs.
     fn code(&self) -> String {
         match self {
             Self::MissingExternalUserHandle => "external_user_handle_not_found".to_owned(),
@@ -40,6 +42,7 @@ impl JobError {
         }
     }
 
+    /// Return `true` only when a retry can plausibly succeed.
     fn is_retryable(&self) -> bool {
         match self {
             Self::MissingExternalUserHandle | Self::MissingRepositoryName | Self::AccessRevoked => {
@@ -53,6 +56,8 @@ impl JobError {
     }
 }
 
+/// Process bounded repository jobs for one provider and record each outcome.
+/// Return the pass summary.
 pub(crate) async fn provision_repositories<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -91,7 +96,10 @@ pub(crate) async fn provision_repositories<P: ExternalPlatform>(
     Ok(summary)
 }
 
-async fn provision_repository<P: ExternalPlatform>(
+/// Provision one claimed repository job and record its outcome. Exposed to
+/// the durability tests so they can drive the exact worker step with a job
+/// whose lease was invalidated or whose local recording must fail.
+pub(crate) async fn provision_repository<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
     job: &database::RepositoryJob,
@@ -139,6 +147,8 @@ async fn provision_repository<P: ExternalPlatform>(
     Ok(true)
 }
 
+/// Run the provider operations for one claimed job and record the result. The
+/// provider verifies the repository before this function returns it.
 async fn try_provision_repository<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -202,6 +212,8 @@ async fn try_provision_repository<P: ExternalPlatform>(
     Ok(())
 }
 
+/// Build the repository marker that binds a generated repository to one
+/// course and profile.
 fn repository_marker(course_id: Uuid, profile_id: Uuid) -> String {
     format!("ainigma:course_id={course_id};profile_id={profile_id}")
 }

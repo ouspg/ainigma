@@ -7,6 +7,8 @@ use crate::platform::{
 use reqwest::{Client, StatusCode, header};
 use std::collections::{HashMap, HashSet};
 
+/// Look up the current login for a stable user ID. Verify that the response ID
+/// matches the request.
 pub(crate) async fn user_login_by_id(
     github: &Client,
     api_url: &str,
@@ -29,6 +31,8 @@ pub(crate) async fn user_login_by_id(
     Ok(user.login)
 }
 
+/// Verify the stored stable user ID and group ID. Return the login only for an
+/// active membership. A pending membership returns `None`.
 pub(super) async fn active_member(
     github: &Client,
     api_url: &str,
@@ -122,6 +126,7 @@ pub(crate) async fn organization_snapshot(
     })
 }
 
+/// Read the organization ID. Detect the SSO requirement.
 async fn organization_id(
     github: &Client,
     api_url: &str,
@@ -143,6 +148,7 @@ async fn organization_id(
         .map(|organization| organization.id.to_string())
 }
 
+/// List every active organization member, page by page.
 async fn list_active_members(
     github: &Client,
     api_url: &str,
@@ -182,6 +188,7 @@ async fn list_active_members(
     Ok(members_by_id)
 }
 
+/// Find the audit-log entries for the given invitation IDs.
 async fn list_member_additions(
     github: &Client,
     api_url: &str,
@@ -232,6 +239,7 @@ async fn list_member_additions(
     Ok(entries)
 }
 
+/// Extract the `rel="next"` URL from a Link header.
 fn next_link(link_header: &str) -> Option<String> {
     link_header.split(',').find_map(|link| {
         let mut parts = link.split(';');
@@ -245,6 +253,7 @@ fn next_link(link_header: &str) -> Option<String> {
     })
 }
 
+/// List every pending organization invitation, page by page.
 pub(crate) async fn list_pending_invitations(
     github: &Client,
     api_url: &str,
@@ -285,6 +294,7 @@ pub(crate) async fn list_pending_invitations(
     Ok(invitations)
 }
 
+/// Return `true` when the response says that the organization requires SSO.
 fn sso_required(response: &reqwest::Response) -> bool {
     response
         .headers()

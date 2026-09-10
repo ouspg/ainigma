@@ -7,18 +7,21 @@ use sqlx::PgPool;
 use std::error::Error;
 use uuid::Uuid;
 
+/// The result of one invitation pass.
 #[derive(Debug, Default)]
 pub(crate) struct InvitationSummary {
     pub started: usize,
     pub failed: usize,
 }
 
+/// The invitation delivery method. The value matches the database enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum InvitationMethod {
     Email,
     ExternalUserId,
 }
 impl InvitationMethod {
+    /// The database enum value.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Email => "email",
@@ -34,6 +37,8 @@ enum InvitationOutcome {
     Pending(String),
 }
 
+/// Prepare a provider effect for one invitation. Return the active member or
+/// the pending invitation ID. The worker records the outcome separately.
 async fn prepare_invitation<P: ExternalPlatform>(
     platform: &P,
     data: &database::InvitationData,
@@ -92,6 +97,8 @@ async fn prepare_invitation<P: ExternalPlatform>(
     }
 }
 
+/// Record a manually sent invitation that already exists at the provider.
+/// This function never sends an invitation.
 pub(crate) async fn mark_invited_with_email<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -106,6 +113,8 @@ pub(crate) async fn mark_invited_with_email<P: ExternalPlatform>(
     .await
 }
 
+/// Send one idempotent invitation for one access record, or adopt an existing
+/// invitation.
 pub(crate) async fn invite_one_with_email<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -120,6 +129,8 @@ pub(crate) async fn invite_one_with_email<P: ExternalPlatform>(
     .await
 }
 
+/// Run the shared manual invitation flow. `adopt_only` rejects a missing
+/// provider invitation instead of sending one.
 async fn invite_manually<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -223,6 +234,8 @@ pub(crate) async fn invite_pending<P: ExternalPlatform>(
     Ok(summary)
 }
 
+/// Return the invitation target for one access record: the stable external
+/// user ID or a validated email address.
 fn invitation_target(
     data: &database::InvitationData,
     method: InvitationMethod,
@@ -247,6 +260,8 @@ fn invitation_target(
     }
 }
 
+/// Normalize and validate an email invitation target. Return an error when the
+/// address is malformed or when the course does not allow its domain.
 fn validate_email(
     email: &str,
     domain_enforced: bool,
@@ -293,6 +308,7 @@ fn validate_email(
 mod tests {
     use super::validate_email;
 
+    /// The allowed domains that the email tests use.
     fn oulu_domains() -> Vec<String> {
         ["oulu.fi", "student.oulu.fi"]
             .into_iter()

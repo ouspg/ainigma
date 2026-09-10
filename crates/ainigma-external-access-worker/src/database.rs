@@ -2,14 +2,19 @@ use sqlx::{PgPool, Row};
 use std::error::Error;
 use uuid::Uuid;
 
+/// The invitation fields for one approved external access record.
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct InvitationData {
     pub provider_kind: String,
     pub provider_issuer: String,
+    /// The configured group handle, for example a GitHub organization login.
     pub external_group_handle: String,
+    /// The configured stable group ID. The worker must verify this ID.
     pub external_group_id: String,
+    /// The approved stable external user ID, if the request has one.
     pub external_user_id: Option<String>,
     pub external_email: Option<String>,
+    /// The recorded invitation target. The value can be null for email rows.
     pub invitation_target: Option<String>,
     pub external_invitation_id: Option<String>,
     pub state: String,
@@ -17,8 +22,11 @@ pub(crate) struct InvitationData {
     pub email_domain_suffixes: Vec<String>,
 }
 
+/// One approved external access record that the worker can reconcile.
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct AccessToReconcile {
+    /// The recorded invitation retention result. The database sets the flag
+    /// when the retention window has passed.
     pub invitation_expired: bool,
     pub course_id: Uuid,
     pub profile_id: Uuid,
@@ -34,16 +42,20 @@ pub(crate) struct AccessToReconcile {
     pub state: String,
 }
 
+/// A claimed invitation delivery from the PGMQ queue.
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct InvitationJob {
     pub course_id: Uuid,
     pub profile_id: Uuid,
     pub invitation_method: String,
+    /// The queue message ID. The worker sends it back with the result.
     pub message_id: i64,
+    /// The PGMQ read count. It fences a stale result from an older claim.
     pub receipt: i32,
 }
 
-#[derive(Debug)]
+/// A claimed repository provisioning job with its lease.
+#[derive(Clone, Debug)]
 pub(crate) struct RepositoryJob {
     pub course_id: Uuid,
     pub profile_id: Uuid,
@@ -55,9 +67,11 @@ pub(crate) struct RepositoryJob {
     pub repository_template_name: String,
     pub repository_name: Option<String>,
     pub external_user_handle: Option<String>,
+    /// The lease token. The database accepts a result only for this lease.
     pub lease_token: Uuid,
 }
 
+/// A claimed webhook delivery. The payload is a hint, not authorization.
 #[derive(Clone, Debug)]
 pub(crate) struct WebhookEvent {
     pub provider_kind: String,
@@ -69,6 +83,8 @@ pub(crate) struct WebhookEvent {
     pub payload: serde_json::Value,
 }
 
+/// Read the invitation fields for one approved access record. Return an error
+/// when no approved record exists.
 pub(crate) async fn invitation_data(
     database: &PgPool,
     course_id: Uuid,
@@ -91,6 +107,8 @@ pub(crate) async fn invitation_data(
         .ok_or("approved external access record not found")?)
 }
 
+/// Record a sent or adopted provider invitation. A repeated call with the
+/// same values is a no-op.
 pub(crate) async fn record_invitation(
     database: &PgPool,
     course_id: Uuid,
@@ -112,6 +130,8 @@ pub(crate) async fn record_invitation(
     Ok(())
 }
 
+/// List the access records for one provider kind. Revoked records are
+/// excluded.
 pub(crate) async fn access_to_reconcile(
     database: &PgPool,
     provider_kind: &str,
@@ -129,6 +149,8 @@ pub(crate) async fn access_to_reconcile(
     .await?)
 }
 
+/// Claim the next invitation delivery for this provider. Return `None` when
+/// no delivery is ready.
 pub(crate) async fn claim_invitation(
     database: &PgPool,
     provider_kind: &str,
@@ -145,6 +167,8 @@ pub(crate) async fn claim_invitation(
     .await?)
 }
 
+/// Record the invitation result and acknowledge or defer the delivery. A
+/// retryable error keeps the delivery with a bounded delay.
 pub(crate) async fn complete_invitation(
     database: &PgPool,
     job: &InvitationJob,
@@ -166,6 +190,7 @@ pub(crate) async fn complete_invitation(
     Ok(())
 }
 
+/// Record a non-active access state and an optional failure code.
 pub(crate) async fn record_status(
     database: &PgPool,
     course_id: Uuid,
@@ -185,6 +210,8 @@ pub(crate) async fn record_status(
     Ok(())
 }
 
+/// Record a check failure without a state change. The confirmed access state
+/// is preserved.
 pub(crate) async fn record_check_failure(
     database: &PgPool,
     course_id: Uuid,
@@ -202,6 +229,8 @@ pub(crate) async fn record_check_failure(
     Ok(())
 }
 
+/// Count one membership absence. Return `true` when the absence count reached
+/// the revocation threshold.
 pub(crate) async fn record_membership_absence(
     database: &PgPool,
     course_id: Uuid,
@@ -217,6 +246,8 @@ pub(crate) async fn record_membership_absence(
     Ok(row.revoked.unwrap_or(false))
 }
 
+/// Record a confirmed active membership and activate the course membership.
+/// The database fences the group ID and the identity values.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn confirm_access(
     database: &PgPool,
@@ -243,6 +274,9 @@ pub(crate) async fn confirm_access(
     Ok(())
 }
 
+/// Claim the next repository job for this provider. Return `None` when no job
+/// is ready. A job is claimable only if the access record is active and was
+/// checked recently.
 pub(crate) async fn claim_repository_job(
     database: &PgPool,
     provider_kind: &str,
@@ -299,6 +333,8 @@ pub(crate) async fn claim_repository_job(
     .transpose()
 }
 
+/// Read the provider kind and issuer for one approved access record. The
+/// command-line tools use this function to select an adapter.
 pub(crate) async fn external_provider_for_access(
     database: &PgPool,
     course_id: Uuid,
@@ -323,6 +359,8 @@ pub(crate) async fn external_provider_for_access(
     ))
 }
 
+/// Record a completed repository job for the given lease. The database rejects
+/// a stale lease and a different repository binding.
 pub(crate) async fn complete_repository_job(
     database: &PgPool,
     job: &RepositoryJob,
@@ -344,6 +382,7 @@ pub(crate) async fn complete_repository_job(
     Ok(())
 }
 
+/// Record a job failure code and the retry decision for the given lease.
 pub(crate) async fn fail_repository_job(
     database: &PgPool,
     job: &RepositoryJob,
@@ -390,6 +429,8 @@ pub(crate) async fn claim_webhook_event(
     .transpose()
 }
 
+/// Acknowledge a webhook delivery for the given lease. A stale token or a
+/// duplicate call has no effect.
 pub(crate) async fn complete_webhook_event(
     database: &PgPool,
     event: &WebhookEvent,

@@ -1,12 +1,14 @@
 use crate::platform::{PendingInvitation, ProviderError, Repository, SemanticCode};
 use serde::{Deserialize, Serialize};
 
+/// A provider user with the stable ID and the current login.
 #[derive(Debug, Deserialize)]
 pub(crate) struct User {
     pub id: i64,
     pub login: String,
 }
 
+/// A pending GitHub organization invitation.
 #[derive(Debug, Deserialize)]
 pub(crate) struct GithubPendingInvitation {
     id: NumericOrString,
@@ -15,6 +17,7 @@ pub(crate) struct GithubPendingInvitation {
 }
 
 impl GithubPendingInvitation {
+    /// Convert to the platform contract type.
     pub(crate) fn into_platform(self) -> PendingInvitation {
         PendingInvitation {
             id: self.id.into_string(),
@@ -24,6 +27,7 @@ impl GithubPendingInvitation {
     }
 }
 
+/// A GitHub repository response.
 #[derive(Debug, Deserialize)]
 pub(crate) struct GithubRepository {
     id: NumericOrString,
@@ -34,11 +38,13 @@ pub(crate) struct GithubRepository {
     template_repository: Option<GithubRepositoryTemplateSource>,
 }
 
+/// The template source in a repository response.
 #[derive(Debug, Deserialize)]
 pub(crate) struct GithubRepositoryTemplateSource {
     pub full_name: String,
 }
 
+/// The template fields that the worker must verify before generation.
 #[derive(Debug, Deserialize)]
 pub(crate) struct GithubTemplateRepository {
     private: bool,
@@ -106,6 +112,7 @@ impl GithubRepository {
         Ok(())
     }
 
+    /// Convert to the platform contract type.
     pub(crate) fn into_platform(self) -> Repository {
         Repository {
             id: self.id.into_string(),
@@ -115,11 +122,13 @@ impl GithubRepository {
     }
 }
 
+/// A GitHub organization response.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Organization {
     pub id: i64,
 }
 
+/// A GitHub ID. The API returns a number or a string.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum NumericOrString {
@@ -146,6 +155,7 @@ impl NumericOrString {
     }
 }
 
+/// One GitHub audit-log entry for an organization membership change.
 #[derive(Debug, Deserialize)]
 pub(crate) struct AuditLogEntry {
     pub action: String,
@@ -153,17 +163,20 @@ pub(crate) struct AuditLogEntry {
     pub user_id: Option<NumericOrString>,
 }
 
+/// The request body for a collaborator grant.
 #[derive(Debug, Serialize)]
 pub(crate) struct CollaboratorPermission {
     pub(crate) permission: &'static str,
 }
 
+/// A GitHub error response body.
 #[derive(Debug, Deserialize)]
 pub(crate) struct GithubErrorBody {
     message: Option<String>,
     errors: Option<Vec<GithubErrorDetail>>,
 }
 
+/// One error detail in a GitHub error response.
 #[derive(Debug, Deserialize)]
 pub(crate) struct GithubErrorDetail {
     code: Option<String>,

@@ -9,6 +9,7 @@ use std::{
 
 /// Provider-neutral result shapes used by the course access workflow.
 /// Provider-specific HTTP details stay inside the adapter.
+/// A pending provider invitation. The ID is stable at the provider.
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct PendingInvitation {
     pub(crate) id: String,
@@ -30,23 +31,28 @@ pub(crate) struct AcceptedInvitation {
 }
 
 impl OrganizationSnapshot {
+    /// Return the current login when the user ID is an active member.
     pub(crate) fn active_member_username(&self, user_id: &str) -> Option<&str> {
         self.active_members.get(user_id).map(String::as_str)
     }
 
+    /// Return the pending invitation for one invitation ID.
     pub(crate) fn pending_invitation(&self, invitation_id: &str) -> Option<&PendingInvitation> {
         self.pending_invitations.get(invitation_id)
     }
 
+    /// Return the acceptance record for one invitation ID.
     pub(crate) fn accepted_invitation(&self, invitation_id: &str) -> Option<&AcceptedInvitation> {
         self.accepted_invitations.get(invitation_id)
     }
 
+    /// The stable provider group ID.
     pub(crate) fn organization_id(&self) -> &str {
         &self.organization_id
     }
 }
 
+/// A provider repository that the worker generated and verified.
 #[derive(Clone, Debug)]
 pub(crate) struct Repository {
     pub(crate) id: String,
@@ -208,6 +214,7 @@ pub(crate) struct ProviderCooldown {
 }
 
 impl ProviderCooldown {
+    /// Return the active deadline, if the provider must not be contacted.
     pub(crate) fn retry_at(&self) -> Option<SystemTime> {
         self.retry_at
             .lock()
@@ -215,6 +222,8 @@ impl ProviderCooldown {
             .filter(|deadline| *deadline > SystemTime::now())
     }
 
+    /// Run one provider operation. Reject the call while a cooldown is active,
+    /// and record the deadline from a rate-limit error.
     pub(crate) async fn run<T>(
         &self,
         operation: impl Future<Output = Result<T, ProviderError>>,

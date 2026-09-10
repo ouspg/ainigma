@@ -199,6 +199,8 @@ pub(crate) struct PlatformRegistry {
 }
 
 impl PlatformRegistry {
+    /// Build the registry from the environment. Return an error when no
+    /// adapter is configured.
     pub(crate) async fn from_env() -> Result<Self, Box<dyn Error>> {
         let mut platforms = Vec::new();
 
@@ -216,10 +218,12 @@ impl PlatformRegistry {
         Ok(Self { platforms })
     }
 
+    /// Iterate over the configured adapters.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &ConfiguredPlatform> {
         self.platforms.iter()
     }
 
+    /// Return the adapter for one provider instance, if the registry has one.
     pub(crate) fn find(
         &self,
         provider_kind: &str,

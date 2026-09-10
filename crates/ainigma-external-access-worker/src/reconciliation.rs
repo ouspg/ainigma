@@ -127,6 +127,8 @@ async fn confirm_membership_hint<P: ExternalPlatform>(
     Ok(Some(matches.len()))
 }
 
+/// Run one recovery sweep over the access records of one provider. Return the
+/// result of the sweep and whether every snapshot was authoritative.
 pub(crate) async fn poll_once<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
@@ -234,6 +236,8 @@ pub(crate) async fn poll_once<P: ExternalPlatform>(
     })
 }
 
+/// Reconcile one access record against the provider snapshot. Record the
+/// result; never change the local state from a failed check.
 async fn reconcile_one(
     database: &PgPool,
     access: &database::AccessToReconcile,
@@ -431,6 +435,7 @@ fn invited_identity_is_active_member<'a>(
     Some((external_user_id, username))
 }
 
+/// Record a check failure and keep the confirmed access state.
 async fn record_check_failure(
     database: &PgPool,
     access: &database::AccessToReconcile,
@@ -446,6 +451,7 @@ async fn record_check_failure(
     Ok(())
 }
 
+/// Record an access state with an optional failure code.
 async fn record_status(
     database: &PgPool,
     access: &database::AccessToReconcile,
@@ -479,6 +485,7 @@ mod tests {
     use std::collections::HashMap;
     use uuid::Uuid;
 
+    /// Build an access record for the unit tests.
     fn access(external_user_id: Option<&str>) -> AccessToReconcile {
         AccessToReconcile {
             course_id: Uuid::nil(),
@@ -497,6 +504,7 @@ mod tests {
         }
     }
 
+    /// Build a snapshot with one active member.
     fn snapshot_with_member(member_id: &str) -> OrganizationSnapshot {
         OrganizationSnapshot {
             organization_id: "group-1".to_owned(),

@@ -1,0 +1,261 @@
+{
+  "fake-durability-test": {
+    "provider_kind": "fake",
+    "provider_issuer": "fake-issuer",
+    "group_id": "fake-group-1",
+    "group_handle": "fake-group",
+    "email_domain": "fake.example.edu",
+    "repository_jobs": true,
+    "scenarios": [
+      {
+        "scenario": 1,
+        "target": "student-01@fake.example.edu",
+        "method": "email",
+        "state": "not_started"
+      },
+      {
+        "scenario": 2,
+        "target": "student-02@fake.example.edu",
+        "method": "email",
+        "state": "not_started"
+      },
+      {
+        "scenario": 3,
+        "target": "student-03@fake.example.edu",
+        "method": "email",
+        "state": "not_started"
+      },
+      {
+        "scenario": 4,
+        "target": "student-04@fake.example.edu",
+        "method": "email",
+        "state": "not_started"
+      },
+      {
+        "scenario": 5,
+        "target": "student-05@fake.example.edu",
+        "method": "email",
+        "state": "not_started"
+      },
+      {
+        "scenario": 6,
+        "target": "student-06@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-6",
+        "provider_user_handle": "fake-login-6",
+        "state": "not_started"
+      },
+      {
+        "scenario": 7,
+        "target": "student-07@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-7",
+        "provider_user_handle": "fake-login-7",
+        "state": "not_started"
+      },
+      {
+        "scenario": 8,
+        "target": "student-08@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-8",
+        "provider_user_handle": "fake-login-8",
+        "state": "active"
+      },
+      {
+        "scenario": 9,
+        "target": "student-09@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-9",
+        "provider_user_handle": "fake-login-9",
+        "state": "active"
+      },
+      {
+        "scenario": 10,
+        "target": "student-10@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-10",
+        "provider_user_handle": "fake-login-10",
+        "state": "active"
+      },
+      {
+        "scenario": 11,
+        "target": "student-11@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-11",
+        "provider_user_handle": "fake-login-11",
+        "state": "active"
+      },
+      {
+        "scenario": 12,
+        "target": "student-12@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-12",
+        "provider_user_handle": "fake-login-12",
+        "state": "active"
+      },
+      {
+        "scenario": 13,
+        "target": "student-13@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-13",
+        "provider_user_handle": "fake-login-13",
+        "state": "active"
+      },
+      {
+        "scenario": 14,
+        "target": "student-14@fake.example.edu",
+        "method": "email",
+        "state": "invitation_pending",
+        "external_invitation_id": "fake-seeded-14"
+      },
+      {
+        "scenario": 15,
+        "target": "student-15@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-15",
+        "provider_user_handle": "fake-login-15",
+        "state": "active"
+      },
+      {
+        "scenario": 16,
+        "target": "student-16@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-16",
+        "provider_user_handle": "fake-login-16",
+        "state": "active"
+      },
+      {
+        "scenario": 17,
+        "target": "student-17@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-17",
+        "provider_user_handle": "fake-login-17",
+        "state": "active"
+      },
+      {
+        "scenario": 18,
+        "target": "student-18@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-18",
+        "provider_user_handle": "fake-login-18",
+        "state": "active"
+      },
+      {
+        "scenario": 19,
+        "target": "student-19@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-19",
+        "provider_user_handle": "fake-login-19",
+        "state": "active"
+      },
+      {
+        "scenario": 20,
+        "target": "student-20@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-20",
+        "provider_user_handle": "fake-login-20",
+        "state": "active"
+      },
+      {
+        "scenario": 21,
+        "target": "student-21@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-21",
+        "provider_user_handle": "fake-login-21",
+        "state": "active"
+      },
+      {
+        "scenario": 22,
+        "target": "student-22@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-22",
+        "provider_user_handle": "fake-login-22",
+        "state": "active"
+      }
+    ]
+  },
+  "fake-durability-orch-1": {
+    "provider_kind": "fake-orch-1",
+    "group_id": "fake-orch-group-1-id",
+    "group_handle": "fake-orch-group-1",
+    "scenarios": [
+      {
+        "scenario": 1,
+        "target": "orch-01@fake.example.edu",
+        "external_user_id": "fake-user-orch-1",
+        "provider_user_handle": "fake-login-orch-1",
+        "state": "active"
+      }
+    ]
+  },
+  "fake-durability-orch-2": {
+    "provider_kind": "fake-orch-2",
+    "group_id": "fake-orch-group-2-id",
+    "group_handle": "fake-orch-group-2",
+    "scenarios": [
+      {
+        "scenario": 1,
+        "target": "orch-02@fake.example.edu",
+        "external_user_id": "fake-user-orch-2",
+        "provider_user_handle": "fake-login-orch-2",
+        "state": "invitation_pending"
+      }
+    ]
+  },
+  "fake-durability-orch-3": {
+    "provider_kind": "fake-orch-3",
+    "group_id": "fake-orch-group-3-id",
+    "group_handle": "fake-orch-group-3",
+    "scenarios": [
+      {
+        "scenario": 1,
+        "target": "orch-03@fake.example.edu",
+        "external_user_id": "fake-user-orch-3",
+        "provider_user_handle": "fake-login-orch-3",
+        "state": "active"
+      }
+    ]
+  },
+  "fake-durability-orch-4": {
+    "provider_kind": "fake-orch-4",
+    "group_id": "fake-orch-group-4-id",
+    "group_handle": "fake-orch-group-4",
+    "scenarios": [
+      {
+        "scenario": 1,
+        "target": "orch-04@fake.example.edu",
+        "external_user_id": "fake-user-orch-4",
+        "provider_user_handle": "fake-login-orch-4",
+        "state": "active"
+      }
+    ]
+  },
+  "fake-durability-multi-1": {
+    "provider_kind": "fake-multi",
+    "group_id": "fake-multi-group-id",
+    "group_handle": "fake-multi-group",
+    "scenarios": [
+      {
+        "scenario": 1,
+        "target": "multi-01@fake.example.edu",
+        "external_user_id": "fake-user-multi-1",
+        "provider_user_handle": "fake-login-multi-1",
+        "state": "active"
+      }
+    ]
+  },
+  "fake-durability-multi-2": {
+    "provider_kind": "fake-multi",
+    "group_id": "fake-multi-group-id",
+    "group_handle": "fake-multi-group",
+    "scenarios": [
+      {
+        "scenario": 1,
+        "target": "multi-01@fake.example.edu",
+        "external_user_id": "fake-user-multi-1",
+        "provider_user_handle": "fake-login-multi-1",
+        "state": "invitation_pending"
+      }
+    ]
+  }
+}

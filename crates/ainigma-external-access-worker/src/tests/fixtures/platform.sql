@@ -1,38 +1,76 @@
--- Disposable fake-platform durability test fixture.
+-- Disposable durability test fixture for the external access worker.
 --
--- Seeds one published offering on the provider kind 'fake' with fifteen
--- approved student scenarios covering the invitation, reconciliation, and
--- repository-provisioning durability tests in
--- the worker's test-only durability module. Run it after a local database
--- reset so every scenario starts from the same durable state.
+-- This fixture seeds the database state that the ignored durability tests
+-- need. `platform.json` is the single source of the test data: it holds one
+-- object for each offering with the provider metadata and the scenarios. This
+-- file reads that object and creates the rows. Do not put fixture values in
+-- this file or in the Rust tests.
 --
--- Scenario map (student number -> starting state):
---   1  not_started (email)             invitation idempotency across restarts
---   2  not_started (email)             manual invitation adoption
---   3  not_started (email)             duplicate provider invitation
---   4  not_started (email)             transient invitation failure
---   5  not_started (email)             acceptance -> active -> repository
---   6  not_started (external_user_id)  retryable repository failure
---   7  not_started (external_user_id)  non-retryable repository failure
---   8  active (external_user_id)       crashed job lease recovery
---   9  active (external_user_id)       rate-limited platform pause
---   10 active (external_user_id)       completion idempotency
---   11 active (external_user_id)       transient snapshot failure
---   12 active (external_user_id)       member absence revocation
---   13 active (external_user_id)       SSO check failure
---   14 invitation_pending (email)      SSO state recording
---   15 active (external_user_id)       group ID mismatch
+-- Prerequisites:
+--   1. Reset the local database (npx --no-install supabase db reset --local --yes).
+--   2. Run this file with psql from the repository root. The Supabase CLI
+--      cannot run the `\set` command with `cat` in this file.
 --
--- Apply against a disposable database, then run the ignored tests with:
---   cargo test -p ainigma-external-access-worker -- --ignored --test-threads=1
+-- The fixture is not idempotent. It cannot restore rows that a test changed.
+-- Reset the database before each full test run.
+--
+-- JSON offering object:
+--   provider_kind      the provider kind (for example 'fake')
+--   provider_issuer    optional, default 'fake-issuer'
+--   group_id           the stable member group ID
+--   group_handle       the member group handle (for example the GitHub org)
+--   email_domain       optional, default 'fake.example.edu'
+--   repository_jobs    optional, default false. When true, the fixture queues
+--                      one repository job for each scenario.
+--   scenarios          the approved access rows. Each scenario has:
+--                        scenario                  the scenario number
+--                        target                    the invitation target email
+--                        method                    optional, default
+--                                                  'external_user_id'
+--                        state                     the starting access state
+--                        external_user_id          optional stable ID
+--                        provider_user_handle      optional provider handle
+--                        external_invitation_id   optional recorded invitation
+--
+-- Examples:
+--   'fake-durability-test'    the main offering with the scenarios 1 to 22
+--   'fake-durability-orch-N'  one offering for each webhook orchestration test
+--   'fake-durability-multi-N' two offerings for one student (one group)
+--
+-- The fixture derives the definition key (offering key + '-definition'), the
+-- release, and the offering code from the offering key.
+--
+-- After you apply this fixture, run the ignored tests one at a time:
+--   DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
+--     cargo test -p ainigma-external-access-worker -- --ignored --test-threads=1
+
+\set ON_ERROR_STOP on
+\set fixture_json `cat crates/ainigma-external-access-worker/src/tests/fixtures/platform.json`
+
+create temporary table fake_scenarios as
+select
+  offering.key as offering_key,
+  offering.value->>'provider_kind' as provider_kind,
+  coalesce(offering.value->>'provider_issuer', 'fake-issuer') as provider_issuer,
+  offering.value->>'group_id' as group_id,
+  offering.value->>'group_handle' as group_handle,
+  coalesce(offering.value->>'email_domain', 'fake.example.edu') as email_domain,
+  coalesce((offering.value->>'repository_jobs')::boolean, false) as repository_jobs,
+  (row->>'scenario')::smallint as number,
+  row->>'target' as email,
+  coalesce(row->>'method', 'external_user_id') as method,
+  row->>'state' as state,
+  row->>'external_user_id' as external_user_id,
+  coalesce(row->>'external_user_handle', row->>'provider_user_handle') as external_user_handle,
+  row->>'external_invitation_id' as external_invitation_id
+from jsonb_each(:'fixture_json'::jsonb) as offering(key, value)
+cross join lateral jsonb_array_elements(offering.value->'scenarios') as entries(row);
 
 do $fixture$
+declare
+  v_offering record;
+  v_release_id uuid;
 begin
-
-create temporary table fake_context (
-  test_release_id uuid,
-  test_orch_release_id uuid
-) on commit drop;
 
 insert into auth.users (
   instance_id, id, aud, role, email,
@@ -57,269 +95,65 @@ select link.profile_id
 from private.auth_user_links as link
 where link.auth_user_id = md5('fake-durability-owner')::uuid;
 
--- Definition, external group, release, and offering.
-insert into private.course_definition_external_groups (
-  course_definition_key,
-  provider_kind,
-  provider_issuer,
-  external_group_id,
-  external_group_handle,
-  repository_template_owner,
-  repository_template_name,
-  email_domain_enforced
-) values (
-  'fake-durability-definition',
-  'fake',
-  'fake-issuer',
-  'fake-group-1',
-  'fake-group',
-  'fake-templates',
-  'fake-submission-template',
-  true
-) on conflict (course_definition_key) do nothing;
+-- One definition, release, and published offering for each JSON offering.
+for v_offering in
+  select offering_key, provider_kind, provider_issuer, group_id, group_handle,
+         email_domain
+  from fake_scenarios
+  group by offering_key, provider_kind, provider_issuer, group_id, group_handle,
+           email_domain
+  order by offering_key
+loop
+  insert into private.course_definition_external_groups (
+    course_definition_key,
+    provider_kind,
+    provider_issuer,
+    external_group_id,
+    external_group_handle,
+    repository_template_owner,
+    repository_template_name,
+    email_domain_enforced
+  ) values (
+    v_offering.offering_key || '-definition',
+    v_offering.provider_kind,
+    v_offering.provider_issuer,
+    v_offering.group_id,
+    v_offering.group_handle,
+    'fake-templates',
+    'fake-submission-template',
+    true
+  ) on conflict (course_definition_key) do nothing;
 
-insert into fake_context (test_release_id)
-select private.register_course_definition_release(
-  'fake-durability-definition',
-  repeat('0', 40),
-  repeat('0', 64),
-  'fake-durability-test'
-);
+  insert into private.course_definition_external_email_domains (
+    course_definition_key, domain_suffix
+  ) values (
+    v_offering.offering_key || '-definition', v_offering.email_domain
+  ) on conflict (course_definition_key, domain_suffix) do nothing;
 
--- The allowed invitation email domain (the worker and the database both
--- enforce it for email invitations).
-insert into private.course_definition_external_email_domains (
-  course_definition_key, domain_suffix
-) values (
-  'fake-durability-definition', 'fake.example.edu'
-) on conflict (course_definition_key, domain_suffix) do nothing;
+  v_release_id := private.register_course_definition_release(
+    v_offering.offering_key || '-definition',
+    lpad(md5(v_offering.offering_key), 40, '0'),
+    lpad(md5(v_offering.offering_key || ':digest'), 64, '0'),
+    v_offering.offering_key
+  );
 
-perform private.branch_course_offering(
-  'fake-durability-test',
-  (select test_release_id from fake_context),
-  'FAKE',
-  (select profile_id from fake_owner)
-);
+  perform private.branch_course_offering(
+    v_offering.offering_key,
+    v_release_id,
+    'F' || upper(substr(md5(v_offering.offering_key), 1, 8)),
+    (select profile_id from fake_owner)
+  );
 
-update public.courses
-set status = 'published'
-where offering_key = 'fake-durability-test';
-
--- A second offering with a dedicated provider kind ('fake-orch') for the
--- webhook orchestration tests: their unfiltered passes must only touch
--- these rows, never the main offering's scenarios.
-insert into private.course_definition_external_groups (
-  course_definition_key,
-  provider_kind,
-  provider_issuer,
-  external_group_id,
-  external_group_handle,
-  repository_template_owner,
-  repository_template_name,
-  email_domain_enforced
-) values (
-  'fake-durability-orch-definition',
-  'fake-orch',
-  'fake-issuer',
-  'fake-orch-group-1',
-  'fake-orch-group',
-  'fake-templates',
-  'fake-submission-template',
-  true
-) on conflict (course_definition_key) do nothing;
-
-insert into private.course_definition_external_email_domains (
-  course_definition_key, domain_suffix
-) values (
-  'fake-durability-orch-definition', 'fake.example.edu'
-) on conflict (course_definition_key, domain_suffix) do nothing;
-
-update fake_context
-set test_orch_release_id = private.register_course_definition_release(
-  'fake-durability-orch-definition',
-  repeat('0', 40),
-  repeat('0', 64),
-  'fake-durability-orch'
-);
-
-perform private.branch_course_offering(
-  'fake-durability-orch',
-  (select test_orch_release_id from fake_context),
-  'FAKE2',
-  (select profile_id from fake_owner)
-);
-
-update public.courses
-set status = 'published'
-where offering_key = 'fake-durability-orch';
-
-create temporary table fake_orch_students on commit drop as
-select * from (values
-  (1, 'orch-01@fake.example.edu', 'fake-user-orch-1', 'fake-login-orch-1'),
-  (2, 'orch-02@fake.example.edu', 'fake-user-orch-2', 'fake-login-orch-2'),
-  (3, 'orch-03@fake.example.edu', 'fake-user-orch-3', 'fake-login-orch-3')
-) as scenarios (number, email, external_user_id, external_user_handle);
-
-create temporary table fake_orch_auth on commit drop as
-select
-  md5(s.email) as auth_user_id,
-  s.email
-from fake_orch_students as s;
-
-insert into auth.users (
-  instance_id, id, aud, role, email,
-  confirmation_token, recovery_token,
-  email_change_token_current, email_change_token_new, email_change,
-  phone_change_token, phone_change, reauthentication_token,
-  raw_app_meta_data, raw_user_meta_data, created_at, updated_at
-)
-select
-  '00000000-0000-0000-0000-000000000000'::uuid,
-  auth.auth_user_id::uuid,
-  'authenticated',
-  'authenticated',
-  auth.email,
-  '', '', '', '', '', '', '', '',
-  '{"provider":"email","providers":["email"]}'::jsonb,
-  '{}'::jsonb,
-  clock_timestamp(),
-  clock_timestamp()
-from fake_orch_auth as auth
-on conflict (id) do nothing;
-
-perform private.ensure_auth_user_profile(auth.auth_user_id::uuid)
-from fake_orch_auth as auth;
-
-insert into private.course_access_requests (
-  course_id, requester_profile_id, requested_role, reason,
-  status, decision_source, decided_at, decided_by
-)
-select
-  course.id,
-  link.profile_id,
-  'learner',
-  'fake platform durability test (orchestration)',
-  'approved',
-  'owner',
-  clock_timestamp(),
-  owner.profile_id
-from fake_orch_students as s
-join fake_orch_auth as auth on auth.email = s.email
-join private.auth_user_links as link on link.auth_user_id = auth.auth_user_id::uuid
-join public.courses as course on course.offering_key = 'fake-durability-orch'
-cross join fake_owner as owner
-where not exists (
-  select 1
-  from private.course_access_requests as existing
-  where existing.course_id = course.id
-    and existing.requester_profile_id = link.profile_id
-);
-
--- Mostly-active access records isolate the orchestration tests. Student 2
--- starts pending so its member webhook covers the approval/invitation flow.
-insert into private.external_course_access (
-  course_id, profile_id, access_request_id,
-  external_group_id, external_group_handle,
-  external_user_id, external_user_handle,
-  external_invitation_id, invitation_method, invitation_target,
-  state, last_checked_at
-)
-select
-  course.id,
-  link.profile_id,
-  request.id,
-  'fake-orch-group-1',
-  'fake-orch-group',
-  s.external_user_id,
-  s.external_user_handle,
-  null,
-  'external_user_id',
-  s.email,
-  case when s.number = 2 then 'invitation_pending'::private.external_course_access_state
-       else 'active'::private.external_course_access_state end,
-  clock_timestamp()
-from fake_orch_students as s
-join fake_orch_auth as auth on auth.email = s.email
-join private.auth_user_links as link on link.auth_user_id = auth.auth_user_id::uuid
-join public.courses as course on course.offering_key = 'fake-durability-orch'
-join private.course_access_requests as request
-  on request.course_id = course.id
- and request.requester_profile_id = link.profile_id
- and request.status = 'approved'
-on conflict (course_id, profile_id) do nothing;
-
-insert into private.profile_identifiers (
-  profile_id, kind, issuer, scheme_version, normalized_value,
-  verified_at, last_verified_at
-)
-select
-  link.profile_id,
-  'external_user_id',
-  'fake-issuer',
-  1,
-  s.external_user_id,
-  clock_timestamp(),
-  clock_timestamp()
-from fake_orch_students as s
-join fake_orch_auth as auth on auth.email = s.email
-join private.auth_user_links as link on link.auth_user_id = auth.auth_user_id::uuid
-where not exists (
-  select 1
-  from private.profile_identifiers as existing
-  where existing.profile_id = link.profile_id
-    and existing.kind = 'external_user_id'
-    and existing.issuer = 'fake-issuer'
-    and existing.normalized_value = s.external_user_id
-    and existing.revoked_at is null
-);
-
-insert into public.course_memberships (
-  course_id, profile_id, role, status, created_from_access_request_id
-)
-select
-  course.id,
-  link.profile_id,
-  'learner',
-  'active',
-  request.id
-from fake_orch_students as s
-join fake_orch_auth as auth on auth.email = s.email
-join private.auth_user_links as link on link.auth_user_id = auth.auth_user_id::uuid
-join public.courses as course on course.offering_key = 'fake-durability-orch'
-join private.course_access_requests as request
-  on request.course_id = course.id
- and request.requester_profile_id = link.profile_id
- and request.status = 'approved'
-where s.number <> 2
-on conflict (course_id, profile_id) do nothing;
-
--- Student scenarios.
-create temporary table fake_students on commit drop as
-select * from (values
-  (1,  'student-01@fake.example.edu', 'email',            null,           'not_started',        null),
-  (2,  'student-02@fake.example.edu', 'email',            null,           'not_started',        null),
-  (3,  'student-03@fake.example.edu', 'email',            null,           'not_started',        null),
-  (4,  'student-04@fake.example.edu', 'email',            null,           'not_started',        null),
-  (5,  'student-05@fake.example.edu', 'email',            null,           'not_started',        null),
-  (6,  'student-06@fake.example.edu', 'external_user_id', 'fake-user-6',  'not_started',        null),
-  (7,  'student-07@fake.example.edu', 'external_user_id', 'fake-user-7',  'not_started',        null),
-  (8,  'student-08@fake.example.edu', 'external_user_id', 'fake-user-8',  'active',             'fake-login-8'),
-  (9,  'student-09@fake.example.edu', 'external_user_id', 'fake-user-9',  'active',             'fake-login-9'),
-  (10, 'student-10@fake.example.edu', 'external_user_id', 'fake-user-10', 'active',             'fake-login-10'),
-  (11, 'student-11@fake.example.edu', 'external_user_id', 'fake-user-11', 'active',             'fake-login-11'),
-  (12, 'student-12@fake.example.edu', 'external_user_id', 'fake-user-12', 'active',             'fake-login-12'),
-  (13, 'student-13@fake.example.edu', 'external_user_id', 'fake-user-13', 'active',             'fake-login-13'),
-  (14, 'student-14@fake.example.edu', 'email',            null,           'invitation_pending', null),
-  (15, 'student-15@fake.example.edu', 'external_user_id', 'fake-user-15', 'active',             'fake-login-15')
-) as scenarios (
-  number, email, method, external_user_id, state, external_user_handle
-);
+  update public.courses
+  set status = 'published'
+  where offering_key = v_offering.offering_key;
+end loop;
 
 create temporary table fake_student_auth on commit drop as
-select
+select distinct
   md5(s.email) as auth_user_id,
   s.email
-from fake_students as s;
+from fake_scenarios as s;
 
 insert into auth.users (
   instance_id, id, aud, role, email,
@@ -359,10 +193,9 @@ select
   'owner',
   clock_timestamp(),
   owner.profile_id
-from fake_students as s
-join fake_student_auth as auth on auth.email = s.email
-join private.auth_user_links as link on link.auth_user_id = auth.auth_user_id::uuid
-join public.courses as course on course.offering_key = 'fake-durability-test'
+from fake_scenarios as s
+join public.courses as course on course.offering_key = s.offering_key
+join private.auth_user_links as link on link.auth_user_id = md5(s.email)::uuid
 cross join fake_owner as owner
 where not exists (
   select 1
@@ -371,7 +204,9 @@ where not exists (
     and existing.requester_profile_id = link.profile_id
 );
 
--- External access records in their starting states.
+-- External access records in their starting states. A not_started record has
+-- no group values yet, because the database constraint requires null group
+-- values before the invitation workflow starts.
 insert into private.external_course_access (
   course_id, profile_id, access_request_id,
   external_group_id, external_group_handle,
@@ -383,50 +218,48 @@ select
   course.id,
   link.profile_id,
   request.id,
-  case when s.state = 'not_started' then null else 'fake-group-1' end,
-  case when s.state = 'not_started' then null else 'fake-group' end,
+  case when s.state = 'not_started' then null else s.group_id end,
+  case when s.state = 'not_started' then null else s.group_handle end,
   s.external_user_id,
   s.external_user_handle,
-  case when s.number = 14 then 'fake-seeded-14' else null end,
+  s.external_invitation_id,
   s.method::private.external_invitation_method,
   s.email,
   s.state::private.external_course_access_state,
   clock_timestamp()
-from fake_students as s
-join fake_student_auth as auth on auth.email = s.email
-join private.auth_user_links as link on link.auth_user_id = auth.auth_user_id::uuid
-join public.courses as course on course.offering_key = 'fake-durability-test'
+from fake_scenarios as s
+join public.courses as course on course.offering_key = s.offering_key
+join private.auth_user_links as link on link.auth_user_id = md5(s.email)::uuid
 join private.course_access_requests as request
   on request.course_id = course.id
  and request.requester_profile_id = link.profile_id
  and request.status = 'approved'
 on conflict (course_id, profile_id) do nothing;
 
--- Verified stable identities for the external-user-ID scenarios. The
--- confirmation RPC requires the identifier to exist before it can bind
--- the handle.
+-- Verified stable identities. The confirmation RPC requires the identifier
+-- before it can bind the handle. A profile can have one active external ID
+-- per issuer, so the same student in two offerings gets one row.
 insert into private.profile_identifiers (
   profile_id, kind, issuer, scheme_version, normalized_value,
   verified_at, last_verified_at
 )
-select
+select distinct on (link.profile_id, s.external_user_id)
   link.profile_id,
   'external_user_id',
-  'fake-issuer',
+  s.provider_issuer,
   1,
   s.external_user_id,
   clock_timestamp(),
   clock_timestamp()
-from fake_students as s
-join fake_student_auth as auth on auth.email = s.email
-join private.auth_user_links as link on link.auth_user_id = auth.auth_user_id::uuid
+from fake_scenarios as s
+join private.auth_user_links as link on link.auth_user_id = md5(s.email)::uuid
 where s.external_user_id is not null
   and not exists (
     select 1
     from private.profile_identifiers as existing
     where existing.profile_id = link.profile_id
       and existing.kind = 'external_user_id'
-      and existing.issuer = 'fake-issuer'
+      and existing.issuer = s.provider_issuer
       and existing.normalized_value = s.external_user_id
       and existing.revoked_at is null
   );
@@ -441,10 +274,9 @@ select
   'learner',
   'active',
   request.id
-from fake_students as s
-join fake_student_auth as auth on auth.email = s.email
-join private.auth_user_links as link on link.auth_user_id = auth.auth_user_id::uuid
-join public.courses as course on course.offering_key = 'fake-durability-test'
+from fake_scenarios as s
+join public.courses as course on course.offering_key = s.offering_key
+join private.auth_user_links as link on link.auth_user_id = md5(s.email)::uuid
 join private.course_access_requests as request
   on request.course_id = course.id
  and request.requester_profile_id = link.profile_id
@@ -452,8 +284,9 @@ join private.course_access_requests as request
 where s.state = 'active'
 on conflict (course_id, profile_id) do nothing;
 
--- Durable repository jobs, queued before access is active. The worker
--- cannot claim them until the access record is active.
+-- Durable repository jobs for the offerings that request them, queued before
+-- access is active. The worker cannot claim them until the access record is
+-- active.
 insert into private.course_repository_provisioning (
   course_id, profile_id, course_definition_key, access_request_id,
   external_group_id, external_group_handle,
@@ -464,18 +297,18 @@ select
   link.profile_id,
   course.course_definition_key,
   request.id,
-  'fake-group-1',
-  'fake-group',
+  s.group_id,
+  s.group_handle,
   'fake-templates',
   'fake-submission-template'
-from fake_students as s
-join fake_student_auth as auth on auth.email = s.email
-join private.auth_user_links as link on link.auth_user_id = auth.auth_user_id::uuid
-join public.courses as course on course.offering_key = 'fake-durability-test'
+from fake_scenarios as s
+join public.courses as course on course.offering_key = s.offering_key
+join private.auth_user_links as link on link.auth_user_id = md5(s.email)::uuid
 join private.course_access_requests as request
   on request.course_id = course.id
  and request.requester_profile_id = link.profile_id
  and request.status = 'approved'
+where s.repository_jobs
 on conflict (course_id, profile_id) do nothing;
 
 end

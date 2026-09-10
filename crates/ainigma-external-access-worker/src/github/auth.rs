@@ -38,6 +38,7 @@ pub(crate) struct AppAuthentication {
 }
 
 impl AppAuthentication {
+    /// Create the refresh state with the TTL of the first token.
     pub(crate) fn new(
         issuer: String,
         installation_id: u64,
@@ -54,6 +55,7 @@ impl AppAuthentication {
         }
     }
 
+    /// Request a new installation token.
     pub(crate) async fn fetch_token(
         &self,
         api_url: &str,
@@ -68,6 +70,7 @@ impl AppAuthentication {
     }
 }
 
+/// Build an HTTP client with a bearer token and the GitHub API headers.
 pub(crate) fn client(token: &str) -> Result<Client, Box<dyn Error>> {
     let mut headers = common_headers();
     headers.insert(
@@ -83,6 +86,7 @@ pub(crate) fn client(token: &str) -> Result<Client, Box<dyn Error>> {
     .build()?)
 }
 
+/// The headers that every GitHub API request needs.
 fn common_headers() -> header::HeaderMap {
     let mut headers = header::HeaderMap::new();
     headers.insert(
@@ -136,6 +140,7 @@ fn token_ttl(expires_at: Option<Timestamp>, now: Timestamp) -> Duration {
     Duration::from_secs(remaining_secs as u64).saturating_sub(TOKEN_REFRESH_MARGIN)
 }
 
+/// Read the client ID or the app ID from the environment.
 pub(crate) fn app_issuer_from_env() -> Result<String, Box<dyn Error>> {
     if let Some(client_id) = env::var("GITHUB_APP_CLIENT_ID")
         .ok()
@@ -157,6 +162,7 @@ pub(crate) fn app_issuer_from_env() -> Result<String, Box<dyn Error>> {
     Ok(app_id.to_owned())
 }
 
+/// Read a positive numeric environment variable.
 pub(crate) fn required_numeric_env(name: &str) -> Result<u64, Box<dyn Error>> {
     let value =
         env::var(name).map_err(|_| format!("{name} must be set when GITHUB_TOKEN is absent"))?;
@@ -169,6 +175,8 @@ pub(crate) fn required_numeric_env(name: &str) -> Result<u64, Box<dyn Error>> {
     Ok(parsed)
 }
 
+/// Read the App private key from a variable or from a file. Return an error
+/// when both sources are set.
 pub(crate) fn private_key_from_env() -> Result<String, Box<dyn Error>> {
     let inline = env::var("GITHUB_APP_PRIVATE_KEY")
         .ok()
@@ -189,6 +197,7 @@ pub(crate) fn private_key_from_env() -> Result<String, Box<dyn Error>> {
     }
 }
 
+/// Create a short-lived RS256 JWT for the GitHub App.
 fn app_jwt(app_issuer: &str, private_key: &str) -> Result<String, Box<dyn Error>> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let claims = AppClaims {

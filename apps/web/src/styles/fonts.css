@@ -1,0 +1,49 @@
+/*
+ * ET Book, self-hosted. See src/assets/fonts/et-book/README.md for provenance
+ * and LICENSE. Astro/Vite fingerprints these files under /_astro/, which is
+ * served immutable, so updates only need a repo change, not cache busting.
+ *
+ * The default family uses the old-style figures cuts, matching the semibold
+ * heading face, so numbers render consistently in reading text and headings.
+ * Upstream only ships bold with lining figures; the lining roman is exposed
+ * separately as the `et-book-lining` family.
+ */
+@font-face {
+  font-family: "et-book";
+  src: url("../assets/fonts/et-book/et-book-roman-old-style.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "et-book";
+  src: url("../assets/fonts/et-book/et-book-display-italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "et-book";
+  src: url("../assets/fonts/et-book/et-book-semi-bold-old-style.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "et-book";
+  src: url("../assets/fonts/et-book/et-book-bold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "et-book-lining";
+  src: url("../assets/fonts/et-book/et-book-roman-lining.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}

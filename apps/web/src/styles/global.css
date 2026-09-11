@@ -5,6 +5,14 @@
 
 :root {
   scroll-behavior: smooth;
+  /*
+   * Long-form reading surfaces use the serif; currently the heading family, so
+   * both stay in sync until a dedicated reading face is chosen. ET Book has a
+   * small x-height, so reading text runs one step above the UI size while
+   * staying below the h3 step (--font-size-lg, 18px).
+   */
+  --font-family-reading: var(--font-family-heading);
+  --font-size-reading: 1.0625rem;
 }
 
 /* Keep the shell anchored when a route changes between short and long pages. */
@@ -284,6 +292,7 @@ a {
 .public-lede {
   max-width: 38rem;
   line-height: 1.6;
+  font-family: var(--font-family-reading);
 }
 
 .public-alpha-note {
@@ -691,6 +700,14 @@ a {
 .reading-prose {
   min-width: 0;
   max-width: var(--ainigma-reading-width);
+  font-family: var(--font-family-reading);
+  font-size: var(--font-size-reading);
+}
+
+/* Paragraphs carry their own family from the Astryx reset, so override it. */
+.course-prose p,
+.reading-prose p {
+  font-family: var(--font-family-reading);
 }
 
 .course-prose > * + *,
@@ -743,7 +760,7 @@ a {
 .reading-prose p,
 .reading-prose li {
   color: var(--color-text-primary);
-  font-size: var(--text-body-size);
+  font-size: var(--font-size-reading);
   line-height: 1.75;
 }
 

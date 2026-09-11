@@ -1,23 +1,20 @@
 ---
-import { render } from "astro:content";
 import CourseReadingLayout from "../../../components/layout/CourseReadingLayout.astro";
-import { buildOutlineSections } from "../../../lib/learning/catalog";
-import { getPublishedCourseEntry } from "../../../lib/learning/content-entry";
 import { getLocale } from "../../../lib/i18n";
-import { loadCoursePageData } from "../../../lib/learning/page-data";
+import { loadCourseContentPageData } from "../../../lib/learning/course-content";
 import { routes } from "../../../lib/routes";
 
 export const prerender = false;
 
-const page = await loadCoursePageData(Astro.locals);
-if (!page) return new Response("Not found", { status: 404 });
+const content = await loadCourseContentPageData(
+  Astro.locals,
+  (course) => `${course.courseDefinitionSlug}/materials`,
+  "course-page",
+);
+if (!content) return new Response("Not found", { status: 404 });
+const { page, entry, Content, outline } = content;
 const { course } = page;
-const entry = await getPublishedCourseEntry(`${course.courseDefinitionSlug}/materials`);
-if (!entry || entry.data.kind !== "course-page" || entry.data.page !== "materials") {
-  return new Response("Not found", { status: 404 });
-}
-const { Content, headings, remarkPluginFrontmatter } = await render(entry);
-const outline = buildOutlineSections(headings, remarkPluginFrontmatter.activityOutline);
+if (entry.data.page !== "materials") return new Response("Not found", { status: 404 });
 const currentPath = routes.coursePage.path({ offeringKey: course.offeringKey, page: "materials" });
 const locale = getLocale(Astro.currentLocale);
 ---

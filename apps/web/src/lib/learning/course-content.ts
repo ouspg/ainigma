@@ -1,0 +1,47 @@
+import { render, type RenderResult } from "astro:content";
+import type { CoursePageData, OutlineSection } from "./catalog";
+import { buildOutlineSections } from "./catalog";
+import { getPublishedCourseEntry } from "./content-entry";
+import type { CourseEntry } from "./course-manifest";
+import { loadCoursePageData } from "./page-data";
+import type { CourseInfo } from "./types";
+
+type CourseEntryKind = CourseEntry["data"]["kind"];
+type CourseEntryOfKind<Kind extends CourseEntryKind> = Omit<CourseEntry, "data"> & {
+  data: Extract<CourseEntry["data"], { kind: Kind }>;
+};
+
+function isCourseEntryOfKind<Kind extends CourseEntryKind>(
+  entry: CourseEntry,
+  kind: Kind,
+): entry is CourseEntryOfKind<Kind> {
+  return entry.data.kind === kind;
+}
+
+export interface CourseContentPageData<Kind extends CourseEntryKind> {
+  page: CoursePageData;
+  entry: CourseEntryOfKind<Kind>;
+  Content: RenderResult["Content"];
+  outline: OutlineSection[];
+}
+
+/** Load an authorized course page together with its published MDX content. */
+export async function loadCourseContentPageData<Kind extends CourseEntryKind>(
+  locals: App.Locals,
+  getEntryId: (course: CourseInfo) => string,
+  kind: Kind,
+): Promise<CourseContentPageData<Kind> | null> {
+  const page = await loadCoursePageData(locals);
+  if (!page) return null;
+
+  const entry = await getPublishedCourseEntry(getEntryId(page.course));
+  if (!entry || !isCourseEntryOfKind(entry, kind)) return null;
+
+  const { Content, headings, remarkPluginFrontmatter } = await render(entry);
+  return {
+    page,
+    entry,
+    Content,
+    outline: buildOutlineSections(headings, remarkPluginFrontmatter.activityOutline),
+  };
+}

@@ -1,5 +1,8 @@
 ---
+import "../styles/fonts.css";
 import "../styles/global.css";
+import etBookRomanUrl from "../assets/fonts/et-book/et-book-roman-old-style.woff2";
+import etBookSemiBoldUrl from "../assets/fonts/et-book/et-book-semi-bold-old-style.woff2";
 import { ClientRouter } from "astro:transitions";
 import {
   APPEARANCE_THEME_STORAGE_KEY,
@@ -75,9 +78,14 @@ const isLearningRoute = routeUsesLearnerShell(Astro.url.pathname);
       });
     </script>
     <script src="../scripts/appearance-controller.ts" />
+    <!-- Disposable font prototype; remove this line and src/scripts/font-prototype.ts. -->
+    <script src="../scripts/font-prototype.ts" />
     <meta name="description" content={description} />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
+    <!-- Reading text (400) and headings (600) both render above the fold. -->
+    <link rel="preload" as="font" type="font/woff2" href={etBookRomanUrl} crossorigin />
+    <link rel="preload" as="font" type="font/woff2" href={etBookSemiBoldUrl} crossorigin />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="generator" content={Astro.generator} />
     <title>{title}</title>

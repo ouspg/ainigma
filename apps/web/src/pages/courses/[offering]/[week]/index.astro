@@ -1,25 +1,21 @@
 ---
-import { render } from "astro:content";
 import CourseReadingLayout from "../../../../components/layout/CourseReadingLayout.astro";
-import { buildOutlineSections } from "../../../../lib/learning/catalog";
-import { getPublishedCourseEntry } from "../../../../lib/learning/content-entry";
 import { getLocale } from "../../../../lib/i18n";
-import { loadCoursePageData } from "../../../../lib/learning/page-data";
+import { loadCourseContentPageData } from "../../../../lib/learning/course-content";
 
 export const prerender = false;
 
 const weekSlug = Astro.params.week ?? "";
-const page = await loadCoursePageData(Astro.locals);
-if (!page) return new Response("Not found", { status: 404 });
+const content = await loadCourseContentPageData(
+  Astro.locals,
+  (course) => `${course.courseDefinitionSlug}/${weekSlug}`,
+  "week",
+);
+if (!content) return new Response("Not found", { status: 404 });
+const { page, entry, Content, outline } = content;
 const { course } = page;
-const entry = await getPublishedCourseEntry(`${course.courseDefinitionSlug}/${weekSlug}`);
-if (!entry || entry.data.kind !== "week") {
-  return new Response("Not found", { status: 404 });
-}
-const { Content, headings, remarkPluginFrontmatter } = await render(entry);
 const week = course.weeks.find((candidate) => candidate.slug === weekSlug);
 if (!week) throw new Error(`Missing week manifest: ${entry.id}`);
-const outline = buildOutlineSections(headings, remarkPluginFrontmatter.activityOutline);
 const next = week.tasks[0]
   ? { href: week.tasks[0].href, label: `Start ${week.tasks[0].title}` }
   : undefined;

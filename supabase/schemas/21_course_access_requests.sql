@@ -1,5 +1,20 @@
 -- Offering access requests and trusted roster allowlists.
 
+create type private.course_access_decision_source as enum (
+  'owner',
+  'allowlist'
+);
+
+create type private.course_roster_allowlist_status as enum (
+  'active',
+  'revoked'
+);
+
+-- Roster imports may use only profile identifier kinds that prove enrolment;
+-- handles remain provider metadata rather than an allowlist identity.
+create domain private.course_roster_identifier_kind as private.profile_identifier_kind
+check (value in ('email', 'external_user_id', 'student_identifier'));
+
 create table private.course_access_requests (
   id uuid primary key default gen_random_uuid(),
   course_id uuid not null references public.courses (id) on delete restrict,
@@ -7,16 +22,13 @@ create table private.course_access_requests (
   requested_role private.course_membership_role not null default 'learner',
   reason text,
   status private.course_access_request_status not null default 'pending',
-  decision_source text not null default 'owner',
+  decision_source private.course_access_decision_source not null default 'owner',
   requested_at timestamptz not null default clock_timestamp(),
   decided_at timestamptz,
   decided_by uuid references public.profiles (id) on delete restrict,
   decision_reason text,
   constraint course_access_requests_reason_check check (
     reason is null or (reason = btrim(reason) and char_length(reason) between 1 and 2000)
-  ),
-  constraint course_access_requests_decision_source_check check (
-    decision_source in ('owner', 'allowlist')
   ),
   constraint course_access_requests_decision_shape_check check (
     (status in ('pending', 'cancelled') and decided_at is null and decided_by is null)
@@ -50,32 +62,19 @@ create unique index course_memberships_access_request_uidx
 create table private.course_roster_allowlist (
   id uuid primary key default gen_random_uuid(),
   course_id uuid not null references public.courses (id) on delete restrict,
-  identifier_kind text not null,
-  identifier_issuer text not null,
-  identifier_scheme_version integer not null,
-  normalized_identifier_value text not null,
+  identifier_kind private.course_roster_identifier_kind not null,
+  identifier_issuer private.external_provider_issuer not null,
+  identifier_scheme_version private.positive_integer not null,
+  normalized_identifier_value private.normalized_identifier_value not null,
   role private.course_membership_role not null default 'learner',
   source text not null,
-  status text not null default 'active',
+  status private.course_roster_allowlist_status not null default 'active',
   imported_at timestamptz not null default clock_timestamp(),
   imported_by uuid references public.profiles (id) on delete restrict,
   revoked_at timestamptz,
-  constraint course_roster_allowlist_kind_check check (
-    identifier_kind in ('email', 'external_user_id', 'student_identifier')
-  ),
-  constraint course_roster_allowlist_issuer_check check (
-    identifier_issuer = btrim(identifier_issuer)
-    and char_length(identifier_issuer) between 1 and 255
-  ),
-  constraint course_roster_allowlist_scheme_check check (identifier_scheme_version > 0),
-  constraint course_roster_allowlist_value_check check (
-    normalized_identifier_value = btrim(normalized_identifier_value)
-    and char_length(normalized_identifier_value) between 1 and 512
-  ),
   constraint course_roster_allowlist_source_check check (
     source = btrim(source) and char_length(source) between 1 and 255
   ),
-  constraint course_roster_allowlist_status_check check (status in ('active', 'revoked')),
   constraint course_roster_allowlist_revoked_shape_check check (
     (status = 'active' and revoked_at is null)
     or (status = 'revoked' and revoked_at is not null)
@@ -170,8 +169,10 @@ begin
   ) values (
     v_request.course_id,
     v_request.requester_profile_id,
-    case when v_previous.profile_id is null then 'created'
-      else 'transitioned' end,
+    (
+      case when v_previous.profile_id is null then 'created'
+        else 'transitioned' end
+    )::private.course_membership_event_kind,
     v_previous.role,
     v_previous.status,
     coalesce(v_previous.role, 'learner'),

@@ -17,7 +17,7 @@ create table public.courses (
     offering_key ~ '^[a-z][a-z0-9-]{2,127}$'
   ),
   constraint courses_course_definition_key_check check (
-    course_definition_key ~ '^[a-z][a-z0-9-]{2,63}$'
+    (course_definition_key::private.course_definition_key) is not null
   ),
   constraint courses_course_definition_external_group_fkey foreign key (
     course_definition_key

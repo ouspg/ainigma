@@ -61,7 +61,7 @@ begin
         select 1
         from private.course_roster_allowlist as allowlist
         join private.profile_identifiers as identifier
-          on identifier.kind = allowlist.identifier_kind
+          on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
          and identifier.issuer = allowlist.identifier_issuer
          and identifier.scheme_version = allowlist.identifier_scheme_version
          and identifier.normalized_value = allowlist.normalized_identifier_value
@@ -93,7 +93,7 @@ begin
           select 1
           from private.course_roster_allowlist as allowlist
           join private.profile_identifiers as identifier
-            on identifier.kind = allowlist.identifier_kind
+            on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
            and identifier.issuer = allowlist.identifier_issuer
            and identifier.scheme_version = allowlist.identifier_scheme_version
            and identifier.normalized_value = allowlist.normalized_identifier_value

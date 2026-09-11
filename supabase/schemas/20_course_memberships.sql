@@ -1,5 +1,10 @@
 -- Course membership state, immutable audit events, authorization helpers, and membership operations.
 
+create type private.course_membership_event_kind as enum (
+  'created',
+  'transitioned'
+);
+
 create table public.course_memberships (
   course_id uuid not null references public.courses (id) on delete restrict,
   profile_id uuid not null references public.profiles (id) on delete restrict,
@@ -34,7 +39,7 @@ create table private.course_membership_events (
   id bigint generated always as identity primary key,
   course_id uuid not null references public.courses (id) on delete restrict,
   profile_id uuid not null references public.profiles (id) on delete restrict,
-  event_kind text not null,
+  event_kind private.course_membership_event_kind not null,
   previous_role private.course_membership_role,
   previous_status private.course_membership_status,
   new_role private.course_membership_role not null,
@@ -42,9 +47,6 @@ create table private.course_membership_events (
   actor_profile_id uuid references public.profiles (id) on delete restrict,
   reason text not null,
   created_at timestamptz not null default clock_timestamp(),
-  constraint course_membership_events_kind_check check (
-    event_kind in ('created', 'transitioned')
-  ),
   constraint course_membership_events_reason_check check (
     reason = btrim(reason) and char_length(reason) between 1 and 2000
   ),

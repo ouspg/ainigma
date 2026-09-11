@@ -111,7 +111,7 @@ select extensions.is(
 );
 select extensions.is(
   (
-    select provider_issuer
+    select provider_issuer::text
     from private.course_definition_external_groups
     where course_definition_key = 'security-fundamentals'
   ),
@@ -120,7 +120,7 @@ select extensions.is(
 );
 select extensions.is(
   (
-    select repository_template_owner
+    select repository_template_owner::text
     from private.course_definition_external_groups
     where course_definition_key = 'security-fundamentals'
   ),

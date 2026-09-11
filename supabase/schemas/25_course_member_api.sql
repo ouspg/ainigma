@@ -243,7 +243,7 @@ begin
       select 1
       from private.course_roster_allowlist as allowlist
       join private.profile_identifiers as identifier
-        on identifier.kind = allowlist.identifier_kind
+        on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
        and identifier.issuer = allowlist.identifier_issuer
        and identifier.scheme_version = allowlist.identifier_scheme_version
        and identifier.normalized_value = allowlist.normalized_identifier_value
@@ -267,7 +267,9 @@ begin
     nullif(btrim(p_reason), ''),
     case when v_auto_approved then 'approved'::private.course_access_request_status
          else 'pending'::private.course_access_request_status end,
-    case when v_auto_approved then 'allowlist' else 'owner' end,
+    (
+      case when v_auto_approved then 'allowlist' else 'owner' end
+    )::private.course_access_decision_source,
     case when v_auto_approved then clock_timestamp() else null end
   )
   returning * into v_request;

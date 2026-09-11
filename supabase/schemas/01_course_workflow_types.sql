@@ -48,6 +48,56 @@ check (
   and value ~ '^[a-z][a-z0-9_-]{0,63}$'
 );
 
+create domain private.course_definition_key as text
+check (
+  value ~ '^[a-z][a-z0-9-]{2,63}$'
+);
+
+create domain private.external_provider_issuer as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 255
+  and value !~ '[[:space:]]'
+);
+
+create domain private.external_provider_opaque_id as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 255
+);
+
+create domain private.external_provider_group_handle as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 255
+);
+
+create domain private.repository_template_owner as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 255
+  and value !~ '[[:space:]]'
+);
+
+create domain private.repository_template_name as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 100
+  and value !~ '[[:space:]]'
+);
+
+create domain private.normalized_identifier_value as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 512
+);
+
+create domain private.positive_integer as integer
+check (value > 0);
+
+create domain private.nonnegative_integer as integer
+check (value >= 0);
+
 create type private.external_course_access_state as enum (
   'not_started',
   'invitation_pending',

@@ -57,7 +57,7 @@ select count(*) > 0 as test_course_exists
 from public.courses
 where offering_key = :'test_offering_key'
 \gset
-select 'email-test-' || substr(md5(:'test_offering_key'), 1, 16)
+select 'email-test-' || substr(encode(extensions.digest(:'test_offering_key', 'sha256'), 'hex'), 1, 16)
   as test_course_definition_key
 \gset
 
@@ -108,7 +108,7 @@ begin;
   select private.branch_course_offering(
     :'test_offering_key',
     :'test_release_id'::uuid,
-    'EMAIL-' || upper(substr(md5(:'test_offering_key'), 1, 12)),
+    'EMAIL-' || upper(substr(encode(extensions.digest(:'test_offering_key', 'sha256'), 'hex'), 1, 12)),
     (
       select link.profile_id
       from private.auth_user_links as link

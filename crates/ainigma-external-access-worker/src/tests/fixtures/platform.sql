@@ -153,15 +153,15 @@ loop
 
   v_release_id := private.register_course_definition_release(
     v_offering.offering_key || '-definition',
-    lpad(md5(v_offering.offering_key), 40, '0'),
-    lpad(md5(v_offering.offering_key || ':digest'), 64, '0'),
+    left(encode(extensions.digest(v_offering.offering_key, 'sha256'), 'hex'), 40),
+    encode(extensions.digest(v_offering.offering_key || ':digest', 'sha256'), 'hex'),
     v_offering.offering_key
   );
 
   perform private.branch_course_offering(
     v_offering.offering_key,
     v_release_id,
-    'F' || upper(substr(md5(v_offering.offering_key), 1, 8)),
+    'F' || upper(substr(encode(extensions.digest(v_offering.offering_key, 'sha256'), 'hex'), 1, 8)),
     (select profile_id from fake_owner)
   );
 
@@ -172,7 +172,7 @@ end loop;
 
 create temporary table fake_student_auth on commit drop as
 select distinct
-  md5(s.email) as auth_user_id,
+  substr(encode(extensions.digest(s.email, 'sha256'), 'hex'), 1, 32)::uuid as auth_user_id,
   s.email
 from fake_scenarios as s;
 
@@ -216,7 +216,7 @@ select
   owner.profile_id
 from fake_scenarios as s
 join public.courses as course on course.offering_key = s.offering_key
-join private.auth_user_links as link on link.auth_user_id = md5(s.email)::uuid
+join private.auth_user_links as link on link.auth_user_id = substr(encode(extensions.digest(s.email, 'sha256'), 'hex'), 1, 32)::uuid
 cross join fake_owner as owner
 where not exists (
   select 1
@@ -250,7 +250,7 @@ select
   clock_timestamp()
 from fake_scenarios as s
 join public.courses as course on course.offering_key = s.offering_key
-join private.auth_user_links as link on link.auth_user_id = md5(s.email)::uuid
+join private.auth_user_links as link on link.auth_user_id = substr(encode(extensions.digest(s.email, 'sha256'), 'hex'), 1, 32)::uuid
 join private.course_access_requests as request
   on request.course_id = course.id
  and request.requester_profile_id = link.profile_id
@@ -273,7 +273,7 @@ select distinct on (link.profile_id, s.external_user_id)
   clock_timestamp(),
   clock_timestamp()
 from fake_scenarios as s
-join private.auth_user_links as link on link.auth_user_id = md5(s.email)::uuid
+join private.auth_user_links as link on link.auth_user_id = substr(encode(extensions.digest(s.email, 'sha256'), 'hex'), 1, 32)::uuid
 where s.external_user_id is not null
   and not exists (
     select 1
@@ -297,7 +297,7 @@ select
   request.id
 from fake_scenarios as s
 join public.courses as course on course.offering_key = s.offering_key
-join private.auth_user_links as link on link.auth_user_id = md5(s.email)::uuid
+join private.auth_user_links as link on link.auth_user_id = substr(encode(extensions.digest(s.email, 'sha256'), 'hex'), 1, 32)::uuid
 join private.course_access_requests as request
   on request.course_id = course.id
  and request.requester_profile_id = link.profile_id
@@ -324,7 +324,7 @@ select
   s.template_name
 from fake_scenarios as s
 join public.courses as course on course.offering_key = s.offering_key
-join private.auth_user_links as link on link.auth_user_id = md5(s.email)::uuid
+join private.auth_user_links as link on link.auth_user_id = substr(encode(extensions.digest(s.email, 'sha256'), 'hex'), 1, 32)::uuid
 join private.course_access_requests as request
   on request.course_id = course.id
  and request.requester_profile_id = link.profile_id

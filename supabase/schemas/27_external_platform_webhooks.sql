@@ -40,7 +40,7 @@ create table private.external_platform_webhook_events (
   action private.external_webhook_action,
   payload jsonb not null,
   state private.external_platform_webhook_state not null default 'queued',
-  attempt_count integer not null default 0,
+  attempt_count private.nonnegative_integer not null default 0,
   lease_token uuid,
   work_message_id bigint,
   work_receipt integer,
@@ -52,7 +52,6 @@ create table private.external_platform_webhook_events (
   constraint external_platform_webhook_payload_check check (
     pg_column_size(payload) <= 1048576
   ),
-  constraint external_platform_webhook_attempt_check check (attempt_count >= 0),
   constraint external_platform_webhook_lease_check check (
     (state = 'processing' and lease_token is not null)
     or (state <> 'processing' and lease_token is null)
@@ -148,7 +147,7 @@ returns table (
   event_name text,
   action text,
   lease_token uuid,
-  attempt_count integer,
+  attempt_count private.nonnegative_integer,
   payload jsonb
 )
 language plpgsql security definer set search_path = '' as $function$

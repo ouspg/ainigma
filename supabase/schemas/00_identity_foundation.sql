@@ -112,38 +112,30 @@ create table private.auth_user_links (
 create index auth_user_links_profile_id_idx
   on private.auth_user_links (profile_id);
 
+create type private.profile_identifier_kind as enum (
+  'email',
+  'external_user_id',
+  'external_user_handle',
+  'student_identifier'
+);
+
 create table private.profile_identifiers (
   id uuid primary key default gen_random_uuid(),
   profile_id uuid not null references public.profiles (id) on delete restrict,
-  kind text not null,
-  issuer text not null,
-  scheme_version integer not null,
-  normalized_value text not null,
+  kind private.profile_identifier_kind not null,
+  issuer private.external_provider_issuer not null,
+  scheme_version private.positive_integer not null,
+  normalized_value private.normalized_identifier_value not null,
   verified_at timestamptz not null,
   last_verified_at timestamptz not null,
   revoked_at timestamptz,
   source_auth_user_id uuid references auth.users (id) on delete set null,
-  provider_identity_id text,
+  provider_identity_id private.external_provider_opaque_id,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
-  constraint profile_identifiers_kind_check check (
-    kind in ('email', 'external_user_id', 'external_user_handle', 'student_identifier')
-  ),
-  constraint profile_identifiers_issuer_check check (
-    issuer = btrim(issuer) and char_length(issuer) between 1 and 255
-  ),
-  constraint profile_identifiers_scheme_version_check check (scheme_version > 0),
-  constraint profile_identifiers_normalized_value_check check (
-    normalized_value = btrim(normalized_value)
-    and char_length(normalized_value) between 1 and 512
-  ),
   constraint profile_identifiers_verification_window_check check (
     last_verified_at >= verified_at
     and (revoked_at is null or revoked_at >= verified_at)
-  ),
-  constraint profile_identifiers_provider_identity_id_check check (
-    provider_identity_id is null
-    or char_length(provider_identity_id) between 1 and 255
   )
 );
 
@@ -174,7 +166,7 @@ create index profile_identifiers_source_auth_user_idx
 -- choosing an arbitrary identifier.
 create function private.unique_active_profile_identifier(
   p_profile_id uuid,
-  p_kind text,
+  p_kind private.profile_identifier_kind,
   p_issuer text
 )
 returns text
@@ -192,7 +184,7 @@ as $function$
   having count(*) = 1
 $function$;
 
-comment on function private.unique_active_profile_identifier(uuid, text, text) is
+comment on function private.unique_active_profile_identifier(uuid, private.profile_identifier_kind, text) is
   'Returns one active profile identifier only when the requested provider fact is unambiguous.';
 
 -- Database-managed timestamps remain reliable for browser, worker, and maintenance writes alike.
@@ -275,7 +267,7 @@ $function$;
 -- A live verified identifier cannot move between profiles; repeated verification only refreshes provenance.
 create function private.upsert_verified_identifier(
   p_profile_id uuid,
-  p_kind text,
+  p_kind private.profile_identifier_kind,
   p_issuer text,
   p_scheme_version integer,
   p_normalized_value text,
@@ -694,8 +686,8 @@ grant select, insert, update on private.profile_identifiers to ainigma_function_
 alter function private.ensure_auth_user_profile(uuid) owner to ainigma_function_owner;
 alter function private.handle_auth_user_created() owner to ainigma_function_owner;
 alter function private.handle_auth_identity_changed() owner to ainigma_function_owner;
-alter function private.upsert_verified_identifier(uuid, text, text, integer, text, timestamptz, uuid, text) owner to ainigma_function_owner;
-alter function private.unique_active_profile_identifier(uuid, text, text) owner to ainigma_function_owner;
+alter function private.upsert_verified_identifier(uuid, private.profile_identifier_kind, text, integer, text, timestamptz, uuid, text) owner to ainigma_function_owner;
+alter function private.unique_active_profile_identifier(uuid, private.profile_identifier_kind, text) owner to ainigma_function_owner;
 alter function private.sync_auth_identity(uuid) owner to ainigma_function_owner;
 alter function private.reconcile_auth_users() owner to ainigma_function_owner;
 alter function private.reconcile_auth_identities() owner to ainigma_function_owner;
@@ -718,8 +710,8 @@ revoke all on function
   private.ensure_auth_user_profile(uuid),
   private.handle_auth_user_created(),
   private.handle_auth_identity_changed(),
-  private.upsert_verified_identifier(uuid, text, text, integer, text, timestamptz, uuid, text),
-  private.unique_active_profile_identifier(uuid, text, text),
+  private.upsert_verified_identifier(uuid, private.profile_identifier_kind, text, integer, text, timestamptz, uuid, text),
+  private.unique_active_profile_identifier(uuid, private.profile_identifier_kind, text),
   private.sync_auth_identity(uuid),
   private.reconcile_auth_users(),
   private.reconcile_auth_identities(),

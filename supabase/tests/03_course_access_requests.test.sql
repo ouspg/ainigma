@@ -442,7 +442,7 @@ select extensions.is(
   'the invitation method is stored'
 );
 select extensions.is(
-  (select invitation_target
+  (select invitation_target::text
    from private.external_course_access
    where course_id = current_setting('ainigma_access_test.course_id')::uuid
      and profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid),
@@ -450,7 +450,7 @@ select extensions.is(
   'the allowed invitation target is stored'
 );
 select extensions.is(
-  (select external_invitation_id
+  (select external_invitation_id::text
    from private.external_course_access
    where course_id = current_setting('ainigma_access_test.course_id')::uuid
      and profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid),
@@ -564,7 +564,7 @@ select extensions.is(
 reset role;
 grant ainigma_maintenance to postgres;
 select extensions.is(
-  (select state
+  (select state::text
    from private.course_repository_provisioning
    where course_id = current_setting('ainigma_access_test.course_id')::uuid
      and profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid),
@@ -572,7 +572,7 @@ select extensions.is(
   'the explicit request queues one repository job for the offering and profile'
 );
 select extensions.is(
-  (select external_group_handle
+  (select external_group_handle::text
    from private.course_repository_provisioning
    where course_id = current_setting('ainigma_access_test.course_id')::uuid
      and profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid),
@@ -617,7 +617,7 @@ select private.record_course_repository_provisioning_failure(
 );
 reset role;
 select extensions.is(
-  (select state
+  (select state::text
    from private.course_repository_provisioning
    where course_id = current_setting('ainigma_access_test.course_id')::uuid
      and profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid),
@@ -664,7 +664,7 @@ select private.complete_course_repository_provisioning(
 );
 reset role;
 select extensions.is(
-  (select state
+  (select state::text
    from private.course_repository_provisioning
    where course_id = current_setting('ainigma_access_test.course_id')::uuid
      and profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid),
@@ -794,7 +794,7 @@ values(current_setting('ainigma_access_test.course_id')::uuid,
   current_setting('ainigma_access_test.email_request_id')::uuid, 'email', 'email-requester@student.oulu.fi');
 grant ainigma_maintenance to postgres;
 select extensions.is(
-  (select external_user_id
+  (select external_user_id::text
    from private.external_course_access
    where course_id = current_setting('ainigma_access_test.course_id')::uuid
      and profile_id = current_setting('ainigma_access_test.email_requester_profile_id')::uuid),
@@ -835,7 +835,7 @@ select private.confirm_external_course_access(
   'email-requester-test'
 );
 select extensions.is(
-  (select external_user_id
+  (select external_user_id::text
    from private.external_course_access
    where course_id = current_setting('ainigma_access_test.course_id')::uuid
      and profile_id = current_setting('ainigma_access_test.email_requester_profile_id')::uuid),

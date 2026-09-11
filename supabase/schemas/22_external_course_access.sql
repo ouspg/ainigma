@@ -4,46 +4,32 @@ create table private.external_course_access (
   course_id uuid not null references public.courses (id) on delete restrict,
   profile_id uuid not null references public.profiles (id) on delete restrict,
   access_request_id uuid not null,
-  external_group_id text,
-  external_group_handle text,
+  external_group_id private.external_provider_opaque_id,
+  external_group_handle private.external_provider_group_handle,
   -- Stable external user ID is authoritative once an email invitation is
   -- accepted. It is absent only before that email identity is confirmed.
-  external_user_id text,
+  external_user_id private.external_provider_opaque_id,
   -- The handle is the current provider API handle and a cache used for
   -- repository permissions/naming.
   external_user_handle text,
-  external_invitation_id text,
+  external_invitation_id private.external_provider_opaque_id,
   invitation_method private.external_invitation_method not null default 'external_user_id',
-  invitation_target text,
+  invitation_target private.normalized_identifier_value,
   state private.external_course_access_state not null default 'not_started',
   invited_at timestamptz,
   accepted_at timestamptz,
   last_checked_at timestamptz,
   failure_code text,
-  consecutive_membership_absences integer not null default 0,
+  consecutive_membership_absences private.nonnegative_integer not null default 0,
   work_message_id bigint,
   primary key (course_id, profile_id),
   constraint external_course_access_group_shape_check check (
     (state = 'not_started' and external_group_id is null and external_group_handle is null)
     or (state <> 'not_started' and external_group_id is not null and external_group_handle is not null)
   ),
-  constraint external_course_access_group_handle_check check (
-    external_group_handle is null
-    or (external_group_handle = btrim(external_group_handle) and char_length(external_group_handle) between 1 and 255)
-  ),
-  constraint external_course_access_user_id_check check (
-    external_user_id is null
-    or (external_user_id = btrim(external_user_id)
-      and char_length(external_user_id) between 1 and 255)
-  ),
   constraint external_course_access_identity_shape_check check (
     external_user_id is not null
     or (invitation_method = 'email' and state <> 'active')
-  ),
-  constraint external_course_access_invitation_id_check check (
-    external_invitation_id is null
-    or (external_invitation_id = btrim(external_invitation_id)
-      and char_length(external_invitation_id) between 1 and 255)
   ),
   constraint external_course_access_user_handle_check check (
     external_user_handle is null
@@ -51,15 +37,8 @@ create table private.external_course_access (
       and char_length(external_user_handle) between 1 and 255
       and external_user_handle !~ '[[:space:]]')
   ),
-  constraint external_course_access_invitation_target_check check (
-    invitation_target is null
-    or (invitation_target = btrim(invitation_target) and char_length(invitation_target) between 1 and 512)
-  ),
   constraint external_course_access_failure_check check (
     failure_code is null or (failure_code = btrim(failure_code) and char_length(failure_code) between 1 and 255)
-  ),
-  constraint external_course_access_membership_absences_check check (
-    consecutive_membership_absences >= 0
   ),
   constraint external_course_access_request_course_profile_fk foreign key (
     access_request_id,
@@ -80,9 +59,9 @@ create table private.external_course_access (
 );
 
 comment on column private.external_course_access.external_user_id is
-  'Stable external provider account ID. It is bound after an email invitation is accepted and is the identity key thereafter.';
+  'Stable external provider account ID. It is bound after the invitation is accepted and is the identity key thereafter.';
 comment on column private.external_course_access.external_user_handle is
-  'Current provider login or handle cached from verified membership; it may change and is not an identity key.';
+  'Current provider login or handle cached from verified membership (e.g. GitHub username). It may change and is not an identity key.';
 comment on column private.external_course_access.external_invitation_id is
   'Provider invitation ID for the current invitation attempt; acceptance must match this ID.';
 
@@ -207,7 +186,6 @@ begin
 end
 $$;
 
-
 -- Return only approved external-access records that a trusted provider worker may
 -- reconcile. The stable external user ID is authoritative when present; an
 -- email invitation may be reconciled before the provider identity is bound.
@@ -218,15 +196,15 @@ returns table (
   access_request_id uuid,
   offering_key text,
   provider_kind text,
-  provider_issuer text,
-  expected_external_group_id text,
-  expected_external_group_handle text,
-  external_user_id text,
+  provider_issuer private.external_provider_issuer,
+  expected_external_group_id private.external_provider_opaque_id,
+  expected_external_group_handle private.external_provider_group_handle,
+  external_user_id private.external_provider_opaque_id,
   external_user_handle text,
-  external_invitation_id text,
-  external_email text,
+  external_invitation_id private.external_provider_opaque_id,
+  external_email private.normalized_identifier_value,
   invitation_method private.external_invitation_method,
-  invitation_target text,
+  invitation_target private.normalized_identifier_value,
   state private.external_course_access_state,
   invitation_expired boolean
 )

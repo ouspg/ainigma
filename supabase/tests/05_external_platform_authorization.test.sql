@@ -337,7 +337,7 @@ select private.confirm_external_course_access(
   'ainigma-local-pendingLearner'
 );
 select extensions.is(
-  (select consecutive_membership_absences
+  (select consecutive_membership_absences::integer
    from private.external_course_access access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
    where link.auth_user_id = '50000000-0000-0000-0000-000000000004'

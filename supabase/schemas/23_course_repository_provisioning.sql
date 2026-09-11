@@ -2,20 +2,28 @@
 
 -- Durable outbox/state machine for one offering-specific submissions repository
 -- per profile. External provider calls happen outside the database transaction.
+create type private.repository_provisioning_state as enum (
+  'queued',
+  'provisioning',
+  'retry_wait',
+  'ready',
+  'blocked'
+);
+
 create table private.course_repository_provisioning (
   course_id uuid not null,
   profile_id uuid not null,
   course_definition_key text not null,
   access_request_id uuid not null,
-  external_group_id text not null,
-  external_group_handle text not null,
-  repository_template_owner text not null,
-  repository_template_name text not null,
+  external_group_id private.external_provider_opaque_id not null,
+  external_group_handle private.external_provider_group_handle not null,
+  repository_template_owner private.repository_template_owner not null,
+  repository_template_name private.repository_template_name not null,
   repository_name text,
-  external_repository_id text,
+  external_repository_id private.external_provider_opaque_id,
   external_repository_url text,
-  state text not null default 'queued',
-  attempt_count integer not null default 0,
+  state private.repository_provisioning_state not null default 'queued',
+  attempt_count private.nonnegative_integer not null default 0,
   lease_token uuid,
   work_message_id bigint,
   work_receipt integer,
@@ -41,41 +49,14 @@ create table private.course_repository_provisioning (
     course_id,
     profile_id
   ) references private.course_access_requests (id, course_id, requester_profile_id) on delete restrict,
-  constraint course_repository_provisioning_group_id_check check (
-    external_group_id = btrim(external_group_id)
-    and char_length(external_group_id) between 1 and 255
-  ),
-  constraint course_repository_provisioning_group_handle_check check (
-    external_group_handle = btrim(external_group_handle)
-    and char_length(external_group_handle) between 1 and 255
-  ),
-  constraint course_repository_provisioning_repository_template_owner_check check (
-    repository_template_owner = btrim(repository_template_owner)
-    and char_length(repository_template_owner) between 1 and 255
-    and repository_template_owner !~ '[[:space:]]'
-  ),
-  constraint course_repository_provisioning_repository_template_name_check check (
-    repository_template_name = btrim(repository_template_name)
-    and char_length(repository_template_name) between 1 and 100
-    and repository_template_name !~ '[[:space:]]'
-  ),
   constraint course_repository_provisioning_name_check check (
     repository_name is null
     or (repository_name = btrim(repository_name) and char_length(repository_name) between 1 and 100)
-  ),
-  constraint course_repository_provisioning_repository_id_check check (
-    external_repository_id is null
-    or (external_repository_id = btrim(external_repository_id)
-      and char_length(external_repository_id) between 1 and 255)
   ),
   constraint course_repository_provisioning_url_check check (
     external_repository_url is null
     or (external_repository_url = btrim(external_repository_url) and char_length(external_repository_url) between 1 and 2048)
   ),
-  constraint course_repository_provisioning_state_check check (
-    state in ('queued', 'provisioning', 'retry_wait', 'ready', 'blocked')
-  ),
-  constraint course_repository_provisioning_attempt_check check (attempt_count >= 0),
   constraint course_repository_provisioning_lease_check check (
     (state = 'provisioning' and lease_token is not null)
     or (state <> 'provisioning' and lease_token is null)
@@ -210,7 +191,9 @@ begin
   )
   on conflict (course_id, profile_id) do update
   set access_request_id = excluded.access_request_id,
-      state = case when course_repository_provisioning.state = 'ready' then 'ready' else 'queued' end,
+      state = (
+        case when course_repository_provisioning.state = 'ready' then 'ready' else 'queued' end
+      )::private.repository_provisioning_state,
       lease_token = null, attempt_count = 0, last_error = null
   where course_repository_provisioning.access_request_id <> excluded.access_request_id;
 
@@ -244,18 +227,18 @@ returns table (
   access_request_id uuid,
   offering_key text,
   provider_kind text,
-  provider_issuer text,
-  external_group_id text,
-  external_group_handle text,
-  repository_template_owner text,
-  repository_template_name text,
+  provider_issuer private.external_provider_issuer,
+  external_group_id private.external_provider_opaque_id,
+  external_group_handle private.external_provider_group_handle,
+  repository_template_owner private.repository_template_owner,
+  repository_template_name private.repository_template_name,
   repository_name text,
-  external_repository_id text,
+  external_repository_id private.external_provider_opaque_id,
   external_repository_url text,
   external_user_handle text,
-  external_user_id text,
+  external_user_id private.external_provider_opaque_id,
   lease_token uuid,
-  attempt_count integer
+  attempt_count private.nonnegative_integer
 )
 language plpgsql
 security definer
@@ -333,7 +316,7 @@ begin
         case when char_length('submissions-' || v_context.offering_key || '-' || v_context.user_handle) <= 100
           then 'submissions-' || v_context.offering_key || '-' || v_context.user_handle
           else 'submissions-' || left(v_context.offering_key, 58) || '-' ||
-            right(md5(v_context.offering_key || ':' || v_context.user_handle), 8) || '-' ||
+            right(encode(extensions.digest(v_context.offering_key || ':' || v_context.user_handle, 'sha256'), 'hex'), 8) || '-' ||
             left(v_context.user_handle, 20) end)
     where r.course_id = v_job.course_id and r.profile_id = v_job.profile_id
     returning r.* into v_job;
@@ -343,7 +326,8 @@ begin
       v_job.external_group_id, v_job.external_group_handle,
       v_job.repository_template_owner, v_job.repository_template_name,
       v_job.repository_name, v_job.external_repository_id, v_job.external_repository_url,
-      v_context.user_handle, v_context.user_id, v_job.lease_token, v_job.attempt_count;
+      v_context.user_handle, v_context.user_id::private.external_provider_opaque_id,
+      v_job.lease_token, v_job.attempt_count;
   end loop;
 end
 $function$;
@@ -355,7 +339,7 @@ $function$;
 create function private.repository_provisioning_identity(p_course_id uuid, p_profile_id uuid, p_lease_token uuid)
 returns text language sql security definer set search_path = ''
 begin atomic
-  select private.unique_active_profile_identifier(p_profile_id, 'external_user_id', g.provider_issuer)
+  select private.unique_active_profile_identifier(p_profile_id, 'external_user_id', g.provider_issuer)::text
   from private.course_repository_provisioning j
   join public.courses c on c.id = j.course_id and c.status = 'published'
   join private.course_definition_external_groups g on g.course_definition_key = c.course_definition_key
@@ -515,10 +499,12 @@ begin
   perform private.finish_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt,
     case when p_retryable and v_repository.attempt_count < 8 then v_retry_after_seconds else null end);
   update private.course_repository_provisioning
-  set state = case
-        when p_retryable and v_repository.attempt_count < 8 then 'retry_wait'
-        else 'blocked'
-      end,
+  set state = (
+        case
+          when p_retryable and v_repository.attempt_count < 8 then 'retry_wait'
+          else 'blocked'
+        end
+      )::private.repository_provisioning_state,
       lease_token = null,
       last_error = p_error_code,
       updated_at = clock_timestamp()

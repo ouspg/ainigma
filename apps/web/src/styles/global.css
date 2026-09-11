@@ -177,20 +177,27 @@ a {
   backdrop-filter: blur(var(--spacing-3));
 }
 
-.public-home-shell .astryx-app-shell-header {
+.public-home-shell .astryx-app-shell-header,
+.login-page-frame .astryx-app-shell-header {
   border: 0 !important;
   box-shadow: none !important;
   outline: 0 !important;
   background: transparent !important;
 }
 
-.public-home-shell .astryx-layout-header {
+.public-home-shell .astryx-layout-header,
+.login-page-frame .astryx-layout-header {
   border: 0 !important;
 }
 
 .site-header {
   width: 100%;
   background: color-mix(in srgb, var(--color-background-body) 92%, var(--color-background-surface));
+}
+
+/* The login wordmark and theme controls float over the page background. */
+.login-page-frame .site-header {
+  background: transparent;
 }
 
 .site-header-row {

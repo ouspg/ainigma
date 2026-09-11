@@ -2,12 +2,12 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "astro/config";
 import mdx from "@astrojs/mdx";
+import { satteri } from "@astrojs/markdown-satteri";
 import node from "@astrojs/node";
 import react from "@astrojs/react";
-import { unified } from "@astrojs/markdown-remark";
 import { loadEnv } from "vite";
-import { remarkActivityOutline } from "./src/lib/markdown/remark-activity-outline.mjs";
 import { resolveFeatureFlags } from "./src/lib/features.ts";
+import { satteriActivityOutline } from "./src/lib/markdown/satteri-activity-outline.ts";
 
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
 const mode = process.env.NODE_ENV === "production" ? "production" : "development";
@@ -56,7 +56,7 @@ export default defineConfig({
     },
   },
   markdown: {
-    processor: unified({ remarkPlugins: [remarkActivityOutline] }),
+    processor: satteri({ mdastPlugins: [satteriActivityOutline] }),
     shikiConfig: {
       themes: {
         light: "github-light",

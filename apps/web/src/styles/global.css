@@ -771,21 +771,20 @@ a {
   line-height: 1.75;
 }
 
-.course-prose ul,
-.course-prose ol,
-.reading-prose ul,
-.reading-prose ol {
-  padding-inline-start: var(--spacing-6);
+/* The Astryx reset strips list markers and indentation; prose restores both.
+   The indent is in em so it scales with the reading font size, and markers stay
+   outside so wrapped lines align with the text rather than under the marker. */
+:is(.course-prose, .reading-prose) :where(ol:not([class]), ul:not([class])) {
+  padding-inline-start: 2em;
+  list-style-position: outside;
 }
 
-.course-prose ul,
-.reading-prose ul {
-  list-style: disc;
+:is(.course-prose, .reading-prose) :where(ul:not([class])) {
+  list-style-type: disc;
 }
 
-.course-prose ol,
-.reading-prose ol {
-  list-style: decimal;
+:is(.course-prose, .reading-prose) :where(ol:not([class])) {
+  list-style-type: decimal;
 }
 
 .course-prose li + li,

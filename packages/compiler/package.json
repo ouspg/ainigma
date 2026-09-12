@@ -1,0 +1,25 @@
+{
+  "name": "@ainigma/compiler",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Course compiler and repository developer/operator CLI.",
+  "bin": {
+    "ainigma": "./src/bin/ainigma.ts"
+  },
+  "type": "module",
+  "scripts": {
+    "ainigma": "node src/bin/ainigma.ts",
+    "check": "vp check",
+    "typecheck": "tsc --noEmit",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@optique/core": "^1.2.6",
+    "@optique/run": "^1.2.6",
+    "@optique/zod": "^1.2.6",
+    "zod": "^4.6.2"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

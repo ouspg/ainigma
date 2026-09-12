@@ -1,0 +1,325 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { run, type CliIo, type CliRuntime } from "./cli.ts";
+
+function recordingIo() {
+  const out: string[] = [];
+  const err: string[] = [];
+  const io: CliIo = {
+    out: (text) => out.push(text),
+    err: (text) => err.push(text),
+  };
+  return { io, out: () => out.join(""), err: () => err.join("") };
+}
+
+const emptyNpmRuntime: CliRuntime = {
+  executor: {
+    async run() {
+      return { kind: "process.completed", exitCode: 0, stdout: "{}", stderr: "" };
+    },
+  },
+};
+
+describe("ainigma CLI", () => {
+  it("generates top-level help from the command definitions", async () => {
+    const captured = recordingIo();
+    await expect(run(["--help"], captured.io)).resolves.toBe(0);
+    expect(captured.out()).toContain("Course compiler and developer/operator CLI.");
+    expect(captured.out()).toContain("course");
+    expect(captured.out()).toContain("deps");
+    expect(captured.out()).toContain("inspect");
+    expect(captured.err()).toBe("");
+  });
+
+  it("generates check help, including its declared options", async () => {
+    const captured = recordingIo();
+    await expect(run(["course", "check", "--help"], captured.io)).resolves.toBe(0);
+    expect(captured.out()).toContain("--file PATH");
+    expect(captured.out()).toContain("--stdin");
+    expect(captured.out()).toContain("--json");
+    expect(captured.out()).toContain("--pretty");
+    expect(captured.out()).toContain("--color MODE");
+    expect(captured.err()).toBe("");
+  });
+
+  it("prints the package version", async () => {
+    const captured = recordingIo();
+    await expect(run(["--version"], captured.io)).resolves.toBe(0);
+    expect(captured.out()).toMatch(/^\d+\.\d+\.\d+\n$/);
+    expect(captured.err()).toBe("");
+  });
+
+  for (const [argv, expected] of [
+    [[], "No matching option or command found."],
+    [["nonsense"], "Unexpected option or subcommand: `nonsense`."],
+    [["course"], "No matching option or command found."],
+    [["course", "check"], "No matching option found."],
+    [["deps"], "No matching command found."],
+    [["course", "check", "--stdin", "--stdin"], "cannot be used multiple times"],
+  ] as const) {
+    it(`renders Optique's generated usage error for ${argv.join(" ") || "no arguments"}`, async () => {
+      const captured = recordingIo();
+      await expect(run(argv, captured.io)).resolves.toBe(2);
+      expect(captured.err()).toContain("Usage: ainigma");
+      expect(captured.err()).toContain(expected);
+      expect(captured.out()).toBe("");
+    });
+  }
+
+  it("decodes a valid command before dispatching it", async () => {
+    const captured = recordingIo();
+    await expect(
+      run(["course", "check", "--stdin", "--json", "--pretty"], captured.io),
+    ).resolves.toBe(1);
+    expect(captured.err()).toContain("ainigma course check (stdin): not implemented yet");
+    expect(captured.out()).toBe("");
+  });
+
+  it("reports unsupported definitions without repeating the configured inventory", async () => {
+    const captured = recordingIo();
+    await expect(run(["deps", "check"], captured.io, emptyNpmRuntime)).resolves.toBe(1);
+    expect(captured.out()).not.toContain("Resolution root:");
+    expect(captured.out()).not.toContain("Project:");
+    expect(captured.err()).toContain("Untracked dependency definition:");
+  });
+
+  it("keeps selected configured members in the JSON inventory", async () => {
+    const captured = recordingIo();
+    await expect(
+      run(["deps", "check", "--project", "apps/web", "--json"], captured.io, emptyNpmRuntime),
+    ).resolves.toBe(0);
+    const report: {
+      readonly version: number;
+      readonly resolutionRoots: readonly {
+        readonly projects: readonly { readonly path: string }[];
+      }[];
+    } = JSON.parse(captured.out());
+    expect(report.resolutionRoots).toHaveLength(1);
+    expect(report.resolutionRoots[0]?.projects.map((project) => project.path)).toEqual([
+      "apps/web",
+    ]);
+    expect(report.version).toBe(1);
+    expect(report).not.toHaveProperty("inventory");
+  });
+
+  it("reports concurrent major-version probe progress before the final report", async () => {
+    const captured = recordingIo();
+    const runtime: CliRuntime = {
+      executor: {
+        async run(invocation) {
+          if (invocation.arguments[0] === "outdated") {
+            return {
+              kind: "process.completed",
+              exitCode: 1,
+              stdout: JSON.stringify({
+                astro: {
+                  current: "5.0.0",
+                  wanted: "5.0.0",
+                  latest: "6.0.0",
+                  dependent: "web",
+                },
+              }),
+              stderr: "",
+            };
+          }
+          return { kind: "process.completed", exitCode: 0, stdout: "{}", stderr: "" };
+        },
+      },
+    };
+
+    await expect(
+      run(["deps", "check", "--manager", "npm", "--probe-major"], captured.io, runtime),
+    ).resolves.toBe(0);
+    expect(captured.err()).toContain("Major-version probes: started 1/1");
+    expect(captured.err()).toContain("Major-version probes: completed 1/1");
+    expect(captured.err()).toContain("estimated sequential time");
+    expect(captured.out()).toContain("apps/web: astro 5.0.0 -> 5.0.0");
+    expect(captured.out()).toContain("Probe apps/web: astro@6.0.0: resolvable");
+  });
+
+  it("reports unimplemented non-dependency commands after successful parsing", async () => {
+    for (const argv of [["course", "build"], ["inspect"]]) {
+      const captured = recordingIo();
+      await expect(run(argv, captured.io)).resolves.toBe(1);
+      expect(captured.err()).toContain("not implemented yet");
+      expect(captured.out()).toBe("");
+    }
+  });
+
+  it("updates the whole npm workspace through the injected process boundary", async () => {
+    const captured = recordingIo();
+    const calls: string[][] = [];
+    const runtime: CliRuntime = {
+      executor: {
+        async run(invocation) {
+          calls.push([...invocation.arguments]);
+          return {
+            kind: "process.completed",
+            exitCode: invocation.arguments[0] === "outdated" ? 0 : 0,
+            stdout:
+              invocation.arguments[0] === "outdated"
+                ? JSON.stringify({
+                    astro: {
+                      current: "5.0.0",
+                      wanted: "5.1.0",
+                      latest: "5.1.0",
+                      dependent: "ainigma-monorepo",
+                    },
+                  })
+                : "",
+            stderr: "",
+          };
+        },
+      },
+    };
+    await expect(run(["deps", "update", "--manager", "npm"], captured.io, runtime)).resolves.toBe(
+      0,
+    );
+    expect(calls).toEqual([
+      ["outdated", "--json", "--workspaces", "--include-workspace-root"],
+      ["install", "astro@5.1.0", "--workspaces=false"],
+      ["outdated", "--json", "--workspaces", "--include-workspace-root"],
+    ]);
+  });
+
+  it("keeps interactive approval scoped to one project when package names repeat", async () => {
+    const captured = recordingIo();
+    const calls: string[][] = [];
+    const confirmations: string[] = [];
+    const runtime: CliRuntime = {
+      executor: {
+        async run(invocation) {
+          calls.push([...invocation.arguments]);
+          if (invocation.arguments[0] !== "outdated") {
+            return { kind: "process.completed", exitCode: 0, stdout: "", stderr: "" };
+          }
+          return {
+            kind: "process.completed",
+            exitCode: 1,
+            stdout: JSON.stringify({
+              typescript: [
+                { current: "6.0.0", wanted: "6.0.0", latest: "7.0.0", dependent: "web" },
+                { current: "6.0.0", wanted: "6.0.0", latest: "7.0.0", dependent: "docs" },
+              ],
+            }),
+            stderr: "",
+          };
+        },
+      },
+      async confirmMajorUpdate(update) {
+        confirmations.push(update.project.path);
+        return update.project.path === "docs";
+      },
+    };
+    await expect(
+      run(["deps", "update", "--manager", "npm", "--major"], captured.io, runtime),
+    ).resolves.toBe(0);
+    expect(confirmations).toEqual(["apps/web", "docs"]);
+    expect(calls).toContainEqual(["install", "typescript@7.0.0", "--workspace", "docs"]);
+    expect(calls).not.toContainEqual(["install", "typescript@7.0.0", "--workspace", "apps/web"]);
+  });
+
+  it("updates compatible versions without prompting for majors by default", async () => {
+    const captured = recordingIo();
+    const calls: string[][] = [];
+    let confirmationCount = 0;
+    const outdated = JSON.stringify({
+      astro: { current: "5.0.0", wanted: "5.1.0", latest: "5.1.0", dependent: "web" },
+      typescript: { current: "6.0.0", wanted: "6.0.0", latest: "7.0.0", dependent: "web" },
+    });
+    const runtime: CliRuntime = {
+      executor: {
+        async run(invocation) {
+          calls.push([...invocation.arguments]);
+          return {
+            kind: "process.completed",
+            exitCode: invocation.arguments[0] === "outdated" ? 1 : 0,
+            stdout: invocation.arguments[0] === "outdated" ? outdated : "",
+            stderr: "",
+          };
+        },
+      },
+      async confirmMajorUpdate() {
+        confirmationCount += 1;
+        return true;
+      },
+    };
+    await expect(run(["deps", "update", "--manager", "npm"], captured.io, runtime)).resolves.toBe(
+      0,
+    );
+    expect(confirmationCount).toBe(0);
+    expect(calls).toContainEqual(["install", "astro@5.1.0", "--workspace", "apps/web"]);
+    expect(calls.some((call) => call.includes("typescript@7.0.0"))).toBe(false);
+    expect(captured.out()).toContain("Major update not applied apps/web: typescript");
+  });
+
+  it("queries and updates only explicitly selected major packages", async () => {
+    const captured = recordingIo();
+    const calls: { executable: string; arguments: readonly string[] }[] = [];
+    const runtime: CliRuntime = {
+      executor: {
+        async run(invocation) {
+          calls.push({ executable: invocation.executable, arguments: invocation.arguments });
+          if (invocation.arguments[0] === "metadata") {
+            return {
+              kind: "process.completed",
+              exitCode: 0,
+              stdout: JSON.stringify({ packages: [], workspace_members: [] }),
+              stderr: "",
+            };
+          }
+          if (invocation.arguments[0] === "outdated") {
+            return {
+              kind: "process.completed",
+              exitCode: 1,
+              stdout: JSON.stringify({
+                "@astrojs/mdx": {
+                  current: "7.0.8",
+                  wanted: "7.0.8",
+                  latest: "8.0.1",
+                  dependent: "web",
+                },
+                typescript: {
+                  current: "6.0.0",
+                  wanted: "6.1.0",
+                  latest: "7.0.0",
+                  dependent: "web",
+                },
+              }),
+              stderr: "",
+            };
+          }
+          return { kind: "process.completed", exitCode: 0, stdout: "", stderr: "" };
+        },
+      },
+    };
+    await expect(
+      run(["deps", "update", "--major", "--package", "@astrojs/mdx"], captured.io, runtime),
+    ).resolves.toBe(0);
+    expect(calls).toContainEqual({
+      executable: "npm",
+      arguments: ["outdated", "@astrojs/mdx", "--json", "--workspaces", "--include-workspace-root"],
+    });
+    expect(calls).toContainEqual({
+      executable: "npm",
+      arguments: ["install", "@astrojs/mdx@8.0.1", "--workspace", "apps/web"],
+    });
+    expect(calls.some((call) => call.arguments.includes("typescript@6.1.0"))).toBe(false);
+    expect(calls.some((call) => call.arguments[0] === "upgrade")).toBe(false);
+    expect(captured.out()).not.toContain("Resolution root: . (cargo)");
+    expect(captured.out()).not.toContain("supabase/functions");
+  });
+
+  it("keeps update JSON normalized instead of nesting resolution roots per update", async () => {
+    const captured = recordingIo();
+    await expect(
+      run(["deps", "update", "--manager", "npm", "--json"], captured.io, emptyNpmRuntime),
+    ).resolves.toBe(0);
+    const report: { readonly version: number; readonly runs: readonly unknown[] } = JSON.parse(
+      captured.out(),
+    );
+    expect(report.version).toBe(1);
+    expect(report.runs).toHaveLength(1);
+    expect(captured.out()).not.toContain('"request":{"resolutionRoot"');
+  });
+});

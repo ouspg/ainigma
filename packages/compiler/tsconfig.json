@@ -1,0 +1,50 @@
+{
+  "compilerOptions": {
+    /*
+     * Node 24 baseline. Enable newer API libraries only after checking runtime
+     * support; the full esnext library grows with each TypeScript release.
+     * This does not restrict modern TypeScript type-system features.
+     */
+    "target": "es2024",
+    "lib": ["es2024", "esnext.disposable"],
+    "types": ["node"],
+    "moduleDetection": "force",
+
+    /* Modules */
+    "module": "nodenext",
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "resolveJsonModule": true,
+    /*
+     * Node 24 strips types without checking them and ignores this configuration.
+     * Require a separate tsc --noEmit check. Keep TypeScript syntax erasable
+     * (no enums, runtime namespaces, or parameter properties); verify native
+     * JavaScript syntax and API support against the supported Node version too.
+     */
+    "erasableSyntaxOnly": true,
+
+    /* The CLI runs from source; tsc performs checking without emitting JavaScript. */
+    "noEmit": true,
+
+    /* Compiler checks; CONVENTIONS.md also requires type-aware lint and runtime tests. */
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "useUnknownInCatchVariables": true,
+    "noUncheckedSideEffectImports": true,
+    "forceConsistentCasingInFileNames": true,
+    "noErrorTruncation": true,
+    "skipLibCheck": false
+  },
+  "include": ["src"]
+}

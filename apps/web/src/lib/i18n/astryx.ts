@@ -1,7 +1,7 @@
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import type { ComponentProps } from "react";
-import { features } from "./features";
-import { getAstryxLocale, type Locale } from "./i18n";
+import { features } from "../features";
+import { getAstryxLocale, type Locale } from "./index";
 
 export type AstryxMessages = NonNullable<
   ComponentProps<typeof InternationalizationProvider>["messages"]

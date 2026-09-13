@@ -49,6 +49,15 @@ export function parseAppearance(value: unknown): Appearance {
   return appearance ?? DEFAULT_APPEARANCE;
 }
 
+/**
+ * Resolves the appearance for a request. Prerendered pages have no request to
+ * read from, so they take the default and let the inlined pre-paint script
+ * apply the visitor's stored preference.
+ */
+export function readRequestAppearance(isPrerendered: boolean, cookies: CookieSource): Appearance {
+  return isPrerendered ? DEFAULT_APPEARANCE : parseAppearance(readAppearanceCookie(cookies));
+}
+
 /** Applies the appearance to `<html>` and points the theme stylesheet at it. */
 export function applyAppearanceToDocument({ appearanceTheme, colorMode }: Appearance): void {
   if (typeof document === "undefined") return;

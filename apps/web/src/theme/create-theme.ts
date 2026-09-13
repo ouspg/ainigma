@@ -6,7 +6,7 @@ import {
   type TokenValue,
   type TypographyConfig,
 } from "@astryxdesign/core/theme";
-import type { ColorPair } from "@ainigma/design-tokens/academic";
+import type { ColorPair } from "@ainigma/design-tokens/shared";
 
 /**
  * Semantic color roles every Ainigma theme provides, mapped to the Astryx

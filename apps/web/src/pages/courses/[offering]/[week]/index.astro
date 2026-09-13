@@ -1,37 +1,15 @@
 ---
 import CourseReadingPage from "../../../../components/layout/CourseReadingPage.astro";
-import { getLocale } from "../../../../lib/i18n";
-import { loadCourseContentPageData } from "../../../../lib/learning/course-content";
-import {
-  courseOverviewLink,
-  courseReadingPageProps,
-  startTaskLink,
-  weekActivityMeta,
-  weekEyebrow,
-} from "../../../../lib/learning/course-reading-page";
+import { loadWeekReadingContent } from "../../../../lib/learning/course-reading-page";
 
 export const prerender = false;
 
-const weekSlug = Astro.params.week ?? "";
-const content = await loadCourseContentPageData(
+const content = await loadWeekReadingContent(
   Astro.locals,
-  (course) => `${course.courseDefinitionSlug}/${weekSlug}`,
-  "week",
+  Astro.params.week ?? "",
+  Astro.currentLocale,
 );
 if (!content) return new Response("Not found", { status: 404 });
-const { page, entry, Content } = content;
-const { course } = page;
-const week = course.weeks.find((candidate) => candidate.slug === weekSlug);
-if (!week) throw new Error(`Missing week manifest: ${entry.id}`);
-const locale = getLocale(Astro.currentLocale);
-const next = startTaskLink(week, locale);
-const props = courseReadingPageProps(content, locale, {
-  currentPath: week.href,
-  eyebrow: weekEyebrow(course, entry.data.weekNumber, locale),
-  meta: weekActivityMeta(week, locale),
-  previous: courseOverviewLink(course, locale),
-  ...(next ? { next } : {}),
-});
 ---
 
-<CourseReadingPage {Content} {...props} />
+<CourseReadingPage {...content} />

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import { loadAstryxMessages, type AstryxMessages } from "../../lib/astryx-i18n";
+import { loadAstryxMessages, type AstryxMessages } from "../../lib/i18n/astryx";
 import { getAstryxLocale, type Locale } from "../../lib/i18n";
 
 interface Props {

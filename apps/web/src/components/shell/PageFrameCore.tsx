@@ -4,7 +4,7 @@ import { NavIcon } from "@astryxdesign/core/NavIcon";
 import { VStack } from "@astryxdesign/core/Stack";
 import { TopNav, TopNavHeading } from "@astryxdesign/core/TopNav";
 import { BookOpenCheck } from "lucide-react";
-import type { AstryxMessages } from "../../lib/astryx-i18n";
+import type { AstryxMessages } from "../../lib/i18n/astryx";
 import { getMessages, type Locale } from "../../lib/i18n";
 import { localizedPath, routes } from "../../lib/routes";
 import AstryxIntlProvider from "./AstryxIntlProvider";

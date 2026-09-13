@@ -1,14 +1,11 @@
 ---
 import CourseReadingPage from "../../../components/layout/CourseReadingPage.astro";
-import { getLocale } from "../../../lib/i18n";
 import { loadCoursePageReadingContent } from "../../../lib/learning/course-reading-page";
 
 export const prerender = false;
 
-const locale = getLocale(Astro.currentLocale);
-const content = await loadCoursePageReadingContent(Astro.locals, "materials", locale);
+const content = await loadCoursePageReadingContent(Astro.locals, "materials", Astro.currentLocale);
 if (!content) return new Response("Not found", { status: 404 });
-const { Content, props } = content;
 ---
 
-<CourseReadingPage {Content} {...props} />
+<CourseReadingPage {...content} />

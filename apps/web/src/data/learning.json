@@ -36,6 +36,27 @@
         "totalSteps": 4,
         "savedLabel": "Progress saved 18 minutes ago"
       }
+    },
+    "test-course-b-local": {
+      "courseDefinitionKey": "test-course-b",
+      "courseDefinitionReleaseId": "60000000-0000-0000-0000-000000000002",
+      "startDate": "2026-08-24",
+      "endDate": "2026-12-13",
+      "progress": 0,
+      "status": "not-started",
+      "earnedPoints": 0,
+      "availablePoints": 0,
+      "weekStatuses": {},
+      "nextActivity": {
+        "eyebrow": "Course B · Getting started",
+        "title": "Test course B: Applied cryptography",
+        "description": "This course has not started yet. Its week and task files will be added when published.",
+        "target": { "route": "course", "offeringKey": "test-course-b-local" },
+        "estimatedMinutes": 0,
+        "completedSteps": 0,
+        "totalSteps": 1,
+        "savedLabel": "Not started yet"
+      }
     }
   },
   "agenda": [

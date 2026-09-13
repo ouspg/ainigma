@@ -4,11 +4,7 @@ import "../styles/global.css";
 import etBookRomanUrl from "../assets/fonts/et-book/et-book-roman-old-style.woff2";
 import etBookSemiBoldUrl from "../assets/fonts/et-book/et-book-semi-bold-old-style.woff2";
 import { ClientRouter } from "astro:transitions";
-import {
-  APPEARANCE_COOKIE_NAME,
-  parseAppearance,
-  readAppearanceCookie,
-} from "../lib/appearance";
+import { APPEARANCE_COOKIE_NAME, readRequestAppearance } from "../lib/appearance";
 import type { Locale } from "../lib/i18n";
 import { routeUsesLearnerShell } from "../lib/routes";
 import {
@@ -25,7 +21,7 @@ interface Props {
 
 const { title, description, locale = "en" } = Astro.props;
 const isLearningRoute = routeUsesLearnerShell(Astro.url.pathname);
-const appearance = parseAppearance(readAppearanceCookie(Astro.cookies));
+const appearance = readRequestAppearance(Astro.isPrerendered, Astro.cookies);
 ---
 
 <!doctype html>

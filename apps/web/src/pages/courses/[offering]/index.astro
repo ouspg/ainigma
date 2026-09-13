@@ -1,20 +1,13 @@
 ---
 import LearningLayout from "../../../components/layout/LearningLayout.astro";
 import CourseOverview from "../../../components/pages/CourseOverview.astro";
-import { getLocale } from "../../../lib/i18n";
-import { loadCourseContentPageData } from "../../../lib/learning/course-content";
+import { loadCourseOverviewContent } from "../../../lib/learning/course-reading-page";
 
 export const prerender = false;
 
-const content = await loadCourseContentPageData(
-  Astro.locals,
-  (course) => course.courseDefinitionSlug,
-  "course",
-);
+const content = await loadCourseOverviewContent(Astro.locals, Astro.currentLocale);
 if (!content) return new Response("Not found", { status: 404 });
-const { page, Content } = content;
-const { accessState, course } = page;
-const locale = getLocale(Astro.currentLocale);
+const { Content, accessState, course, locale, page } = content;
 ---
 
 <LearningLayout

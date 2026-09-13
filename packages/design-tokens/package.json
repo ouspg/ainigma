@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./academic": "./src/academic.ts",
+    "./shared": "./src/shared.ts",
     "./terminal": "./src/terminal.ts"
   }
 }

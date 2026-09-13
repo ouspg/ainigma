@@ -1,4 +1,4 @@
-export type ColorPair = [light: string, dark: string];
+import type { ColorPair } from "./shared";
 
 /**
  * Shared semantic values for Ainigma's default visual language.

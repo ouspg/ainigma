@@ -1,4 +1,4 @@
-import type { ColorPair } from "./academic";
+import type { ColorPair } from "./shared";
 
 /** Shared semantic values for Ainigma's terminal-inspired visual language. */
 export const terminalColors = {
@@ -23,15 +23,18 @@ export const terminalTypography = {
   scale: { base: 15, ratio: 1.2 },
   body: {
     family: "iA Writer Quattro S",
-    fallbacks: '"iA Writer Quattro", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace',
+    fallbacks:
+      '"iA Writer Quattro", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace',
   },
   heading: {
     family: "iA Writer Quattro S",
-    fallbacks: '"iA Writer Quattro", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace',
+    fallbacks:
+      '"iA Writer Quattro", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace',
   },
   code: {
     family: "iA Writer Quattro S",
-    fallbacks: '"iA Writer Quattro", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace',
+    fallbacks:
+      '"iA Writer Quattro", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace',
   },
 } as const;
 

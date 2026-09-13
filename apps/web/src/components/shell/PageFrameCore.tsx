@@ -3,14 +3,15 @@ import { AppShell } from "@astryxdesign/core/AppShell";
 import { NavIcon } from "@astryxdesign/core/NavIcon";
 import { VStack } from "@astryxdesign/core/Stack";
 import { TopNav, TopNavHeading } from "@astryxdesign/core/TopNav";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import fiFI from "@astryxdesign/core/locales/fi-FI.json";
 import { BookOpenCheck } from "lucide-react";
-import { getAstryxLocale, getMessages, type Locale } from "../../lib/i18n";
+import type { AstryxMessages } from "../../lib/astryx-i18n";
+import { getMessages, type Locale } from "../../lib/i18n";
 import { localizedPath, routes } from "../../lib/routes";
+import AstryxIntlProvider from "./AstryxIntlProvider";
 import SiteHeader from "./SiteHeader";
 
 interface Props {
+  astryxMessages?: AstryxMessages | undefined;
   children: ReactNode;
   hasNavigation: boolean;
   headerControls?: ReactNode;
@@ -25,6 +26,7 @@ interface Props {
  * Route policy and island composition stay in PageFrame.astro.
  */
 export default function PageFrameCore({
+  astryxMessages,
   children,
   hasNavigation,
   headerControls,
@@ -44,7 +46,7 @@ export default function PageFrameCore({
     .join(" ");
 
   return (
-    <InternationalizationProvider locale={getAstryxLocale(locale)} messages={{ "fi-FI": fiFI }}>
+    <AstryxIntlProvider locale={locale} messages={astryxMessages}>
       <AppShell
         className={className}
         contentPadding={0}
@@ -79,6 +81,6 @@ export default function PageFrameCore({
           </VStack>
         )}
       </AppShell>
-    </InternationalizationProvider>
+    </AstryxIntlProvider>
   );
 }

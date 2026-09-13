@@ -9,6 +9,7 @@ import type {
   StudentProfile,
 } from "../../lib/learning/types";
 import type { Locale } from "../../lib/i18n";
+import { loadAstryxMessages } from "../../lib/astryx-i18n";
 import { routes, type AppPath } from "../../lib/routes";
 
 interface Props {
@@ -31,9 +32,13 @@ const {
 const hasNavigation = courses !== undefined;
 const isAuthenticated = Boolean(profile);
 const isHome = currentPath === routes.home.path();
+// PageFrameCore is server-rendered only, so its Astryx catalog is loaded here
+// instead of in the browser.
+const astryxMessages = await loadAstryxMessages(locale);
 ---
 
 <PageFrameCore
+  {astryxMessages}
   {hasNavigation}
   {isAuthenticated}
   {isHome}

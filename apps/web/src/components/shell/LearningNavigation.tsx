@@ -10,10 +10,9 @@ import {
 } from "@astryxdesign/core/SideNav";
 import { Text } from "@astryxdesign/core/Text";
 import { TopNavHeading } from "@astryxdesign/core/TopNav";
-import { InternationalizationProvider, useTranslator } from "@astryxdesign/core/i18n";
-import fiFI from "@astryxdesign/core/locales/fi-FI.json";
+import { useTranslator } from "@astryxdesign/core/i18n";
 import { Bell, BookOpenCheck, Home, Megaphone } from "lucide-react";
-import { getAstryxLocale, getMessages, type Locale } from "../../lib/i18n";
+import { getMessages, type Locale } from "../../lib/i18n";
 import { CourseMark } from "../../lib/learning/course-icons";
 import {
   MOBILE_NAV_REQUEST_EVENT,
@@ -23,6 +22,7 @@ import {
 } from "../../lib/learning/mobile-navigation";
 import type { CourseInfo } from "../../lib/learning/types";
 import { localizedPath, routes, type AppPath } from "../../lib/routes";
+import AstryxIntlProvider from "./AstryxIntlProvider";
 
 interface Props {
   currentPath: AppPath;
@@ -85,7 +85,9 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
   const setMobileNavigationOpen = (isOpen: boolean) => {
     setMobileNavOpen(isOpen);
     window.dispatchEvent(
-      new CustomEvent<MobileNavStateDetail>(MOBILE_NAV_STATE_EVENT, { detail: { isOpen } }),
+      new CustomEvent<MobileNavStateDetail>(MOBILE_NAV_STATE_EVENT, {
+        detail: { isOpen },
+      }),
     );
   };
 
@@ -264,11 +266,8 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
 
 export default function LearningNavigation(props: Props) {
   return (
-    <InternationalizationProvider
-      locale={getAstryxLocale(props.locale)}
-      messages={{ "fi-FI": fiFI }}
-    >
+    <AstryxIntlProvider locale={props.locale}>
       <LearningNavigationContent {...props} />
-    </InternationalizationProvider>
+    </AstryxIntlProvider>
   );
 }

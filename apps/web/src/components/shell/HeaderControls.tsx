@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
+import { IconButton } from "@astryxdesign/core/IconButton";
 import { HStack } from "@astryxdesign/core/Stack";
-import { InternationalizationProvider, useTranslator } from "@astryxdesign/core/i18n";
-import fiFI from "@astryxdesign/core/locales/fi-FI.json";
-import { Menu, UserRound } from "lucide-react";
+import { useTranslator } from "@astryxdesign/core/i18n";
+import { Bell, Menu, UserRound } from "lucide-react";
 import { features } from "../../lib/features";
-import { getAstryxLocale, getMessages, getOtherLocale, type Locale } from "../../lib/i18n";
+import { getMessages, getOtherLocale, type Locale } from "../../lib/i18n";
 import {
   MOBILE_NAV_REQUEST_EVENT,
   MOBILE_NAV_STATE_EVENT,
@@ -21,9 +21,13 @@ import type {
 } from "../../lib/learning/types";
 import { createBrowserSupabaseClient } from "../../lib/supabase/browser";
 import { localizedPath, routes, type AppPath } from "../../lib/routes";
-import ActivityCenter from "../islands/ActivityCenter";
 import AppearanceMenu from "../islands/AppearanceMenu";
 import LocaleSwitcher from "../islands/LocaleSwitcher";
+import AstryxIntlProvider from "./AstryxIntlProvider";
+
+// The activity center is only reachable from the header bell, so its chunk is
+// fetched on demand instead of on every page.
+const ActivityCenter = lazy(() => import("../islands/ActivityCenter"));
 
 interface Props {
   currentPath: AppPath;
@@ -39,6 +43,20 @@ interface Props {
 
 function goTo(path: AppPath) {
   window.location.assign(path);
+}
+
+function ActivityTriggerPlaceholder({ label }: { label: string }) {
+  return (
+    <span className="activity-trigger-wrap">
+      <IconButton
+        icon={<Bell size={17} aria-hidden="true" />}
+        label={label}
+        size="sm"
+        tooltip={label}
+        variant="ghost"
+      />
+    </span>
+  );
 }
 
 function HeaderControlsContent({
@@ -87,7 +105,9 @@ function HeaderControlsContent({
   return (
     <HStack gap={2} vAlign="center">
       {isWorkspace && profile ? (
-        <ActivityCenter activities={activities} courses={courses} locale={locale} />
+        <Suspense fallback={<ActivityTriggerPlaceholder label={messages.activity.trigger} />}>
+          <ActivityCenter activities={activities} courses={courses} locale={locale} />
+        </Suspense>
       ) : null}
       {profile ? (
         <DropdownMenu
@@ -98,7 +118,10 @@ function HeaderControlsContent({
             children: <span className="account-label">{profile.displayName}</span>,
           }}
           items={[
-            { label: term ? `${term.label} · ${copy.student}` : copy.student, isDisabled: true },
+            {
+              label: term ? `${term.label} · ${copy.student}` : copy.student,
+              isDisabled: true,
+            },
             { type: "divider" },
             {
               label: copy.support,
@@ -152,11 +175,8 @@ function HeaderControlsContent({
 
 export default function HeaderControls(props: Props) {
   return (
-    <InternationalizationProvider
-      locale={getAstryxLocale(props.locale)}
-      messages={{ "fi-FI": fiFI }}
-    >
+    <AstryxIntlProvider locale={props.locale}>
       <HeaderControlsContent {...props} />
-    </InternationalizationProvider>
+    </AstryxIntlProvider>
   );
 }

@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import yaml from "js-yaml";
+import { JSON_SCHEMA, load } from "js-yaml";
 
 const root = fileURLToPath(new URL("../../../courses", import.meta.url));
 const output = fileURLToPath(
@@ -23,7 +23,7 @@ function frontmatter(file) {
   const source = readFileSync(file, "utf8");
   const match = source.match(/^---\s*\n([\s\S]*?)\n---(?:\s|$)/);
   if (!match) throw new Error(`Missing frontmatter: ${path.relative(root, file)}`);
-  const data = yaml.load(match[1], { schema: yaml.JSON_SCHEMA });
+  const data = load(match[1], { schema: JSON_SCHEMA });
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error(`Invalid frontmatter: ${path.relative(root, file)}`);
   }

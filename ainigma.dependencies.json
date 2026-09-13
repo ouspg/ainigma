@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "resolutionRoots": [
+    {
+      "id": "npm-workspace",
+      "manager": "npm",
+      "manifest": "package.json",
+      "lockfile": "package-lock.json"
+    },
+    {
+      "id": "cargo-workspace",
+      "manager": "cargo",
+      "manifest": "Cargo.toml",
+      "lockfile": "Cargo.lock"
+    },
+    {
+      "id": "supabase-functions",
+      "manager": "deno",
+      "manifest": "supabase/functions/deno.json"
+    }
+  ]
+}

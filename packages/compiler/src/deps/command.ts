@@ -5,6 +5,7 @@ import type {
   DependencyUpdate,
   DependencyUpdateMode,
   ManagerFailure,
+  ManagerOutput,
   PackageName,
   PackageManager,
   PlannedDependencyUpdate,
@@ -119,7 +120,7 @@ async function runCheck(
   command: Extract<DependencyCommand, { readonly kind: "deps.check" }>,
   context: DependencyCommandContext,
 ): Promise<number> {
-  const inventory = await discoverDependencyInventory(context.repositoryRoot);
+  const inventory = await discoverDependencyInventory(context.repositoryRoot, context.executor);
   const selected = selectedResolutionRoots(inventory, command.selection);
   if (!selected.ok) {
     write(context, "err", selected.error.message);
@@ -127,7 +128,9 @@ async function runCheck(
   }
   const roots = selected.value;
   const inspected = await Promise.all(
-    roots.map((root) => inspectResolutionRoot(context.repositoryRoot, root, context.executor)),
+    roots.map((root) =>
+      inspectResolutionRoot(context.repositoryRoot, root, context.executor, [], "report"),
+    ),
   );
   const inspections = inspected.map(({ resolutionRoot, inspection }) => ({
     resolutionRoot,
@@ -211,7 +214,11 @@ async function runCheck(
     if (
       inventory.abnormalities.length === 0 &&
       inspections.every(
-        ({ inspection }) => inspection.updates.length + inspection.abnormalities.length === 0,
+        ({ inspection }) =>
+          inspection.updates.length +
+            inspection.outputs.length +
+            inspection.abnormalities.length ===
+          0,
       )
     ) {
       write(
@@ -232,7 +239,7 @@ async function runUpdate(
   command: Extract<DependencyCommand, { readonly kind: "deps.update" }>,
   context: DependencyCommandContext,
 ): Promise<number> {
-  const inventory = await discoverDependencyInventory(context.repositoryRoot);
+  const inventory = await discoverDependencyInventory(context.repositoryRoot, context.executor);
   const selected = selectedResolutionRoots(inventory, { projects: [], managers: command.managers });
   if (!selected.ok) {
     write(context, "err", selected.error.message);
@@ -242,7 +249,7 @@ async function runUpdate(
   const roots = selected.value;
   const inspected = await Promise.all(
     roots.map((root) =>
-      inspectResolutionRoot(context.repositoryRoot, root, context.executor, names),
+      inspectResolutionRoot(context.repositoryRoot, root, context.executor, names, "update"),
     ),
   );
   const allUpdates: DependencyUpdate[] = [];
@@ -278,7 +285,10 @@ async function runUpdate(
   );
   const relevant = inspected.filter(
     ({ inspection }) =>
-      names.length === 0 || inspection.updates.length > 0 || inspection.abnormalities.length > 0,
+      names.length === 0 ||
+      inspection.updates.length > 0 ||
+      inspection.abnormalities.length > 0 ||
+      command.managers.length > 0,
   );
   const runs = await Promise.all(
     relevant.map(async (result): Promise<DependencyResolutionUpdate> => {
@@ -379,6 +389,40 @@ function renderInspection(
   }
   for (const abnormality of inspection.abnormalities)
     write(context, "err", abnormality.message, "failure");
+  renderManagerOutputs(inspection.outputs, context);
+}
+
+function outputLabel(operation: ManagerOutput["operation"]): string {
+  switch (operation) {
+    case "manifest.update":
+      return "Manifest update";
+    case "lockfile.check":
+      return "Lockfile dry run";
+    case "lockfile.update":
+      return "Lockfile update";
+  }
+}
+
+function renderBlock(destination: keyof Io, text: string, context: DependencyCommandContext): void {
+  for (const line of text.trimEnd().split("\n").filter(Boolean)) {
+    write(context, destination, `  ${line}`);
+  }
+}
+
+function renderManagerOutputs(
+  outputs: readonly ManagerOutput[],
+  context: DependencyCommandContext,
+): void {
+  for (const output of outputs) {
+    write(
+      context,
+      "out",
+      `${outputLabel(output.operation)} from ${output.manager} at ${output.cwd}:`,
+      "progress",
+    );
+    if (output.stdout.trim().length > 0) renderBlock("out", output.stdout, context);
+    if (output.stderr.trim().length > 0) renderBlock("err", output.stderr, context);
+  }
 }
 
 function renderProbe(
@@ -424,7 +468,11 @@ function renderUpdateRun(
     return;
   }
   const rootPlans = result.run.planned;
-  if (rootPlans.length === 0 && result.run.abnormalities.length === 0)
+  if (
+    rootPlans.length === 0 &&
+    result.run.outputs.length === 0 &&
+    result.run.abnormalities.length === 0
+  )
     write(context, "out", "  No updates applied.", "success");
   for (const plan of rootPlans) {
     const incomplete =
@@ -448,6 +496,7 @@ function renderUpdateRun(
       );
     }
   }
+  renderManagerOutputs(result.run.outputs, context);
   for (const abnormality of result.run.abnormalities)
     write(context, "err", abnormality.message, "failure");
 }

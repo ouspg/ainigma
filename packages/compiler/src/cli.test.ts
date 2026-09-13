@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { fileURLToPath } from "node:url";
+
+import type { ProcessInvocation } from "./domain/dependency-update.ts";
 import { run, type CliIo, type CliRuntime } from "./cli.ts";
 
 function recordingIo() {
@@ -12,13 +15,53 @@ function recordingIo() {
   return { io, out: () => out.join(""), err: () => err.join("") };
 }
 
-const emptyNpmRuntime: CliRuntime = {
+const testRepositoryRoot = new URL("../../../", import.meta.url);
+const cargoWorkspaceMetadata = JSON.stringify({
+  packages: [
+    {
+      id: "ainigma 0.1.0",
+      manifest_path: fileURLToPath(new URL("crates/ainigma/Cargo.toml", testRepositoryRoot)),
+    },
+    {
+      id: "ainigma-external-access-worker 0.1.0",
+      manifest_path: fileURLToPath(
+        new URL("crates/ainigma-external-access-worker/Cargo.toml", testRepositoryRoot),
+      ),
+    },
+  ],
+  workspace_members: ["ainigma 0.1.0", "ainigma-external-access-worker 0.1.0"],
+});
+
+function withCargoMetadata(runtime: CliRuntime): CliRuntime {
+  return {
+    ...runtime,
+    executor: {
+      async run(invocation) {
+        if (invocation.executable === "cargo" && invocation.arguments[0] === "metadata") {
+          return {
+            kind: "process.completed",
+            exitCode: 0,
+            stdout: cargoWorkspaceMetadata,
+            stderr: "",
+          };
+        }
+        return runtime.executor.run(invocation);
+      },
+    },
+  };
+}
+
+function isNpmCommand(invocation: ProcessInvocation, name: string): boolean {
+  return invocation.executable === "npm" && invocation.arguments[0] === name;
+}
+
+const emptyNpmRuntime: CliRuntime = withCargoMetadata({
   executor: {
     async run() {
       return { kind: "process.completed", exitCode: 0, stdout: "{}", stderr: "" };
     },
   },
-};
+});
 
 describe("ainigma CLI", () => {
   it("generates top-level help from the command definitions", async () => {
@@ -125,10 +168,10 @@ describe("ainigma CLI", () => {
 
   it("reports concurrent major-version probe progress before the final report", async () => {
     const captured = recordingIo();
-    const runtime: CliRuntime = {
+    const runtime: CliRuntime = withCargoMetadata({
       executor: {
         async run(invocation) {
-          if (invocation.arguments[0] === "outdated") {
+          if (isNpmCommand(invocation, "outdated")) {
             return {
               kind: "process.completed",
               exitCode: 1,
@@ -146,7 +189,7 @@ describe("ainigma CLI", () => {
           return { kind: "process.completed", exitCode: 0, stdout: "{}", stderr: "" };
         },
       },
-    };
+    });
 
     await expect(
       run(["deps", "check", "--manager", "npm", "--probe-major"], captured.io, runtime),
@@ -171,12 +214,12 @@ describe("ainigma CLI", () => {
     const captured = recordingIo();
     const calls: string[][] = [];
     let inspected = false;
-    const runtime: CliRuntime = {
+    const runtime: CliRuntime = withCargoMetadata({
       executor: {
         async run(invocation) {
           calls.push([...invocation.arguments]);
-          const firstInspection = invocation.arguments[0] === "outdated" && !inspected;
-          if (invocation.arguments[0] === "outdated") inspected = true;
+          const firstInspection = isNpmCommand(invocation, "outdated") && !inspected;
+          if (isNpmCommand(invocation, "outdated")) inspected = true;
           return {
             kind: "process.completed",
             exitCode: 0,
@@ -189,14 +232,14 @@ describe("ainigma CLI", () => {
                     dependent: "ainigma-monorepo",
                   },
                 })
-              : invocation.arguments[0] === "outdated"
+              : isNpmCommand(invocation, "outdated")
                 ? "{}"
                 : "",
             stderr: "",
           };
         },
       },
-    };
+    });
     await expect(run(["deps", "update", "--manager", "npm"], captured.io, runtime)).resolves.toBe(
       0,
     );
@@ -212,11 +255,11 @@ describe("ainigma CLI", () => {
     const calls: string[][] = [];
     const confirmations: string[] = [];
     let inspectionCount = 0;
-    const runtime: CliRuntime = {
+    const runtime: CliRuntime = withCargoMetadata({
       executor: {
         async run(invocation) {
           calls.push([...invocation.arguments]);
-          if (invocation.arguments[0] !== "outdated") {
+          if (!isNpmCommand(invocation, "outdated")) {
             return { kind: "process.completed", exitCode: 0, stdout: "", stderr: "" };
           }
           inspectionCount += 1;
@@ -240,7 +283,7 @@ describe("ainigma CLI", () => {
         confirmations.push(dependency.project.path);
         return dependency.project.path === "docs";
       },
-    };
+    });
     await expect(
       run(["deps", "update", "--manager", "npm", "--major"], captured.io, runtime),
     ).resolves.toBe(0);
@@ -259,27 +302,26 @@ describe("ainigma CLI", () => {
       astro: { current: "5.0.0", wanted: "5.1.0", latest: "5.1.0", dependent: "web" },
       typescript: { current: "6.0.0", wanted: "6.0.0", latest: "7.0.0", dependent: "web" },
     });
-    const runtime: CliRuntime = {
+    const runtime: CliRuntime = withCargoMetadata({
       executor: {
         async run(invocation) {
           calls.push([...invocation.arguments]);
-          if (invocation.arguments[0] === "outdated") inspectionCount += 1;
+          if (isNpmCommand(invocation, "outdated")) inspectionCount += 1;
           return {
             kind: "process.completed",
-            exitCode: invocation.arguments[0] === "outdated" ? 1 : 0,
-            stdout:
-              invocation.arguments[0] !== "outdated"
-                ? ""
-                : inspectionCount === 1
-                  ? outdated
-                  : JSON.stringify({
-                      typescript: {
-                        current: "6.0.0",
-                        wanted: "6.0.0",
-                        latest: "7.0.0",
-                        dependent: "web",
-                      },
-                    }),
+            exitCode: isNpmCommand(invocation, "outdated") ? 1 : 0,
+            stdout: !isNpmCommand(invocation, "outdated")
+              ? ""
+              : inspectionCount === 1
+                ? outdated
+                : JSON.stringify({
+                    typescript: {
+                      current: "6.0.0",
+                      wanted: "6.0.0",
+                      latest: "7.0.0",
+                      dependent: "web",
+                    },
+                  }),
             stderr: "",
           };
         },
@@ -288,7 +330,7 @@ describe("ainigma CLI", () => {
         confirmationCount += 1;
         return true;
       },
-    };
+    });
     await expect(run(["deps", "update", "--manager", "npm"], captured.io, runtime)).resolves.toBe(
       0,
     );
@@ -302,7 +344,7 @@ describe("ainigma CLI", () => {
     const captured = recordingIo();
     const calls: { executable: string; arguments: readonly string[] }[] = [];
     let npmInspectionCount = 0;
-    const runtime: CliRuntime = {
+    const runtime: CliRuntime = withCargoMetadata({
       executor: {
         async run(invocation) {
           calls.push({ executable: invocation.executable, arguments: invocation.arguments });
@@ -314,7 +356,7 @@ describe("ainigma CLI", () => {
               stderr: "",
             };
           }
-          if (invocation.arguments[0] === "outdated") {
+          if (isNpmCommand(invocation, "outdated")) {
             npmInspectionCount += 1;
             return {
               kind: "process.completed",
@@ -343,7 +385,7 @@ describe("ainigma CLI", () => {
           return { kind: "process.completed", exitCode: 0, stdout: "", stderr: "" };
         },
       },
-    };
+    });
     await expect(
       run(["deps", "update", "--major", "--package", "@astrojs/mdx"], captured.io, runtime),
     ).resolves.toBe(0);
@@ -365,7 +407,7 @@ describe("ainigma CLI", () => {
     const captured = recordingIo();
     const calls: { executable: string; arguments: readonly string[] }[] = [];
     let npmInspectionCount = 0;
-    const runtime: CliRuntime = {
+    const runtime: CliRuntime = withCargoMetadata({
       executor: {
         async run(invocation) {
           calls.push({ executable: invocation.executable, arguments: invocation.arguments });
@@ -377,7 +419,7 @@ describe("ainigma CLI", () => {
               stderr: "",
             };
           }
-          if (invocation.arguments[0] === "outdated") {
+          if (isNpmCommand(invocation, "outdated")) {
             npmInspectionCount += 1;
             return {
               kind: "process.completed",
@@ -413,7 +455,7 @@ describe("ainigma CLI", () => {
           return { kind: "process.completed", exitCode: 0, stdout: "", stderr: "" };
         },
       },
-    };
+    });
     await expect(
       run(
         [

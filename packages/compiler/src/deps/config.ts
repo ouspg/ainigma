@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import { z } from "zod";
 
@@ -7,9 +7,6 @@ import {
   packageManagerSchema,
   projectPathSchema,
   resolutionRootIdSchema,
-  type DependencyProject,
-  type DependencyResolutionRoot,
-  type ProjectPath,
 } from "../domain/dependency-update.ts";
 
 const resolutionRootSchema = z
@@ -18,7 +15,6 @@ const resolutionRootSchema = z
     manager: packageManagerSchema,
     manifest: projectPathSchema,
     lockfile: projectPathSchema.optional(),
-    memberManifests: z.array(projectPathSchema).readonly().default([]),
   })
   .readonly();
 
@@ -38,11 +34,7 @@ const configSchema = z
         });
       }
       projectIds.add(resolutionRoot.id);
-      for (const path of [
-        resolutionRoot.manifest,
-        resolutionRoot.lockfile,
-        ...resolutionRoot.memberManifests,
-      ]) {
+      for (const path of [resolutionRoot.manifest, resolutionRoot.lockfile]) {
         if (path === undefined) continue;
         if (definitionOwners.has(path)) {
           context.addIssue({
@@ -56,7 +48,7 @@ const configSchema = z
   })
   .readonly();
 
-type DependencyInventoryConfig = z.output<typeof configSchema>;
+export type DependencyInventoryConfig = z.output<typeof configSchema>;
 
 export async function readDependencyInventoryConfig(
   rootDirectory: string,
@@ -65,25 +57,4 @@ export async function readDependencyInventoryConfig(
     await readFile(join(rootDirectory, "ainigma.dependencies.json"), "utf8"),
   );
   return configSchema.parse(source);
-}
-
-function projectPathForManifest(manifest: ProjectPath): ProjectPath {
-  return projectPathSchema.parse(dirname(manifest) || ".");
-}
-
-function dependencyProject(manifest: ProjectPath): DependencyProject {
-  return { path: projectPathForManifest(manifest), manifest };
-}
-
-export function configuredResolutionRoots(
-  config: DependencyInventoryConfig,
-): readonly DependencyResolutionRoot[] {
-  return config.resolutionRoots.map(({ id, manager, manifest, lockfile, memberManifests }) => ({
-    id,
-    path: projectPathForManifest(manifest),
-    manager,
-    manifest,
-    lockfile,
-    projects: [dependencyProject(manifest), ...memberManifests.map(dependencyProject)],
-  }));
 }

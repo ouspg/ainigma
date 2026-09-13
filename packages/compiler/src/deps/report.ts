@@ -39,6 +39,7 @@ export function dependencyUpdateReport(
             })),
             before: result.run.before.updates.map(updateReport),
             after: result.run.after.updates.map(updateReport),
+            outputs: result.run.outputs,
             abnormalities: result.run.abnormalities,
           }
         : {
@@ -90,6 +91,7 @@ export function dependencyCheckReport(
     inspections: inspections.map(({ resolutionRoot, inspection }) => ({
       resolutionRootId: resolutionRoot.id,
       updates: inspection.updates.map(updateReport),
+      outputs: inspection.outputs,
       abnormalities: inspection.abnormalities,
     })),
     probes: probes.map(probeReport),

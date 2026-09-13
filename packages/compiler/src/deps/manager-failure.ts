@@ -1,4 +1,10 @@
-import type { ManagerFailure, PackageManager, ProcessResult } from "../domain/dependency-update.ts";
+import type {
+  ManagerFailure,
+  ManagerOutput,
+  PackageManager,
+  ProcessInvocation,
+  ProcessResult,
+} from "../domain/dependency-update.ts";
 
 type CompletedProcess = Extract<ProcessResult, { readonly kind: "process.completed" }>;
 type ProcessOutput = Pick<CompletedProcess, "stdout" | "stderr">;
@@ -34,6 +40,21 @@ export const invalidManagerOutput = <M extends PackageManager>(
   manager,
   executable,
   message,
+  stdout,
+  stderr,
+});
+
+export const managerOutput = <M extends PackageManager>(
+  manager: M,
+  operation: ManagerOutput<M>["operation"],
+  { executable, arguments: arguments_, cwd }: ProcessInvocation,
+  { stdout, stderr }: CompletedProcess,
+): ManagerOutput<M> => ({
+  manager,
+  operation,
+  executable,
+  arguments: arguments_,
+  cwd,
   stdout,
   stderr,
 });

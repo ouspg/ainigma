@@ -12,11 +12,17 @@ import type {
   DependencyProject,
   DependencyUpdate,
   ManagerFailure,
+  ManagerOutput,
   ProcessResult,
 } from "../domain/dependency-update.ts";
 import { packageNameSchema } from "../domain/dependency-update.ts";
 import { err, ok, type Result } from "../domain/result.ts";
-import { invalidManagerOutput, managerFailed, managerUnavailable } from "./manager-failure.ts";
+import {
+  invalidManagerOutput,
+  managerFailed,
+  managerOutput,
+  managerUnavailable,
+} from "./manager-failure.ts";
 import { runResolutionProbe } from "./probe.ts";
 import { dependencyVersions } from "./versions.ts";
 
@@ -178,6 +184,7 @@ function normalizeOutdated(
   } catch {
     return {
       updates: [],
+      outputs: [],
       abnormalities: [
         invalidManagerOutput("npm", "npm", "npm outdated produced invalid JSON.", result),
       ],
@@ -187,6 +194,7 @@ function normalizeOutdated(
   if (!parsed.success) {
     return {
       updates: [],
+      outputs: [],
       abnormalities: [
         invalidManagerOutput(
           "npm",
@@ -243,7 +251,7 @@ function normalizeOutdated(
       });
     }
   }
-  return { updates, abnormalities };
+  return { updates, outputs: [], abnormalities };
 }
 
 export function npmDependencyAdapter(repositoryRoot: string): DependencyAdapter<"npm"> {
@@ -276,7 +284,7 @@ export function npmDependencyAdapter(repositoryRoot: string): DependencyAdapter<
     async inspect(request, executor) {
       const projects = await npmProjects(repositoryRoot, request.resolutionRoot.projects);
       if (!projects.ok) {
-        return { updates: [], abnormalities: [projects.error] };
+        return { updates: [], outputs: [], abnormalities: [projects.error] };
       }
       const result = await executor.run({
         executable: "npm",
@@ -292,12 +300,14 @@ export function npmDependencyAdapter(repositoryRoot: string): DependencyAdapter<
       if (result.kind === "process.unavailable") {
         return {
           updates: [],
+          outputs: [],
           abnormalities: [managerUnavailable("npm", "npm", result.message)],
         };
       }
       if (result.exitCode !== 0 && result.exitCode !== 1) {
         return {
           updates: [],
+          outputs: [],
           abnormalities: [managerFailed("npm", "npm", "npm outdated failed.", result)],
         };
       }
@@ -309,14 +319,16 @@ export function npmDependencyAdapter(repositoryRoot: string): DependencyAdapter<
         (update) => update.dependency.project.path,
       );
       if (updatesByProject.size === 0) {
-        return [];
+        return { performed: false, outputs: [], abnormalities: [] };
       }
+      const outputs: ManagerOutput<"npm">[] = [];
+      let performed = false;
       for (const [projectPath, updates] of updatesByProject) {
         const workspace =
           projectPath === request.resolutionRoot.path
             ? ["--workspaces=false"]
             : ["--workspace", projectPath];
-        const result = await executor.run({
+        const invocation = {
           executable: "npm",
           arguments: [
             "install",
@@ -324,15 +336,24 @@ export function npmDependencyAdapter(repositoryRoot: string): DependencyAdapter<
             ...workspace,
           ],
           cwd: request.resolutionRoot.path,
+        };
+        const result = await executor.run({
+          ...invocation,
         });
-        if (result.kind === "process.completed" && result.exitCode === 0) continue;
+        if (result.kind === "process.completed" && result.exitCode === 0) {
+          performed = true;
+          if (result.stdout.trim().length > 0 || result.stderr.trim().length > 0) {
+            outputs.push(managerOutput("npm", "manifest.update", invocation, result));
+          }
+          continue;
+        }
         const abnormality =
           result.kind === "process.unavailable"
             ? managerUnavailable("npm", "npm", result.message)
             : managerFailed("npm", "npm", "npm install failed.", result);
-        return [abnormality];
+        return { performed, outputs, abnormalities: [abnormality] };
       }
-      return [];
+      return { performed, outputs, abnormalities: [] };
     },
   };
 }

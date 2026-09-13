@@ -1,6 +1,7 @@
 import type {
   DependencyAdapter,
   DependencyInspection,
+  DependencyInspectionRequest,
   DependencyUpdateRun,
   ManagerFailure,
   PackageManager,
@@ -44,29 +45,34 @@ export async function runDependencyUpdate<M extends PackageManager>(
   executor: ProcessExecutor,
   before?: DependencyInspection<M>,
 ): Promise<DependencyUpdateRun<M>> {
-  const request = { resolutionRoot, packageNames };
+  const request: DependencyInspectionRequest<M> = {
+    resolutionRoot,
+    packageNames,
+    intent: "update",
+  };
   const initial = before ?? (await adapter.inspect(request, executor));
   if (initial.abnormalities.length > 0) {
     return {
       planned: updates,
       before: initial,
       after: initial,
+      outputs: [],
       abnormalities: initial.abnormalities,
     };
   }
-  if (updates.length === 0) {
-    return { planned: updates, before: initial, after: initial, abnormalities: [] };
-  }
-  const abnormalities = await adapter.apply({ resolutionRoot, updates }, executor);
-  const after = await adapter.inspect(request, executor);
+  const application = await adapter.apply({ resolutionRoot, updates }, executor);
+  const after = application.performed ? await adapter.inspect(request, executor) : initial;
+  const applicationSucceeded =
+    application.abnormalities.length === 0 && after.abnormalities.length === 0;
   return {
     planned: updates,
     before: initial,
     after,
+    outputs: application.outputs,
     abnormalities: [
-      ...abnormalities,
+      ...application.abnormalities,
       ...after.abnormalities,
-      ...(after.abnormalities.length === 0 ? incompleteUpdates(updates, after) : []),
+      ...(applicationSucceeded ? incompleteUpdates(updates, after) : []),
     ],
   };
 }

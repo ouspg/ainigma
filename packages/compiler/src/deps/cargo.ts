@@ -4,11 +4,25 @@ import { z } from "zod";
 
 import type {
   DependencyAdapter,
+  DependencyInspection,
+  DependencyInspectionRequest,
+  DependencyProject,
   DependencyUpdate,
   ManagerFailure,
+  ManagerOutput,
+  PlannedDependencyUpdate,
+  ProcessExecutor,
+  ProcessInvocation,
+  ProcessResult,
+  ProjectPath,
 } from "../domain/dependency-update.ts";
-import { packageNameSchema } from "../domain/dependency-update.ts";
-import { invalidManagerOutput, managerFailed, managerUnavailable } from "./manager-failure.ts";
+import { packageNameSchema, projectPathSchema } from "../domain/dependency-update.ts";
+import {
+  invalidManagerOutput,
+  managerFailed,
+  managerOutput,
+  managerUnavailable,
+} from "./manager-failure.ts";
 import { runResolutionProbe } from "./probe.ts";
 import { dependencyVersions } from "./versions.ts";
 
@@ -23,18 +37,9 @@ const outdatedSchema = z.object({
     }),
   ),
 });
-const metadataSchema = z.object({
-  packages: z.array(
-    z.object({
-      id: z.string().min(1),
-      name: z.string().min(1),
-      manifest_path: z.string().min(1),
-      dependencies: z.array(z.object({ name: z.string().min(1) })),
-    }),
-  ),
-  workspace_members: z.array(z.string().min(1)),
-});
 const cargoEnvironment = { RUSTC_WRAPPER: "" };
+type CompletedProcess = Extract<ProcessResult, { readonly kind: "process.completed" }>;
+type CargoInspection = DependencyInspection<"cargo">;
 
 function lines(source: string): z.output<typeof outdatedSchema>[] | undefined {
   const results = source
@@ -53,132 +58,247 @@ function lines(source: string): z.output<typeof outdatedSchema>[] | undefined {
     : undefined;
 }
 
-export function cargoDependencyAdapter(repositoryRoot: string): DependencyAdapter<"cargo"> {
+function relativeToRoot(rootPath: string, childPath: string): ProjectPath {
+  return projectPathSchema.parse(relative(rootPath, childPath) || ".");
+}
+
+function outdatedInvocation(
+  request: DependencyInspectionRequest<"cargo">,
+  project: DependencyProject,
+): ProcessInvocation {
+  return {
+    executable: "cargo",
+    arguments: [
+      "outdated",
+      "--manifest-path",
+      relativeToRoot(request.resolutionRoot.path, project.manifest),
+      "--root-deps-only",
+      "--format",
+      "json",
+    ],
+    cwd: request.resolutionRoot.path,
+    environment: cargoEnvironment,
+  };
+}
+
+function lockfileInvocation(
+  request: DependencyInspectionRequest<"cargo">,
+  dryRun: boolean,
+): ProcessInvocation {
+  return {
+    executable: "cargo",
+    arguments: ["update", "--color", "never", ...(dryRun ? ["--dry-run"] : [])],
+    cwd: request.resolutionRoot.path,
+    environment: cargoEnvironment,
+  };
+}
+
+function reportedVersion(value: string): string | undefined {
+  return value === "Removed" ? undefined : value;
+}
+
+function cargoVersions(
+  dependency: z.output<typeof outdatedSchema>["dependencies"][number],
+): Pick<DependencyUpdate<"cargo">, "current" | "candidates"> {
+  return dependencyVersions(
+    reportedVersion(dependency.project),
+    reportedVersion(dependency.compat),
+    reportedVersion(dependency.latest),
+  );
+}
+
+function normalizeOutdated(
+  request: DependencyInspectionRequest<"cargo">,
+  project: DependencyProject,
+  result: CompletedProcess,
+): CargoInspection {
+  const entries = lines(result.stdout);
+  if (entries === undefined) {
+    return {
+      updates: [],
+      outputs: [],
+      abnormalities: [
+        invalidManagerOutput(
+          "cargo",
+          "cargo-outdated",
+          "cargo outdated produced invalid JSON.",
+          result,
+        ),
+      ],
+    };
+  }
+  return {
+    updates: entries.flatMap((entry) =>
+      entry.dependencies
+        .filter(
+          (dependency) =>
+            request.packageNames.length === 0 ||
+            request.packageNames.some((selected) => selected === dependency.name),
+        )
+        .map((dependency): DependencyUpdate<"cargo"> => ({
+          project,
+          resolutionRoot: request.resolutionRoot,
+          packageName: packageNameSchema.parse(dependency.name),
+          ...cargoVersions(dependency),
+        })),
+    ),
+    outputs: [],
+    abnormalities: [],
+  };
+}
+
+async function inspectProject(
+  request: DependencyInspectionRequest<"cargo">,
+  project: DependencyProject,
+  executor: ProcessExecutor,
+): Promise<CargoInspection> {
+  const invocation = outdatedInvocation(request, project);
+  const result = await executor.run(invocation);
+  if (result.kind === "process.unavailable") {
+    return {
+      updates: [],
+      outputs: [],
+      abnormalities: [managerUnavailable("cargo", "cargo-outdated", result.message)],
+    };
+  }
+  if (result.exitCode !== 0) {
+    return {
+      updates: [],
+      outputs: [],
+      abnormalities: [managerFailed("cargo", "cargo-outdated", "cargo outdated failed.", result)],
+    };
+  }
+  return normalizeOutdated(request, project, result);
+}
+
+async function lockfileCheck(
+  request: DependencyInspectionRequest<"cargo">,
+  executor: ProcessExecutor,
+): Promise<CargoInspection> {
+  if (request.intent !== "report") return { updates: [], outputs: [], abnormalities: [] };
+  const invocation = lockfileInvocation(request, true);
+  const result = await executor.run(invocation);
+  if (result.kind === "process.unavailable") {
+    return {
+      updates: [],
+      outputs: [],
+      abnormalities: [managerUnavailable("cargo", "cargo", result.message)],
+    };
+  }
+  if (result.exitCode !== 0) {
+    return {
+      updates: [],
+      outputs: [],
+      abnormalities: [managerFailed("cargo", "cargo", "cargo update --dry-run failed.", result)],
+    };
+  }
+  return {
+    updates: [],
+    outputs:
+      result.stdout.trim().length === 0 && result.stderr.trim().length === 0
+        ? []
+        : [managerOutput("cargo", "lockfile.check", invocation, result)],
+    abnormalities: [],
+  };
+}
+
+function mergeInspections(inspections: readonly CargoInspection[]): CargoInspection {
+  return {
+    updates: inspections.flatMap((inspection) => inspection.updates),
+    outputs: inspections.flatMap((inspection) => inspection.outputs),
+    abnormalities: inspections.flatMap((inspection) => inspection.abnormalities),
+  };
+}
+
+function packageSpecs(
+  updates: readonly PlannedDependencyUpdate<"cargo">[],
+  kind: "compatible" | "major",
+): readonly string[] {
+  return [
+    ...new Set(
+      updates
+        .filter((update) => update.target.kind === kind)
+        .map((update) => `${update.dependency.packageName}@${update.target.version}`),
+    ),
+  ];
+}
+
+type UpgradeInvocations =
+  | { readonly kind: "ok"; readonly invocations: readonly ProcessInvocation[] }
+  | { readonly kind: "failed"; readonly abnormality: ManagerFailure<"cargo"> };
+
+function upgradeInvocations(request: {
+  readonly resolutionRoot: DependencyInspectionRequest<"cargo">["resolutionRoot"];
+  readonly updates: readonly PlannedDependencyUpdate<"cargo">[];
+}): UpgradeInvocations {
+  const targets = Map.groupBy(request.updates, ({ dependency }) => dependency.packageName);
+  for (const [packageName, updates] of targets) {
+    if (new Set(updates.map(({ target }) => target.version)).size > 1) {
+      return {
+        kind: "failed",
+        abnormality: {
+          kind: "manager.capability.unavailable",
+          manager: "cargo",
+          capability: "update",
+          message: `Cargo cannot apply multiple versions of ${packageName} across one workspace in a single update.`,
+        },
+      };
+    }
+  }
+  const majors = packageSpecs(request.updates, "major");
+  const compatible = packageSpecs(request.updates, "compatible");
+  return {
+    kind: "ok",
+    invocations: [
+      ...(majors.length === 0
+        ? []
+        : [
+            {
+              executable: "cargo",
+              arguments: [
+                "upgrade",
+                "--compatible",
+                "ignore",
+                "--incompatible",
+                "allow",
+                ...majors.flatMap((packageName) => ["--package", packageName]),
+              ],
+              cwd: request.resolutionRoot.path,
+              environment: cargoEnvironment,
+            },
+          ]),
+      ...(compatible.length === 0
+        ? []
+        : [
+            {
+              executable: "cargo",
+              arguments: [
+                "upgrade",
+                "--compatible",
+                "allow",
+                "--incompatible",
+                "ignore",
+                ...compatible.flatMap((packageName) => ["--package", packageName]),
+              ],
+              cwd: request.resolutionRoot.path,
+              environment: cargoEnvironment,
+            },
+          ]),
+    ],
+  };
+}
+
+export function cargoDependencyAdapter(): DependencyAdapter<"cargo"> {
   return {
     async inspect(request, executor) {
-      const outdatedInvocation = {
-        executable: "cargo",
-        arguments: ["outdated", "--workspace", "--root-deps-only", "--format", "json"],
-        cwd: request.resolutionRoot.path,
-        environment: cargoEnvironment,
-      };
-      const metadataPromise = executor.run({
-        executable: "cargo",
-        arguments: ["metadata", "--format-version", "1", "--locked", "--no-deps"],
-        cwd: request.resolutionRoot.path,
-        environment: cargoEnvironment,
-      });
-      const outdatedPromise =
-        request.packageNames.length === 0 ? executor.run(outdatedInvocation) : undefined;
-      const metadata = await metadataPromise;
-      if (metadata.kind === "process.unavailable" || metadata.exitCode !== 0)
-        return {
-          updates: [],
-          abnormalities: [
-            metadata.kind === "process.unavailable"
-              ? managerUnavailable("cargo", "cargo", metadata.message)
-              : managerFailed("cargo", "cargo", "cargo metadata failed.", metadata),
-          ],
-        };
-      let metadataJson: unknown;
-      try {
-        metadataJson = JSON.parse(metadata.stdout);
-      } catch {
-        metadataJson = undefined;
-      }
-      const parsed = metadataSchema.safeParse(metadataJson);
-      if (!parsed.success)
-        return {
-          updates: [],
-          abnormalities: [
-            invalidManagerOutput(
-              "cargo",
-              "cargo",
-              "cargo metadata produced invalid JSON.",
-              metadata,
-            ),
-          ],
-        };
-      const workspacePackages = parsed.data.packages.filter((pkg) =>
-        parsed.data.workspace_members.includes(pkg.id),
-      );
-      if (
-        request.packageNames.length > 0 &&
-        !workspacePackages.some((pkg) =>
-          pkg.dependencies.some((dependency) =>
-            request.packageNames.some((selected) => selected === dependency.name),
+      return mergeInspections([
+        ...(await Promise.all(
+          request.resolutionRoot.projects.map((project) =>
+            inspectProject(request, project, executor),
           ),
-        )
-      ) {
-        return { updates: [], abnormalities: [] };
-      }
-      const outdated = await (outdatedPromise ?? executor.run(outdatedInvocation));
-      if (outdated.kind === "process.unavailable")
-        return {
-          updates: [],
-          abnormalities: [managerUnavailable("cargo", "cargo-outdated", outdated.message)],
-        };
-      if (outdated.exitCode !== 0)
-        return {
-          updates: [],
-          abnormalities: [
-            managerFailed("cargo", "cargo-outdated", "cargo outdated failed.", outdated),
-          ],
-        };
-      const entries = lines(outdated.stdout);
-      if (entries === undefined)
-        return {
-          updates: [],
-          abnormalities: [
-            invalidManagerOutput(
-              "cargo",
-              "cargo-outdated",
-              "cargo outdated produced invalid JSON.",
-              outdated,
-            ),
-          ],
-        };
-      const manifests = new Map(
-        workspacePackages.map((pkg) => [pkg.name, relative(repositoryRoot, pkg.manifest_path)]),
-      );
-      const abnormalities: ManagerFailure<"cargo">[] = [];
-      const updates: DependencyUpdate<"cargo">[] = entries.flatMap((entry) => {
-        const manifest = manifests.get(entry.crate_name);
-        const project = request.resolutionRoot.projects.find(
-          (candidate) => candidate.manifest === manifest,
-        );
-        if (project === undefined) {
-          abnormalities.push(
-            invalidManagerOutput(
-              "cargo",
-              "cargo-outdated",
-              `cargo outdated could not associate workspace crate ${entry.crate_name} with a configured project.`,
-              outdated,
-            ),
-          );
-          return [];
-        }
-        return entry.dependencies
-          .filter(
-            (dependency) =>
-              request.packageNames.length === 0 ||
-              request.packageNames.some((selected) => selected === dependency.name),
-          )
-          .map((dependency) => {
-            const versions = dependencyVersions(
-              dependency.project,
-              dependency.compat,
-              dependency.latest,
-            );
-            return {
-              project,
-              resolutionRoot: request.resolutionRoot,
-              packageName: packageNameSchema.parse(dependency.name),
-              ...versions,
-            };
-          });
-      });
-      return { updates, abnormalities };
+        )),
+        await lockfileCheck(request, executor),
+      ]);
     },
     probe(request, executor) {
       return runResolutionProbe(
@@ -199,69 +319,55 @@ export function cargoDependencyAdapter(repositoryRoot: string): DependencyAdapte
       );
     },
     async apply(request, executor) {
-      const targets = Map.groupBy(request.updates, ({ dependency }) => dependency.packageName);
-      for (const [packageName, updates] of targets) {
-        if (new Set(updates.map(({ target }) => target.version)).size > 1) {
-          return [
-            {
-              kind: "manager.capability.unavailable",
-              manager: "cargo",
-              capability: "update",
-              message: `Cargo cannot apply multiple versions of ${packageName} across one workspace in a single update.`,
-            },
-          ];
+      const outputs: ManagerOutput<"cargo">[] = [];
+      let performed = false;
+      const upgrade = upgradeInvocations(request);
+      if (upgrade.kind === "failed") {
+        return { performed, outputs, abnormalities: [upgrade.abnormality] };
+      }
+      for (const invocation of upgrade.invocations) {
+        const result = await executor.run(invocation);
+        if (result.kind === "process.completed" && result.exitCode === 0) {
+          performed = true;
+          if (result.stdout.trim().length > 0 || result.stderr.trim().length > 0) {
+            outputs.push(managerOutput("cargo", "manifest.update", invocation, result));
+          }
+          continue;
         }
+        return {
+          performed,
+          outputs,
+          abnormalities: [
+            result.kind === "process.unavailable"
+              ? managerUnavailable("cargo", "cargo-upgrade", result.message)
+              : managerFailed("cargo", "cargo-upgrade", "cargo upgrade failed.", result),
+          ],
+        };
       }
-      const packageSpecs = (kind: "compatible" | "major") => [
-        ...new Set(
-          request.updates
-            .filter((update) => update.target.kind === kind)
-            .map((update) => `${update.dependency.packageName}@${update.target.version}`),
-        ),
-      ];
-      const majorPackages = packageSpecs("major");
-      const compatiblePackages = packageSpecs("compatible");
-      const invocations = [
-        ...(majorPackages.length === 0
-          ? []
-          : [
-              [
-                "upgrade",
-                "--compatible",
-                "ignore",
-                "--incompatible",
-                "allow",
-                ...majorPackages.flatMap((packageName) => ["--package", packageName]),
-              ],
-            ]),
-        ...(compatiblePackages.length === 0
-          ? []
-          : [
-              [
-                "upgrade",
-                "--compatible",
-                "allow",
-                "--incompatible",
-                "ignore",
-                ...compatiblePackages.flatMap((packageName) => ["--package", packageName]),
-              ],
-            ]),
-      ];
-      for (const arguments_ of invocations) {
-        const result = await executor.run({
-          executable: "cargo",
-          arguments: arguments_,
-          cwd: request.resolutionRoot.path,
-          environment: cargoEnvironment,
-        });
-        if (result.kind === "process.completed" && result.exitCode === 0) continue;
-        return [
+      const invocation = lockfileInvocation(
+        { resolutionRoot: request.resolutionRoot, packageNames: [], intent: "update" },
+        false,
+      );
+      const result = await executor.run(invocation);
+      if (result.kind === "process.completed" && result.exitCode === 0) {
+        return {
+          performed: true,
+          outputs:
+            result.stdout.trim().length === 0 && result.stderr.trim().length === 0
+              ? outputs
+              : [...outputs, managerOutput("cargo", "lockfile.update", invocation, result)],
+          abnormalities: [],
+        };
+      }
+      return {
+        performed,
+        outputs,
+        abnormalities: [
           result.kind === "process.unavailable"
-            ? managerUnavailable("cargo", "cargo-upgrade", result.message)
-            : managerFailed("cargo", "cargo-upgrade", "cargo upgrade failed.", result),
-        ];
-      }
-      return [];
+            ? managerUnavailable("cargo", "cargo", result.message)
+            : managerFailed("cargo", "cargo", "cargo update failed.", result),
+        ],
+      };
     },
   };
 }

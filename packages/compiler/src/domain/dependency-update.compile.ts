@@ -16,8 +16,15 @@ declare const npmUpdate: DependencyUpdate<"npm">;
 declare const npmPlan: PlannedDependencyUpdate<"npm">;
 declare const executor: ProcessExecutor;
 
-// @ts-expect-error -- an npm adapter cannot inspect a Cargo resolution root.
-void npmAdapter.inspect({ resolutionRoot: cargoRoot, packageNames: [] }, executor);
+void npmAdapter.inspect(
+  {
+    // @ts-expect-error -- an npm adapter cannot inspect a Cargo resolution root.
+    resolutionRoot: cargoRoot,
+    packageNames: [],
+    intent: "report",
+  },
+  executor,
+);
 
 // @ts-expect-error -- an update plan must contain an exact target candidate.
 const missingTarget: PlannedDependencyUpdate<"npm"> = { dependency: npmUpdate };

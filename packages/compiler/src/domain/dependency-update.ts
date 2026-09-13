@@ -45,6 +45,11 @@ export type DependencyInventory = {
 export type DependencyInventoryAbnormality = { readonly message: string } & (
   | { readonly kind: "inventory.failed" }
   | {
+      readonly kind: "configuration.workspace-members.unavailable";
+      readonly path: ProjectPath;
+      readonly manager: PackageManager;
+    }
+  | {
       readonly kind: "configuration.definition.missing";
       readonly path: ProjectPath;
     }
@@ -105,6 +110,7 @@ export type DependencyResolutionRoot<M extends PackageManager = PackageManager> 
 export type DependencyInspectionRequest<M extends PackageManager = PackageManager> = {
   readonly resolutionRoot: DependencyResolutionRoot<M>;
   readonly packageNames: readonly PackageName[];
+  readonly intent: "report" | "update";
 };
 
 export type DependencyCandidate =
@@ -188,6 +194,7 @@ export type DependencyCandidateProbe<M extends PackageManager = PackageManager> 
 
 export type DependencyInspection<M extends PackageManager = PackageManager> = {
   readonly updates: readonly DependencyUpdate<M>[];
+  readonly outputs: readonly ManagerOutput<M>[];
   readonly abnormalities: readonly ManagerFailure<M>[];
 };
 
@@ -195,6 +202,7 @@ export type DependencyUpdateRun<M extends PackageManager = PackageManager> = {
   readonly planned: readonly PlannedDependencyUpdate<M>[];
   readonly before: DependencyInspection<M>;
   readonly after: DependencyInspection<M>;
+  readonly outputs: readonly ManagerOutput<M>[];
   readonly abnormalities: readonly ManagerFailure<M>[];
 };
 
@@ -237,6 +245,22 @@ export type ProcessExecutor = {
   readonly run: (invocation: ProcessInvocation) => Promise<ProcessResult>;
 };
 
+export type ManagerOutput<M extends PackageManager = PackageManager> = {
+  readonly manager: M;
+  readonly operation: "manifest.update" | "lockfile.check" | "lockfile.update";
+  readonly executable: string;
+  readonly arguments: readonly string[];
+  readonly cwd: ProjectPath;
+  readonly stdout: string;
+  readonly stderr: string;
+};
+
+export type DependencyApplication<M extends PackageManager = PackageManager> = {
+  readonly performed: boolean;
+  readonly outputs: readonly ManagerOutput<M>[];
+  readonly abnormalities: readonly ManagerFailure<M>[];
+};
+
 export type DependencyAdapter<M extends PackageManager> = {
   readonly inspect: (
     request: DependencyInspectionRequest<M>,
@@ -252,7 +276,7 @@ export type DependencyAdapter<M extends PackageManager> = {
       readonly updates: readonly PlannedDependencyUpdate<M>[];
     },
     executor: ProcessExecutor,
-  ) => Promise<readonly ManagerFailure<M>[]>;
+  ) => Promise<DependencyApplication<M>>;
 };
 
 type DependencyOutput = "human" | "json";

@@ -77,7 +77,7 @@ describe("npm dependency adapter", () => {
       }),
     ]);
     const inspection = await npmDependencyAdapter("../..").inspect(
-      { resolutionRoot: root(), packageNames: [] },
+      { resolutionRoot: root(), packageNames: [], intent: "report" },
       run.executor,
     );
     expect(run.calls[0]).toEqual({
@@ -105,7 +105,10 @@ describe("npm dependency adapter", () => {
     const run = executor([outdated, "", "{}"]);
     const resolutionRoot = root();
     const adapter = npmDependencyAdapter("../..");
-    const before = await adapter.inspect({ resolutionRoot, packageNames: [] }, run.executor);
+    const before = await adapter.inspect(
+      { resolutionRoot, packageNames: [], intent: "update" },
+      run.executor,
+    );
     const dependency = before.updates[0];
     if (dependency === undefined) throw new Error("expected an update");
     const target = candidate(dependency, "compatible");
@@ -138,7 +141,10 @@ describe("npm dependency adapter", () => {
     const run = executor([outdated, "", outdated]);
     const resolutionRoot = root();
     const adapter = npmDependencyAdapter("../..");
-    const before = await adapter.inspect({ resolutionRoot, packageNames: [] }, run.executor);
+    const before = await adapter.inspect(
+      { resolutionRoot, packageNames: [], intent: "update" },
+      run.executor,
+    );
     const dependency = before.updates[0];
     if (dependency === undefined) throw new Error("expected an update");
     const target = candidate(dependency, "compatible");
@@ -170,7 +176,7 @@ describe("npm dependency adapter", () => {
       }),
     ]);
     const inspection = await npmDependencyAdapter("../..").inspect(
-      { resolutionRoot: root(), packageNames: [] },
+      { resolutionRoot: root(), packageNames: [], intent: "report" },
       run.executor,
     );
     expect(inspection.abnormalities).toEqual([]);
@@ -190,7 +196,7 @@ describe("npm dependency adapter", () => {
       }),
     ]);
     const inspection = await npmDependencyAdapter("../..").inspect(
-      { resolutionRoot: rootWithWebWorkspace(), packageNames: [] },
+      { resolutionRoot: rootWithWebWorkspace(), packageNames: [], intent: "report" },
       run.executor,
     );
     expect(inspection.abnormalities).toEqual([]);
@@ -218,7 +224,7 @@ describe("npm dependency adapter", () => {
       }),
     ]);
     const inspection = await npmDependencyAdapter("../..").inspect(
-      { resolutionRoot: rootWithWebWorkspace(), packageNames: [] },
+      { resolutionRoot: rootWithWebWorkspace(), packageNames: [], intent: "report" },
       run.executor,
     );
     expect(inspection.abnormalities).toEqual([]);
@@ -238,7 +244,7 @@ describe("npm dependency adapter", () => {
       }),
     ]);
     const inspection = await npmDependencyAdapter("../..").inspect(
-      { resolutionRoot: rootWithWebWorkspace(), packageNames: [] },
+      { resolutionRoot: rootWithWebWorkspace(), packageNames: [], intent: "report" },
       run.executor,
     );
     expect(inspection.updates).toEqual([]);
@@ -336,7 +342,7 @@ describe("npm dependency adapter", () => {
     });
     await expect(
       adapter.apply({ resolutionRoot, updates: [update("core"), update("theme")] }, run.executor),
-    ).resolves.toEqual([]);
+    ).resolves.toMatchObject({ performed: true, abnormalities: [] });
     expect(run.calls[0]?.arguments).toEqual([
       "install",
       "core@2.0.0",

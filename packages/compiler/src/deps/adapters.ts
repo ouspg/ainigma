@@ -35,6 +35,7 @@ export async function inspectResolutionRoot(
   resolutionRoot: DependencyResolutionRoot,
   executor: ProcessExecutor,
   packageNames: readonly PackageName[] = [],
+  intent: "report" | "update" = "report",
 ): Promise<InspectedResolutionRoot> {
   if (resolutionRoot.manager === "npm") {
     const adapter = npmDependencyAdapter(repositoryRoot);
@@ -42,23 +43,23 @@ export async function inspectResolutionRoot(
       kind: "npm",
       resolutionRoot,
       adapter,
-      inspection: await adapter.inspect({ resolutionRoot, packageNames }, executor),
+      inspection: await adapter.inspect({ resolutionRoot, packageNames, intent }, executor),
     };
   }
   if (resolutionRoot.manager === "cargo") {
-    const adapter = cargoDependencyAdapter(repositoryRoot);
+    const adapter = cargoDependencyAdapter();
     return {
       kind: "cargo",
       resolutionRoot,
       adapter,
-      inspection: await adapter.inspect({ resolutionRoot, packageNames }, executor),
+      inspection: await adapter.inspect({ resolutionRoot, packageNames, intent }, executor),
     };
   }
   if (packageNames.length > 0) {
     return {
       kind: "unsupported",
       resolutionRoot,
-      inspection: { updates: [], abnormalities: [] },
+      inspection: { updates: [], outputs: [], abnormalities: [] },
     };
   }
   const abnormality: ManagerFailure<"deno" | "nix"> = {
@@ -70,7 +71,7 @@ export async function inspectResolutionRoot(
   return {
     kind: "unsupported",
     resolutionRoot,
-    inspection: { updates: [], abnormalities: [abnormality] },
+    inspection: { updates: [], outputs: [], abnormalities: [abnormality] },
   };
 }
 
@@ -93,7 +94,7 @@ export function probeDependencyCandidate(
     );
   }
   if (resolutionRoot.manager === "cargo") {
-    return cargoDependencyAdapter(repositoryRoot).probe(
+    return cargoDependencyAdapter().probe(
       {
         resolutionRoot,
         project: dependency.project,

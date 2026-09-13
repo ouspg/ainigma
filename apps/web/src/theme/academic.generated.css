@@ -452,20 +452,20 @@
     color: var(--color-text-gray);
   }
 
-  .astryx-statusdot[data-variant="success"] {
+  .astryx-status-dot[data-variant="success"] {
     background-color: var(--astryx-theme-neutral-color-status-fill-success);
   }
 
-  .astryx-statusdot[data-variant="warning"] {
+  .astryx-status-dot[data-variant="warning"] {
     background-color: var(--astryx-theme-neutral-color-status-fill-warning);
   }
 
-  .astryx-statusdot[data-variant="error"] {
+  .astryx-status-dot[data-variant="error"] {
     background-color: var(--astryx-theme-neutral-color-status-fill-error);
   }
 
-  .astryx-statusdot[data-variant="accent"] {
-    background-color: var(--color-text-accent);
+  .astryx-status-dot[data-variant="accent"] {
+    background-color: var(--astryx-theme-neutral-color-status-fill-accent);
   }
 
   .astryx-avatar-status-dot[data-variant="success"] {
@@ -548,23 +548,23 @@
     --color-background-gray: var(--color-border-emphasized);
   }
 
-  .astryx-progressbar {
+  .astryx-progress-bar {
     --color-background-muted: var(--color-border-emphasized);
   }
 
-  .astryx-progressbar[data-variant="accent"] {
-    --color-accent: var(--color-text-accent);
+  .astryx-progress-bar[data-variant="accent"] {
+    --color-accent: var(--astryx-theme-neutral-color-status-fill-accent);
   }
 
-  .astryx-progressbar[data-variant="success"] {
+  .astryx-progress-bar[data-variant="success"] {
     --color-success: var(--astryx-theme-neutral-color-status-fill-success);
   }
 
-  .astryx-progressbar[data-variant="warning"] {
+  .astryx-progress-bar[data-variant="warning"] {
     --color-warning: var(--astryx-theme-neutral-color-status-fill-warning);
   }
 
-  .astryx-progressbar[data-variant="error"] {
+  .astryx-progress-bar[data-variant="error"] {
     --color-error: var(--astryx-theme-neutral-color-status-fill-error);
   }
 
@@ -581,6 +581,14 @@
   .astryx-navicon {
     background-color: var(--color-accent-muted);
     color: var(--color-text-accent);
+  }
+
+  .astryx-progressbar[data-variant="accent"] {
+    --color-accent: var(--color-text-accent);
+  }
+
+  .astryx-statusdot[data-variant="accent"] {
+    background-color: var(--color-text-accent);
   }
 
   .astryx-text[data-color="primary"] { color: var(--color-text-primary); }

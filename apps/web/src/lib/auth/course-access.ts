@@ -1,24 +1,23 @@
 import { z } from "astro/zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  isCourseDefinitionKey,
-  isCourseDefinitionReleaseId,
-  isCourseOfferingKey,
-  parseCourseDefinitionKey,
-  parseCourseDefinitionReleaseId,
-  parseCourseOfferingKey,
   type CourseDefinitionKey,
   type CourseDefinitionReleaseId,
   type CourseOfferingKey,
 } from "../learning/identifiers";
+import {
+  courseDefinitionKeySchema,
+  courseDefinitionReleaseIdSchema,
+  courseOfferingKeySchema,
+} from "../learning/identifier-schemas";
 import type { Database } from "../supabase/database.types";
 
 const courseAccessResponseSchema = z.object({
   courses: z.array(
     z.object({
-      offering_key: z.string().refine(isCourseOfferingKey),
-      course_definition_key: z.string().refine(isCourseDefinitionKey),
-      course_definition_release_id: z.string().refine(isCourseDefinitionReleaseId),
+      offering_key: courseOfferingKeySchema,
+      course_definition_key: courseDefinitionKeySchema,
+      course_definition_release_id: courseDefinitionReleaseIdSchema,
     }),
   ),
 });
@@ -28,9 +27,9 @@ const courseAccessRequestStatusSchema = z.enum(["pending", "approved", "rejected
 
 const availableCourseResponseSchema = z.array(
   z.object({
-    offering_key: z.string().refine(isCourseOfferingKey),
-    course_definition_key: z.string().refine(isCourseDefinitionKey),
-    course_definition_release_id: z.string().refine(isCourseDefinitionReleaseId),
+    offering_key: courseOfferingKeySchema,
+    course_definition_key: courseDefinitionKeySchema,
+    course_definition_release_id: courseDefinitionReleaseIdSchema,
     code: z.string(),
     enrollment_mode: courseEnrollmentModeSchema,
     starts_at: z.string().nullable(),
@@ -41,7 +40,7 @@ const availableCourseResponseSchema = z.array(
 
 const accessRequestResponseSchema = z.array(
   z.object({
-    offering_key: z.string().refine(isCourseOfferingKey),
+    offering_key: courseOfferingKeySchema,
     status: courseAccessRequestStatusSchema,
   }),
 );
@@ -79,11 +78,9 @@ export async function listAvailableCourseOfferings(
 
   const result = availableCourseResponseSchema.parse(data);
   return result.map((offering) => ({
-    offeringKey: parseCourseOfferingKey(offering.offering_key),
-    courseDefinitionKey: parseCourseDefinitionKey(offering.course_definition_key),
-    courseDefinitionReleaseId: parseCourseDefinitionReleaseId(
-      offering.course_definition_release_id,
-    ),
+    offeringKey: offering.offering_key,
+    courseDefinitionKey: offering.course_definition_key,
+    courseDefinitionReleaseId: offering.course_definition_release_id,
     code: offering.code,
     enrollmentMode: offering.enrollment_mode,
     startsAt: offering.starts_at,
@@ -113,9 +110,9 @@ export function parseCourseMemberships(data: unknown): CourseMembership[] {
   if (!result.success) return [];
 
   return result.data.courses.map((course) => ({
-    offeringKey: parseCourseOfferingKey(course.offering_key),
-    courseDefinitionKey: parseCourseDefinitionKey(course.course_definition_key),
-    courseDefinitionReleaseId: parseCourseDefinitionReleaseId(course.course_definition_release_id),
+    offeringKey: course.offering_key,
+    courseDefinitionKey: course.course_definition_key,
+    courseDefinitionReleaseId: course.course_definition_release_id,
   }));
 }
 
@@ -124,7 +121,7 @@ export function parseCourseAccessRequests(data: unknown): CourseAccessRequest[] 
   if (!result.success) return [];
 
   return result.data.map((request) => ({
-    offeringKey: parseCourseOfferingKey(request.offering_key),
+    offeringKey: request.offering_key,
     status: request.status,
   }));
 }

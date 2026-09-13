@@ -1,17 +1,9 @@
 import { z } from "astro/zod";
 import rawChallenges from "../../data/challenges.json";
-import {
-  isCourseDefinitionKey,
-  parseCourseDefinitionKey,
-  type CourseDefinitionKey,
-} from "../learning/identifiers";
+import type { CourseDefinitionKey } from "../learning/identifiers";
+import { courseDefinitionKeySchema } from "../learning/identifier-schemas";
 import type { ChallengeSubmission } from "./submission";
 import type { FlagChallengeData, MultipartChallengeData, MultipartStepData } from "./types";
-
-const courseDefinitionKeySchema = z
-  .string()
-  .refine(isCourseDefinitionKey)
-  .transform(parseCourseDefinitionKey);
 
 const flagSchema = z.object({
   courseDefinitionKey: courseDefinitionKeySchema,

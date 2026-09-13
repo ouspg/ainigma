@@ -4,16 +4,33 @@ import { routes, type AppRouteMatch } from "../routes";
 import { createServerSupabaseClient } from "../supabase/server";
 import {
   getCourseAccessState,
-  listAvailableCourseOfferings,
   listCourseAccessRequests,
   listCourseMemberships,
 } from "./course-access";
 import { routeRequiresPrivateResponse } from "./private-response";
 import { loadStudentProfile } from "./profile";
+import { loadCourseCatalogForRequest } from "./public-course-catalog-cache";
 import { safeNextPath, signInPath } from "./redirects";
 
 function rewriteToStatus(context: APIContext, status: 403 | 404 | 503): Promise<Response> {
   return context.rewrite(new URL(routes.status.path({ code: String(status) }), context.url));
+}
+
+async function loadOrServiceUnavailable<T>(
+  context: APIContext,
+  event: string,
+  loader: () => Promise<T>,
+): Promise<{ value: T } | { response: Response }> {
+  try {
+    return { value: await loader() };
+  } catch (error) {
+    console.error("[ainigma supabase]", {
+      event,
+      trace_id: context.locals.traceId,
+      error,
+    });
+    return { response: await rewriteToStatus(context, 503) };
+  }
 }
 
 /**
@@ -37,6 +54,7 @@ export async function authorizeRouteRequest(
   });
   const { data, error: claimsError } = await supabase.auth.getClaims();
   const userId = claimsError ? undefined : data?.claims?.sub;
+  const loadCourseCatalog = () => loadCourseCatalogForRequest(supabase, context.request, userId);
 
   if (claimsError) {
     console.warn("[ainigma supabase]", {
@@ -48,29 +66,23 @@ export async function authorizeRouteRequest(
   if (userId) context.locals.userId = userId;
 
   if (isAccountAwareHome) {
-    try {
-      context.locals.availableCourseOfferings = await listAvailableCourseOfferings(supabase);
-    } catch (error) {
-      console.error("[ainigma supabase]", {
-        event: "supabase.rpc.list_available_courses.public_home.error",
-        trace_id: context.locals.traceId,
-        error,
-      });
-      return rewriteToStatus(context, 503);
-    }
+    const catalog = await loadOrServiceUnavailable(
+      context,
+      "supabase.rpc.list_available_courses.public_home.error",
+      loadCourseCatalog,
+    );
+    if ("response" in catalog) return catalog.response;
+    context.locals.availableCourseOfferings = catalog.value;
 
     if (!userId) return null;
 
-    try {
-      context.locals.profile = await loadStudentProfile(supabase);
-    } catch (error) {
-      console.error("[ainigma supabase]", {
-        event: "supabase.rpc.get_my_profile.public_home.error",
-        trace_id: context.locals.traceId,
-        error,
-      });
-      return rewriteToStatus(context, 503);
-    }
+    const profile = await loadOrServiceUnavailable(
+      context,
+      "supabase.rpc.get_my_profile.public_home.error",
+      () => loadStudentProfile(supabase),
+    );
+    if ("response" in profile) return profile.response;
+    context.locals.profile = profile.value;
     return null;
   }
 
@@ -78,17 +90,13 @@ export async function authorizeRouteRequest(
     const offeringKey = route.params.offeringKey;
     if (!offeringKey) return rewriteToStatus(context, 404);
 
-    let availableOfferings;
-    try {
-      availableOfferings = await listAvailableCourseOfferings(supabase);
-    } catch (error) {
-      console.error("[ainigma supabase]", {
-        event: "supabase.rpc.list_available_courses.error",
-        trace_id: context.locals.traceId,
-        error,
-      });
-      return rewriteToStatus(context, 503);
-    }
+    const catalog = await loadOrServiceUnavailable(
+      context,
+      "supabase.rpc.list_available_courses.error",
+      loadCourseCatalog,
+    );
+    if ("response" in catalog) return catalog.response;
+    const availableOfferings = catalog.value;
 
     const availableOffering =
       availableOfferings.find((offering) => offering.offeringKey === offeringKey) ?? null;
@@ -101,27 +109,25 @@ export async function authorizeRouteRequest(
       return null;
     }
 
-    try {
-      const [profile, memberships, accessRequests] = await Promise.all([
-        loadStudentProfile(supabase),
-        listCourseMemberships(supabase),
-        listCourseAccessRequests(supabase),
-      ]);
-      context.locals.profile = profile;
-      context.locals.courseMemberships = memberships;
-      context.locals.courseAccessState = getCourseAccessState(
-        memberships,
-        accessRequests,
-        offeringKey,
-      );
-    } catch (error) {
-      console.error("[ainigma supabase]", {
-        event: "supabase.rpc.course_access_state.error",
-        trace_id: context.locals.traceId,
-        error,
-      });
-      return rewriteToStatus(context, 503);
-    }
+    const courseAccess = await loadOrServiceUnavailable(
+      context,
+      "supabase.rpc.course_access_state.error",
+      () =>
+        Promise.all([
+          loadStudentProfile(supabase),
+          listCourseMemberships(supabase),
+          listCourseAccessRequests(supabase),
+        ]),
+    );
+    if ("response" in courseAccess) return courseAccess.response;
+    const [profile, memberships, accessRequests] = courseAccess.value;
+    context.locals.profile = profile;
+    context.locals.courseMemberships = memberships;
+    context.locals.courseAccessState = getCourseAccessState(
+      memberships,
+      accessRequests,
+      offeringKey,
+    );
     return null;
   }
 
@@ -133,23 +139,21 @@ export async function authorizeRouteRequest(
     return context.redirect(signInPath(getLocale(context.currentLocale), requestUrl));
   }
 
-  try {
-    const [profile, memberships, availableOfferings] = await Promise.all([
-      loadStudentProfile(supabase),
-      listCourseMemberships(supabase),
-      listAvailableCourseOfferings(supabase),
-    ]);
-    context.locals.profile = profile;
-    context.locals.courseMemberships = memberships;
-    context.locals.availableCourseOfferings = availableOfferings;
-  } catch (error) {
-    console.error("[ainigma supabase]", {
-      event: "supabase.rpc.get_my_profile.error",
-      trace_id: context.locals.traceId,
-      error,
-    });
-    return rewriteToStatus(context, 503);
-  }
+  const accountData = await loadOrServiceUnavailable(
+    context,
+    "supabase.rpc.get_my_profile.error",
+    () =>
+      Promise.all([
+        loadStudentProfile(supabase),
+        listCourseMemberships(supabase),
+        loadCourseCatalog(),
+      ]),
+  );
+  if ("response" in accountData) return accountData.response;
+  const [profile, memberships, availableOfferings] = accountData.value;
+  context.locals.profile = profile;
+  context.locals.courseMemberships = memberships;
+  context.locals.availableCourseOfferings = availableOfferings;
 
   return null;
 }

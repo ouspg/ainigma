@@ -1,8 +1,9 @@
 import { defaultLocale, locales, type Locale } from "./i18n";
+import { coursePageNames, type CoursePageName } from "./learning/course-grammar";
 import { isCourseOfferingKey, type CourseOfferingKey } from "./learning/identifiers";
 
 export type AppPath = `/${string}`;
-export type CoursePageName = "announcements" | "materials";
+export type { CoursePageName };
 
 interface RouteMatchParams {
   code?: string;
@@ -56,6 +57,8 @@ function decodeCourseOfferingKey(value: string): CourseOfferingKey | null {
   const decoded = decodeSegment(value);
   return decoded && isCourseOfferingKey(decoded) ? decoded : null;
 }
+
+const coursePageRoutePattern = new RegExp(`^/courses/([^/]+)/(${coursePageNames.join("|")})/?$`);
 
 function splitSuffix(path: string): { pathname: string; suffix: string } {
   const suffixIndex = path.search(/[?#]/);
@@ -117,7 +120,7 @@ export const routes = {
     path: ({ offeringKey, page }: { offeringKey: CourseOfferingKey; page: CoursePageName }) =>
       asAppPath(`/courses/${encodeSegment(offeringKey)}/${page}/`),
     match(pathname: AppPath) {
-      const match = pathname.match(/^\/courses\/([^/]+)\/(announcements|materials)\/?$/);
+      const match = pathname.match(coursePageRoutePattern);
       const offeringKey = match?.[1] ? decodeCourseOfferingKey(match[1]) : null;
       const page = match?.[2] as CoursePageName | undefined;
       return offeringKey && page ? { offeringKey, page } : null;

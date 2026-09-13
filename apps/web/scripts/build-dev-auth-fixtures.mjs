@@ -1,9 +1,11 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { writeGeneratedFile } from "./generated-file.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const write = (path, value) => writeFileSync(new URL(path, import.meta.url), value);
+const write = (path, value) =>
+  writeGeneratedFile(fileURLToPath(new URL(path, import.meta.url)), value);
 
 const personas = JSON.parse(read("../../../supabase/dev-personas.json"));
 const seedTemplate = read("../../../supabase/seed.template.sql");
@@ -59,7 +61,7 @@ if (seedTemplate.split(fixtureMarker).length !== 2) {
 const seedSql = seedTemplate
   .replaceAll("$ainigma_fixture$", `$${fixtureTag}$`)
   .replace(fixtureMarker, personaPayload);
-write(
+const seedChanged = write(
   "../../../supabase/seed.sql",
   `-- @generated from seed.template.sql and dev-personas.json; do not edit manually.\n${seedSql}`,
 );
@@ -74,9 +76,11 @@ const recordsTs = JSON.stringify(
   null,
   2,
 );
-write(
+const personasChanged = write(
   "../src/dev/dev-local-auth.generated.ts",
   `// @generated from supabase/dev-personas.json — do not edit manually.\nexport const localAuthPersonas = ${personaTs} as const;\n\nexport type LocalAuthPersona = (typeof localAuthPersonas)[number]["key"];\nexport type LocalAuthPersonaOption = (typeof localAuthPersonas)[number];\nexport interface LocalAuthPersonaRecord { email: string; userId: string; }\n\nexport const localAuthPersonaRecords: Record<LocalAuthPersona, LocalAuthPersonaRecord> = ${recordsTs};\n`,
 );
 
-console.log(`wrote development auth fixtures from ${root}`);
+console.log(
+  `${seedChanged || personasChanged ? "wrote" : "unchanged"} development auth fixtures from ${root}`,
+);

@@ -1,33 +1,14 @@
 ---
-import CourseReadingLayout from "../../../components/layout/CourseReadingLayout.astro";
+import CourseReadingPage from "../../../components/layout/CourseReadingPage.astro";
 import { getLocale } from "../../../lib/i18n";
-import { loadCourseContentPageData } from "../../../lib/learning/course-content";
-import { routes } from "../../../lib/routes";
+import { loadCoursePageReadingContent } from "../../../lib/learning/course-reading-page";
 
 export const prerender = false;
 
-const content = await loadCourseContentPageData(
-  Astro.locals,
-  (course) => `${course.courseDefinitionSlug}/materials`,
-  "course-page",
-);
-if (!content) return new Response("Not found", { status: 404 });
-const { page, entry, Content, outline } = content;
-const { course } = page;
-if (entry.data.page !== "materials") return new Response("Not found", { status: 404 });
-const currentPath = routes.coursePage.path({ offeringKey: course.offeringKey, page: "materials" });
 const locale = getLocale(Astro.currentLocale);
+const content = await loadCoursePageReadingContent(Astro.locals, "materials", locale);
+if (!content) return new Response("Not found", { status: 404 });
+const { Content, props } = content;
 ---
 
-<CourseReadingLayout
-  eyebrow={`${course.code} · Course resources`}
-  title={entry.data.title}
-  summary={entry.data.summary}
-  {currentPath}
-  {locale}
-  {outline}
-  {page}
-  previous={{ href: course.href, label: "Course overview" }}
->
-  <Content />
-</CourseReadingLayout>
+<CourseReadingPage {Content} {...props} />

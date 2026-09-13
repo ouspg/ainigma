@@ -1,0 +1,27 @@
+---
+import CourseReadingLayout from "./CourseReadingLayout.astro";
+import type { RenderResult } from "astro:content";
+import type { CourseReadingPageViewProps } from "../../lib/learning/course-reading-page";
+
+interface Props extends CourseReadingPageViewProps {
+  Content: RenderResult["Content"];
+}
+
+const { Content, currentPath, eyebrow, locale, meta, next, outline, page, previous, summary, title } =
+  Astro.props;
+---
+
+<CourseReadingLayout
+  {currentPath}
+  {eyebrow}
+  {locale}
+  {...(meta ? { meta } : {})}
+  {...(next ? { next } : {})}
+  {outline}
+  {page}
+  {previous}
+  {summary}
+  {title}
+>
+  <Content />
+</CourseReadingLayout>

@@ -1,7 +1,13 @@
 ---
-import CourseReadingLayout from "../../../../components/layout/CourseReadingLayout.astro";
+import CourseReadingPage from "../../../../components/layout/CourseReadingPage.astro";
 import { getLocale } from "../../../../lib/i18n";
 import { loadCourseContentPageData } from "../../../../lib/learning/course-content";
+import {
+  activityEyebrow,
+  courseReadingPageProps,
+  taskMeta,
+  weekOverviewLabel,
+} from "../../../../lib/learning/course-reading-page";
 
 export const prerender = false;
 
@@ -13,7 +19,7 @@ const content = await loadCourseContentPageData(
   "task",
 );
 if (!content) return new Response("Not found", { status: 404 });
-const { page, entry, Content, outline } = content;
+const { page, entry, Content } = content;
 const { course } = page;
 const week = course.weeks.find((candidate) => candidate.slug === weekSlug);
 if (!week) throw new Error(`Missing week manifest for task: ${entry.id}`);
@@ -22,23 +28,15 @@ const previousTask = taskIndex > 0 ? week.tasks[taskIndex - 1] : undefined;
 const nextTask = taskIndex >= 0 ? week.tasks[taskIndex + 1] : undefined;
 const currentPath = week.tasks[taskIndex]?.href ?? week.href;
 const locale = getLocale(Astro.currentLocale);
+const props = courseReadingPageProps(content, locale, {
+  currentPath,
+  eyebrow: activityEyebrow(course, week, taskIndex, locale),
+  meta: taskMeta(entry.data.estimatedMinutes, entry.data.points, locale),
+  previous: previousTask
+    ? { href: previousTask.href, label: previousTask.title }
+    : { href: week.href, label: weekOverviewLabel(week, locale) },
+  ...(nextTask ? { next: { href: nextTask.href, label: nextTask.title } } : {}),
+});
 ---
 
-<CourseReadingLayout
-  eyebrow={`${course.code} · Week ${week.number} · Activity ${taskIndex + 1}`}
-  title={entry.data.title}
-  summary={entry.data.summary}
-  {currentPath}
-  {locale}
-  meta={[`${entry.data.estimatedMinutes} minutes`, `${entry.data.points} points`]}
-  {outline}
-  {page}
-  previous={
-    previousTask
-      ? { href: previousTask.href, label: previousTask.title }
-      : { href: week.href, label: `Week ${week.number} overview` }
-  }
-  {...(nextTask ? { next: { href: nextTask.href, label: nextTask.title } } : {})}
->
-  <Content />
-</CourseReadingLayout>
+<CourseReadingPage {Content} {...props} />

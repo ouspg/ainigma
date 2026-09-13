@@ -1,33 +1,19 @@
 import { z } from "astro/zod";
 import rawLearning from "../../data/learning.json";
+import { coursePageNameSchema, courseStatusSchema } from "./course-frontmatter";
+import { type CourseOfferingKey } from "./identifiers";
 import {
-  isCourseDefinitionKey,
-  isCourseDefinitionReleaseId,
-  isCourseOfferingKey,
-  type CourseDefinitionKey,
-  type CourseDefinitionReleaseId,
-  type CourseOfferingKey,
-} from "./identifiers";
+  courseDefinitionKeySchema,
+  courseDefinitionReleaseIdSchema,
+  courseOfferingKeySchema,
+} from "./identifier-schemas";
 
-const statusSchema = z.enum(["not-started", "in-progress", "completed"]);
-const courseDefinitionKeySchema = z
-  .string()
-  .refine(isCourseDefinitionKey, "Invalid course definition key")
-  .transform((value): CourseDefinitionKey => value);
-const courseOfferingKeySchema = z
-  .string()
-  .refine(isCourseOfferingKey, "Invalid course offering key")
-  .transform((value): CourseOfferingKey => value);
-const courseDefinitionReleaseIdSchema = z
-  .string()
-  .refine(isCourseDefinitionReleaseId, "Invalid course definition release ID")
-  .transform((value): CourseDefinitionReleaseId => value);
 const courseRouteTargetSchema = z.discriminatedUnion("route", [
   z.object({ route: z.literal("course"), offeringKey: courseOfferingKeySchema }),
   z.object({
     route: z.literal("coursePage"),
     offeringKey: courseOfferingKeySchema,
-    page: z.enum(["announcements", "materials"]),
+    page: coursePageNameSchema,
   }),
   z.object({
     route: z.literal("courseWeek"),
@@ -75,10 +61,10 @@ const learningSchema = z.object({
       startDate: z.iso.date(),
       endDate: z.iso.date(),
       progress: z.number().min(0).max(100),
-      status: statusSchema,
+      status: courseStatusSchema,
       earnedPoints: z.number().nonnegative(),
       availablePoints: z.number().nonnegative(),
-      weekStatuses: z.record(z.string(), statusSchema),
+      weekStatuses: z.record(z.string(), courseStatusSchema),
       nextActivity: nextActivitySchema,
     }),
   ),

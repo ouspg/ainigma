@@ -1,5 +1,6 @@
 import type { ExternalUrl } from "../external-links";
 import type { AppPath } from "../routes";
+import type { CoursePageName, CourseStatus, CourseTone } from "./course-grammar";
 import type {
   CourseDefinitionKey,
   CourseDefinitionReleaseId,
@@ -7,9 +8,9 @@ import type {
   CourseOfferingKey,
 } from "./identifiers";
 
-export type CourseStatus = "not-started" | "in-progress" | "completed";
+export type { CourseStatus, CourseTone } from "./course-grammar";
+
 export type AgendaStatus = "todo" | "in-progress" | "completed";
-export type CourseTone = "blue" | "orange" | "teal";
 export type ActivityKind = "attempt" | "grading" | "artifact" | "instance";
 
 interface CourseOverviewFields {
@@ -45,7 +46,7 @@ interface WeekDefinition {
 }
 
 interface PageDefinition {
-  page: "announcements" | "materials";
+  page: CoursePageName;
   title: string;
   label: string;
 }

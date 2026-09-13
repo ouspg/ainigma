@@ -1,45 +1,20 @@
 import { courseRouteTargetPath, routes } from "../routes";
 import type {
   Announcement,
-  CourseDefinition,
   CourseInfo,
   LearnerActivity,
   LearningWorkspace,
   StudentProfile,
 } from "./types";
 import { getLearningSnapshot, type LearningSnapshot } from "./repository";
-import {
-  parseCourseDefinitionKey,
-  parseCourseDefinitionSlug,
-  parseCourseOfferingKey,
-  type CourseDefinitionKey,
-  type CourseDefinitionSlug,
-  type CourseOfferingKey,
-} from "./identifiers";
-import { COURSE_DEFINITIONS } from "./course-manifest.generated";
+import { parseCourseOfferingKey, type CourseOfferingKey } from "./identifiers";
+import { COURSE_DEFINITION_BY_KEY } from "./course-manifest";
 import type {
   AvailableCourseOffering,
   CourseAccessState,
   CourseMembership,
   CourseOfferingReference,
 } from "../auth/course-access";
-type TypedCourseDefinition = Omit<
-  CourseDefinition,
-  "courseDefinitionSlug" | "courseDefinitionKey"
-> & {
-  courseDefinitionSlug: CourseDefinitionSlug;
-  courseDefinitionKey: CourseDefinitionKey;
-};
-const COURSE_DEFINITIONS_TYPED: TypedCourseDefinition[] = COURSE_DEFINITIONS.map((definition) => ({
-  ...definition,
-  courseDefinitionSlug: parseCourseDefinitionSlug(definition.courseDefinitionSlug),
-  courseDefinitionKey: parseCourseDefinitionKey(definition.courseDefinitionKey),
-}));
-const COURSE_DEFINITION_BY_KEY = new Map(
-  COURSE_DEFINITIONS_TYPED.map(
-    (definition) => [definition.courseDefinitionKey, definition] as const,
-  ),
-);
 type CourseOfferingSnapshot = LearningSnapshot["courseOfferings"][CourseOfferingKey];
 type LinkedSnapshotItem =
   | LearningSnapshot["agenda"][number]
@@ -167,11 +142,11 @@ export async function getCoursePageData({
       `Course offering is missing from the available catalog: ${offering.offeringKey}`,
     );
   }
-  const shell = profile
-    ? await getLearningShellData(profile, memberships, availableOfferings)
+  const workspace = profile
+    ? await getLearningWorkspace(profile, undefined, memberships)
     : undefined;
   const course =
-    shell?.workspace.courses.find((candidate) => candidate.offeringKey === offering.offeringKey) ??
+    workspace?.courses.find((candidate) => candidate.offeringKey === offering.offeringKey) ??
     availableCourse;
 
   if (accessState === "accepted" && (!profile || !course.learner)) {
@@ -181,8 +156,9 @@ export async function getCoursePageData({
   return {
     accessState,
     course,
-    navigationCourses: shell?.navigationCourses ?? availableCourses,
-    ...(shell ? { workspace: shell.workspace } : {}),
+    navigationCourses:
+      workspace && workspace.courses.length > 0 ? workspace.courses : availableCourses,
+    ...(workspace ? { workspace } : {}),
   };
 }
 

@@ -1,7 +1,14 @@
 ---
-import CourseReadingLayout from "../../../../components/layout/CourseReadingLayout.astro";
+import CourseReadingPage from "../../../../components/layout/CourseReadingPage.astro";
 import { getLocale } from "../../../../lib/i18n";
 import { loadCourseContentPageData } from "../../../../lib/learning/course-content";
+import {
+  courseOverviewLink,
+  courseReadingPageProps,
+  startTaskLink,
+  weekActivityMeta,
+  weekEyebrow,
+} from "../../../../lib/learning/course-reading-page";
 
 export const prerender = false;
 
@@ -12,27 +19,19 @@ const content = await loadCourseContentPageData(
   "week",
 );
 if (!content) return new Response("Not found", { status: 404 });
-const { page, entry, Content, outline } = content;
+const { page, entry, Content } = content;
 const { course } = page;
 const week = course.weeks.find((candidate) => candidate.slug === weekSlug);
 if (!week) throw new Error(`Missing week manifest: ${entry.id}`);
-const next = week.tasks[0]
-  ? { href: week.tasks[0].href, label: `Start ${week.tasks[0].title}` }
-  : undefined;
 const locale = getLocale(Astro.currentLocale);
+const next = startTaskLink(week, locale);
+const props = courseReadingPageProps(content, locale, {
+  currentPath: week.href,
+  eyebrow: weekEyebrow(course, entry.data.weekNumber, locale),
+  meta: weekActivityMeta(week, locale),
+  previous: courseOverviewLink(course, locale),
+  ...(next ? { next } : {}),
+});
 ---
 
-<CourseReadingLayout
-  eyebrow={`${course.code} · Week ${entry.data.weekNumber}`}
-  title={entry.data.title}
-  summary={entry.data.summary}
-  currentPath={week.href}
-  {locale}
-  meta={[`${week.tasks.length} ${week.tasks.length === 1 ? "activity" : "activities"}`]}
-  {outline}
-  {page}
-  previous={{ href: course.href, label: "Course overview" }}
-  {...(next ? { next } : {})}
->
-  <Content />
-</CourseReadingLayout>
+<CourseReadingPage {Content} {...props} />

@@ -1,15 +1,17 @@
 import { getEntry } from "astro:content";
-import type { CourseEntry } from "./course-manifest";
-import { isCourseDefinitionSlug } from "./identifiers";
-import { COURSE_DEFINITIONS } from "./course-manifest.generated";
+import { courseEntryIdCandidates } from "./content-entry-id";
+import { isPublishedCourseDefinitionSlug, type CourseEntry } from "./course-manifest";
 
 /** Load only the requested authored MDX entry after manifest publication checks. */
 export async function getPublishedCourseEntry(id: string): Promise<CourseEntry | undefined> {
-  const courseDefinitionSlug = id.split("/")[0] ?? "";
-  if (!isCourseDefinitionSlug(courseDefinitionSlug)) return undefined;
-  const definition = COURSE_DEFINITIONS.find(
-    (candidate) => candidate.courseDefinitionSlug === courseDefinitionSlug && !candidate.draft,
-  );
-  if (!definition) return undefined;
-  return (await getEntry("courses", id)) as CourseEntry | undefined;
+  const candidateIds = courseEntryIdCandidates(id);
+  const courseDefinitionSlug = candidateIds[0]?.split("/")[0] ?? "";
+  if (!isPublishedCourseDefinitionSlug(courseDefinitionSlug)) return undefined;
+
+  for (const candidateId of candidateIds) {
+    const entry = await getEntry("courses", candidateId);
+    if (entry) return entry as CourseEntry;
+  }
+
+  return undefined;
 }

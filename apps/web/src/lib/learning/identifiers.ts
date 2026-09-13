@@ -1,8 +1,16 @@
-const COURSE_OFFERING_KEY_PATTERN = /^[a-z][a-z0-9-]{2,127}$/;
-const COURSE_DEFINITION_KEY_PATTERN = /^[a-z][a-z0-9-]{2,63}$/;
-const COURSE_DEFINITION_SLUG_PATTERN = /^[a-z][a-z0-9-]{2,63}$/;
-const COURSE_DEFINITION_RELEASE_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const COURSE_OFFERING_KEY_PATTERN_SOURCE = "^[a-z][a-z0-9-]{2,127}$";
+export const COURSE_DEFINITION_KEY_PATTERN_SOURCE = "^[a-z][a-z0-9-]{2,63}$";
+export const COURSE_DEFINITION_SLUG_PATTERN_SOURCE = "^[a-z][a-z0-9-]{2,63}$";
+export const COURSE_DEFINITION_RELEASE_ID_PATTERN_SOURCE =
+  "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+
+const COURSE_OFFERING_KEY_PATTERN = new RegExp(COURSE_OFFERING_KEY_PATTERN_SOURCE);
+const COURSE_DEFINITION_KEY_PATTERN = new RegExp(COURSE_DEFINITION_KEY_PATTERN_SOURCE);
+const COURSE_DEFINITION_SLUG_PATTERN = new RegExp(COURSE_DEFINITION_SLUG_PATTERN_SOURCE);
+const COURSE_DEFINITION_RELEASE_ID_PATTERN = new RegExp(
+  COURSE_DEFINITION_RELEASE_ID_PATTERN_SOURCE,
+  "i",
+);
 
 declare const courseOfferingKeyBrand: unique symbol;
 declare const courseDefinitionKeyBrand: unique symbol;

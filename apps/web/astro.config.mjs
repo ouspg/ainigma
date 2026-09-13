@@ -11,7 +11,10 @@ import { satteriActivityOutline } from "./src/lib/markdown/satteri-activity-outl
 
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
 const mode = process.env.NODE_ENV === "production" ? "production" : "development";
-const featureFlags = resolveFeatureFlags({ ...loadEnv(mode, appRoot, ""), ...process.env });
+const featureFlags = resolveFeatureFlags({
+  ...loadEnv(mode, appRoot, ""),
+  ...process.env,
+});
 
 /** @returns {import("astro").AstroIntegration} */
 function localAuthDevRoute() {

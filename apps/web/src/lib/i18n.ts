@@ -140,10 +140,15 @@ export interface AppMessages {
     courseLinks: string;
     peppi: string;
     overview: string;
+    updates: string;
+    resources: string;
     next: string;
     continue: string;
     start: string;
+    startActivity: string;
     minutes: string;
+    pointsUnit: string;
+    overviewShort: string;
     map: string;
     mapDescription: string;
     week: string;
@@ -350,10 +355,15 @@ const en: AppMessages = {
     courseLinks: "Course links",
     peppi: "Peppi study guide",
     overview: "Course overview",
+    updates: "Course updates",
+    resources: "Course resources",
     next: "Next activity",
     continue: "Continue",
     start: "Start course",
+    startActivity: "Start",
     minutes: "minutes",
+    pointsUnit: "points",
+    overviewShort: "overview",
     map: "Course map",
     mapDescription: "Follow the suggested order, or return to any available week.",
     week: "Week",
@@ -591,10 +601,15 @@ const fi: AppMessages = {
     courseLinks: "Kurssin linkit",
     peppi: "Peppi-opas",
     overview: "Kurssin yleiskatsaus",
+    updates: "Kurssipäivitykset",
+    resources: "Kurssimateriaalit",
     next: "Seuraava tehtävä",
     continue: "Jatka",
     start: "Aloita kurssi",
+    startActivity: "Aloita",
     minutes: "minuuttia",
+    pointsUnit: "pistettä",
+    overviewShort: "yleiskatsaus",
     map: "Kurssikartta",
     mapDescription:
       "Seuraa ehdotettua järjestystä tai palaa mihin tahansa käytettävissä olevaan viikkoon.",

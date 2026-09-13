@@ -1,9 +1,9 @@
 // Generates static theme CSS from the typed theme sources.
-import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { generateThemeCSS } from "@astryxdesign/core/theme";
 import { academicTheme } from "../src/theme/academic.ts";
 import { terminalTheme } from "../src/theme/terminal.ts";
+import { writeGeneratedFile } from "./generated-file.ts";
 
 function renderThemeCss(theme) {
   const { prose, component } = generateThemeCSS(theme);
@@ -34,6 +34,6 @@ const outputs = [
 
 for (const output of outputs) {
   const outputPath = fileURLToPath(new URL(output.path, import.meta.url));
-  writeFileSync(outputPath, output.css);
-  console.log(`wrote ${outputPath} (${output.css.length} bytes)`);
+  const changed = writeGeneratedFile(outputPath, output.css);
+  console.log(`${changed ? "wrote" : "unchanged"} ${outputPath} (${output.css.length} bytes)`);
 }

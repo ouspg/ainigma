@@ -14,16 +14,20 @@ import { configuredResolutionRoots, readDependencyInventoryConfig } from "./conf
 
 const ignoredDirectoryNames = new Set([".git", "node_modules", "target", "vendor", ".cache"]);
 
-const recognizedDefinitions = new Map<string, readonly [DependencyDefinitionKind, PackageManager]>([
-  ["package.json", ["node.manifest", "npm"]],
-  ["package-lock.json", ["node.lockfile", "npm"]],
-  ["Cargo.toml", ["cargo.manifest", "cargo"]],
-  ["Cargo.lock", ["cargo.lockfile", "cargo"]],
-  ["deno.json", ["deno.manifest", "deno"]],
-  ["deno.jsonc", ["deno.manifest", "deno"]],
-  ["deno.lock", ["deno.lockfile", "deno"]],
-  ["flake.nix", ["nix.manifest", "nix"]],
-  ["flake.lock", ["nix.lockfile", "nix"]],
+type RecognizedDefinition<M extends PackageManager = PackageManager> = M extends PackageManager
+  ? Omit<DependencyDefinition<M>, "path">
+  : never;
+
+const recognizedDefinitions = new Map<string, RecognizedDefinition>([
+  ["package.json", { kind: "node.manifest", manager: "npm" }],
+  ["package-lock.json", { kind: "node.lockfile", manager: "npm" }],
+  ["Cargo.toml", { kind: "cargo.manifest", manager: "cargo" }],
+  ["Cargo.lock", { kind: "cargo.lockfile", manager: "cargo" }],
+  ["deno.json", { kind: "deno.manifest", manager: "deno" }],
+  ["deno.jsonc", { kind: "deno.manifest", manager: "deno" }],
+  ["deno.lock", { kind: "deno.lockfile", manager: "deno" }],
+  ["flake.nix", { kind: "nix.manifest", manager: "nix" }],
+  ["flake.lock", { kind: "nix.lockfile", manager: "nix" }],
 ]);
 
 function projectPath(rootDirectory: string, absolutePath: string): ProjectPath {
@@ -86,19 +90,13 @@ async function scanDefinitions(
     if (!entry.isFile()) continue;
     const definition = recognizedDefinitions.get(entry.name);
     if (definition !== undefined) {
-      definitions.push({
-        path: projectPath(rootDirectory, absolutePath),
-        kind: definition[0],
-        manager: definition[1],
-      });
+      definitions.push({ path: projectPath(rootDirectory, absolutePath), ...definition });
     }
   }
   return definitions;
 }
 
-export async function discoverDependencyInventory(
-  rootDirectory: string,
-): Promise<DependencyInventory> {
+async function loadDependencyInventory(rootDirectory: string): Promise<DependencyInventory> {
   const [config, definitions] = await Promise.all([
     readDependencyInventoryConfig(rootDirectory),
     scanDefinitions(rootDirectory),
@@ -145,4 +143,21 @@ export async function discoverDependencyInventory(
     untracked: definitions.filter((definition) => !ownedPaths.has(definition.path)),
     abnormalities,
   };
+}
+
+export async function discoverDependencyInventory(
+  rootDirectory: string,
+): Promise<DependencyInventory> {
+  try {
+    return await loadDependencyInventory(rootDirectory);
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      resolutionRoots: [],
+      untracked: [],
+      abnormalities: [
+        { kind: "inventory.failed", message: `Dependency inventory discovery failed: ${detail}` },
+      ],
+    };
+  }
 }

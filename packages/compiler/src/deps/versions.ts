@@ -1,27 +1,53 @@
-import type { DependencyClassification, DependencyVersions } from "../domain/dependency-update.ts";
+import {
+  dependencyVersionSchema,
+  type DependencyCandidate,
+  type DependencyCandidates,
+  type DependencyUpdate,
+  type DependencyVersion,
+  type PackageManager,
+} from "../domain/dependency-update.ts";
 
-export function classifyDependencyUpdate(versions: DependencyVersions): DependencyClassification {
-  if (
-    versions.current !== undefined &&
-    versions.wanted !== undefined &&
-    versions.current !== versions.wanted
-  ) {
-    return "compatible";
+export function dependencyVersions(
+  currentValue: string | undefined,
+  wantedValue: string | undefined,
+  latestValue: string | undefined,
+): { readonly current: DependencyVersion | undefined; readonly candidates: DependencyCandidates } {
+  const current =
+    currentValue === undefined ? undefined : dependencyVersionSchema.parse(currentValue);
+  const compatible =
+    wantedValue === undefined || wantedValue === currentValue
+      ? undefined
+      : dependencyVersionSchema.parse(wantedValue);
+  const major =
+    latestValue === undefined || latestValue === currentValue || latestValue === wantedValue
+      ? undefined
+      : dependencyVersionSchema.parse(latestValue);
+  if (compatible !== undefined && major !== undefined) {
+    return { current, candidates: { kind: "compatible-and-major", compatible, major } };
   }
-  if (
-    versions.current !== undefined &&
-    versions.latest !== undefined &&
-    versions.current !== versions.latest
-  ) {
-    return "major";
+  if (compatible !== undefined) {
+    return { current, candidates: { kind: "compatible", compatible } };
   }
-  return "unknown";
+  if (major !== undefined) return { current, candidates: { kind: "major", major } };
+  return { current, candidates: { kind: "unknown", reason: "No candidate version was reported." } };
 }
 
-export function hasMajorUpdate(versions: DependencyVersions): boolean {
-  return (
-    versions.latest !== undefined &&
-    versions.latest !== versions.current &&
-    versions.latest !== versions.wanted
-  );
+export function candidate<M extends PackageManager>(
+  update: DependencyUpdate<M>,
+  kind: DependencyCandidate["kind"],
+): DependencyCandidate | undefined {
+  switch (update.candidates.kind) {
+    case "compatible":
+      return kind === "compatible"
+        ? { kind: "compatible", version: update.candidates.compatible }
+        : undefined;
+    case "major":
+      return kind === "major" ? { kind: "major", version: update.candidates.major } : undefined;
+    case "compatible-and-major":
+      return kind === "compatible"
+        ? { kind, version: update.candidates.compatible }
+        : { kind, version: update.candidates.major };
+    case "unknown":
+      return undefined;
+  }
 }

@@ -30,7 +30,7 @@ clap = { version = "4.6", features = ["derive", "cargo"] }
 thiserror = "2"
 tracing = { version = "0.1.44" }
 tracing-subscriber = { version = "0.3.23", features = [] }
-aws-sdk-s3 = { version = "1.146.0", default-features = false, features = ["rt-tokio"] }
+aws-sdk-s3 = { version = "1.146.1", default-features = false, features = ["rt-tokio"] }
 aws-config = { version = "1.12.0", default-features = false, features = [
   "client-hyper",
   "rt-tokio",

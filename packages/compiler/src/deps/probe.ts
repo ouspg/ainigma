@@ -1,15 +1,16 @@
 import type {
   DependencyCandidateProbe,
   DependencyCandidateProbeRequest,
+  PackageManager,
   ProcessExecutor,
   ProcessInvocation,
 } from "../domain/dependency-update.ts";
 
-export async function runResolutionProbe(
-  request: DependencyCandidateProbeRequest,
+export async function runResolutionProbe<M extends PackageManager>(
+  request: DependencyCandidateProbeRequest<M>,
   invocation: ProcessInvocation,
   executor: ProcessExecutor,
-): Promise<DependencyCandidateProbe> {
+): Promise<DependencyCandidateProbe<M>> {
   const result = await executor.run(invocation);
   if (result.kind === "process.unavailable") {
     return {

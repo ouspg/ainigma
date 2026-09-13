@@ -1,6 +1,6 @@
 type Indexed<Value> = { readonly index: number; readonly value: Value };
 
-export type ConcurrentWorkEvent<Value, Result> =
+type ConcurrentWorkEvent<Value> =
   | {
       readonly kind: "work.started";
       readonly value: Value;
@@ -10,20 +10,19 @@ export type ConcurrentWorkEvent<Value, Result> =
   | {
       readonly kind: "work.completed";
       readonly value: Value;
-      readonly result: Result;
       readonly index: number;
       readonly total: number;
       readonly elapsedMilliseconds: number;
     };
 
-export type ConcurrentWorkSummary = {
+type ConcurrentWorkSummary = {
   readonly concurrency: number;
   readonly itemCount: number;
   readonly elapsedMilliseconds: number;
   readonly workMilliseconds: number;
 };
 
-export type ConcurrentWorkResult<Result> = {
+type ConcurrentWorkResult<Result> = {
   readonly results: readonly Result[];
   readonly summary: ConcurrentWorkSummary;
 };
@@ -32,13 +31,14 @@ export async function mapWithConcurrency<Value, Result>(
   values: readonly Value[],
   concurrency: number,
   map: (value: Value, index: number) => Promise<Result>,
-  report?: (event: ConcurrentWorkEvent<Value, Result>) => void,
+  report?: (event: ConcurrentWorkEvent<Value>) => void,
 ): Promise<ConcurrentWorkResult<Result>> {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
     throw new RangeError("Concurrency must be a positive safe integer.");
   }
   const queue: Indexed<Value>[] = values.map((value, index) => ({ index, value }));
   const results = new Map<number, Result>();
+  const workerCount = Math.min(concurrency, values.length);
   const startedAt = performance.now();
   let workMilliseconds = 0;
   const worker = async (): Promise<void> => {
@@ -54,19 +54,18 @@ export async function mapWithConcurrency<Value, Result>(
       report?.({
         kind: "work.completed",
         ...job,
-        result,
         total: values.length,
         elapsedMilliseconds,
       });
     }
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, worker));
+  await Promise.all(Array.from({ length: workerCount }, worker));
   return {
     results: [...results.entries()]
       .sort(([left], [right]) => left - right)
       .map(([, result]) => result),
     summary: {
-      concurrency,
+      concurrency: workerCount,
       itemCount: values.length,
       elapsedMilliseconds: performance.now() - startedAt,
       workMilliseconds,

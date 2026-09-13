@@ -1,3 +1,5 @@
+import type { LogLevel } from "../domain/dependency-update.ts";
+
 export type DebugLogger = {
   readonly debug: (object: object, message: string) => void;
   readonly error: (object: object, message: string) => void;
@@ -8,7 +10,7 @@ export const silentLogger: DebugLogger = {
   error() {},
 };
 
-export function commandLogger(level: string | undefined): DebugLogger {
+export function commandLogger(level: LogLevel | undefined): DebugLogger {
   if (level !== "debug") return silentLogger;
   const write = (severity: "debug" | "error", object: object, message: string): void => {
     process.stderr.write(

@@ -75,6 +75,27 @@ describe("ainigma CLI", () => {
     expect(captured.out()).toBe("");
   });
 
+  it("rejects selectors that do not exist in the dependency inventory", async () => {
+    const captured = recordingIo();
+    await expect(
+      run(["deps", "check", "--project", "missing/project"], captured.io, emptyNpmRuntime),
+    ).resolves.toBe(2);
+    expect(captured.err()).toContain("No configured dependency project or manager matches");
+  });
+
+  it("rejects an invalid environment log level", async () => {
+    const previous = process.env["AINIGMA_LOG_LEVEL"];
+    process.env["AINIGMA_LOG_LEVEL"] = "verbose";
+    try {
+      const captured = recordingIo();
+      await expect(run(["course", "build"], captured.io)).resolves.toBe(2);
+      expect(captured.err()).toContain("Invalid AINIGMA_LOG_LEVEL: verbose");
+    } finally {
+      if (previous === undefined) delete process.env["AINIGMA_LOG_LEVEL"];
+      else process.env["AINIGMA_LOG_LEVEL"] = previous;
+    }
+  });
+
   it("reports unsupported definitions without repeating the configured inventory", async () => {
     const captured = recordingIo();
     await expect(run(["deps", "check"], captured.io, emptyNpmRuntime)).resolves.toBe(1);
@@ -149,23 +170,27 @@ describe("ainigma CLI", () => {
   it("updates the whole npm workspace through the injected process boundary", async () => {
     const captured = recordingIo();
     const calls: string[][] = [];
+    let inspected = false;
     const runtime: CliRuntime = {
       executor: {
         async run(invocation) {
           calls.push([...invocation.arguments]);
+          const firstInspection = invocation.arguments[0] === "outdated" && !inspected;
+          if (invocation.arguments[0] === "outdated") inspected = true;
           return {
             kind: "process.completed",
-            exitCode: invocation.arguments[0] === "outdated" ? 0 : 0,
-            stdout:
-              invocation.arguments[0] === "outdated"
-                ? JSON.stringify({
-                    astro: {
-                      current: "5.0.0",
-                      wanted: "5.1.0",
-                      latest: "5.1.0",
-                      dependent: "ainigma-monorepo",
-                    },
-                  })
+            exitCode: 0,
+            stdout: firstInspection
+              ? JSON.stringify({
+                  "@supabase/supabase-js": {
+                    current: "5.0.0",
+                    wanted: "5.1.0",
+                    latest: "5.1.0",
+                    dependent: "ainigma-monorepo",
+                  },
+                })
+              : invocation.arguments[0] === "outdated"
+                ? "{}"
                 : "",
             stderr: "",
           };
@@ -177,7 +202,7 @@ describe("ainigma CLI", () => {
     );
     expect(calls).toEqual([
       ["outdated", "--json", "--workspaces", "--include-workspace-root"],
-      ["install", "astro@5.1.0", "--workspaces=false"],
+      ["install", "@supabase/supabase-js@5.1.0", "--workspaces=false"],
       ["outdated", "--json", "--workspaces", "--include-workspace-root"],
     ]);
   });
@@ -186,6 +211,7 @@ describe("ainigma CLI", () => {
     const captured = recordingIo();
     const calls: string[][] = [];
     const confirmations: string[] = [];
+    let inspectionCount = 0;
     const runtime: CliRuntime = {
       executor: {
         async run(invocation) {
@@ -193,22 +219,26 @@ describe("ainigma CLI", () => {
           if (invocation.arguments[0] !== "outdated") {
             return { kind: "process.completed", exitCode: 0, stdout: "", stderr: "" };
           }
+          inspectionCount += 1;
           return {
             kind: "process.completed",
             exitCode: 1,
             stdout: JSON.stringify({
-              typescript: [
-                { current: "6.0.0", wanted: "6.0.0", latest: "7.0.0", dependent: "web" },
-                { current: "6.0.0", wanted: "6.0.0", latest: "7.0.0", dependent: "docs" },
-              ],
+              typescript:
+                inspectionCount === 1
+                  ? [
+                      { current: "6.0.0", wanted: "6.1.0", latest: "7.0.0", dependent: "web" },
+                      { current: "6.0.0", wanted: "6.1.0", latest: "7.0.0", dependent: "docs" },
+                    ]
+                  : { current: "6.1.0", wanted: "6.1.0", latest: "7.0.0", dependent: "web" },
             }),
             stderr: "",
           };
         },
       },
-      async confirmMajorUpdate(update) {
-        confirmations.push(update.project.path);
-        return update.project.path === "docs";
+      async confirmMajorUpdate({ dependency }) {
+        confirmations.push(dependency.project.path);
+        return dependency.project.path === "docs";
       },
     };
     await expect(
@@ -216,13 +246,15 @@ describe("ainigma CLI", () => {
     ).resolves.toBe(0);
     expect(confirmations).toEqual(["apps/web", "docs"]);
     expect(calls).toContainEqual(["install", "typescript@7.0.0", "--workspace", "docs"]);
-    expect(calls).not.toContainEqual(["install", "typescript@7.0.0", "--workspace", "apps/web"]);
+    expect(calls).toContainEqual(["install", "typescript@6.1.0", "--workspace", "apps/web"]);
+    expect(calls).not.toContainEqual(["install", "typescript@6.1.0", "--workspace", "docs"]);
   });
 
   it("updates compatible versions without prompting for majors by default", async () => {
     const captured = recordingIo();
     const calls: string[][] = [];
     let confirmationCount = 0;
+    let inspectionCount = 0;
     const outdated = JSON.stringify({
       astro: { current: "5.0.0", wanted: "5.1.0", latest: "5.1.0", dependent: "web" },
       typescript: { current: "6.0.0", wanted: "6.0.0", latest: "7.0.0", dependent: "web" },
@@ -231,10 +263,23 @@ describe("ainigma CLI", () => {
       executor: {
         async run(invocation) {
           calls.push([...invocation.arguments]);
+          if (invocation.arguments[0] === "outdated") inspectionCount += 1;
           return {
             kind: "process.completed",
             exitCode: invocation.arguments[0] === "outdated" ? 1 : 0,
-            stdout: invocation.arguments[0] === "outdated" ? outdated : "",
+            stdout:
+              invocation.arguments[0] !== "outdated"
+                ? ""
+                : inspectionCount === 1
+                  ? outdated
+                  : JSON.stringify({
+                      typescript: {
+                        current: "6.0.0",
+                        wanted: "6.0.0",
+                        latest: "7.0.0",
+                        dependent: "web",
+                      },
+                    }),
             stderr: "",
           };
         },
@@ -256,6 +301,7 @@ describe("ainigma CLI", () => {
   it("queries and updates only explicitly selected major packages", async () => {
     const captured = recordingIo();
     const calls: { executable: string; arguments: readonly string[] }[] = [];
+    let npmInspectionCount = 0;
     const runtime: CliRuntime = {
       executor: {
         async run(invocation) {
@@ -269,23 +315,28 @@ describe("ainigma CLI", () => {
             };
           }
           if (invocation.arguments[0] === "outdated") {
+            npmInspectionCount += 1;
             return {
               kind: "process.completed",
               exitCode: 1,
-              stdout: JSON.stringify({
-                "@astrojs/mdx": {
-                  current: "7.0.8",
-                  wanted: "7.0.8",
-                  latest: "8.0.1",
-                  dependent: "web",
-                },
-                typescript: {
-                  current: "6.0.0",
-                  wanted: "6.1.0",
-                  latest: "7.0.0",
-                  dependent: "web",
-                },
-              }),
+              stdout: JSON.stringify(
+                npmInspectionCount === 1
+                  ? {
+                      "@astrojs/mdx": {
+                        current: "7.0.8",
+                        wanted: "7.0.8",
+                        latest: "8.0.1",
+                        dependent: "web",
+                      },
+                      typescript: {
+                        current: "6.0.0",
+                        wanted: "6.1.0",
+                        latest: "7.0.0",
+                        dependent: "web",
+                      },
+                    }
+                  : {},
+              ),
               stderr: "",
             };
           }
@@ -308,6 +359,87 @@ describe("ainigma CLI", () => {
     expect(calls.some((call) => call.arguments[0] === "upgrade")).toBe(false);
     expect(captured.out()).not.toContain("Resolution root: . (cargo)");
     expect(captured.out()).not.toContain("supabase/functions");
+  });
+
+  it("updates related selected packages in one npm transaction", async () => {
+    const captured = recordingIo();
+    const calls: { executable: string; arguments: readonly string[] }[] = [];
+    let npmInspectionCount = 0;
+    const runtime: CliRuntime = {
+      executor: {
+        async run(invocation) {
+          calls.push({ executable: invocation.executable, arguments: invocation.arguments });
+          if (invocation.arguments[0] === "metadata") {
+            return {
+              kind: "process.completed",
+              exitCode: 0,
+              stdout: JSON.stringify({ packages: [], workspace_members: [] }),
+              stderr: "",
+            };
+          }
+          if (invocation.arguments[0] === "outdated") {
+            npmInspectionCount += 1;
+            return {
+              kind: "process.completed",
+              exitCode: npmInspectionCount === 1 ? 1 : 0,
+              stdout:
+                npmInspectionCount === 1
+                  ? JSON.stringify({
+                      "@astryxdesign/core": [
+                        {
+                          current: "0.5.4",
+                          wanted: "0.5.4",
+                          latest: "0.6.0",
+                          dependent: "@astryxdesign/theme-neutral",
+                        },
+                        {
+                          current: "0.5.4",
+                          wanted: "0.5.4",
+                          latest: "0.6.0",
+                          dependent: "web",
+                        },
+                      ],
+                      "@astryxdesign/theme-neutral": {
+                        current: "0.5.4",
+                        wanted: "0.5.4",
+                        latest: "0.6.0",
+                        dependent: "web",
+                      },
+                    })
+                  : "{}",
+              stderr: "",
+            };
+          }
+          return { kind: "process.completed", exitCode: 0, stdout: "", stderr: "" };
+        },
+      },
+    };
+    await expect(
+      run(
+        [
+          "deps",
+          "update",
+          "--major",
+          "--package",
+          "@astryxdesign/core",
+          "--package",
+          "@astryxdesign/theme-neutral",
+        ],
+        captured.io,
+        runtime,
+      ),
+    ).resolves.toBe(0);
+    expect(calls).toContainEqual({
+      executable: "npm",
+      arguments: [
+        "install",
+        "@astryxdesign/core@0.6.0",
+        "@astryxdesign/theme-neutral@0.6.0",
+        "--workspace",
+        "apps/web",
+      ],
+    });
+    expect(calls.filter((call) => call.arguments[0] === "install")).toHaveLength(1);
   });
 
   it("keeps update JSON normalized instead of nesting resolution roots per update", async () => {

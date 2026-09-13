@@ -27,23 +27,3 @@ export type CheckCommand = {
   readonly input: Input;
   readonly output: Output;
 };
-
-export function fileInput(path: FilePath): Input {
-  return { kind: "file", path };
-}
-
-export function stdinInput(): Input {
-  return { kind: "stdin" };
-}
-
-export function humanOutput(color: ColorMode): Output {
-  return { kind: "human", color };
-}
-
-export function jsonOutput(pretty: boolean): Output {
-  return { kind: "json", pretty };
-}
-
-export function checkCommand(input: Input, output: Output): CheckCommand {
-  return { kind: "check", input, output };
-}

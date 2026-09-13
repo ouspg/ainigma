@@ -1,74 +1,72 @@
 import type {
-  CargoDependencyAdapter,
+  DependencyAdapter,
   DependencyInspection,
-  DependencyUpdate,
   DependencyUpdateRun,
-  DependencyUpdatePlan,
-  DependencyUpdateSelection,
-  NpmDependencyAdapter,
+  ManagerFailure,
+  PackageManager,
+  PackageName,
+  PlannedDependencyUpdate,
   ProcessExecutor,
+  DependencyResolutionRoot,
 } from "../domain/dependency-update.ts";
 
-export type UpdatableDependencyAdapter = NpmDependencyAdapter | CargoDependencyAdapter;
-
-export function selectedUpdates(
-  inspection: DependencyInspection,
-  plan: DependencyUpdatePlan,
-): readonly DependencyUpdate[] {
-  return inspection.updates.flatMap((update) => {
-    if (plan.approvedMajorUpdates.some((selection) => matches(update, selection))) {
-      return [{ ...update, classification: "major" }];
-    }
-    return plan.includeCompatible && update.classification === "compatible" ? [update] : [];
+function incompleteUpdates<M extends PackageManager>(
+  planned: readonly PlannedDependencyUpdate<M>[],
+  after: DependencyInspection<M>,
+): readonly ManagerFailure<M>[] {
+  return planned.flatMap(({ dependency, target }): readonly ManagerFailure<M>[] => {
+    const remaining = after.updates.find(
+      (update) =>
+        update.project.path === dependency.project.path &&
+        update.packageName === dependency.packageName,
+    );
+    return remaining === undefined || remaining.current === target.version
+      ? []
+      : [
+          {
+            kind: "manager.update.incomplete",
+            manager: dependency.resolutionRoot.manager,
+            project: dependency.project.path,
+            packageName: dependency.packageName,
+            expected: target.version,
+            actual: remaining.current,
+            message: `${dependency.packageName} in ${dependency.project.path} did not reach ${target.version}; the package manager reports ${remaining.current ?? "an unknown version"}.`,
+          },
+        ];
   });
 }
 
-function matches(update: DependencyUpdate, selection: DependencyUpdateSelection): boolean {
-  return (
-    update.resolutionRoot.id === selection.resolutionRootId &&
-    update.project.path === selection.projectPath &&
-    update.packageName === selection.packageName &&
-    update.versions.latest === selection.candidateVersion
-  );
-}
-
-export async function runDependencyUpdate(
-  adapter: UpdatableDependencyAdapter,
-  resolutionRoot: Parameters<UpdatableDependencyAdapter["inspect"]>[0]["resolutionRoot"],
-  plan: DependencyUpdatePlan,
-  packageNames: readonly string[],
+export async function runDependencyUpdate<M extends PackageManager>(
+  adapter: Pick<DependencyAdapter<M>, "inspect" | "apply">,
+  resolutionRoot: DependencyResolutionRoot<M>,
+  updates: readonly PlannedDependencyUpdate<M>[],
+  packageNames: readonly PackageName[],
   executor: ProcessExecutor,
-  before?: DependencyInspection,
-): Promise<DependencyUpdateRun> {
+  before?: DependencyInspection<M>,
+): Promise<DependencyUpdateRun<M>> {
   const request = { resolutionRoot, packageNames };
   const initial = before ?? (await adapter.inspect(request, executor));
   if (initial.abnormalities.length > 0) {
     return {
-      kind: "dependency-update-run",
+      planned: updates,
       before: initial,
       after: initial,
       abnormalities: initial.abnormalities,
     };
   }
-  const updates = selectedUpdates(initial, plan);
   if (updates.length === 0) {
-    return { kind: "dependency-update-run", before: initial, after: initial, abnormalities: [] };
+    return { planned: updates, before: initial, after: initial, abnormalities: [] };
   }
   const abnormalities = await adapter.apply({ resolutionRoot, updates }, executor);
-  if (abnormalities.length > 0) {
-    const after = await adapter.inspect(request, executor);
-    return {
-      kind: "dependency-update-run",
-      before: initial,
-      after,
-      abnormalities: [...abnormalities, ...after.abnormalities],
-    };
-  }
   const after = await adapter.inspect(request, executor);
   return {
-    kind: "dependency-update-run",
+    planned: updates,
     before: initial,
     after,
-    abnormalities: after.abnormalities,
+    abnormalities: [
+      ...abnormalities,
+      ...after.abnormalities,
+      ...(after.abnormalities.length === 0 ? incompleteUpdates(updates, after) : []),
+    ],
   };
 }

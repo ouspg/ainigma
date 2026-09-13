@@ -2,44 +2,41 @@ import type {
   DependencyCandidateProbe,
   DependencyInspection,
   DependencyInventory,
+  DependencyResolutionUpdate,
   DependencyResolutionRoot,
   DependencyUpdate,
-  DependencyUpdateRun,
 } from "../domain/dependency-update.ts";
 
 function updateReport(update: DependencyUpdate) {
   return {
     resolutionRootId: update.resolutionRoot.id,
     projectPath: update.project.path,
-    manager: update.manager,
+    manager: update.resolutionRoot.manager,
     packageName: update.packageName,
-    versions: update.versions,
-    versionSource: update.versionSource,
-    classification: update.classification,
-    manifest: update.manifest,
-    lockfile: update.lockfile,
+    current: update.current,
+    candidates: update.candidates,
+    manifest: update.project.manifest,
+    lockfile: update.resolutionRoot.lockfile,
   };
 }
 
 export function dependencyUpdateReport(
   inventory: DependencyInventory,
-  runs: readonly (
-    | { readonly resolutionRoot: DependencyResolutionRoot; readonly run: DependencyUpdateRun }
-    | {
-        readonly resolutionRoot: DependencyResolutionRoot;
-        readonly abnormalities: readonly string[];
-      }
-  )[],
+  runs: readonly DependencyResolutionUpdate[],
 ) {
   return {
     version: 1,
-    resolutionRoots: inventory.resolutionRoots,
+    resolutionRoots: runs.map(({ resolutionRoot }) => resolutionRoot),
     untracked: inventory.untracked,
     abnormalities: inventory.abnormalities,
     runs: runs.map((result) =>
-      "run" in result
+      result.kind === "supported"
         ? {
             resolutionRootId: result.resolutionRoot.id,
+            planned: result.run.planned.map(({ dependency, target }) => ({
+              ...updateReport(dependency),
+              target,
+            })),
             before: result.run.before.updates.map(updateReport),
             after: result.run.after.updates.map(updateReport),
             abnormalities: result.run.abnormalities,
@@ -63,20 +60,14 @@ function probeReport(probe: DependencyCandidateProbe) {
     case "candidate.resolvable":
       return { kind: probe.kind, request, verification: probe.verification };
     case "candidate.rejected":
-      return probe.diagnostic.kind === "manager"
-        ? {
-            kind: probe.kind,
-            request,
-            exitCode: probe.exitCode,
-            diagnostic: probe.diagnostic,
-          }
-        : {
-            kind: probe.kind,
-            request,
-            exitCode: probe.exitCode,
-            stdout: probe.stdout,
-            stderr: probe.stderr,
-          };
+      return {
+        kind: probe.kind,
+        request,
+        exitCode: probe.exitCode,
+        ...(probe.diagnostic.kind === "manager"
+          ? { diagnostic: probe.diagnostic }
+          : { stdout: probe.stdout, stderr: probe.stderr }),
+      };
     case "candidate.failed":
       return { kind: probe.kind, request, error: probe.error };
   }
@@ -85,8 +76,10 @@ function probeReport(probe: DependencyCandidateProbe) {
 export function dependencyCheckReport(
   inventory: DependencyInventory,
   resolutionRoots: readonly DependencyResolutionRoot[],
-  inspectedRoots: readonly DependencyResolutionRoot[],
-  inspections: readonly DependencyInspection[],
+  inspections: readonly {
+    readonly resolutionRoot: DependencyResolutionRoot;
+    readonly inspection: DependencyInspection;
+  }[],
   probes: readonly DependencyCandidateProbe[],
 ) {
   return {
@@ -94,8 +87,8 @@ export function dependencyCheckReport(
     resolutionRoots,
     untracked: inventory.untracked,
     abnormalities: inventory.abnormalities,
-    inspections: inspections.map((inspection, index) => ({
-      resolutionRootId: inspectedRoots[index]?.id ?? "unknown",
+    inspections: inspections.map(({ resolutionRoot, inspection }) => ({
+      resolutionRootId: resolutionRoot.id,
       updates: inspection.updates.map(updateReport),
       abnormalities: inspection.abnormalities,
     })),

@@ -17,7 +17,7 @@
     "@optique/core": "^1.2.6",
     "@optique/run": "^1.2.6",
     "@optique/zod": "^1.2.6",
-    "zod": "^4.6.2"
+    "zod": "^4.6.4"
   },
   "devDependencies": {
     "typescript": "^7.0.2"

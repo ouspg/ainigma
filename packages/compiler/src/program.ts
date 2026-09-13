@@ -6,22 +6,22 @@ import { defineProgram } from "@optique/core/program";
 import packageMetadata from "../package.json" with { type: "json" };
 import { checkCommandParser } from "./commands/check.ts";
 import { dependencyCheckCommandParser, dependencyUpdateCommandParser } from "./commands/deps.ts";
-import {
-  courseBuildCommand,
-  courseDiffCommand,
-  coursePublishCommand,
-  courseTestCommand,
-  inspectCommand,
-} from "./domain/command.ts";
+import { staticCommands } from "./domain/command.ts";
 
 const courseParser = command(
   "course",
   or(
     command("check", checkCommandParser, { brief: message`Validate a course definition.` }),
-    command("build", constant(courseBuildCommand()), { brief: message`Build a course release.` }),
-    command("diff", constant(courseDiffCommand()), { brief: message`Compare course releases.` }),
-    command("test", constant(courseTestCommand()), { brief: message`Test a course release.` }),
-    command("publish", constant(coursePublishCommand()), {
+    command("build", constant(staticCommands.courseBuild), {
+      brief: message`Build a course release.`,
+    }),
+    command("diff", constant(staticCommands.courseDiff), {
+      brief: message`Compare course releases.`,
+    }),
+    command("test", constant(staticCommands.courseTest), {
+      brief: message`Test a course release.`,
+    }),
+    command("publish", constant(staticCommands.coursePublish), {
       brief: message`Publish a course release.`,
     }),
   ),
@@ -42,7 +42,7 @@ const parser = or(
     ),
     { brief: message`Inspect and update repository dependency versions.` },
   ),
-  command("inspect", constant(inspectCommand()), {
+  command("inspect", constant(staticCommands.inspect), {
     brief: message`Inspect published releases, workers, and queues.`,
   }),
 );

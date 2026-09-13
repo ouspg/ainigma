@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
+import { parseSync } from "@optique/core/parser";
 
-import { parseCheck, type CheckCommand, type Input, type Output } from "./check.ts";
+import type { CheckCommand, Input, Output } from "../domain/check-command.ts";
+import { checkCommandParser } from "./check.ts";
+
+const parseCheck = (argv: readonly string[]) => parseSync(checkCommandParser, argv);
 
 function commandFor(argv: readonly string[]): CheckCommand {
   const result = parseCheck(argv);

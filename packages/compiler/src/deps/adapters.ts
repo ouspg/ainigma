@@ -1,85 +1,122 @@
 import type {
   DependencyCandidateProbe,
+  DependencyAdapter,
   DependencyInspection,
   DependencyResolutionRoot,
-  DependencyUpdate,
   ManagerFailure,
+  PlannedDependencyUpdate,
   ProcessExecutor,
+  PackageName,
 } from "../domain/dependency-update.ts";
 import { cargoDependencyAdapter } from "./cargo.ts";
 import { npmDependencyAdapter } from "./npm.ts";
-import type { UpdatableDependencyAdapter } from "./update.ts";
 
-export function dependencyAdapter(
-  repositoryRoot: string,
-  resolutionRoot: DependencyResolutionRoot,
-): UpdatableDependencyAdapter | undefined {
-  switch (resolutionRoot.manager) {
-    case "npm":
-      return npmDependencyAdapter(repositoryRoot);
-    case "cargo":
-      return cargoDependencyAdapter(repositoryRoot);
-    case "deno":
-    case "nix":
-      return undefined;
-  }
-}
+type InspectedResolutionRoot =
+  | {
+      readonly kind: "npm";
+      readonly resolutionRoot: DependencyResolutionRoot<"npm">;
+      readonly adapter: DependencyAdapter<"npm">;
+      readonly inspection: DependencyInspection<"npm">;
+    }
+  | {
+      readonly kind: "cargo";
+      readonly resolutionRoot: DependencyResolutionRoot<"cargo">;
+      readonly adapter: DependencyAdapter<"cargo">;
+      readonly inspection: DependencyInspection<"cargo">;
+    }
+  | {
+      readonly kind: "unsupported";
+      readonly resolutionRoot: DependencyResolutionRoot<"deno" | "nix">;
+      readonly inspection: DependencyInspection<"deno" | "nix">;
+    };
 
-export function inspectResolutionRoot(
+export async function inspectResolutionRoot(
   repositoryRoot: string,
   resolutionRoot: DependencyResolutionRoot,
   executor: ProcessExecutor,
-  packageNames: readonly string[] = [],
-): Promise<DependencyInspection> {
-  const adapter = dependencyAdapter(repositoryRoot, resolutionRoot);
-  if (adapter !== undefined) return adapter.inspect({ resolutionRoot, packageNames }, executor);
-  const abnormality: ManagerFailure = {
+  packageNames: readonly PackageName[] = [],
+): Promise<InspectedResolutionRoot> {
+  if (resolutionRoot.manager === "npm") {
+    const adapter = npmDependencyAdapter(repositoryRoot);
+    return {
+      kind: "npm",
+      resolutionRoot,
+      adapter,
+      inspection: await adapter.inspect({ resolutionRoot, packageNames }, executor),
+    };
+  }
+  if (resolutionRoot.manager === "cargo") {
+    const adapter = cargoDependencyAdapter(repositoryRoot);
+    return {
+      kind: "cargo",
+      resolutionRoot,
+      adapter,
+      inspection: await adapter.inspect({ resolutionRoot, packageNames }, executor),
+    };
+  }
+  if (packageNames.length > 0) {
+    return {
+      kind: "unsupported",
+      resolutionRoot,
+      inspection: { updates: [], abnormalities: [] },
+    };
+  }
+  const abnormality: ManagerFailure<"deno" | "nix"> = {
     kind: "manager.capability.unavailable",
     manager: resolutionRoot.manager,
     capability: "inspect",
     message: `Dependency inspection is not implemented for ${resolutionRoot.manager}.`,
   };
-  return Promise.resolve({
-    kind: "dependency-inspection",
-    updates: [],
-    abnormalities: [abnormality],
-  });
+  return {
+    kind: "unsupported",
+    resolutionRoot,
+    inspection: { updates: [], abnormalities: [abnormality] },
+  };
 }
 
 export function probeDependencyCandidate(
   repositoryRoot: string,
-  update: DependencyUpdate,
+  update: PlannedDependencyUpdate,
   executor: ProcessExecutor,
 ): Promise<DependencyCandidateProbe> {
-  const candidateVersion = update.versions.latest;
-  const request = {
-    resolutionRoot: update.resolutionRoot,
-    project: update.project,
-    packageName: update.packageName,
-    candidateVersion: candidateVersion ?? "unknown",
-  };
-  const adapter = dependencyAdapter(repositoryRoot, update.resolutionRoot);
-  if (candidateVersion !== undefined && adapter !== undefined) {
-    return adapter.probe(request, executor);
+  const dependency = update.dependency;
+  const resolutionRoot = dependency.resolutionRoot;
+  if (resolutionRoot.manager === "npm") {
+    return npmDependencyAdapter(repositoryRoot).probe(
+      {
+        resolutionRoot,
+        project: dependency.project,
+        packageName: dependency.packageName,
+        candidateVersion: update.target.version,
+      },
+      executor,
+    );
   }
+  if (resolutionRoot.manager === "cargo") {
+    return cargoDependencyAdapter(repositoryRoot).probe(
+      {
+        resolutionRoot,
+        project: dependency.project,
+        packageName: dependency.packageName,
+        candidateVersion: update.target.version,
+      },
+      executor,
+    );
+  }
+  const request = {
+    resolutionRoot,
+    project: dependency.project,
+    packageName: dependency.packageName,
+    candidateVersion: update.target.version,
+  };
   return Promise.resolve({
     kind: "candidate.failed",
     request,
-    error:
-      candidateVersion === undefined
-        ? {
-            kind: "manager.output.invalid",
-            manager: update.manager,
-            executable: update.manager,
-            message: "A major candidate has no latest version.",
-            stdout: "",
-            stderr: "",
-          }
-        : {
-            kind: "manager.capability.unavailable",
-            manager: update.manager,
-            capability: "probe",
-            message: `Dependency probing is not implemented for ${update.manager}.`,
-          },
+    error: {
+      kind: "manager.capability.unavailable",
+      manager: dependency.resolutionRoot.manager,
+      capability: "probe",
+      message: `Dependency probing is not implemented for ${dependency.resolutionRoot.manager}.`,
+    },
   });
 }

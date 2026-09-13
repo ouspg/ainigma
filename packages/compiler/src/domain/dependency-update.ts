@@ -12,24 +12,29 @@ export const projectPathSchema = z
 
 export type ProjectPath = z.output<typeof projectPathSchema>;
 
+export const resolutionRootIdSchema = z.string().min(1).brand<"DependencyResolutionRootId">();
+type DependencyResolutionRootId = z.output<typeof resolutionRootIdSchema>;
+
 export const packageManagerSchema = z.enum(["npm", "cargo", "deno", "nix"]);
 export type PackageManager = z.output<typeof packageManagerSchema>;
 
-export type DependencyDefinitionKind =
-  | "node.manifest"
-  | "node.lockfile"
-  | "cargo.manifest"
-  | "cargo.lockfile"
-  | "deno.manifest"
-  | "deno.lockfile"
-  | "nix.manifest"
-  | "nix.lockfile";
-
-export type DependencyDefinition = {
-  readonly path: ProjectPath;
-  readonly kind: DependencyDefinitionKind;
-  readonly manager: PackageManager;
+type DependencyDefinitionKinds = {
+  readonly npm: "node.manifest" | "node.lockfile";
+  readonly cargo: "cargo.manifest" | "cargo.lockfile";
+  readonly deno: "deno.manifest" | "deno.lockfile";
+  readonly nix: "nix.manifest" | "nix.lockfile";
 };
+
+export type DependencyDefinition<M extends PackageManager = PackageManager> =
+  M extends PackageManager
+    ? {
+        readonly path: ProjectPath;
+        readonly kind: DependencyDefinitionKinds[M];
+        readonly manager: M;
+      }
+    : never;
+
+export type DependencyDefinitionKind = DependencyDefinition["kind"];
 
 export type DependencyInventory = {
   readonly resolutionRoots: readonly DependencyResolutionRoot[];
@@ -37,133 +42,119 @@ export type DependencyInventory = {
   readonly abnormalities: readonly DependencyInventoryAbnormality[];
 };
 
-export type DependencyInventoryAbnormality =
+export type DependencyInventoryAbnormality = { readonly message: string } & (
+  | { readonly kind: "inventory.failed" }
   | {
       readonly kind: "configuration.definition.missing";
       readonly path: ProjectPath;
-      readonly message: string;
     }
   | {
       readonly kind: "configuration.definition.manager-mismatch";
       readonly path: ProjectPath;
       readonly configuredManager: PackageManager;
       readonly detectedManager: PackageManager;
-      readonly message: string;
     }
   | {
       readonly kind: "configuration.definition.kind-mismatch";
       readonly path: ProjectPath;
       readonly expectedKind: DependencyDefinitionKind;
       readonly detectedKind: DependencyDefinitionKind;
-      readonly message: string;
-    };
+    }
+);
 
-export type DependencyClassification = "compatible" | "major" | "unknown" | "inspection-failed";
+export const packageNameSchema = z.string().min(1).brand<"PackageName">();
+export type PackageName = z.output<typeof packageNameSchema>;
 
-export type DependencyVersions = {
-  readonly current: string | undefined;
-  readonly wanted: string | undefined;
-  readonly latest: string | undefined;
-};
+export const dependencyVersionSchema = z.string().min(1).brand<"DependencyVersion">();
+export type DependencyVersion = z.output<typeof dependencyVersionSchema>;
 
-export type DependencyVersionSource =
-  | { readonly kind: "registry" }
-  | { readonly kind: "lockfile"; readonly reason: string }
-  | { readonly kind: "reference"; readonly reason: string };
+export type DependencyCandidates =
+  | { readonly kind: "compatible"; readonly compatible: DependencyVersion }
+  | { readonly kind: "major"; readonly major: DependencyVersion }
+  | {
+      readonly kind: "compatible-and-major";
+      readonly compatible: DependencyVersion;
+      readonly major: DependencyVersion;
+    }
+  | { readonly kind: "unknown"; readonly reason: string };
 
-export type DependencyUpdate = {
+export type DependencyUpdate<M extends PackageManager = PackageManager> = {
   readonly project: DependencyProject;
-  readonly resolutionRoot: DependencyResolutionRoot;
-  readonly manager: PackageManager;
-  readonly packageName: string;
-  readonly versions: DependencyVersions;
-  readonly versionSource: DependencyVersionSource;
-  readonly classification: DependencyClassification;
-  readonly manifest: ProjectPath;
-  readonly lockfile: ProjectPath | undefined;
+  readonly resolutionRoot: DependencyResolutionRoot<M>;
+  readonly packageName: PackageName;
+  readonly current: DependencyVersion | undefined;
+  readonly candidates: DependencyCandidates;
 };
 
 export type DependencyProject = {
   readonly path: ProjectPath;
-  readonly manager: PackageManager;
   readonly manifest: ProjectPath;
 };
 
-export type DependencyResolutionRoot = {
-  readonly id: string;
-  readonly path: ProjectPath;
-  readonly manager: PackageManager;
-  readonly manifest: ProjectPath;
-  readonly lockfile: ProjectPath | undefined;
-  readonly projects: readonly DependencyProject[];
-};
-
-export type DependencyInspectionRequest = {
-  readonly resolutionRoot: DependencyResolutionRoot;
-  readonly packageNames: readonly string[];
-};
-
-export type DependencyUpdatePlan = {
-  readonly includeCompatible: boolean;
-  readonly approvedMajorUpdates: readonly DependencyUpdateSelection[];
-};
-
-export type DependencyUpdateSelection = {
-  readonly resolutionRootId: string;
-  readonly projectPath: ProjectPath;
-  readonly packageName: string;
-  readonly candidateVersion: string;
-};
-
-export function majorUpdateSelection(update: DependencyUpdate): DependencyUpdateSelection {
-  const candidateVersion = update.versions.latest;
-  if (candidateVersion === undefined) {
-    throw new Error(`Dependency update has no candidate version: ${update.packageName}`);
-  }
-  return {
-    resolutionRootId: update.resolutionRoot.id,
-    projectPath: update.project.path,
-    packageName: update.packageName,
-    candidateVersion,
+export type DependencyResolutionRoot<M extends PackageManager = PackageManager> = {
+  readonly [Manager in M]: {
+    readonly id: DependencyResolutionRootId;
+    readonly path: ProjectPath;
+    readonly manager: Manager;
+    readonly manifest: ProjectPath;
+    readonly lockfile: ProjectPath | undefined;
+    readonly projects: readonly DependencyProject[];
   };
-}
+}[M];
 
-export type ManagerFailure =
+export type DependencyInspectionRequest<M extends PackageManager = PackageManager> = {
+  readonly resolutionRoot: DependencyResolutionRoot<M>;
+  readonly packageNames: readonly PackageName[];
+};
+
+export type DependencyCandidate =
+  | { readonly kind: "compatible"; readonly version: DependencyVersion }
+  | { readonly kind: "major"; readonly version: DependencyVersion };
+
+export type PlannedDependencyUpdate<M extends PackageManager = PackageManager> = {
+  readonly dependency: DependencyUpdate<M>;
+  readonly target: DependencyCandidate;
+};
+
+export type ManagerFailure<M extends PackageManager = PackageManager> = {
+  readonly manager: M;
+  readonly message: string;
+} & (
   | {
       readonly kind: "manager.unavailable";
-      readonly manager: PackageManager;
       readonly executable: string;
-      readonly message: string;
     }
   | {
       readonly kind: "manager.failed";
-      readonly manager: PackageManager;
       readonly executable: string;
-      readonly exitCode: number | null;
+      readonly exitCode: number;
       readonly stdout: string;
       readonly stderr: string;
-      readonly message: string;
     }
   | {
       readonly kind: "manager.output.invalid";
-      readonly manager: PackageManager;
       readonly executable: string;
-      readonly message: string;
       readonly stdout: string;
       readonly stderr: string;
     }
   | {
       readonly kind: "manager.capability.unavailable";
-      readonly manager: PackageManager;
       readonly capability: "inspect" | "probe" | "update";
-      readonly message: string;
-    };
+    }
+  | {
+      readonly kind: "manager.update.incomplete";
+      readonly project: ProjectPath;
+      readonly packageName: PackageName;
+      readonly expected: DependencyVersion;
+      readonly actual: DependencyVersion | undefined;
+    }
+);
 
-export type DependencyCandidateProbeRequest = {
-  readonly resolutionRoot: DependencyResolutionRoot;
+export type DependencyCandidateProbeRequest<M extends PackageManager = PackageManager> = {
+  readonly resolutionRoot: DependencyResolutionRoot<M>;
   readonly project: DependencyProject;
-  readonly packageName: string;
-  readonly candidateVersion: string;
+  readonly packageName: PackageName;
+  readonly candidateVersion: DependencyVersion;
 };
 
 export type CandidateRejectionDiagnostic =
@@ -175,15 +166,15 @@ export type CandidateRejectionDiagnostic =
       readonly detail: string | undefined;
     };
 
-export type DependencyCandidateProbe =
+export type DependencyCandidateProbe<M extends PackageManager = PackageManager> =
   | {
       readonly kind: "candidate.resolvable";
-      readonly request: DependencyCandidateProbeRequest;
-      readonly verification: "resolution-only" | "compiled";
+      readonly request: DependencyCandidateProbeRequest<M>;
+      readonly verification: "resolution-only";
     }
   | {
       readonly kind: "candidate.rejected";
-      readonly request: DependencyCandidateProbeRequest;
+      readonly request: DependencyCandidateProbeRequest<M>;
       readonly exitCode: number;
       readonly stdout: string;
       readonly stderr: string;
@@ -191,22 +182,37 @@ export type DependencyCandidateProbe =
     }
   | {
       readonly kind: "candidate.failed";
-      readonly request: DependencyCandidateProbeRequest;
-      readonly error: ManagerFailure;
+      readonly request: DependencyCandidateProbeRequest<M>;
+      readonly error: ManagerFailure<M>;
     };
 
-export type DependencyInspection = {
-  readonly kind: "dependency-inspection";
-  readonly updates: readonly DependencyUpdate[];
-  readonly abnormalities: readonly ManagerFailure[];
+export type DependencyInspection<M extends PackageManager = PackageManager> = {
+  readonly updates: readonly DependencyUpdate<M>[];
+  readonly abnormalities: readonly ManagerFailure<M>[];
 };
 
-export type DependencyUpdateRun = {
-  readonly kind: "dependency-update-run";
-  readonly before: DependencyInspection;
-  readonly after: DependencyInspection;
-  readonly abnormalities: readonly ManagerFailure[];
+export type DependencyUpdateRun<M extends PackageManager = PackageManager> = {
+  readonly planned: readonly PlannedDependencyUpdate<M>[];
+  readonly before: DependencyInspection<M>;
+  readonly after: DependencyInspection<M>;
+  readonly abnormalities: readonly ManagerFailure<M>[];
 };
+
+type SupportedResolutionUpdate<M extends "npm" | "cargo"> = M extends PackageManager
+  ? {
+      readonly kind: "supported";
+      readonly resolutionRoot: DependencyResolutionRoot<M>;
+      readonly run: DependencyUpdateRun<M>;
+    }
+  : never;
+
+export type DependencyResolutionUpdate =
+  | SupportedResolutionUpdate<"npm" | "cargo">
+  | {
+      readonly kind: "unsupported";
+      readonly resolutionRoot: DependencyResolutionRoot<"deno" | "nix">;
+      readonly abnormalities: readonly ManagerFailure<"deno" | "nix">[];
+    };
 
 export type ProcessInvocation = {
   readonly executable: string;
@@ -231,39 +237,25 @@ export type ProcessExecutor = {
   readonly run: (invocation: ProcessInvocation) => Promise<ProcessResult>;
 };
 
-export type InspectDependencies = (
-  request: DependencyInspectionRequest,
-  executor: ProcessExecutor,
-) => Promise<DependencyInspection>;
-
-export type ApplyDependencyUpdates = (
-  request: {
-    readonly resolutionRoot: DependencyResolutionRoot;
-    readonly updates: readonly DependencyUpdate[];
-  },
-  executor: ProcessExecutor,
-) => Promise<readonly ManagerFailure[]>;
-
-export type ProbeDependencyCandidate = (
-  request: DependencyCandidateProbeRequest,
-  executor: ProcessExecutor,
-) => Promise<DependencyCandidateProbe>;
-
-export type NpmDependencyAdapter = {
-  readonly manager: "npm";
-  readonly inspect: InspectDependencies;
-  readonly probe: ProbeDependencyCandidate;
-  readonly apply: ApplyDependencyUpdates;
+export type DependencyAdapter<M extends PackageManager> = {
+  readonly inspect: (
+    request: DependencyInspectionRequest<M>,
+    executor: ProcessExecutor,
+  ) => Promise<DependencyInspection<M>>;
+  readonly probe: (
+    request: DependencyCandidateProbeRequest<M>,
+    executor: ProcessExecutor,
+  ) => Promise<DependencyCandidateProbe<M>>;
+  readonly apply: (
+    request: {
+      readonly resolutionRoot: DependencyResolutionRoot<M>;
+      readonly updates: readonly PlannedDependencyUpdate<M>[];
+    },
+    executor: ProcessExecutor,
+  ) => Promise<readonly ManagerFailure<M>[]>;
 };
 
-export type CargoDependencyAdapter = {
-  readonly manager: "cargo";
-  readonly inspect: InspectDependencies;
-  readonly probe: ProbeDependencyCandidate;
-  readonly apply: ApplyDependencyUpdates;
-};
-
-export type DependencyOutput = "human" | "json";
+type DependencyOutput = "human" | "json";
 
 export const logLevelSchema = z.enum(["silent", "debug"]);
 export type LogLevel = z.output<typeof logLevelSchema>;
@@ -281,37 +273,21 @@ export type DependencyCheckCommand = {
   readonly logLevel: LogLevel | undefined;
 };
 
-export type MajorUpdateApproval =
-  | { readonly kind: "none" }
-  | { readonly kind: "interactive" }
-  | { readonly kind: "packages"; readonly packageNames: readonly string[] };
+export const packageNamesSchema = z.tuple([packageNameSchema], packageNameSchema).readonly();
+type PackageNames = z.output<typeof packageNamesSchema>;
+
+export type DependencyUpdateMode =
+  | { readonly kind: "compatible.all" }
+  | { readonly kind: "compatible.packages"; readonly packageNames: PackageNames }
+  | { readonly kind: "major.interactive" }
+  | { readonly kind: "major.packages"; readonly packageNames: PackageNames };
 
 export type DependencyUpdateCommand = {
   readonly kind: "deps.update";
-  readonly selection: DependencySelection;
-  readonly majorUpdateApproval: MajorUpdateApproval;
-  readonly packageNames: readonly string[];
+  readonly managers: readonly PackageManager[];
+  readonly mode: DependencyUpdateMode;
   readonly output: DependencyOutput;
   readonly logLevel: LogLevel | undefined;
 };
 
 export type DependencyCommand = DependencyCheckCommand | DependencyUpdateCommand;
-
-export function dependencyCheckCommand(
-  selection: DependencySelection,
-  probeMajor: boolean,
-  output: DependencyOutput,
-  logLevel: LogLevel | undefined,
-): DependencyCheckCommand {
-  return { kind: "deps.check", selection, probeMajor, output, logLevel };
-}
-
-export function dependencyUpdateCommand(
-  selection: DependencySelection,
-  majorUpdateApproval: MajorUpdateApproval,
-  packageNames: readonly string[],
-  output: DependencyOutput,
-  logLevel: LogLevel | undefined,
-): DependencyUpdateCommand {
-  return { kind: "deps.update", selection, majorUpdateApproval, packageNames, output, logLevel };
-}

@@ -5,27 +5,37 @@ import { z } from "zod";
 
 import type {
   CandidateRejectionDiagnostic,
+  DependencyAdapter,
   DependencyCandidateProbe,
   DependencyInspection,
   DependencyInspectionRequest,
   DependencyProject,
   DependencyUpdate,
   ManagerFailure,
-  NpmDependencyAdapter,
   ProcessResult,
 } from "../domain/dependency-update.ts";
+import { packageNameSchema } from "../domain/dependency-update.ts";
+import { err, ok, type Result } from "../domain/result.ts";
+import { invalidManagerOutput, managerFailed, managerUnavailable } from "./manager-failure.ts";
 import { runResolutionProbe } from "./probe.ts";
-import { classifyDependencyUpdate } from "./versions.ts";
+import { dependencyVersions } from "./versions.ts";
 
-const packageManifestSchema = z.object({ name: z.string().min(1) });
+const dependencySectionSchema = z.record(z.string().min(1), z.string());
+const packageManifestSchema = z.object({
+  name: z.string().min(1),
+  dependencies: dependencySectionSchema.optional(),
+  devDependencies: dependencySectionSchema.optional(),
+  optionalDependencies: dependencySectionSchema.optional(),
+  peerDependencies: dependencySectionSchema.optional(),
+});
 const outdatedEntrySchema = z.object({
-  current: z.string().optional(),
-  wanted: z.string().optional(),
-  latest: z.string().optional(),
+  current: z.string().min(1).optional(),
+  wanted: z.string().min(1).optional(),
+  latest: z.string().min(1).optional(),
   dependent: z.union([z.string(), z.array(z.string())]).optional(),
 });
 const outdatedSchema = z.record(
-  z.string(),
+  z.string().min(1),
   z.union([outdatedEntrySchema, z.array(outdatedEntrySchema)]),
 );
 const npmErrorSchema = z.object({
@@ -36,7 +46,12 @@ const npmErrorSchema = z.object({
   }),
 });
 
-type NpmProject = { readonly project: DependencyProject; readonly packageName: string };
+type OutdatedEntry = z.output<typeof outdatedEntrySchema>;
+type NpmProject = {
+  readonly project: DependencyProject;
+  readonly packageName: string;
+  readonly dependencyNames: readonly string[];
+};
 
 function npmRejectionDiagnostic(stdout: string): CandidateRejectionDiagnostic {
   let source: unknown;
@@ -55,64 +70,82 @@ function npmRejectionDiagnostic(stdout: string): CandidateRejectionDiagnostic {
   };
 }
 
-function explainNpmProbe(probe: DependencyCandidateProbe): DependencyCandidateProbe {
+function explainNpmProbe(probe: DependencyCandidateProbe<"npm">): DependencyCandidateProbe<"npm"> {
   if (probe.kind !== "candidate.rejected") return probe;
   return { ...probe, diagnostic: npmRejectionDiagnostic(probe.stdout) };
-}
-
-function unavailable(message: string): ManagerFailure {
-  return { kind: "manager.unavailable", manager: "npm", executable: "npm", message };
-}
-
-function failure(
-  kind: "manager.failed" | "manager.output.invalid",
-  message: string,
-  result?: Extract<ProcessResult, { readonly kind: "process.completed" }>,
-): ManagerFailure {
-  return {
-    kind,
-    manager: "npm",
-    executable: "npm",
-    ...(result === undefined
-      ? { exitCode: null, stdout: "", stderr: "" }
-      : { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr }),
-    message,
-  };
 }
 
 async function npmProjects(
   repositoryRoot: string,
   projects: readonly DependencyProject[],
-): Promise<
-  | { readonly kind: "projects"; readonly projects: readonly NpmProject[] }
-  | { readonly kind: "failure"; readonly failure: ManagerFailure }
-> {
+): Promise<Result<readonly NpmProject[], ManagerFailure<"npm">>> {
   try {
-    return {
-      kind: "projects",
-      projects: await Promise.all(
+    return ok(
+      await Promise.all(
         projects.map(async (project) => {
           const source: unknown = JSON.parse(
             await readFile(join(repositoryRoot, project.manifest), "utf8"),
           );
-          return { project, packageName: packageManifestSchema.parse(source).name };
+          const manifest = packageManifestSchema.parse(source);
+          return {
+            project,
+            packageName: manifest.name,
+            dependencyNames: [
+              ...new Set(
+                [
+                  manifest.dependencies,
+                  manifest.devDependencies,
+                  manifest.optionalDependencies,
+                  manifest.peerDependencies,
+                ].flatMap((section) => (section === undefined ? [] : Object.keys(section))),
+              ),
+            ],
+          };
         }),
       ),
-    };
+    );
   } catch (error: unknown) {
-    return {
-      kind: "failure",
-      failure: failure(
-        "manager.output.invalid",
+    return err(
+      invalidManagerOutput(
+        "npm",
+        "npm",
         `Cannot read a configured npm package manifest: ${String(error)}`,
       ),
-    };
+    );
   }
 }
 
-function dependents(entry: z.output<typeof outdatedEntrySchema>): readonly string[] {
+function dependents(entry: OutdatedEntry): readonly string[] {
   if (entry.dependent === undefined) return [];
   return typeof entry.dependent === "string" ? [entry.dependent] : entry.dependent;
+}
+
+function versionKey(entry: OutdatedEntry): string {
+  return JSON.stringify([entry.current, entry.wanted, entry.latest]);
+}
+
+type EntryAssociation =
+  | { readonly kind: "matched"; readonly entry: OutdatedEntry }
+  | { readonly kind: "not-reported" }
+  | { readonly kind: "ambiguous" };
+
+function entryForProject(
+  entries: readonly OutdatedEntry[],
+  project: NpmProject,
+  ownerCount: number,
+): EntryAssociation {
+  const matched = entries.filter((entry) =>
+    dependents(entry).some((dependent) => projectForDependent([project], dependent).length > 0),
+  );
+  const hasDependentInformation = entries.some((entry) => dependents(entry).length > 0);
+  if (matched.length === 0 && hasDependentInformation) return { kind: "not-reported" };
+  if (matched.length === 0 && ownerCount > 1) return { kind: "ambiguous" };
+  const candidates = matched.length > 0 ? matched : entries;
+  const distinct = new Map(candidates.map((entry) => [versionKey(entry), entry]));
+  const entry = distinct.values().next().value;
+  return distinct.size === 1 && entry !== undefined
+    ? { kind: "matched", entry }
+    : { kind: "ambiguous" };
 }
 
 function projectForDependent(
@@ -134,80 +167,87 @@ function projectForDependent(
 }
 
 function normalizeOutdated(
-  request: DependencyInspectionRequest,
+  request: DependencyInspectionRequest<"npm">,
   projects: readonly NpmProject[],
-  source: string,
-): DependencyInspection {
+  result: Extract<ProcessResult, { readonly kind: "process.completed" }>,
+): DependencyInspection<"npm"> {
+  const source = result.stdout;
   let json: unknown;
   try {
     json = JSON.parse(source);
   } catch {
     return {
-      kind: "dependency-inspection",
       updates: [],
-      abnormalities: [failure("manager.output.invalid", "npm outdated produced invalid JSON.")],
+      abnormalities: [
+        invalidManagerOutput("npm", "npm", "npm outdated produced invalid JSON.", result),
+      ],
     };
   }
   const parsed = outdatedSchema.safeParse(json);
   if (!parsed.success) {
     return {
-      kind: "dependency-inspection",
       updates: [],
       abnormalities: [
-        failure(
-          "manager.output.invalid",
+        invalidManagerOutput(
+          "npm",
+          "npm",
           `npm outdated produced invalid JSON: ${parsed.error.message}`,
+          result,
         ),
       ],
     };
   }
-  const rootProject = projects.find(
-    (project) => project.project.path === request.resolutionRoot.path,
-  );
-  const updates: DependencyUpdate[] = [];
-  const abnormalities: ManagerFailure[] = [];
+  const updates: DependencyUpdate<"npm">[] = [];
+  const abnormalities: ManagerFailure<"npm">[] = [];
   for (const [packageName, rawEntries] of Object.entries(parsed.data)) {
-    if (request.packageNames.length > 0 && !request.packageNames.includes(packageName)) continue;
+    if (
+      request.packageNames.length > 0 &&
+      !request.packageNames.some((selected) => selected === packageName)
+    )
+      continue;
     const entries = Array.isArray(rawEntries) ? rawEntries : [rawEntries];
-    for (const entry of entries) {
-      const names = dependents(entry);
-      const affectedProjects =
-        names.length === 0
-          ? rootProject === undefined
-            ? []
-            : [rootProject]
-          : names.flatMap((name) => projectForDependent(projects, name));
-      if (affectedProjects.length === 0) {
+    const owners = projects.filter((project) => project.dependencyNames.includes(packageName));
+    if (owners.length === 0) {
+      const names = entries.flatMap(dependents);
+      abnormalities.push(
+        invalidManagerOutput(
+          "npm",
+          "npm",
+          `npm outdated could not associate ${packageName} with a configured project (dependent: ${names.join(", ") || "none"}).`,
+          result,
+        ),
+      );
+      continue;
+    }
+    for (const owner of owners) {
+      const association = entryForProject(entries, owner, owners.length);
+      if (association.kind === "not-reported") continue;
+      if (association.kind === "ambiguous") {
         abnormalities.push(
-          failure(
-            "manager.output.invalid",
-            `npm outdated could not associate ${packageName} with a configured project (dependent: ${names.join(", ") || "none"}).`,
+          invalidManagerOutput(
+            "npm",
+            "npm",
+            `npm outdated reported conflicting versions of ${packageName} that could not be associated with ${owner.project.path}.`,
+            result,
           ),
         );
         continue;
       }
-      for (const affectedProject of affectedProjects) {
-        const versions = { current: entry.current, wanted: entry.wanted, latest: entry.latest };
-        updates.push({
-          project: affectedProject.project,
-          resolutionRoot: request.resolutionRoot,
-          manager: "npm",
-          packageName,
-          versions,
-          versionSource: { kind: "registry" },
-          classification: classifyDependencyUpdate(versions),
-          manifest: affectedProject.project.manifest,
-          lockfile: request.resolutionRoot.lockfile,
-        });
-      }
+      const entry = association.entry;
+      const versions = dependencyVersions(entry.current, entry.wanted, entry.latest);
+      updates.push({
+        project: owner.project,
+        resolutionRoot: request.resolutionRoot,
+        packageName: packageNameSchema.parse(packageName),
+        ...versions,
+      });
     }
   }
-  return { kind: "dependency-inspection", updates, abnormalities };
+  return { updates, abnormalities };
 }
 
-export function npmDependencyAdapter(repositoryRoot: string): NpmDependencyAdapter {
+export function npmDependencyAdapter(repositoryRoot: string): DependencyAdapter<"npm"> {
   return {
-    manager: "npm",
     async probe(request, executor) {
       const workspaceSelection =
         request.project.path === request.resolutionRoot.path
@@ -235,8 +275,8 @@ export function npmDependencyAdapter(repositoryRoot: string): NpmDependencyAdapt
     },
     async inspect(request, executor) {
       const projects = await npmProjects(repositoryRoot, request.resolutionRoot.projects);
-      if (projects.kind === "failure") {
-        return { kind: "dependency-inspection", updates: [], abnormalities: [projects.failure] };
+      if (!projects.ok) {
+        return { updates: [], abnormalities: [projects.error] };
       }
       const result = await executor.run({
         executable: "npm",
@@ -251,22 +291,23 @@ export function npmDependencyAdapter(repositoryRoot: string): NpmDependencyAdapt
       });
       if (result.kind === "process.unavailable") {
         return {
-          kind: "dependency-inspection",
           updates: [],
-          abnormalities: [unavailable(result.message)],
+          abnormalities: [managerUnavailable("npm", "npm", result.message)],
         };
       }
       if (result.exitCode !== 0 && result.exitCode !== 1) {
         return {
-          kind: "dependency-inspection",
           updates: [],
-          abnormalities: [failure("manager.failed", "npm outdated failed.", result)],
+          abnormalities: [managerFailed("npm", "npm", "npm outdated failed.", result)],
         };
       }
-      return normalizeOutdated(request, projects.projects, result.stdout || "{}");
+      return normalizeOutdated(request, projects.value, result);
     },
     async apply(request, executor) {
-      const updatesByProject = Map.groupBy(request.updates, (update) => update.project.path);
+      const updatesByProject = Map.groupBy(
+        request.updates,
+        (update) => update.dependency.project.path,
+      );
       if (updatesByProject.size === 0) {
         return [];
       }
@@ -279,16 +320,7 @@ export function npmDependencyAdapter(repositoryRoot: string): NpmDependencyAdapt
           executable: "npm",
           arguments: [
             "install",
-            ...updates.map((update) => {
-              const version =
-                update.classification === "major" ? update.versions.latest : update.versions.wanted;
-              if (version === undefined) {
-                throw new Error(
-                  `Selected npm update has no candidate version: ${update.packageName}`,
-                );
-              }
-              return `${update.packageName}@${version}`;
-            }),
+            ...updates.map((update) => `${update.dependency.packageName}@${update.target.version}`),
             ...workspace,
           ],
           cwd: request.resolutionRoot.path,
@@ -296,8 +328,8 @@ export function npmDependencyAdapter(repositoryRoot: string): NpmDependencyAdapt
         if (result.kind === "process.completed" && result.exitCode === 0) continue;
         const abnormality =
           result.kind === "process.unavailable"
-            ? unavailable(result.message)
-            : failure("manager.failed", "npm install failed.", result);
+            ? managerUnavailable("npm", "npm", result.message)
+            : managerFailed("npm", "npm", "npm install failed.", result);
         return [abnormality];
       }
       return [];

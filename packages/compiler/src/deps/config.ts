@@ -6,24 +6,26 @@ import { z } from "zod";
 import {
   packageManagerSchema,
   projectPathSchema,
+  resolutionRootIdSchema,
   type DependencyProject,
   type DependencyResolutionRoot,
   type ProjectPath,
 } from "../domain/dependency-update.ts";
 
+const resolutionRootSchema = z
+  .strictObject({
+    id: resolutionRootIdSchema,
+    manager: packageManagerSchema,
+    manifest: projectPathSchema,
+    lockfile: projectPathSchema.optional(),
+    memberManifests: z.array(projectPathSchema).readonly().default([]),
+  })
+  .readonly();
+
 const configSchema = z
-  .object({
+  .strictObject({
     version: z.literal(1),
-    resolutionRoots: z.array(
-      z.object({
-        id: z.string().min(1),
-        manager: packageManagerSchema,
-        path: projectPathSchema,
-        manifest: projectPathSchema,
-        lockfile: projectPathSchema.optional(),
-        memberManifests: z.array(projectPathSchema).default([]),
-      }),
-    ),
+    resolutionRoots: z.array(resolutionRootSchema).readonly(),
   })
   .superRefine((config, context) => {
     const projectIds = new Set<string>();
@@ -51,9 +53,10 @@ const configSchema = z
         definitionOwners.add(path);
       }
     }
-  });
+  })
+  .readonly();
 
-export type DependencyInventoryConfig = z.output<typeof configSchema>;
+type DependencyInventoryConfig = z.output<typeof configSchema>;
 
 export async function readDependencyInventoryConfig(
   rootDirectory: string,
@@ -68,27 +71,19 @@ function projectPathForManifest(manifest: ProjectPath): ProjectPath {
   return projectPathSchema.parse(dirname(manifest) || ".");
 }
 
-function dependencyProject(
-  manager: DependencyResolutionRoot["manager"],
-  manifest: ProjectPath,
-): DependencyProject {
-  return { path: projectPathForManifest(manifest), manager, manifest };
+function dependencyProject(manifest: ProjectPath): DependencyProject {
+  return { path: projectPathForManifest(manifest), manifest };
 }
 
 export function configuredResolutionRoots(
   config: DependencyInventoryConfig,
 ): readonly DependencyResolutionRoot[] {
-  return config.resolutionRoots.map(
-    ({ id, path, manager, manifest, lockfile, memberManifests }) => ({
-      id,
-      path,
-      manager,
-      manifest,
-      lockfile,
-      projects: [
-        dependencyProject(manager, manifest),
-        ...memberManifests.map((memberManifest) => dependencyProject(manager, memberManifest)),
-      ],
-    }),
-  );
+  return config.resolutionRoots.map(({ id, manager, manifest, lockfile, memberManifests }) => ({
+    id,
+    path: projectPathForManifest(manifest),
+    manager,
+    manifest,
+    lockfile,
+    projects: [dependencyProject(manifest), ...memberManifests.map(dependencyProject)],
+  }));
 }

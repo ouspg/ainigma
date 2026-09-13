@@ -3,50 +3,38 @@ import { relative } from "node:path";
 import { z } from "zod";
 
 import type {
-  CargoDependencyAdapter,
+  DependencyAdapter,
   DependencyUpdate,
   ManagerFailure,
-  ProcessResult,
 } from "../domain/dependency-update.ts";
+import { packageNameSchema } from "../domain/dependency-update.ts";
+import { invalidManagerOutput, managerFailed, managerUnavailable } from "./manager-failure.ts";
 import { runResolutionProbe } from "./probe.ts";
-import { classifyDependencyUpdate } from "./versions.ts";
+import { dependencyVersions } from "./versions.ts";
 
 const outdatedSchema = z.object({
-  crate_name: z.string(),
+  crate_name: z.string().min(1),
   dependencies: z.array(
-    z.object({ name: z.string(), project: z.string(), compat: z.string(), latest: z.string() }),
+    z.object({
+      name: z.string().min(1),
+      project: z.string().min(1),
+      compat: z.string().min(1),
+      latest: z.string().min(1),
+    }),
   ),
 });
 const metadataSchema = z.object({
   packages: z.array(
     z.object({
-      id: z.string(),
-      name: z.string(),
-      manifest_path: z.string(),
-      dependencies: z.array(
-        z.object({ name: z.string(), rename: z.string().nullable().optional() }),
-      ),
+      id: z.string().min(1),
+      name: z.string().min(1),
+      manifest_path: z.string().min(1),
+      dependencies: z.array(z.object({ name: z.string().min(1) })),
     }),
   ),
-  workspace_members: z.array(z.string()),
+  workspace_members: z.array(z.string().min(1)),
 });
 const cargoEnvironment = { RUSTC_WRAPPER: "" };
-
-function abnormality(
-  message: string,
-  result: Extract<ProcessResult, { kind: "process.completed" }>,
-  executable = "cargo",
-): ManagerFailure {
-  return {
-    kind: "manager.failed",
-    manager: "cargo",
-    executable,
-    exitCode: result.exitCode,
-    stdout: result.stdout,
-    stderr: result.stderr,
-    message,
-  };
-}
 
 function lines(source: string): z.output<typeof outdatedSchema>[] | undefined {
   const results = source
@@ -65,9 +53,8 @@ function lines(source: string): z.output<typeof outdatedSchema>[] | undefined {
     : undefined;
 }
 
-export function cargoDependencyAdapter(repositoryRoot: string): CargoDependencyAdapter {
+export function cargoDependencyAdapter(repositoryRoot: string): DependencyAdapter<"cargo"> {
   return {
-    manager: "cargo",
     async inspect(request, executor) {
       const outdatedInvocation = {
         executable: "cargo",
@@ -86,17 +73,11 @@ export function cargoDependencyAdapter(repositoryRoot: string): CargoDependencyA
       const metadata = await metadataPromise;
       if (metadata.kind === "process.unavailable" || metadata.exitCode !== 0)
         return {
-          kind: "dependency-inspection",
           updates: [],
           abnormalities: [
             metadata.kind === "process.unavailable"
-              ? {
-                  kind: "manager.unavailable",
-                  manager: "cargo",
-                  executable: "cargo",
-                  message: metadata.message,
-                }
-              : abnormality("cargo metadata failed.", metadata),
+              ? managerUnavailable("cargo", "cargo", metadata.message)
+              : managerFailed("cargo", "cargo", "cargo metadata failed.", metadata),
           ],
         };
       let metadataJson: unknown;
@@ -108,9 +89,15 @@ export function cargoDependencyAdapter(repositoryRoot: string): CargoDependencyA
       const parsed = metadataSchema.safeParse(metadataJson);
       if (!parsed.success)
         return {
-          kind: "dependency-inspection",
           updates: [],
-          abnormalities: [abnormality("cargo metadata produced invalid JSON.", metadata)],
+          abnormalities: [
+            invalidManagerOutput(
+              "cargo",
+              "cargo",
+              "cargo metadata produced invalid JSON.",
+              metadata,
+            ),
+          ],
         };
       const workspacePackages = parsed.data.packages.filter((pkg) =>
         parsed.data.workspace_members.includes(pkg.id),
@@ -119,86 +106,79 @@ export function cargoDependencyAdapter(repositoryRoot: string): CargoDependencyA
         request.packageNames.length > 0 &&
         !workspacePackages.some((pkg) =>
           pkg.dependencies.some((dependency) =>
-            request.packageNames.includes(dependency.rename ?? dependency.name),
+            request.packageNames.some((selected) => selected === dependency.name),
           ),
         )
       ) {
-        return { kind: "dependency-inspection", updates: [], abnormalities: [] };
+        return { updates: [], abnormalities: [] };
       }
       const outdated = await (outdatedPromise ?? executor.run(outdatedInvocation));
       if (outdated.kind === "process.unavailable")
         return {
-          kind: "dependency-inspection",
           updates: [],
-          abnormalities: [
-            {
-              kind: "manager.unavailable",
-              manager: "cargo",
-              executable: "cargo-outdated",
-              message: outdated.message,
-            },
-          ],
+          abnormalities: [managerUnavailable("cargo", "cargo-outdated", outdated.message)],
         };
       if (outdated.exitCode !== 0)
         return {
-          kind: "dependency-inspection",
           updates: [],
-          abnormalities: [abnormality("cargo outdated failed.", outdated, "cargo-outdated")],
+          abnormalities: [
+            managerFailed("cargo", "cargo-outdated", "cargo outdated failed.", outdated),
+          ],
         };
       const entries = lines(outdated.stdout);
       if (entries === undefined)
         return {
-          kind: "dependency-inspection",
           updates: [],
           abnormalities: [
-            abnormality("cargo outdated produced invalid JSON.", outdated, "cargo-outdated"),
+            invalidManagerOutput(
+              "cargo",
+              "cargo-outdated",
+              "cargo outdated produced invalid JSON.",
+              outdated,
+            ),
           ],
         };
       const manifests = new Map(
         workspacePackages.map((pkg) => [pkg.name, relative(repositoryRoot, pkg.manifest_path)]),
       );
-      const abnormalities: ManagerFailure[] = [];
-      const updates: DependencyUpdate[] = entries.flatMap((entry) => {
+      const abnormalities: ManagerFailure<"cargo">[] = [];
+      const updates: DependencyUpdate<"cargo">[] = entries.flatMap((entry) => {
         const manifest = manifests.get(entry.crate_name);
         const project = request.resolutionRoot.projects.find(
           (candidate) => candidate.manifest === manifest,
         );
         if (project === undefined) {
-          abnormalities.push({
-            kind: "manager.output.invalid",
-            manager: "cargo",
-            executable: "cargo-outdated",
-            message: `cargo outdated could not associate workspace crate ${entry.crate_name} with a configured project.`,
-            stdout: outdated.stdout,
-            stderr: outdated.stderr,
-          });
+          abnormalities.push(
+            invalidManagerOutput(
+              "cargo",
+              "cargo-outdated",
+              `cargo outdated could not associate workspace crate ${entry.crate_name} with a configured project.`,
+              outdated,
+            ),
+          );
           return [];
         }
         return entry.dependencies
           .filter(
             (dependency) =>
-              request.packageNames.length === 0 || request.packageNames.includes(dependency.name),
+              request.packageNames.length === 0 ||
+              request.packageNames.some((selected) => selected === dependency.name),
           )
           .map((dependency) => {
-            const versions = {
-              current: dependency.project,
-              wanted: dependency.compat,
-              latest: dependency.latest,
-            };
+            const versions = dependencyVersions(
+              dependency.project,
+              dependency.compat,
+              dependency.latest,
+            );
             return {
               project,
               resolutionRoot: request.resolutionRoot,
-              manager: "cargo",
-              packageName: dependency.name,
-              versions,
-              versionSource: { kind: "lockfile", reason: "cargo-outdated" },
-              classification: classifyDependencyUpdate(versions),
-              manifest: project.manifest,
-              lockfile: request.resolutionRoot.lockfile,
+              packageName: packageNameSchema.parse(dependency.name),
+              ...versions,
             };
           });
       });
-      return { kind: "dependency-inspection", updates, abnormalities };
+      return { updates, abnormalities };
     },
     probe(request, executor) {
       return runResolutionProbe(
@@ -219,11 +199,30 @@ export function cargoDependencyAdapter(repositoryRoot: string): CargoDependencyA
       );
     },
     async apply(request, executor) {
-      const majorPackageNames = request.updates
-        .filter((update) => update.classification === "major")
-        .map((update) => update.packageName);
+      const targets = Map.groupBy(request.updates, ({ dependency }) => dependency.packageName);
+      for (const [packageName, updates] of targets) {
+        if (new Set(updates.map(({ target }) => target.version)).size > 1) {
+          return [
+            {
+              kind: "manager.capability.unavailable",
+              manager: "cargo",
+              capability: "update",
+              message: `Cargo cannot apply multiple versions of ${packageName} across one workspace in a single update.`,
+            },
+          ];
+        }
+      }
+      const packageSpecs = (kind: "compatible" | "major") => [
+        ...new Set(
+          request.updates
+            .filter((update) => update.target.kind === kind)
+            .map((update) => `${update.dependency.packageName}@${update.target.version}`),
+        ),
+      ];
+      const majorPackages = packageSpecs("major");
+      const compatiblePackages = packageSpecs("compatible");
       const invocations = [
-        ...(majorPackageNames.length === 0
+        ...(majorPackages.length === 0
           ? []
           : [
               [
@@ -232,10 +231,21 @@ export function cargoDependencyAdapter(repositoryRoot: string): CargoDependencyA
                 "ignore",
                 "--incompatible",
                 "allow",
-                ...majorPackageNames.flatMap((packageName) => ["--package", packageName]),
+                ...majorPackages.flatMap((packageName) => ["--package", packageName]),
               ],
             ]),
-        ["upgrade", "--compatible", "allow", "--incompatible", "ignore"],
+        ...(compatiblePackages.length === 0
+          ? []
+          : [
+              [
+                "upgrade",
+                "--compatible",
+                "allow",
+                "--incompatible",
+                "ignore",
+                ...compatiblePackages.flatMap((packageName) => ["--package", packageName]),
+              ],
+            ]),
       ];
       for (const arguments_ of invocations) {
         const result = await executor.run({
@@ -247,13 +257,8 @@ export function cargoDependencyAdapter(repositoryRoot: string): CargoDependencyA
         if (result.kind === "process.completed" && result.exitCode === 0) continue;
         return [
           result.kind === "process.unavailable"
-            ? {
-                kind: "manager.unavailable",
-                manager: "cargo",
-                executable: "cargo-upgrade",
-                message: result.message,
-              }
-            : abnormality("cargo upgrade failed.", result, "cargo-upgrade"),
+            ? managerUnavailable("cargo", "cargo-upgrade", result.message)
+            : managerFailed("cargo", "cargo-upgrade", "cargo upgrade failed.", result),
         ];
       }
       return [];

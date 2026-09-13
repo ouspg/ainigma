@@ -5,18 +5,23 @@ import type {
   ProcessExecutor,
   ProcessInvocation,
 } from "../domain/dependency-update.ts";
-import { projectPathSchema } from "../domain/dependency-update.ts";
+import {
+  dependencyVersionSchema,
+  packageNameSchema,
+  projectPathSchema,
+  resolutionRootIdSchema,
+} from "../domain/dependency-update.ts";
 import { cargoDependencyAdapter } from "./cargo.ts";
 
-function cargoRoot(): DependencyResolutionRoot {
+function cargoRoot(): DependencyResolutionRoot<"cargo"> {
   const path = projectPathSchema.parse(".");
   return {
-    id: "cargo-workspace",
+    id: resolutionRootIdSchema.parse("cargo-workspace"),
     path,
     manager: "cargo",
     manifest: projectPathSchema.parse("Cargo.toml"),
     lockfile: projectPathSchema.parse("Cargo.lock"),
-    projects: [{ path, manager: "cargo", manifest: projectPathSchema.parse("Cargo.toml") }],
+    projects: [{ path, manifest: projectPathSchema.parse("Cargo.toml") }],
   };
 }
 
@@ -62,8 +67,8 @@ describe("Cargo candidate probe", () => {
     expect(inspection.abnormalities).toEqual([]);
     expect(inspection.updates[0]).toMatchObject({
       packageName: "serde",
-      classification: "compatible",
-      versions: { current: "1.0.0", wanted: "1.0.1", latest: "2.0.0" },
+      current: "1.0.0",
+      candidates: { kind: "compatible-and-major", compatible: "1.0.1", major: "2.0.0" },
     });
   });
 
@@ -87,8 +92,8 @@ describe("Cargo candidate probe", () => {
       {
         resolutionRoot,
         project,
-        packageName: "serde",
-        candidateVersion: "2.0.0",
+        packageName: packageNameSchema.parse("serde"),
+        candidateVersion: dependencyVersionSchema.parse("2.0.0"),
       },
       executor,
     );
@@ -116,23 +121,61 @@ describe("Cargo candidate probe", () => {
     const resolutionRoot = cargoRoot();
     const project = resolutionRoot.projects[0];
     if (project === undefined) throw new Error("expected Cargo root project");
-    const update = {
+    const dependency = (name: string) => ({
       project,
       resolutionRoot,
-      manager: "cargo" as const,
-      packageName: "serde",
-      versions: { current: "1.0.0", wanted: "1.0.0", latest: "2.0.0" },
-      versionSource: { kind: "lockfile" as const, reason: "cargo-outdated" },
-      classification: "major" as const,
-      manifest: project.manifest,
-      lockfile: resolutionRoot.lockfile,
-    };
+      packageName: packageNameSchema.parse(name),
+      current: dependencyVersionSchema.parse("1.0.0"),
+      candidates: { kind: "unknown" as const, reason: "test plan owns the exact target" },
+    });
+    const updates = [
+      {
+        dependency: dependency("serde"),
+        target: { kind: "major" as const, version: dependencyVersionSchema.parse("2.0.0") },
+      },
+      {
+        dependency: dependency("regex"),
+        target: { kind: "major" as const, version: dependencyVersionSchema.parse("2.0.0") },
+      },
+      {
+        dependency: dependency("tokio"),
+        target: { kind: "compatible" as const, version: dependencyVersionSchema.parse("1.1.0") },
+      },
+    ];
     await expect(
-      cargoDependencyAdapter("../..").apply({ resolutionRoot, updates: [update] }, executor),
+      cargoDependencyAdapter("../..").apply({ resolutionRoot, updates }, executor),
     ).resolves.toEqual([]);
     expect(calls.map((call) => call.arguments)).toEqual([
-      ["upgrade", "--compatible", "ignore", "--incompatible", "allow", "--package", "serde"],
-      ["upgrade", "--compatible", "allow", "--incompatible", "ignore"],
+      [
+        "upgrade",
+        "--compatible",
+        "ignore",
+        "--incompatible",
+        "allow",
+        "--package",
+        "serde@2.0.0",
+        "--package",
+        "regex@2.0.0",
+      ],
+      ["upgrade", "--compatible", "allow", "--incompatible", "ignore", "--package", "tokio@1.1.0"],
     ]);
+    const serde = updates[0];
+    if (serde === undefined) throw new Error("expected serde update");
+    await expect(
+      cargoDependencyAdapter("../..").apply(
+        {
+          resolutionRoot,
+          updates: [
+            serde,
+            {
+              dependency: dependency("serde"),
+              target: { kind: "major", version: dependencyVersionSchema.parse("3.0.0") },
+            },
+          ],
+        },
+        executor,
+      ),
+    ).resolves.toMatchObject([{ kind: "manager.capability.unavailable", capability: "update" }]);
+    expect(calls).toHaveLength(2);
   });
 });

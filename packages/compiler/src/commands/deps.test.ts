@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { parseSync } from "@optique/core/parser";
 
-import type { CargoDependencyAdapter, NpmDependencyAdapter } from "../domain/dependency-update.ts";
+import type { DependencyAdapter } from "../domain/dependency-update.ts";
 import { dependencyCheckCommandParser, dependencyUpdateCommandParser } from "./deps.ts";
 
 function valueFor<T>(
@@ -49,32 +49,28 @@ describe("dependency command parser", () => {
   it("models compatible updates and major-update consent separately", () => {
     expect(valueFor(parseSync(dependencyUpdateCommandParser, ["--json"]))).toEqual({
       kind: "deps.update",
-      selection: { projects: [], managers: [] },
-      majorUpdateApproval: { kind: "none" },
-      packageNames: [],
+      managers: [],
+      mode: { kind: "compatible.all" },
       output: "json",
     });
     expect(valueFor(parseSync(dependencyUpdateCommandParser, ["--major"]))).toEqual({
       kind: "deps.update",
-      selection: { projects: [], managers: [] },
-      majorUpdateApproval: { kind: "interactive" },
-      packageNames: [],
+      managers: [],
+      mode: { kind: "major.interactive" },
       output: "human",
     });
     expect(valueFor(parseSync(dependencyUpdateCommandParser, ["--package", "astro"]))).toEqual({
       kind: "deps.update",
-      selection: { projects: [], managers: [] },
-      majorUpdateApproval: { kind: "none" },
-      packageNames: ["astro"],
+      managers: [],
+      mode: { kind: "compatible.packages", packageNames: ["astro"] },
       output: "human",
     });
     expect(
       valueFor(parseSync(dependencyUpdateCommandParser, ["--major", "--package", "astro"])),
     ).toEqual({
       kind: "deps.update",
-      selection: { projects: [], managers: [] },
-      majorUpdateApproval: { kind: "packages", packageNames: ["astro"] },
-      packageNames: ["astro"],
+      managers: [],
+      mode: { kind: "major.packages", packageNames: ["astro"] },
       output: "human",
     });
   });
@@ -87,8 +83,8 @@ describe("dependency command parser", () => {
 });
 
 function compileTimeAdapterContracts(
-  npm: NpmDependencyAdapter,
-  cargo: CargoDependencyAdapter,
+  npm: DependencyAdapter<"npm">,
+  cargo: DependencyAdapter<"cargo">,
 ): void {
   void npm.apply;
   void cargo.apply;

@@ -1,4 +1,4 @@
-import type { AppearanceTheme } from "./appearance";
+import type { ThemeId } from "../theme/theme-stylesheets";
 
 export const locales = ["en", "fi"] as const;
 export type Locale = (typeof locales)[number];
@@ -8,7 +8,7 @@ export interface AppMessages {
   appearance: {
     label: string;
     theme: string;
-    themeNames: Record<AppearanceTheme, string>;
+    themeNames: Record<ThemeId, string>;
     colorMode: string;
     system: string;
     light: string;

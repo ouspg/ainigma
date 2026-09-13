@@ -1,7 +1,5 @@
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
-@import "../theme/academic.generated.css";
-@import "../theme/terminal.generated.css";
 
 :root {
   scroll-behavior: smooth;

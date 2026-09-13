@@ -6,6 +6,7 @@ import { HStack } from "@astryxdesign/core/Stack";
 import { useTranslator } from "@astryxdesign/core/i18n";
 import { Bell, Menu, UserRound } from "lucide-react";
 import { features } from "../../lib/features";
+import type { Appearance } from "../../theme/theme-stylesheets";
 import { getMessages, getOtherLocale, type Locale } from "../../lib/i18n";
 import {
   MOBILE_NAV_REQUEST_EVENT,
@@ -30,6 +31,7 @@ import AstryxIntlProvider from "./AstryxIntlProvider";
 const ActivityCenter = lazy(() => import("../islands/ActivityCenter"));
 
 interface Props {
+  appearance: Appearance;
   currentPath: AppPath;
   courses: CourseInfo[];
   profile?: StudentProfile;
@@ -60,6 +62,7 @@ function ActivityTriggerPlaceholder({ label }: { label: string }) {
 }
 
 function HeaderControlsContent({
+  appearance,
   currentPath,
   courses,
   profile,
@@ -155,7 +158,7 @@ function HeaderControlsContent({
       <span className="header-locale">
         <LocaleSwitcher locale={locale} path={currentPath} />
       </span>
-      <AppearanceMenu locale={locale} />
+      <AppearanceMenu appearance={appearance} locale={locale} />
       {showMobileNav ? (
         <Button
           aria-controls="ainigma-mobile-navigation"

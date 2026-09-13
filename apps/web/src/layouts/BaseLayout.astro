@@ -5,13 +5,17 @@ import etBookRomanUrl from "../assets/fonts/et-book/et-book-roman-old-style.woff
 import etBookSemiBoldUrl from "../assets/fonts/et-book/et-book-semi-bold-old-style.woff2";
 import { ClientRouter } from "astro:transitions";
 import {
-  APPEARANCE_THEME_STORAGE_KEY,
-  ASTRYX_THEME_NAMES,
-  DEFAULT_APPEARANCE_THEME,
+  APPEARANCE_COOKIE_NAME,
+  parseAppearance,
+  readAppearanceCookie,
 } from "../lib/appearance";
-import { COLOR_MODE_STORAGE_KEY } from "../lib/color-mode";
 import type { Locale } from "../lib/i18n";
 import { routeUsesLearnerShell } from "../lib/routes";
+import {
+  APPEARANCE_VALUES,
+  DEFAULT_APPEARANCE,
+  THEMES,
+} from "../theme/theme-stylesheets";
 
 interface Props {
   title: string;
@@ -21,63 +25,74 @@ interface Props {
 
 const { title, description, locale = "en" } = Astro.props;
 const isLearningRoute = routeUsesLearnerShell(Astro.url.pathname);
+const appearance = parseAppearance(readAppearanceCookie(Astro.cookies));
 ---
 
 <!doctype html>
 <html
   lang={locale === "fi" ? "fi-FI" : "en"}
   data-locale={locale}
-  data-appearance-theme={DEFAULT_APPEARANCE_THEME}
-  data-astryx-theme={ASTRYX_THEME_NAMES[DEFAULT_APPEARANCE_THEME]}
+  data-appearance-theme={appearance.appearanceTheme}
+  data-astryx-theme={THEMES[appearance.appearanceTheme].astryxThemeName}
+  {...(appearance.colorMode === "system"
+    ? {}
+    : {
+        "data-color-mode": appearance.colorMode,
+        "data-theme": appearance.colorMode,
+      })}
   transition:animate="none"
 >
   <head>
     <meta charset="UTF-8" />
+    <link
+      data-appearance-stylesheet=""
+      href={THEMES[appearance.appearanceTheme].stylesheet}
+      rel="stylesheet"
+    />
     <script
       is:inline
       define:vars={{
-        appearanceThemeStorageKey: APPEARANCE_THEME_STORAGE_KEY,
-        astryxThemeNames: ASTRYX_THEME_NAMES,
-        colorModeStorageKey: COLOR_MODE_STORAGE_KEY,
+        appearanceCookieName: APPEARANCE_COOKIE_NAME,
+        appearances: APPEARANCE_VALUES,
+        defaultAppearance: DEFAULT_APPEARANCE,
+        themes: THEMES,
       }}
     >
-      const applySavedAppearance = (root) => {
-        try {
-          const storedAppearanceTheme = localStorage.getItem(appearanceThemeStorageKey);
-          const savedAppearanceTheme =
-            storedAppearanceTheme === "hacker" ? "terminal" : storedAppearanceTheme;
-          const appearanceTheme = Object.prototype.hasOwnProperty.call(
-            astryxThemeNames,
-            savedAppearanceTheme,
-          )
-            ? savedAppearanceTheme
-            : "academic";
-          root.dataset.appearanceTheme = appearanceTheme;
-          root.dataset.astryxTheme = astryxThemeNames[appearanceTheme];
+      const readAppearance = () => {
+        const match = document.cookie.match(
+          new RegExp(`(?:^|; )${appearanceCookieName}=([^;]*)`),
+        );
+        const value = match ? decodeURIComponent(match[1] ?? "") : "";
+        return Object.hasOwn(appearances, value) ? appearances[value] : defaultAppearance;
+      };
 
-          const savedColorMode = localStorage.getItem(colorModeStorageKey);
-          if (savedColorMode === "light" || savedColorMode === "dark") {
-            root.dataset.colorMode = savedColorMode;
-            root.dataset.theme = savedColorMode;
-          } else {
-            delete root.dataset.colorMode;
-            delete root.dataset.theme;
-          }
-        } catch {
-          // A blocked storage API should not block the first render.
+      const applyAppearance = (root) => {
+        const { appearanceTheme, colorMode } = readAppearance();
+        root.dataset.appearanceTheme = appearanceTheme;
+        root.dataset.astryxTheme = themes[appearanceTheme].astryxThemeName;
+        if (colorMode === "system") {
+          delete root.dataset.colorMode;
+          root.removeAttribute("data-theme");
+        } else {
+          root.dataset.colorMode = colorMode;
+          root.setAttribute("data-theme", colorMode);
+        }
+        const stylesheet = root.ownerDocument.querySelector("link[data-appearance-stylesheet]");
+        const href = themes[appearanceTheme].stylesheet;
+        if (stylesheet && stylesheet.getAttribute("href") !== href) {
+          stylesheet.setAttribute("href", href);
         }
       };
 
-      applySavedAppearance(document.documentElement);
+      applyAppearance(document.documentElement);
 
       // ClientRouter swaps the server-rendered <html> attributes as well as the
       // page body. Apply the learner's preference to the incoming document so
-      // its default/system mode never replaces the active mode for one frame.
+      // its defaults never replace the active appearance for one frame.
       document.addEventListener("astro:before-swap", (event) => {
-        applySavedAppearance(event.newDocument.documentElement);
+        applyAppearance(event.newDocument.documentElement);
       });
     </script>
-    <script src="../scripts/appearance-controller.ts" />
     <!-- Disposable font prototype; remove this line and src/scripts/font-prototype.ts. -->
     <script src="../scripts/font-prototype.ts" />
     <meta name="description" content={description} />

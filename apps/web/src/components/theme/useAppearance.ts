@@ -1,67 +1,55 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  APPEARANCE_CHANGE_EVENT,
-  DEFAULT_APPEARANCE_THEME,
-  DEFAULT_COLOR_MODE,
   applyAppearance,
-  resolveAppearanceTheme,
-  resolveColorMode,
-  type AppearanceTheme,
-  type ColorMode,
+  applyAppearanceToDocument,
+  subscribeToAppearance,
 } from "../../lib/appearance";
+import type { Appearance, ColorMode, ThemeId } from "../../theme/theme-stylesheets";
 
 export interface AppearanceState {
-  appearanceTheme: AppearanceTheme;
+  appearanceTheme: ThemeId;
   colorMode: ColorMode;
-  setAppearanceTheme: (theme: AppearanceTheme) => void;
+  setAppearanceTheme: (theme: ThemeId) => void;
   setColorMode: (mode: ColorMode) => void;
 }
 
-function readDocumentAppearance(): Pick<AppearanceState, "appearanceTheme" | "colorMode"> {
-  return {
-    appearanceTheme: resolveAppearanceTheme(document.documentElement.dataset.appearanceTheme),
-    colorMode: resolveColorMode(document.documentElement.dataset.colorMode),
-  };
-}
-
 /**
- * React-side view of the appearance owned by <html> + localStorage.
+ * React-side view of the appearance stored in the appearance cookie.
  *
- * The first render must match the server markup, so state starts from the
- * defaults — BaseLayout applies the stored appearance to <html> before paint —
- * and synchronizes after hydration. All writes go through applyAppearance, the
- * same single write path the browser controller uses.
+ * The initial value arrives from the server render, so the first client render
+ * matches the server markup. Every write goes through applyAppearance, the one
+ * path that refreshes the cookie, `<html>`, the theme stylesheet, and the other
+ * tabs listening on the appearance channel.
  */
-export function useAppearance(): AppearanceState {
-  const [appearanceTheme, setAppearanceThemeState] =
-    useState<AppearanceTheme>(DEFAULT_APPEARANCE_THEME);
-  const [colorMode, setColorModeState] = useState<ColorMode>(DEFAULT_COLOR_MODE);
+export function useAppearance(initialAppearance: Appearance): AppearanceState {
+  const [appearance, setAppearance] = useState(initialAppearance);
 
-  useEffect(() => {
-    const synchronize = () => {
-      const { appearanceTheme: nextTheme, colorMode: nextMode } = readDocumentAppearance();
-      setAppearanceThemeState(nextTheme);
-      setColorModeState(nextMode);
-    };
+  useEffect(
+    () =>
+      subscribeToAppearance((next) => {
+        applyAppearanceToDocument(next);
+        setAppearance(next);
+      }),
+    [],
+  );
 
-    synchronize();
-    window.addEventListener(APPEARANCE_CHANGE_EVENT, synchronize);
-    window.addEventListener("storage", synchronize);
-    return () => {
-      window.removeEventListener(APPEARANCE_CHANGE_EVENT, synchronize);
-      window.removeEventListener("storage", synchronize);
-    };
-  }, []);
+  const setAppearanceTheme = useCallback(
+    (appearanceTheme: ThemeId) => {
+      const next = { ...appearance, appearanceTheme };
+      applyAppearance(next);
+      setAppearance(next);
+    },
+    [appearance],
+  );
 
-  const setAppearanceTheme = useCallback((theme: AppearanceTheme) => {
-    applyAppearance(theme, resolveColorMode(document.documentElement.dataset.colorMode));
-    setAppearanceThemeState(theme);
-  }, []);
+  const setColorMode = useCallback(
+    (colorMode: ColorMode) => {
+      const next = { ...appearance, colorMode };
+      applyAppearance(next);
+      setAppearance(next);
+    },
+    [appearance],
+  );
 
-  const setColorMode = useCallback((mode: ColorMode) => {
-    applyAppearance(resolveAppearanceTheme(document.documentElement.dataset.appearanceTheme), mode);
-    setColorModeState(mode);
-  }, []);
-
-  return { appearanceTheme, colorMode, setAppearanceTheme, setColorMode };
+  return { ...appearance, setAppearanceTheme, setColorMode };
 }

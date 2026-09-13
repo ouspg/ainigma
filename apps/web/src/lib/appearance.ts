@@ -1,85 +1,108 @@
-import { COLOR_MODE_STORAGE_KEY } from "./color-mode";
+import {
+  APPEARANCE_VALUES,
+  DEFAULT_APPEARANCE,
+  THEMES,
+  type Appearance,
+} from "../theme/theme-stylesheets";
+import { cookieAttributes, cookieName, readCookie, type CookieSource } from "./cookies";
 
-export const appearanceThemes = ["academic", "terminal"] as const;
-export type AppearanceTheme = (typeof appearanceThemes)[number];
+/** Base cookie name; the shared policy adds the build's security prefix. */
+const APPEARANCE_COOKIE_BASE_NAME = "ainigma-appearance";
 
-export const colorModes = ["system", "light", "dark"] as const;
-export type ColorMode = (typeof colorModes)[number];
+const APPEARANCE_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
-export const DEFAULT_APPEARANCE_THEME: AppearanceTheme = "academic";
-export const DEFAULT_COLOR_MODE: ColorMode = "system";
+/** The name this build writes, reads, and inlines into the pre-paint script. */
+export const APPEARANCE_COOKIE_NAME = cookieName(APPEARANCE_COOKIE_BASE_NAME);
 
-export const APPEARANCE_THEME_STORAGE_KEY = "ainigma.appearance-theme";
+/** The one stylesheet link the layout points at the active theme. */
+export const APPEARANCE_STYLESHEET_SELECTOR = "link[data-appearance-stylesheet]";
 
-export const ASTRYX_THEME_NAMES: Record<AppearanceTheme, string> = {
-  academic: "ainigma-academic",
-  terminal: "ainigma-terminal",
-};
-
-export function isAppearanceTheme(value: unknown): value is AppearanceTheme {
-  return typeof value === "string" && appearanceThemes.includes(value as AppearanceTheme);
-}
-
-export function resolveAppearanceTheme(value: unknown): AppearanceTheme {
-  if (value === "hacker") return "terminal";
-  return isAppearanceTheme(value) ? value : DEFAULT_APPEARANCE_THEME;
-}
-
-export function isColorMode(value: unknown): value is ColorMode {
-  return typeof value === "string" && colorModes.includes(value as ColorMode);
-}
-
-export function resolveColorMode(value: unknown): ColorMode {
-  return isColorMode(value) ? value : DEFAULT_COLOR_MODE;
+export function serializeAppearance({ appearanceTheme, colorMode }: Appearance): string {
+  return `${appearanceTheme}.${colorMode}`;
 }
 
 /**
- * Dispatched on window whenever the appearance is applied, so any listener
- * (React islands, the browser controller) stays in sync without polling.
+ * The exact cookie string written to `document.cookie`. The name and flags come
+ * from the shared cookie policy, so the server reads the very same identity.
  */
-export const APPEARANCE_CHANGE_EVENT = "ainigma:appearance-change";
+export function appearanceCookie(appearance: Appearance): string {
+  return [
+    `${APPEARANCE_COOKIE_NAME}=${serializeAppearance(appearance)}`,
+    cookieAttributes(APPEARANCE_COOKIE_MAX_AGE_SECONDS),
+  ].join("; ");
+}
+
+/** Reads the appearance cookie, ignoring any name this build does not write. */
+export function readAppearanceCookie(source: CookieSource): unknown {
+  return readCookie(source, APPEARANCE_COOKIE_BASE_NAME);
+}
 
 /**
- * Applies an appearance to <html>, persists it, and notifies listeners.
- * This is the single write path shared by the browser controller and React.
+ * Parses the `theme.mode` cookie value — or any other untrusted appearance
+ * input, such as a cross-tab message. Anything outside the registered values
+ * falls back to the default appearance.
  */
-export function applyAppearance(theme: AppearanceTheme, mode: ColorMode): void {
+export function parseAppearance(value: unknown): Appearance {
+  if (typeof value !== "string") return DEFAULT_APPEARANCE;
+
+  const appearance = Object.hasOwn(APPEARANCE_VALUES, value) ? APPEARANCE_VALUES[value] : undefined;
+  return appearance ?? DEFAULT_APPEARANCE;
+}
+
+/** Applies the appearance to `<html>` and points the theme stylesheet at it. */
+export function applyAppearanceToDocument({ appearanceTheme, colorMode }: Appearance): void {
   if (typeof document === "undefined") return;
+
+  const theme = THEMES[appearanceTheme];
   const root = document.documentElement;
-  root.dataset.appearanceTheme = theme;
-  root.dataset.astryxTheme = ASTRYX_THEME_NAMES[theme];
-  if (mode === "system") {
+  root.dataset.appearanceTheme = appearanceTheme;
+  root.dataset.astryxTheme = theme.astryxThemeName;
+
+  if (colorMode === "system") {
     delete root.dataset.colorMode;
     root.removeAttribute("data-theme");
   } else {
-    root.dataset.colorMode = mode;
-    root.setAttribute("data-theme", mode);
+    root.dataset.colorMode = colorMode;
+    root.setAttribute("data-theme", colorMode);
   }
-  try {
-    localStorage.setItem(APPEARANCE_THEME_STORAGE_KEY, theme);
-    if (mode === "system") {
-      localStorage.removeItem(COLOR_MODE_STORAGE_KEY);
-    } else {
-      localStorage.setItem(COLOR_MODE_STORAGE_KEY, mode);
-    }
-  } catch {
-    // The in-page preference still works when browser storage is blocked.
+
+  const stylesheet = document.querySelector<HTMLLinkElement>(APPEARANCE_STYLESHEET_SELECTOR);
+  if (stylesheet && stylesheet.getAttribute("href") !== theme.stylesheet) {
+    // Swapping the href drops the previous theme CSS until the new sheet
+    // loads; the bundled Astryx defaults bridge that gap.
+    stylesheet.setAttribute("href", theme.stylesheet);
   }
-  window.dispatchEvent(new CustomEvent(APPEARANCE_CHANGE_EVENT));
 }
 
-/** Resolves the stored appearance, tolerating missing or blocked storage. */
-export function readStoredAppearance(): {
-  appearanceTheme: AppearanceTheme;
-  colorMode: ColorMode;
-} {
-  let appearanceTheme = DEFAULT_APPEARANCE_THEME;
-  let colorMode = DEFAULT_COLOR_MODE;
-  try {
-    appearanceTheme = resolveAppearanceTheme(localStorage.getItem(APPEARANCE_THEME_STORAGE_KEY));
-    colorMode = resolveColorMode(localStorage.getItem(COLOR_MODE_STORAGE_KEY));
-  } catch {
-    // A blocked storage API falls back to the defaults.
-  }
-  return { appearanceTheme, colorMode };
+/** Persists the appearance, applies it, and notifies other tabs. */
+export function applyAppearance(appearance: Appearance): void {
+  if (typeof document === "undefined") return;
+
+  document.cookie = appearanceCookie(appearance);
+  applyAppearanceToDocument(appearance);
+  broadcastAppearance(appearance);
+}
+
+const APPEARANCE_CHANNEL_NAME = "ainigma:appearance";
+
+/** BroadcastChannel does not deliver to the tab that posted, which updates itself. */
+function broadcastAppearance(appearance: Appearance): void {
+  if (typeof BroadcastChannel === "undefined") return;
+
+  const channel = new BroadcastChannel(APPEARANCE_CHANNEL_NAME);
+  channel.postMessage(serializeAppearance(appearance));
+  channel.close();
+}
+
+/** Follows appearance changes made in other tabs; returns an unsubscribe function. */
+export function subscribeToAppearance(listener: (appearance: Appearance) => void): () => void {
+  if (typeof BroadcastChannel === "undefined") return () => {};
+
+  const channel = new BroadcastChannel(APPEARANCE_CHANNEL_NAME);
+  channel.addEventListener("message", (event: MessageEvent<unknown>) => {
+    listener(parseAppearance(event.data));
+  });
+  return () => {
+    channel.close();
+  };
 }

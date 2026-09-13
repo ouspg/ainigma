@@ -6,19 +6,21 @@ import {
 } from "@astryxdesign/core/DropdownMenu";
 import { Text } from "@astryxdesign/core/Text";
 import { Palette } from "lucide-react";
-import { appearanceThemes, isAppearanceTheme, isColorMode } from "../../lib/appearance";
 import { getMessages, type Locale } from "../../lib/i18n";
+import { THEME_IDS, isColorMode, isThemeId, type Appearance } from "../../theme/theme-stylesheets";
 import { useAppearance } from "../theme/useAppearance";
 import AppearanceThemeIcon from "../theme/AppearanceThemeIcon";
 import ColorModeIcon from "../theme/ColorModeIcon";
 
 interface Props {
+  appearance: Appearance;
   locale: Locale;
 }
 
-export default function AppearanceMenu({ locale }: Props) {
+export default function AppearanceMenu({ appearance, locale }: Props) {
   const copy = getMessages(locale).appearance;
-  const { appearanceTheme, colorMode, setAppearanceTheme, setColorMode } = useAppearance();
+  const { appearanceTheme, colorMode, setAppearanceTheme, setColorMode } =
+    useAppearance(appearance);
 
   return (
     <DropdownMenu
@@ -44,10 +46,10 @@ export default function AppearanceMenu({ locale }: Props) {
       </Text>
       <DropdownMenuRadioGroup
         value={appearanceTheme}
-        onChange={(value) => isAppearanceTheme(value) && setAppearanceTheme(value)}
+        onChange={(value) => isThemeId(value) && setAppearanceTheme(value)}
         label={copy.theme}
       >
-        {appearanceThemes.map((theme) => (
+        {THEME_IDS.map((theme) => (
           <DropdownMenuRadioItem
             icon={<AppearanceThemeIcon theme={theme} />}
             key={theme}

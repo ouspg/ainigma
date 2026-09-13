@@ -67,17 +67,16 @@ If an approved course enables external GitHub access or repository provisioning,
 | CSC cPouta                               | The Ainigma application, accounts, course access data, course progress, database, and service logs                                   |
 | CSC Allas                                | Files and backups used by the deployment                                                                                             |
 | University of Oulu's GitHub organization | GitHub sign-in and any GitHub-side organization or repository activity (most of the learners work that is not automatically graded). |
-| Your browser                             | Necessary sign-in cookies, appearance settings, and local activity state                                                             |
+| Your browser                             | Necessary sign-in cookies, an appearance preference cookie, and local activity state                                                 |
 
 CSC's applicable [privacy information](https://csc.fi/en/security-privacy-data-policy-and-open-source-policy/privacy/) and service terms apply to its services.
 
 ## Cookies and local browser storage
 
-Ainigma does not read or set advertising, analytics, or tracking cookies. It uses only technically necessary Supabase Auth session cookies to maintain a signed-in session and enforce course access.
+Ainigma does not read or set advertising, analytics, or tracking cookies. It uses only technically necessary cookies: Supabase Auth session cookies that maintain a signed-in session and enforce course access, and one appearance preference cookie that records the selected theme and color mode so the page can link the matching theme stylesheet. That cookie is written by the page in your browser, carries no identifier, and is read only to render the theme.
 
 Separately, the browser may store the following in `localStorage`:
 
-- the selected appearance theme and color mode;
 - activity progress associated with a course page and activity identifier.
 
 Local browser data is not sent to Ainigma merely because it is stored. Activity progress is sent only when a feature explicitly makes a request to the service.

@@ -1,0 +1,19 @@
+[package]
+name = "ainigma-provision-vm-worker"
+version = "0.1.0"
+edition = "2024"
+description = "Local SmolVM provisioning proof for Ainigma capability workers"
+
+[[bin]]
+name = "ainigma-provision-vm-worker"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+ctrlc = "3.4"
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+smolvm = { path = "../../vendor/smolvm" }
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

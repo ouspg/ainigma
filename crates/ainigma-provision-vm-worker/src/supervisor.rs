@@ -12,25 +12,40 @@
 //! - **Idempotent start:** an existing running VM is reconnected, never a
 //!   second VM; a stop guard blocks (fail-closed); the capacity budget
 //!   admits.
-//! - **Bounded start:** a hung boot/pull fails at the provisioning timeout;
-//!   the background handle's drop stops any VM it booted, so a timed-out
-//!   start never leaves an untracked VM.
-//! - **Strong stop/destroy:** Phase 2 confirmation + stop guard; an
-//!   unconfirmed stop keeps the resource reserved (record stays `Running`,
-//!   port kept).
+//! - **Non-blocking start:** `start` returns immediately with `Starting`;
+//!   the provisioning thread runs in the background; a start stuck past
+//!   the provisioning timeout is `Failed` by the `tick()` backstop, and a
+//!   late completion stops the VM (fail-closed).
+//! - **Non-blocking stop:** `stop`/`destroy` return immediately with
+//!   `Stopping`; the stop thread runs the strong stop (kill + bounded
+//!   confirmation, no guard write); the confirmed stop is applied in
+//!   `poll_completions` (guard written, record `Stopped`, port released);
+//!   an unconfirmed stop reverts the record and emits `StopFailed` (the
+//!   resource stays reserved).
 //! - **`tick()`:** liveness observation (dead VM → `Died`, kept reserved),
-//!   per-VM lifetime and inactivity bounds (confirmed destroy). The
+//!   per-VM lifetime and inactivity bounds (background destroy ops),
+//!   in-flight start/stop backstops (lost threads). The
 //!   assignment-wide deadline is *not* scheduled here.
 //! - **`recover()`:** re-adopt running VMs in the registry, quarantine
 //!   running VMs not in the registry (left untouched), confirm the absence
-//!   of registry VMs that are gone.
+//!   of registry VMs that are gone; in-flight starts/stops are skipped
+//!   (their threads own the records).
+//!
+//! All long-running work (start, stop, destroy, restart, shutdown) runs in
+//! one background thread per op invocation; all completions arrive on a
+//! single channel applied by `poll_completions` (the single point where
+//! in-flight records resolve).
 
 use crate::config::VmSpec;
 use crate::error::{Result, WorkerError};
-use crate::fleet::{CleanupState, RecoveryReport, StopReason, VmEvent, VmInfo, VmRecord, VmState};
-use crate::lifecycle::{ProvisionedVm, SmolVmBackend, StopPolicy, VmBackend, confirm_stop};
+use crate::fleet::{
+    CleanupState, RecoveryReport, StopReason, StoppingInfo, VmEvent, VmInfo, VmRecord, VmState,
+};
+use crate::lifecycle::{
+    ProvisionedVm, SmolVmBackend, StopPolicy, VmBackend, VmInstance, confirm_termination,
+};
 use crate::port_allocator::PortAllocator;
-use crate::stop_guard::{StopGuardReason, StopGuardStore};
+use crate::stop_guard::{StopGuard, StopGuardReason, StopGuardStore};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -49,6 +64,29 @@ pub struct CapacityBudget {
     pub total_memory_mib: u32,
     pub total_cpus: u8,
     pub total_storage_gib: u64,
+}
+
+impl CapacityBudget {
+    /// Validate the budget: a per-VM cap must not exceed the aggregate
+    /// total (otherwise no VM could ever be admitted).
+    pub fn validate(&self) -> Result<()> {
+        if self.max_memory_mib > self.total_memory_mib {
+            return Err(WorkerError::InvalidSpec(
+                "capacity: max_memory_mib exceeds total_memory_mib".to_string(),
+            ));
+        }
+        if self.max_cpus > self.total_cpus {
+            return Err(WorkerError::InvalidSpec(
+                "capacity: max_cpus exceeds total_cpus".to_string(),
+            ));
+        }
+        if self.max_storage_gib > self.total_storage_gib {
+            return Err(WorkerError::InvalidSpec(
+                "capacity: max_storage_gib exceeds total_storage_gib".to_string(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Default for CapacityBudget {
@@ -71,7 +109,9 @@ impl Default for CapacityBudget {
 pub struct SupervisorConfig {
     /// Per-VM inactivity bound (no `note_activity` this long → clean).
     pub inactivity_timeout: Duration,
-    /// Bounding timeout for a start (a hung boot/pull is a failure).
+    /// Bounding timeout for a start: the `tick()` backstop fails a start
+    /// stuck this long (a hung boot/pull is a failure), and a backstopped
+    /// start's port is released one more timeout after the backstop.
     pub provisioning_timeout: Duration,
     /// Confirmation policy for stops.
     pub stop_policy: StopPolicy,
@@ -98,28 +138,75 @@ pub struct VmSupervisor {
     ports: PortAllocator,
     registry: BTreeMap<String, VmRecord>,
     events: Vec<VmEvent>,
+    /// Completions of background op threads (start and stop). All
+    /// in-flight `Starting`/`Stopping` transitions are applied in
+    /// `poll_completions` — the single point where they resolve.
+    ops_tx: std::sync::mpsc::Sender<Completion>,
+    ops_rx: std::sync::mpsc::Receiver<Completion>,
+    /// `instance_id` → when the tick backstop marked a stuck start
+    /// `Failed`; the port is released one more provisioning timeout later
+    /// (a late completion may still arrive and must not collide with a
+    /// re-allocated port).
+    start_backstops: std::collections::HashMap<String, SystemTime>,
+}
+
+/// The result of a background op thread. One thread per op invocation
+/// (each `start`/`stop`/`restart` spawns its own); all completions arrive
+/// on the single `ops_rx` channel.
+enum Completion {
+    /// A provisioning thread finished: the `ProvisionedVm` (if the start
+    /// succeeded) plus the identity of the start it belongs to.
+    Start {
+        instance_id: String,
+        incarnation: u64,
+        result: std::result::Result<ProvisionedVm, WorkerError>,
+    },
+    /// A stop thread finished. The attached instance is always returned
+    /// (on failure the VM may still be running — the supervisor detaches
+    /// it so the handle's drop never re-stops a tracked VM); `error`
+    /// is `None` when the termination was confirmed.
+    Stop {
+        instance_id: String,
+        incarnation: u64,
+        /// The pre-stop state (for the revert on failure; also decides
+        /// whether the thread killed/confirmed or skipped straight to the
+        /// restart chain for a known-gone VM).
+        from: VmState,
+        wipe: bool,
+        restart: bool,
+        reason: StopReason,
+        instance: Option<Arc<dyn VmInstance>>,
+        error: Option<WorkerError>,
+    },
 }
 
 impl VmSupervisor {
     /// A supervisor over an explicit backend, guard store, and config.
+    /// Fails on an invalid capacity budget (a per-VM cap above the
+    /// aggregate total).
     pub fn new(
         backend: Arc<dyn VmBackend>,
         guards: StopGuardStore,
         config: SupervisorConfig,
-    ) -> Self {
-        Self {
+    ) -> Result<Self> {
+        config.capacity.validate()?;
+        let (ops_tx, ops_rx) = std::sync::mpsc::channel();
+        Ok(Self {
             backend,
             guards,
             config,
             ports: PortAllocator::default(),
             registry: BTreeMap::new(),
             events: Vec::new(),
-        }
+            ops_tx,
+            ops_rx,
+            start_backstops: std::collections::HashMap::new(),
+        })
     }
 
     /// The production supervisor: SmolVM backend, default guard store,
     /// default config.
-    pub fn production() -> Self {
+    pub fn production() -> Result<Self> {
         Self::new(
             Arc::new(SmolVmBackend),
             StopGuardStore::default(),
@@ -163,9 +250,17 @@ impl VmSupervisor {
     // Control
     // ------------------------------------------------------------------
 
-    /// Idempotent start: an existing running VM is reconnected (never a
-    /// second VM); an existing non-running VM is refused (use `restart`); a
-    /// stop guard blocks (fail-closed); the capacity budget admits.
+    /// Non-blocking, idempotent start: an existing running VM is
+    /// reconnected (never a second VM); an in-flight start is refused
+    /// ("starting; retry"); an existing non-running VM is refused (use
+    /// `restart`); an orphaned stop guard (no registry record) is cleared
+    /// — its protection window ended with the previous worker process,
+    /// and the guard is proof the VM was confirmed absent; the capacity
+    /// budget admits. Returns immediately with the record in `Starting`;
+    /// the ready signal is the `Started` event from
+    /// [`poll_completions`](Self::poll_completions) (a start
+    /// stuck past the provisioning timeout is `Failed` by the `tick()`
+    /// backstop). (The standalone CLI path still blocks on any guard.)
     pub fn start(&mut self, spec: VmSpec) -> Result<VmInfo> {
         spec.validate()?;
         let id = spec.instance_id.clone();
@@ -195,6 +290,18 @@ impl VmSupervisor {
                         });
                     }
                 },
+                VmState::Starting => {
+                    return Err(WorkerError::VmUnavailable {
+                        instance_id: id,
+                        detail: "starting; retry".to_string(),
+                    });
+                }
+                VmState::Stopping => {
+                    return Err(WorkerError::VmUnavailable {
+                        instance_id: id,
+                        detail: "stopping; retry".to_string(),
+                    });
+                }
                 other => {
                     return Err(WorkerError::VmUnavailable {
                         instance_id: id,
@@ -204,14 +311,18 @@ impl VmSupervisor {
             }
         }
 
-        // 2. Stop guard (fail-closed).
+        // 2. Stop guard. Every recorded state returned above, so a guard
+        // seen here has no registry record: it is orphaned. Its
+        // protection window (blocking a delayed start from the previous
+        // worker process) ended with that process, and the guard is proof
+        // the VM was confirmed absent — clear it and proceed, so a
+        // delayed queue start fulfils as a fresh VM. An unreadable guard
+        // still blocks (fail-closed: it may be a valid guard that was
+        // only half written).
         match self.guards.load(&id) {
             Ok(None) => {}
-            Ok(Some(guard)) => {
-                return Err(WorkerError::StopGuardActive {
-                    instance_id: id,
-                    stopped_at: guard.stopped_at,
-                });
+            Ok(Some(_guard)) => {
+                self.guards.clear(&id)?;
             }
             Err(error) => {
                 return Err(WorkerError::StopGuardUnreadable {
@@ -221,14 +332,21 @@ impl VmSupervisor {
             }
         }
 
-        // 3. Capacity + port + bounded start.
-        self.start_internal(spec, 1)
+        // 3. Capacity + port + non-blocking start (record `Starting`,
+        //    provisioning thread spawned).
+        self.start_pending(spec, 1)
     }
 
-    /// A durable idempotent restart: clean the old resource (confirmed stop
-    /// if running, storage wipe), clear its stop guard (the restart owns
-    /// the clear — the CTF "restart = new run" flow), then start a fresh
-    /// incarnation.
+    /// A durable idempotent restart: clean the old resource (confirmed
+    /// stop if running, storage wipe), clear its stop guard (the restart
+    /// owns the clear — the CTF "restart = new run" flow), then start a
+    /// fresh incarnation. Fully non-blocking: the record goes `Stopping`
+    /// (the stop phase), and the apply of the confirmed stop clears the
+    /// guard, wipes the storage, and starts the fresh incarnation
+    /// (`Starting` → the `Started` event is the ready signal). A failed
+    /// stop reverts and never starts. Refused while a start or stop is
+    /// in flight (a storage wipe during boot would race the
+    /// provisioning thread).
     pub fn restart(&mut self, instance_id: &str) -> Result<VmInfo> {
         let record = self
             .registry
@@ -237,38 +355,142 @@ impl VmSupervisor {
                 instance_id: instance_id.to_string(),
             })?
             .clone();
-        let spec = record.spec.clone();
-
-        // 1. Clean the old resource: a confirmed stop first if it is running.
-        if record.state == VmState::Running {
-            self.stop_record(instance_id, StopReason::Stopped, false)?;
+        match record.state {
+            VmState::Starting => {
+                return Err(WorkerError::VmUnavailable {
+                    instance_id: instance_id.to_string(),
+                    detail: "starting; retry".to_string(),
+                })
+            }
+            VmState::Stopping => {
+                return Err(WorkerError::VmUnavailable {
+                    instance_id: instance_id.to_string(),
+                    detail: "stopping; retry".to_string(),
+                })
+            }
+            // Running / Died / Stopped / Failed: accepted. The stop phase
+            // kills + confirms for Running/Died; a known-gone VM
+            // (Stopped/Failed) skips straight to the restart chain.
+            _ => {}
         }
-        // 2. The restart owns the guard clear. A confirmed stop wrote it; a
-        //    died/failed record has none (clear is idempotent).
-        self.guards.clear(instance_id)?;
-        // 3. Wipe the old storage — only after the confirmed stop (step 1)
-        //    or a known-dead record; a destroyed record is already clean.
-        if record.cleanup == CleanupState::Intact {
-            let instance = self.backend.attach(&spec)?;
-            instance.cleanup_storage();
-            instance.detach();
-        }
-        // 4. A fresh incarnation.
-        self.start_internal(spec, record.incarnation + 1)
+        // The stop phase (with the restart flag); the apply of the
+        // confirmed stop does the guard clear, the wipe, and the fresh
+        // incarnation (`start_pending` with `incarnation + 1`).
+        self.stop_op(instance_id, StopReason::Stopped, true, true)?;
+        // The record is `Stopping`; the fresh incarnation arrives via
+        // `poll_completions`. Report the in-flight state.
+        Ok(self.registry.get(instance_id).map(|record| VmInfo {
+            alive: false,
+            record: record.clone(),
+        }).expect("record exists"))
     }
 
-    /// A confirmed stop of a running VM (Phase 2 strong stop + guard).
-    /// An unconfirmed stop is an error: the resource stays reserved.
+    /// A non-blocking stop: the record goes `Stopping` (counts toward
+    /// capacity, holds the port) and a stop thread runs the strong stop
+    /// (kill + bounded confirmation, no guard write). The confirmed stop
+    /// is applied in `poll_completions` (guard written, record `Stopped`,
+    /// port released, `Stopped` event); an unconfirmed stop reverts the
+    /// record to its pre-stop state and emits `StopFailed` (the resource
+    /// stays reserved). Accepted from `Running` and `Died`.
     pub fn stop(&mut self, instance_id: &str) -> Result<()> {
-        let event = self.stop_record(instance_id, StopReason::Stopped, false)?;
-        self.events.push(event);
-        Ok(())
+        self.stop_op(instance_id, StopReason::Stopped, false, false)
     }
 
-    /// A confirmed destroy (strong stop + storage wipe).
+    /// A non-blocking destroy: a confirmed stop + storage wipe (the wipe
+    /// happens only after the termination is confirmed; an unconfirmed
+    /// stop reverts and leaves storage intact).
     pub fn destroy(&mut self, instance_id: &str) -> Result<()> {
-        let event = self.stop_record(instance_id, StopReason::Destroyed, true)?;
-        self.events.push(event);
+        self.stop_op(instance_id, StopReason::Destroyed, true, false)
+    }
+
+    /// The non-blocking stop core: record `Stopping` (pre-stop state +
+    /// issue time for the revert/backstop) and spawn the stop thread.
+    /// `restart` marks the op as the stop phase of a `restart` (the
+    /// apply clears the guard and starts a fresh incarnation instead of
+    /// writing the tombstone).
+    fn stop_op(
+        &mut self,
+        instance_id: &str,
+        reason: StopReason,
+        wipe: bool,
+        restart: bool,
+    ) -> Result<()> {
+        let record = self
+            .registry
+            .get(instance_id)
+            .ok_or_else(|| WorkerError::VmNotFound {
+                instance_id: instance_id.to_string(),
+            })?
+            .clone();
+        let from = match record.state {
+            VmState::Running | VmState::Died => record.state,
+            // A `restart` from a known-gone record skips the stop phase's
+            // kill/confirm (the record already proves the absence).
+            VmState::Stopped | VmState::Failed if restart => record.state,
+            VmState::Starting => {
+                return Err(WorkerError::VmUnavailable {
+                    instance_id: instance_id.to_string(),
+                    detail: "starting; retry".to_string(),
+                })
+            }
+            VmState::Stopping => {
+                return Err(WorkerError::VmUnavailable {
+                    instance_id: instance_id.to_string(),
+                    detail: "stopping; retry".to_string(),
+                })
+            }
+            other => {
+                return Err(WorkerError::VmUnavailable {
+                    instance_id: instance_id.to_string(),
+                    detail: format!("state: {other:?}; use restart"),
+                })
+            }
+        };
+        let spec = record.spec.clone();
+        let incarnation = record.incarnation;
+        let host_port = record.host_port();
+        let policy = self.config.stop_policy;
+        if let Some(record) = self.registry.get_mut(instance_id) {
+            record.state = VmState::Stopping;
+            record.stopping = Some(StoppingInfo {
+                from,
+                issued_at: SystemTime::now(),
+            });
+        }
+        // Spawn the stop thread (one per op). It does only the blocking
+        // backend work (attach + kill + confirmation); the guard write,
+        // record transition, port release, and events happen in
+        // `apply_stop_resolution` (single writer). A known-gone VM
+        // (`Stopped`/`Failed` pre-state — the `restart` chain) skips the
+        // kill/confirm: the record already proves the absence.
+        let backend = Arc::clone(&self.backend);
+        let tx = self.ops_tx.clone();
+        let instance_id = instance_id.to_string();
+        std::thread::spawn(move || {
+            let (instance, error) = match backend.attach(&spec) {
+                Ok(instance) => {
+                    let error = match from {
+                        VmState::Running | VmState::Died => {
+                            confirm_termination(instance.as_ref(), &instance_id, host_port, policy)
+                                .err()
+                        }
+                        _ => None,
+                    };
+                    (Some(instance), error)
+                }
+                Err(error) => (None, Some(error)),
+            };
+            let _ = tx.send(Completion::Stop {
+                instance_id,
+                incarnation,
+                from,
+                wipe,
+                restart,
+                reason,
+                instance,
+                error,
+            });
+        });
         Ok(())
     }
 
@@ -281,52 +503,133 @@ impl VmSupervisor {
         Ok(())
     }
 
-    /// Assignment-wide teardown: destroy every running VM labeled with
-    /// `assignment_id`. The deadline *triggering* is external (assignment
-    /// config / DB); this is the public entry point that executes it.
-    /// Unconfirmed stops stay reserved (no event, record stays `Running`).
-    pub fn terminate_assignment(&mut self, assignment_id: &str) -> Vec<VmEvent> {
+    /// Assignment-wide teardown: destroy every resource-holding VM
+    /// (running or dead-but-uncleaned) labeled with `assignment_id`. The
+    /// deadline *triggering* is external (assignment config / DB); this is
+    /// the public entry point that executes it. Non-blocking: each VM
+    /// gets a background destroy op; the `Destroyed` events arrive via
+    /// `poll_completions`, unconfirmed stops revert (reserved, `StopFailed`).
+    pub fn terminate_assignment(&mut self, assignment_id: &str) {
         let ids: Vec<String> = self
             .registry
             .values()
             .filter(|record| {
-                record.assignment_id() == assignment_id && record.state == VmState::Running
+                record.assignment_id() == assignment_id
+                    && matches!(record.state, VmState::Running | VmState::Died)
             })
             .map(|record| record.instance_id().to_string())
             .collect();
-        let mut events = Vec::new();
         for id in ids {
-            if let Ok(event) = self.stop_record(&id, StopReason::AssignmentTerminated, true) {
-                events.push(event);
-            }
+            // A VM already `Stopping` (a stop in flight) is skipped:
+            // the in-flight op owns it.
+            let _ = self.stop_op(&id, StopReason::AssignmentTerminated, true, false);
         }
-        events
     }
 
-    /// Stop every running VM (confirmed; storage kept, guards written).
-    pub fn shutdown_all(&mut self) -> Vec<VmEvent> {
+    /// Stop every existing VM (background; storage kept, guards written
+    /// on confirmation). Non-blocking: the `Stopped` events arrive via
+    /// `poll_completions`; the records are the source of truth for
+    /// "shutdown complete" (nothing left `Running`/`Died`/`Stopping`).
+    /// In-flight starts are not stopped here — the provisioning thread
+    /// dies with the process, and a VM it still boots is an orphan
+    /// that the durable-manifest recovery (Phase 4) confirms stopped.
+    pub fn shutdown_all(&mut self) {
         let ids: Vec<String> = self
             .registry
             .values()
-            .filter(|record| record.state == VmState::Running)
+            .filter(|record| matches!(record.state, VmState::Running | VmState::Died))
             .map(|record| record.instance_id().to_string())
             .collect();
-        let mut events = Vec::new();
         for id in ids {
-            if let Ok(event) = self.stop_record(&id, StopReason::ShutdownAll, false) {
-                events.push(event);
-            }
+            let _ = self.stop_op(&id, StopReason::ShutdownAll, false, false);
         }
-        events
     }
 
     /// Periodic liveness observation + bound enforcement. For every running
     /// VM: detect a dead VM (`Died`, kept reserved), enforce the per-VM
-    /// lifetime and inactivity bounds (confirmed destroy). The
-    /// assignment-wide deadline is *not* scheduled here.
+    /// lifetime and inactivity bounds (background destroy op). For every
+    /// in-flight start: a start stuck past the provisioning timeout (a
+    /// lost thread) is `Failed`; its port is kept until a late completion
+    /// or one more provisioning timeout. For every in-flight stop: a stop
+    /// stuck past twice the confirmation timeout (a lost thread) reverts
+    /// to its pre-stop state (`StopFailed`). The assignment-wide deadline
+    /// is *not* scheduled here.
     pub fn tick(&mut self) -> Vec<VmEvent> {
         let mut events = Vec::new();
         let now = SystemTime::now();
+
+        // 0. In-flight start backstop (a lost thread).
+        let starting_ids: Vec<String> = self
+            .registry
+            .values()
+            .filter(|record| record.state == VmState::Starting)
+            .map(|record| record.instance_id().to_string())
+            .collect();
+        for id in starting_ids {
+            let Some(record) = self.registry.get(&id).cloned() else {
+                continue;
+            };
+            if now <= record.created_at + self.config.provisioning_timeout {
+                continue;
+            }
+            if let Some(record) = self.registry.get_mut(&id) {
+                record.state = VmState::Failed;
+                record.stop_reason = Some(StopReason::Failed);
+            }
+            // The port stays allocated: a late completion may still
+            // arrive (its VM must not collide with a re-allocated port).
+            self.start_backstops.insert(id.clone(), now);
+            events.push(VmEvent::Failed {
+                instance_id: id,
+                error: "provisioning timeout".to_string(),
+            });
+        }
+        // 0b. Release backstopped starts' ports one more provisioning
+        // timeout after the backstop (no late completion by then).
+        let to_release: Vec<String> = self
+            .start_backstops
+            .iter()
+            .filter(|(_, failed_at)| {
+                now > **failed_at + self.config.provisioning_timeout
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in to_release {
+            self.release_start_port(&id);
+        }
+        self.start_backstops.retain(|_, failed_at| {
+            now <= *failed_at + self.config.provisioning_timeout
+        });
+        // 0c. In-flight stop backstop (a lost thread): the stop thread is
+        // self-bounded (kill + the confirmation timeout), so this fires
+        // only for a dead thread — twice the confirmation timeout after
+        // the issue. Reverts to the pre-stop state (reserved) and emits
+        // `StopFailed`; a late completion may still arrive and complete
+        // the stop (it is idempotent).
+        let stopping_ids: Vec<String> = self
+            .registry
+            .values()
+            .filter(|record| record.state == VmState::Stopping)
+            .map(|record| record.instance_id().to_string())
+            .collect();
+        for id in stopping_ids {
+            let Some(record) = self.registry.get(&id).cloned() else {
+                continue;
+            };
+            let Some(stopping) = record.stopping else {
+                continue;
+            };
+            let deadline = stopping.issued_at + 2 * self.config.stop_policy.confirm_timeout;
+            if now <= deadline {
+                continue;
+            }
+            self.revert_stopping(&id);
+            events.push(VmEvent::StopFailed {
+                instance_id: id,
+                error: "stop thread lost (confirmation timeout exceeded)".to_string(),
+            });
+        }
+
         let ids: Vec<String> = self
             .registry
             .values()
@@ -347,20 +650,17 @@ impl VmSupervisor {
                 }
                 None => continue,
             }
-            // 2. Per-VM lifetime bound.
+            // 2. Per-VM lifetime bound (background destroy op; the
+            //    `Destroyed` event arrives via `poll_completions`).
             if now > record.created_at + record.lifetime() {
-                if let Ok(event) = self.stop_record(&id, StopReason::LifetimeExpired, true) {
-                    events.push(event);
-                }
+                let _ = self.stop_op(&id, StopReason::LifetimeExpired, true, false);
                 continue;
             }
             // 3. Inactivity bound.
             if now <= record.last_activity + self.config.inactivity_timeout {
                 continue;
             }
-            if let Ok(event) = self.stop_record(&id, StopReason::Inactive, true) {
-                events.push(event);
-            }
+            let _ = self.stop_op(&id, StopReason::Inactive, true, false);
         }
         events
     }
@@ -378,6 +678,21 @@ impl VmSupervisor {
             let Some(record) = self.registry.get(&id).cloned() else {
                 continue;
             };
+            if record.state == VmState::Starting {
+                // In flight: the start thread (or the tick backstop)
+                // owns this record. (A `Starting` record loaded from the
+                // manifest after a worker restart is orphaned — Phase 4
+                // handles it: confirmed stop + `Failed`.)
+                continue;
+            }
+            if record.state == VmState::Stopping {
+                // In flight: the stop thread (or the tick backstop)
+                // owns this record. (A `Stopping` record loaded from the
+                // manifest after a worker restart is orphaned — Phase 4
+                // handles it: re-probe, revert to `Running`, or complete
+                // the stop.)
+                continue;
+            }
             let in_enumeration = running.contains(&id);
             match record.state {
                 VmState::Running => {
@@ -405,12 +720,32 @@ impl VmSupervisor {
                     // out-of-band start (the guard should have blocked it).
                     // Re-adopt: a running VM must be tracked.
                     if in_enumeration {
+                        // The port was released when the record stopped:
+                        // re-claim it. If another tracked VM now holds it,
+                        // the out-of-band VM is a conflict — stop it
+                        // (fail-closed: two VMs must never share a port).
+                        let port = record
+                            .spec
+                            .service
+                            .as_ref()
+                            .and_then(|service| service.host_port);
+                        let conflict = matches!(
+                            port,
+                            Some(port) if !self.ports.allocate_specific(port)
+                        );
                         if let Some(record) = self.registry.get_mut(&id) {
                             record.state = VmState::Running;
                             record.stop_reason = None;
                         }
-                        report.readopted.push(id.clone());
-                        self.events.push(VmEvent::Readopted { instance_id: id });
+                        if conflict {
+                            // The intruder is stopped (background op; the
+                            // `Stopped` event arrives via
+                            // `poll_completions`).
+                            let _ = self.stop_op(&id, StopReason::Failed, false, false);
+                        } else {
+                            report.readopted.push(id.clone());
+                            self.events.push(VmEvent::Readopted { instance_id: id });
+                        }
                     }
                 }
             }
@@ -447,9 +782,13 @@ impl VmSupervisor {
         }
     }
 
-    /// The start core without the registry/guard checks (used by `restart`,
-    /// which owns the guard clear).
-    fn start_internal(&mut self, spec: VmSpec, incarnation: u64) -> Result<VmInfo> {
+    /// The non-blocking start core without the registry/guard checks
+    /// (used by `start` and `restart`, the latter owning the guard clear).
+    /// Admits, allocates the port, records `Starting` (counts toward
+    /// capacity, holds the port), and spawns the provisioning thread.
+    /// Returns immediately; the `Started`/`Failed` transition arrives via
+    /// `poll_completions` (the tick backstop covers a lost thread).
+    fn start_pending(&mut self, spec: VmSpec, incarnation: u64) -> Result<VmInfo> {
         // Capacity admission.
         if let Err(error) = self.admit(&spec) {
             self.events.push(VmEvent::CapacityRefused {
@@ -483,122 +822,299 @@ impl VmSupervisor {
             };
             service.host_port = Some(port);
         }
-        // Bounded start.
-        match self.bounded_start(spec.clone()) {
-            Ok(()) => {
-                let record = VmRecord::new_running(spec.clone(), incarnation);
-                self.registry
-                    .insert(spec.instance_id.clone(), record.clone());
-                self.events.push(VmEvent::Started {
-                    instance_id: spec.instance_id.clone(),
-                    incarnation,
-                });
-                Ok(VmInfo {
-                    alive: true,
-                    record,
-                })
-            }
-            Err(error) => {
-                if let Some(port) = spec.service.as_ref().and_then(|service| service.host_port) {
-                    self.ports.free(port);
-                }
-                let mut record = VmRecord::new_running(spec.clone(), incarnation);
-                record.state = VmState::Failed;
-                record.stop_reason = Some(StopReason::Failed);
-                self.registry
-                    .insert(spec.instance_id.clone(), record.clone());
-                self.events.push(VmEvent::Failed {
-                    instance_id: spec.instance_id.clone(),
-                    error: error.to_string(),
-                });
-                Err(error)
-            }
-        }
-    }
-
-    /// Run the start flow in a worker thread bounded by the provisioning
-    /// timeout. On success the VM is detached (it outlives the handle; the
-    /// supervisor tracks it in the registry and re-attaches by name). On
-    /// timeout the background handle's drop stops any VM it booted, so a
-    /// timed-out start never leaves an untracked VM.
-    fn bounded_start(&self, spec: VmSpec) -> Result<()> {
-        let spec_id = spec.instance_id.clone();
+        // Record `Starting` (counts toward capacity, holds the port).
+        let mut record = VmRecord::new_running(spec.clone(), incarnation);
+        record.state = VmState::Starting;
+        self.registry
+            .insert(spec.instance_id.clone(), record.clone());
+        // Spawn the provisioning thread. On success the thread detaches
+        // nothing — the completion handler decides (a late completion must
+        // not adopt the VM). On failure the handle's drop stops any
+        // half-booted VM (the error path in `start_with_backend` already
+        // cleaned up).
         let backend = Arc::clone(&self.backend);
         let guards = self.guards.clone();
-        let (tx, rx) =
-            std::sync::mpsc::channel::<std::result::Result<ProvisionedVm, WorkerError>>();
+        let tx = self.ops_tx.clone();
         std::thread::spawn(move || {
             let result = ProvisionedVm::start_with_backend(spec, backend, guards);
-            let _ = tx.send(result);
+            let _ = tx.send(Completion::Start {
+                instance_id,
+                incarnation,
+                result,
+            });
         });
-        match rx.recv_timeout(self.config.provisioning_timeout) {
-            Ok(Ok(vm)) => {
-                vm.detach();
-                Ok(())
+        Ok(VmInfo {
+            alive: false,
+            record,
+        })
+    }
+
+    /// Drain finished op threads and apply their record transitions — the
+    /// single point where in-flight starts (`Starting`) and stops
+    /// (`Stopping`) resolve. Call from the worker loop (and tests) as
+    /// often as convenient; it never blocks.
+    pub fn poll_completions(&mut self) -> Vec<VmEvent> {
+        let mut events = Vec::new();
+        while let Ok(completion) = self.ops_rx.try_recv() {
+            match completion {
+                Completion::Start {
+                    instance_id,
+                    incarnation,
+                    result,
+                } => {
+                    if let Some(event) = self.apply_start_resolution(instance_id, incarnation, result) {
+                        events.push(event);
+                    }
+                }
+                Completion::Stop { .. } => {
+                    if let Some(event) = self.apply_stop_resolution(completion) {
+                        events.push(event);
+                    }
+                }
             }
-            Ok(Err(error)) => Err(error),
-            Err(_) => Err(WorkerError::ProvisioningTimeout {
-                instance_id: spec_id,
-            }),
+        }
+        events
+    }
+
+    fn apply_start_resolution(
+        &mut self,
+        instance_id: String,
+        incarnation: u64,
+        result: std::result::Result<ProvisionedVm, WorkerError>,
+    ) -> Option<VmEvent> {
+        let still_starting = self.registry.get(&instance_id).is_some_and(|record| {
+            record.state == VmState::Starting && record.incarnation == incarnation
+        });
+        // A resolved start clears its backstop entry (if any).
+        self.start_backstops.remove(&instance_id);
+        match result {
+            Ok(vm) => {
+                if still_starting {
+                    // Normal completion: the VM outlives the handle; the
+                    // supervisor tracks it in the registry and re-attaches
+                    // by name.
+                    vm.detach();
+                    if let Some(record) = self.registry.get_mut(&instance_id) {
+                        record.state = VmState::Running;
+                        record.last_activity = SystemTime::now();
+                    }
+                    let event = VmEvent::Started {
+                        instance_id,
+                        incarnation,
+                    };
+                    self.events.push(event.clone());
+                    Some(event)
+                } else {
+                    // Late completion: the record already resolved (the tick
+                    // backstop, or the record was replaced). The VM is
+                    // running but untracked — drop the handle WITHOUT
+                    // detaching so its Drop stops the VM (fail-closed),
+                    // and release the port (a late VM must not collide
+                    // with a re-allocated port).
+                    drop(vm);
+                    self.release_start_port(&instance_id);
+                    None
+                }
+            }
+            Err(error) => {
+                if still_starting {
+                    // The failed start's cleanup already ran inside
+                    // `start_with_backend` (no handle to drop).
+                    if let Some(record) = self.registry.get_mut(&instance_id) {
+                        record.state = VmState::Failed;
+                        record.stop_reason = Some(StopReason::Failed);
+                    }
+                    self.release_start_port(&instance_id);
+                    let event = VmEvent::Failed {
+                        instance_id,
+                        error: error.to_string(),
+                    };
+                    self.events.push(event.clone());
+                    Some(event)
+                } else {
+                    // Late failure: the record already resolved; nothing to
+                    // do.
+                    None
+                }
+            }
         }
     }
 
-    /// Re-attach by name, run the strong-stop sequence (plus an optional
-    /// post-confirmation storage wipe), update the record, and return the
-    /// event. An unconfirmed stop is an error: the record stays `Running`
-    /// and reserved, the port is kept, and no event is produced. The
-    /// manager is detached before drop so it can never stop a VM it did
-    /// not start (especially on an unconfirmed stop, where the VM stays
-    /// reserved).
-    fn stop_record(
-        &mut self,
-        instance_id: &str,
-        reason: StopReason,
-        wipe: bool,
-    ) -> Result<VmEvent> {
-        let record = self.require_running(instance_id)?;
-        let spec = record.spec.clone();
-        let guard_reason = if wipe {
-            StopGuardReason::Destroyed
-        } else {
-            StopGuardReason::Stopped
-        };
-        let instance = self.backend.attach(&spec)?;
-        let result = confirm_stop(
-            instance.as_ref(),
+    /// Release a start's port if it is still allocated (idempotent).
+    fn release_start_port(&mut self, instance_id: &str) {
+        if let Some(port) = self
+            .registry
+            .get(instance_id)
+            .and_then(|record| record.host_port())
+        {
+            self.ports.free(port);
+        }
+    }
+
+    /// Apply a finished stop thread. The guard is written here (not in
+    /// the thread) so "guard written" and "record says stopped" are
+    /// established together. A confirmed stop on a record that already
+    /// resolved (a late completion after the tick backstop reverted it)
+    /// is still applied — the stop is idempotent and the VM is confirmed
+    /// gone. A confirmed stop for a *replaced* record (a newer
+    /// incarnation is in flight) is dropped: the old VM is dead, the new
+    /// run is unrelated. A failed stop reverts the record to its
+    /// pre-stop state (capacity and port kept) and emits `StopFailed`.
+    fn apply_stop_resolution(&mut self, completion: Completion) -> Option<VmEvent> {
+        let Completion::Stop {
             instance_id,
-            record.host_port(),
-            self.config.stop_policy,
-            &self.guards,
-            guard_reason,
-        );
-        if result.is_ok() && wipe {
-            instance.cleanup_storage();
-        }
-        instance.detach();
-        result?;
-        let event = if wipe {
-            VmEvent::Destroyed {
-                instance_id: instance_id.to_string(),
-                reason,
-            }
-        } else {
-            VmEvent::Stopped {
-                instance_id: instance_id.to_string(),
-                reason,
+            incarnation,
+            from: _from,
+            wipe,
+            restart,
+            reason,
+            instance,
+            error,
+        } = completion
+        else {
+            // The dispatch in `poll_completions` guarantees `Stop`.
+            return None;
+        };
+        // Applicable when the record is this incarnation and not a fresh
+        // start (a late stop for the old incarnation must never clobber
+        // a new run).
+        let applicable = self.registry.get(&instance_id).is_some_and(|record| {
+            record.incarnation == incarnation && record.state != VmState::Starting
+        });
+        let detach = |instance: &Option<Arc<dyn VmInstance>>| {
+            if let Some(instance) = instance {
+                instance.detach();
             }
         };
-        if let Some(record) = self.registry.get_mut(instance_id) {
-            record.state = VmState::Stopped;
-            record.stop_reason = Some(reason);
-            if wipe {
-                record.cleanup = CleanupState::Removed;
+        match error {
+            Some(error) => {
+                // Failed stop (unconfirmed termination, attach failure, or
+                // a guard write failure below is handled in the Ok arm).
+                if !applicable {
+                    // Late failure for a replaced record: nothing to do
+                    // (the VM may still be running — detach so the handle
+                    // never re-stops a tracked VM).
+                    detach(&instance);
+                    return None;
+                }
+                self.revert_stopping(&instance_id);
+                detach(&instance);
+                let event = VmEvent::StopFailed {
+                    instance_id: instance_id.clone(),
+                    error: error.to_string(),
+                };
+                self.events.push(event.clone());
+                Some(event)
             }
-            if let Some(port) = record.host_port() {
-                self.ports.free(port);
+            None => {
+                // Confirmed termination.
+                if !applicable {
+                    // Late success for a replaced record: the old VM is
+                    // confirmed gone; just release the handle.
+                    detach(&instance);
+                    return None;
+                }
+                if restart {
+                    // The restart owns the guard clear (a previous stop may
+                    // have left a tombstone; a running pre-state has none).
+                    if let Err(error) = self.guards.clear(&instance_id) {
+                        // Fail-closed: a stale guard would block the fresh
+                        // start — treat as a failed stop.
+                        self.revert_stopping(&instance_id);
+                        detach(&instance);
+                        let event = VmEvent::StopFailed {
+                            instance_id: instance_id.clone(),
+                            error: format!("guard clear failed: {error}"),
+                        };
+                        self.events.push(event.clone());
+                        return Some(event);
+                    }
+                } else {
+                    // Write the tombstone (atomic, fsynced).
+                    let guard = StopGuard {
+                        instance_id: instance_id.clone(),
+                        stopped_at: SystemTime::now(),
+                        reason: if wipe {
+                            StopGuardReason::Destroyed
+                        } else {
+                            StopGuardReason::Stopped
+                        },
+                    };
+                    if let Err(error) = self.guards.write(&guard) {
+                        // Fail-closed: without the tombstone a delayed start
+                        // could race the stopped VM — treat as a failed stop.
+                        self.revert_stopping(&instance_id);
+                        detach(&instance);
+                        let event = VmEvent::StopFailed {
+                            instance_id: instance_id.clone(),
+                            error: format!("guard write failed: {error}"),
+                        };
+                        self.events.push(event.clone());
+                        return Some(event);
+                    }
+                }
+                // The wipe happens only after the confirmed stop.
+                if let Some(instance) = &instance
+                    && wipe
+                {
+                    instance.cleanup_storage();
+                }
+                detach(&instance);
+                let event = if wipe {
+                    VmEvent::Destroyed {
+                        instance_id: instance_id.clone(),
+                        reason,
+                    }
+                } else {
+                    VmEvent::Stopped {
+                        instance_id: instance_id.clone(),
+                        reason,
+                    }
+                };
+                if let Some(record) = self.registry.get_mut(&instance_id) {
+                    record.state = VmState::Stopped;
+                    record.stopping = None;
+                    record.stop_reason = Some(reason);
+                    if wipe {
+                        record.cleanup = CleanupState::Removed;
+                    }
+                    if let Some(port) = record.host_port() {
+                        self.ports.free(port);
+                    }
+                }
+                self.events.push(event.clone());
+                // The restart chain: a fresh incarnation (the record was
+                // `Stopped` for an instant; `start_pending` overwrites it
+                // with `Starting` — the `Started` event is the ready
+                // signal). A refused fresh start (capacity) leaves the VM
+                // stopped and clean; the refusal event was already pushed
+                // by `start_pending`.
+                if restart {
+                    let spec = self
+                        .registry
+                        .get(&instance_id)
+                        .map(|record| record.spec.clone());
+                    if let Some(spec) = spec {
+                        let _ = self.start_pending(spec, incarnation + 1);
+                    }
+                }
+                Some(event)
             }
         }
-        Ok(event)
+    }
+
+    /// Revert a `Stopping` record to its pre-stop state (an unconfirmed
+    /// stop or a lost stop thread): capacity and port stay reserved, no
+    /// guard is written.
+    fn revert_stopping(&mut self, instance_id: &str) {
+        if let Some(record) = self.registry.get_mut(instance_id) {
+            let from = record
+                .stopping
+                .map(|stopping| stopping.from)
+                .unwrap_or(VmState::Running);
+            record.state = from;
+            record.stopping = None;
+        }
     }
 
     /// Mark a running VM dead (liveness-confirmed). The record stays in the
@@ -657,22 +1173,23 @@ impl VmSupervisor {
         }
         let memory: u64 = reserved
             .iter()
-            .map(|record| record.spec.resources.memory_mib as u64)
-            .sum();
+            .fold(0, |sum, record| {
+                sum.saturating_add(record.spec.resources.memory_mib as u64)
+            });
         if memory + spec.resources.memory_mib as u64 > budget.total_memory_mib as u64 {
             return refuse("aggregate host memory budget exceeded");
         }
         let cpus: u64 = reserved
             .iter()
-            .map(|record| record.spec.resources.cpus as u64)
-            .sum();
+            .fold(0, |sum, record| {
+                sum.saturating_add(record.spec.resources.cpus as u64)
+            });
         if cpus + spec.resources.cpus as u64 > budget.total_cpus as u64 {
             return refuse("aggregate host CPU budget exceeded");
         }
         let storage: u64 = reserved
             .iter()
-            .map(|record| record.spec.resources.storage_gib)
-            .sum();
+            .fold(0, |sum, record| sum.saturating_add(record.spec.resources.storage_gib));
         if storage + spec.resources.storage_gib > budget.total_storage_gib {
             return refuse("aggregate host storage budget exceeded");
         }
@@ -701,6 +1218,8 @@ mod tests {
         stop_blocks: bool,
         /// `start()` sleeps this long (a hung boot/pull).
         start_hang_secs: u64,
+        /// `stop()` sleeps this long (a stuck/lost stop thread).
+        stop_hang_secs: u64,
     }
 
     type World = Arc<Mutex<HashMap<String, WorldVm>>>;
@@ -845,6 +1364,13 @@ mod tests {
                     "simulated: process still alive after stop attempts",
                 )));
             }
+            let hang = vm.stop_hang_secs;
+            drop(world);
+            if hang > 0 {
+                std::thread::sleep(Duration::from_secs(hang));
+            }
+            let mut world = self.world.lock().unwrap();
+            let vm = world.entry(self.name.clone()).or_default();
             if !vm.stop_blocks {
                 vm.running = false;
             }
@@ -907,15 +1433,16 @@ mod tests {
     // Helpers
     // ------------------------------------------------------------------
 
+    static TEMP_COUNTER: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+
+    fn temp_counter() -> u64 {
+        TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
+
     fn make_spec(id: &str, assignment: &str) -> (VmSpec, PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "ainigma-sup-rootfs-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let dir = std::env::temp_dir().join(format!("ainigma-sup-rootfs-{}-{}", std::process::id(), temp_counter()));
         std::fs::create_dir_all(&dir).expect("create rootfs dir");
         let spec = VmSpec {
             instance_id: id.to_string(),
@@ -941,14 +1468,7 @@ mod tests {
         backend: Arc<WorldFakeBackend>,
         config: Option<SupervisorConfig>,
     ) -> (VmSupervisor, StopGuardStore) {
-        let dir = std::env::temp_dir().join(format!(
-            "ainigma-sup-guards-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let dir = std::env::temp_dir().join(format!("ainigma-sup-guards-{}-{}", std::process::id(), temp_counter()));
         let guards = StopGuardStore::new(dir);
         make_supervisor_with_guards_config(backend, guards, config)
     }
@@ -974,7 +1494,57 @@ mod tests {
             },
             capacity: CapacityBudget::default(),
         });
-        (VmSupervisor::new(backend, guards.clone(), config), guards)
+        let supervisor = VmSupervisor::new(backend, guards.clone(), config)
+            .expect("a valid config");
+        (supervisor, guards)
+    }
+
+    /// Start and wait for the provisioning thread to resolve (test
+    /// convenience; the worker loop calls `poll_completions`). A
+    /// reconnect (existing running VM) returns immediately.
+    fn start_and_wait(supervisor: &mut VmSupervisor, spec: VmSpec) -> VmInfo {
+        let info = supervisor.start(spec).expect("start accepted");
+        let id = info.record.instance_id().to_string();
+        if info.record.state == VmState::Starting {
+            wait_until_resolved(supervisor, &id);
+        }
+        supervisor.info(&id).expect("record exists")
+    }
+
+    /// Restart and wait for the fresh incarnation to resolve (the stop
+    /// phase `Stopping` → the start phase `Starting` → `Running`).
+    fn restart_and_wait(supervisor: &mut VmSupervisor, instance_id: &str) -> VmInfo {
+        supervisor.restart(instance_id).expect("restart accepted");
+        wait_until_resolved(supervisor, instance_id)
+    }
+
+    /// Stop and wait for the confirmed stop to resolve.
+    fn stop_and_wait(supervisor: &mut VmSupervisor, instance_id: &str) {
+        supervisor.stop(instance_id).expect("stop accepted");
+        wait_until_resolved(supervisor, instance_id);
+    }
+
+    /// Destroy and wait for the confirmed destroy to resolve.
+    fn destroy_and_wait(supervisor: &mut VmSupervisor, instance_id: &str) {
+        supervisor.destroy(instance_id).expect("destroy accepted");
+        wait_until_resolved(supervisor, instance_id);
+    }
+
+    fn wait_until_resolved(supervisor: &mut VmSupervisor, instance_id: &str) -> VmInfo {
+        for _ in 0..1000 {
+            supervisor.poll_completions();
+            let state = supervisor
+                .list()
+                .into_iter()
+                .find(|record| record.instance_id() == instance_id)
+                .expect("record exists")
+                .state;
+            if state != VmState::Starting && state != VmState::Stopping {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        supervisor.info(instance_id).expect("record exists")
     }
 
     // ------------------------------------------------------------------
@@ -987,7 +1557,7 @@ mod tests {
         let (mut supervisor, _guards) = make_supervisor(backend, None);
         let (spec, dir) = make_service_spec("vm-port", "assign-a");
 
-        let info = supervisor.start(spec).expect("start should succeed");
+        let info = start_and_wait(&mut supervisor, spec);
         assert!(info.alive);
         assert_eq!(info.record.state, VmState::Running);
         let port = info.record.host_port().expect("a service spec gets a port");
@@ -1004,13 +1574,72 @@ mod tests {
     }
 
     #[test]
+    fn start_is_non_blocking_and_resolves_via_poll() {
+        let (backend, world, _calls) = WorldFakeBackend::new();
+        let (mut supervisor, _guards) = make_supervisor(backend, None);
+        let (spec, dir) = make_spec("vm-nb", "assign-a");
+
+        // The start returns immediately with `Starting` — the worker can
+        // process other work while the provisioning thread runs.
+        let info = supervisor.start(spec).expect("start accepted");
+        assert_eq!(info.record.state, VmState::Starting);
+        assert!(!info.alive, "not alive yet");
+        let running = world
+            .lock()
+            .unwrap()
+            .get("vm-nb")
+            .map(|vm| vm.running)
+            .unwrap_or(false);
+        assert!(!running, "the provisioning thread has not finished yet");
+
+        // A start of another VM while the first is in flight (the point
+        // of the design).
+        let (spec2, dir2) = make_spec("vm-nb2", "assign-a");
+        let info2 = supervisor.start(spec2).expect("second start accepted");
+        assert_eq!(info2.record.state, VmState::Starting);
+
+        // Both resolve via the completion poll.
+        for _ in 0..1000 {
+            supervisor.poll_completions();
+            let states: Vec<VmState> = supervisor
+                .list()
+                .into_iter()
+                .map(|record| record.state)
+                .collect();
+            if !states.contains(&VmState::Starting) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let events = supervisor.drain_events();
+        assert!(
+            events.contains(&VmEvent::Started {
+                instance_id: "vm-nb".to_string(),
+                incarnation: 1
+            }) && events.contains(&VmEvent::Started {
+                instance_id: "vm-nb2".to_string(),
+                incarnation: 1
+            }),
+            "both starts resolved: {events:?}"
+        );
+        let world = world.lock().unwrap();
+        assert!(
+            world.get("vm-nb").map(|vm| vm.running).unwrap_or(false)
+                && world.get("vm-nb2").map(|vm| vm.running).unwrap_or(false)
+        );
+        drop(world);
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&dir2).ok();
+    }
+
+    #[test]
     fn start_is_idempotent_reconnect_never_a_second_vm() {
         let (backend, _world, calls) = WorldFakeBackend::new();
         let (mut supervisor, _guards) = make_supervisor(backend, None);
         let (spec, dir) = make_spec("vm-idem", "assign-a");
 
-        supervisor.start(spec.clone()).expect("first start");
-        supervisor.start(spec).expect("second start reconnects");
+        start_and_wait(&mut supervisor, spec.clone());
+        start_and_wait(&mut supervisor, spec);
         let starts = calls
             .lock()
             .unwrap()
@@ -1027,8 +1656,8 @@ mod tests {
         let (mut supervisor, _guards) = make_supervisor(backend, None);
         let (spec, dir) = make_spec("vm-refuse", "assign-a");
 
-        supervisor.start(spec.clone()).expect("start");
-        supervisor.stop("vm-refuse").expect("stop");
+        start_and_wait(&mut supervisor, spec.clone());
+        stop_and_wait(&mut supervisor, "vm-refuse");
         let error = supervisor
             .start(spec)
             .expect_err("a stopped VM refuses a plain start");
@@ -1040,13 +1669,13 @@ mod tests {
     }
 
     #[test]
-    fn start_blocked_by_a_stop_guard() {
+    fn start_blocked_in_process_and_orphaned_guard_cleared_across_restart() {
         let (backend, _world, _calls) = WorldFakeBackend::new();
         let (mut supervisor, guards) = make_supervisor(backend.clone(), None);
         let (spec, dir) = make_spec("vm-guard", "assign-a");
 
-        supervisor.start(spec.clone()).expect("start");
-        supervisor.stop("vm-guard").expect("stop writes the guard");
+        start_and_wait(&mut supervisor, spec.clone());
+        stop_and_wait(&mut supervisor, "vm-guard");
         assert!(guards.load("vm-guard").unwrap().is_some(), "guard written");
         // In-process, the registry check blocks first with the more
         // actionable "use restart".
@@ -1059,15 +1688,20 @@ mod tests {
         );
 
         // Across a supervisor restart (empty registry, same guard store),
-        // the guard is the blocking backstop.
+        // the guard is orphaned: its protection window ended with the old
+        // process, so the start clears it and proceeds as a fresh run.
         let (mut restarted, _guards2) =
             make_supervisor_with_guards(backend.clone(), guards.clone());
-        let error = restarted
-            .start(spec)
-            .expect_err("a guarded start is blocked");
+        let info = start_and_wait(&mut restarted, spec);
+        assert_eq!(
+            info.record.state,
+            VmState::Running,
+            "the fresh VM is running"
+        );
+        assert_eq!(info.record.incarnation, 1, "a fresh incarnation");
         assert!(
-            matches!(error, WorkerError::StopGuardActive { .. }),
-            "{error}"
+            guards.load("vm-guard").unwrap().is_none(),
+            "the orphaned guard is cleared"
         );
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1089,7 +1723,8 @@ mod tests {
     fn hung_start_fails_at_the_provisioning_timeout() {
         let (backend, world, _calls) = WorldFakeBackend::new();
         let (mut supervisor, _guards) = make_supervisor(backend, None);
-        let (spec, dir) = make_spec("vm-hang", "assign-a");
+        let (mut spec, dir) = make_service_spec("vm-hang", "assign-a");
+        spec.service.as_mut().unwrap().host_port = Some(40070);
 
         // Simulate a hung boot: the fake start sleeps past the 500 ms timeout.
         world
@@ -1099,20 +1734,49 @@ mod tests {
             .or_insert_with(WorldVm::default)
             .start_hang_secs = 2;
 
-        let error = supervisor
-            .start(spec)
-            .expect_err("a hung start fails at the timeout");
+        // Non-blocking: the start is accepted and returns `Starting`.
+        let info = supervisor.start(spec.clone()).expect("start accepted");
+        assert_eq!(info.record.state, VmState::Starting);
+
+        // Before the timeout: still Starting.
+        assert!(supervisor.tick().is_empty(), "no backstop before the timeout");
+
+        // Past the provisioning timeout: the tick backstop fails the start
+        // (the port stays allocated — a late completion may still arrive).
+        std::thread::sleep(Duration::from_millis(700));
+        let events = supervisor.tick();
         assert!(
-            matches!(error, WorkerError::ProvisioningTimeout { .. }),
-            "{error}"
+            events.iter().any(|event| matches!(
+                event,
+                VmEvent::Failed { instance_id, .. } if instance_id == "vm-hang"
+            )),
+            "the backstop fails the hung start: {events:?}"
         );
         let record = supervisor
             .list()
             .into_iter()
             .find(|record| record.instance_id() == "vm-hang")
-            .expect("a failed record is kept");
+            .unwrap();
         assert_eq!(record.state, VmState::Failed, "record is Failed");
+
+        // The hung thread eventually completes (late completion): its VM is
+        // stopped, not adopted.
+        std::thread::sleep(Duration::from_millis(2500));
+        supervisor.poll_completions();
+        assert!(
+            !world.lock().unwrap().get("vm-hang").unwrap().running,
+            "the late start's VM is stopped"
+        );
+
+        // One more provisioning timeout: the port is released — a new start
+        // on the same explicit port is admitted.
+        std::thread::sleep(Duration::from_millis(700));
+        supervisor.tick();
+        let (mut spec2, dir2) = make_service_spec("vm-hang2", "assign-a");
+        spec2.service.as_mut().unwrap().host_port = Some(40070);
+        start_and_wait(&mut supervisor, spec2);
         std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&dir2).ok();
     }
 
     #[test]
@@ -1129,7 +1793,7 @@ mod tests {
         let (spec_a, dir_a) = make_spec("vm-cap-a", "assign-a");
         let (spec_b, dir_b) = make_spec("vm-cap-b", "assign-a");
 
-        supervisor.start(spec_a).expect("first VM admitted");
+        start_and_wait(&mut supervisor, spec_a);
         let error = supervisor
             .start(spec_b)
             .expect_err("the second VM is refused");
@@ -1154,7 +1818,8 @@ mod tests {
         let (backend, _world, _calls) = WorldFakeBackend::new();
         let config = SupervisorConfig {
             capacity: CapacityBudget {
-                total_memory_mib: 600, // one 512 MiB VM fits, two do not
+                max_memory_mib: 512, // one 512 MiB VM fits the per-VM cap
+                total_memory_mib: 600, // ...but two do not fit the host total
                 ..CapacityBudget::default()
             },
             ..SupervisorConfig::default()
@@ -1163,7 +1828,7 @@ mod tests {
         let (spec_a, dir_a) = make_spec("vm-mem-a", "assign-a");
         let (spec_b, dir_b) = make_spec("vm-mem-b", "assign-a");
 
-        supervisor.start(spec_a).expect("first VM admitted");
+        start_and_wait(&mut supervisor, spec_a);
         let error = supervisor
             .start(spec_b)
             .expect_err("the second VM is refused");
@@ -1181,13 +1846,9 @@ mod tests {
         let (mut supervisor, guards) = make_supervisor(backend, None);
         let (spec, dir) = make_service_spec("vm-stop", "assign-a");
 
-        let port = supervisor
-            .start(spec)
-            .expect("start")
-            .record
-            .host_port()
-            .unwrap();
-        supervisor.stop("vm-stop").expect("stop");
+        let info = start_and_wait(&mut supervisor, spec);
+        let port = info.record.host_port().expect("a service spec gets a port");
+        stop_and_wait(&mut supervisor, "vm-stop");
 
         assert!(
             !world.lock().unwrap().get("vm-stop").unwrap().running,
@@ -1224,25 +1885,194 @@ mod tests {
         let (mut supervisor, _guards) = make_supervisor(backend, None);
         let (spec, dir) = make_spec("vm-uc", "assign-a");
 
-        supervisor.start(spec).expect("start");
+        start_and_wait(&mut supervisor, spec);
         world.lock().unwrap().get_mut("vm-uc").unwrap().stop_blocks = true;
 
-        let error = supervisor
-            .stop("vm-uc")
-            .expect_err("an unconfirmed stop fails");
+        // Non-blocking: the stop is accepted; the thread's confirmation
+        // times out and the record reverts to `Running` (`StopFailed`).
+        supervisor.stop("vm-uc").expect("stop accepted");
+        wait_until_resolved(&mut supervisor, "vm-uc");
+        let events = supervisor.drain_events();
         assert!(
-            matches!(error, WorkerError::StopNotConfirmed { .. }),
-            "{error}"
+            events.iter().any(|event| matches!(
+                event,
+                VmEvent::StopFailed { instance_id, .. } if instance_id == "vm-uc"
+            )),
+            "StopFailed emitted: {events:?}"
         );
         let record = supervisor
             .list()
             .into_iter()
             .find(|record| record.instance_id() == "vm-uc")
             .unwrap();
-        assert_eq!(record.state, VmState::Running, "stays reserved");
+        assert_eq!(record.state, VmState::Running, "reverted, stays reserved");
         assert!(
             record.counts_toward_capacity(),
             "still counted toward capacity"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn stop_refuses_other_ops_while_stopping() {
+        let (backend, _world, _calls) = WorldFakeBackend::new();
+        let (mut supervisor, _guards) = make_supervisor(backend, None);
+        let (spec, dir) = make_spec("vm-stop-busy", "assign-a");
+
+        start_and_wait(&mut supervisor, spec.clone());
+        supervisor.stop("vm-stop-busy").expect("stop accepted");
+        // While the stop is in flight (`Stopping`): a second stop, a
+        // plain start, and a restart are all refused.
+        let error = supervisor
+            .stop("vm-stop-busy")
+            .expect_err("a double stop is refused");
+        assert!(
+            matches!(error, WorkerError::VmUnavailable { .. }),
+            "{error}"
+        );
+        let error = supervisor
+            .start(spec.clone())
+            .expect_err("a start on a stopping VM is refused");
+        assert!(
+            matches!(error, WorkerError::VmUnavailable { .. }),
+            "{error}"
+        );
+        let error = supervisor
+            .restart("vm-stop-busy")
+            .expect_err("a restart on a stopping VM is refused");
+        assert!(
+            matches!(error, WorkerError::VmUnavailable { .. }),
+            "{error}"
+        );
+        // Wait for the in-flight stop to resolve (no re-issue).
+        wait_until_resolved(&mut supervisor, "vm-stop-busy");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn stop_refuses_a_stopped_record() {
+        let (backend, _world, _calls) = WorldFakeBackend::new();
+        let (mut supervisor, _guards) = make_supervisor(backend, None);
+        let (spec, dir) = make_spec("vm-stop-done", "assign-a");
+
+        start_and_wait(&mut supervisor, spec);
+        stop_and_wait(&mut supervisor, "vm-stop-done");
+        let error = supervisor
+            .stop("vm-stop-done")
+            .expect_err("a stopped VM has nothing to stop");
+        assert!(
+            matches!(error, WorkerError::VmUnavailable { .. }),
+            "{error}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn stop_on_a_died_record_confirms_absence_and_releases() {
+        let (backend, world, _calls) = WorldFakeBackend::new();
+        let (mut supervisor, _guards) = make_supervisor(backend, None);
+        let (spec, dir) = make_spec("vm-died-stop", "assign-a");
+
+        start_and_wait(&mut supervisor, spec);
+        // The VM dies out-of-band; tick marks it `Died` (reserved).
+        world
+            .lock()
+            .unwrap()
+            .get_mut("vm-died-stop")
+            .unwrap()
+            .running = false;
+        supervisor.tick();
+        // The cleanup path: a dead VM can be stopped (absence
+        // confirmation + guard + release) without a restart.
+        stop_and_wait(&mut supervisor, "vm-died-stop");
+        let record = supervisor
+            .list()
+            .into_iter()
+            .find(|record| record.instance_id() == "vm-died-stop")
+            .unwrap();
+        assert_eq!(record.state, VmState::Stopped);
+        assert!(!record.counts_toward_capacity(), "the reservation is released");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn stop_backstop_reverts_a_lost_stop_thread_and_a_late_stop_completes() {
+        let (backend, world, _calls) = WorldFakeBackend::new();
+        let (mut supervisor, guards) = make_supervisor(backend, None);
+        let (spec, dir) = make_spec("vm-stop-lost", "assign-a");
+
+        start_and_wait(&mut supervisor, spec);
+        // Simulate a lost stop thread: the fake stop hangs past the
+        // backstop deadline (2 x the 500 ms confirmation timeout).
+        world
+            .lock()
+            .unwrap()
+            .get_mut("vm-stop-lost")
+            .unwrap()
+            .stop_hang_secs = 2;
+
+        supervisor.stop("vm-stop-lost").expect("stop accepted");
+        // Before the deadline: still Stopping.
+        assert!(
+            supervisor.tick().is_empty(),
+            "no backstop before the deadline"
+        );
+        std::thread::sleep(Duration::from_millis(1100));
+        let events = supervisor.tick();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                VmEvent::StopFailed { instance_id, .. } if instance_id == "vm-stop-lost"
+            )),
+            "the backstop reverts the stuck stop: {events:?}"
+        );
+        let record = supervisor
+            .list()
+            .into_iter()
+            .find(|record| record.instance_id() == "vm-stop-lost")
+            .unwrap();
+        assert_eq!(record.state, VmState::Running, "reverted to the pre-stop state");
+        assert!(record.counts_toward_capacity(), "still reserved");
+
+        // The (slow) stop thread eventually completes: a confirmed stop
+        // is idempotent — the late completion completes the stop
+        // (guard + `Stopped`).
+        std::thread::sleep(Duration::from_millis(1500));
+        supervisor.poll_completions();
+        let record = supervisor
+            .list()
+            .into_iter()
+            .find(|record| record.instance_id() == "vm-stop-lost")
+            .unwrap();
+        assert_eq!(record.state, VmState::Stopped, "the late stop completes");
+        assert!(
+            guards.load("vm-stop-lost").unwrap().is_some(),
+            "guard written by the late stop"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn restart_from_a_stopped_record_starts_a_fresh_incarnation() {
+        let (backend, world, _calls) = WorldFakeBackend::new();
+        let (mut supervisor, _guards) = make_supervisor(backend, None);
+        let (spec, dir) = make_spec("vm-restart-stopped", "assign-a");
+
+        start_and_wait(&mut supervisor, spec);
+        stop_and_wait(&mut supervisor, "vm-restart-stopped");
+        // A restart from a known-gone record skips the stop phase's
+        // kill/confirm and goes straight to the fresh incarnation.
+        restart_and_wait(&mut supervisor, "vm-restart-stopped");
+        let record = supervisor
+            .list()
+            .into_iter()
+            .find(|record| record.instance_id() == "vm-restart-stopped")
+            .unwrap();
+        assert_eq!(record.state, VmState::Running);
+        assert_eq!(record.incarnation, 2, "a fresh incarnation");
+        assert!(
+            world.lock().unwrap().get("vm-restart-stopped").unwrap().running,
+            "the new VM is running"
         );
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1253,8 +2083,8 @@ mod tests {
         let (mut supervisor, guards) = make_supervisor(backend, None);
         let (spec, dir) = make_spec("vm-destroy", "assign-a");
 
-        supervisor.start(spec).expect("start");
-        supervisor.destroy("vm-destroy").expect("destroy");
+        start_and_wait(&mut supervisor, spec);
+        destroy_and_wait(&mut supervisor, "vm-destroy");
 
         let record = supervisor
             .list()
@@ -1281,16 +2111,14 @@ mod tests {
         let (mut supervisor, guards) = make_supervisor(backend, None);
         let (spec, dir) = make_spec("vm-restart", "assign-a");
 
-        supervisor.start(spec.clone()).expect("first start");
-        supervisor
-            .stop("vm-restart")
-            .expect("stop writes the guard");
+        start_and_wait(&mut supervisor, spec.clone());
+        stop_and_wait(&mut supervisor, "vm-restart");
         assert!(
             guards.load("vm-restart").unwrap().is_some(),
             "guard present"
         );
 
-        supervisor.restart("vm-restart").expect("restart");
+        restart_and_wait(&mut supervisor, "vm-restart");
 
         let record = supervisor
             .list()
@@ -1323,10 +2151,8 @@ mod tests {
         let (mut supervisor, _guards) = make_supervisor(backend, None);
         let (spec, dir) = make_spec("vm-restart-run", "assign-a");
 
-        supervisor.start(spec).expect("start");
-        supervisor
-            .restart("vm-restart-run")
-            .expect("restart from running");
+        start_and_wait(&mut supervisor, spec);
+        restart_and_wait(&mut supervisor, "vm-restart-run");
 
         let record = supervisor
             .list()
@@ -1345,7 +2171,7 @@ mod tests {
         let (mut supervisor, _guards) = make_supervisor(backend, None);
         let (spec, dir) = make_spec("vm-activity", "assign-a");
 
-        supervisor.start(spec).expect("start");
+        start_and_wait(&mut supervisor, spec);
         let created = supervisor
             .list()
             .into_iter()
@@ -1374,8 +2200,8 @@ mod tests {
         let (mut supervisor, _guards) = make_supervisor(backend, None);
         let (spec, dir) = make_spec("vm-activity2", "assign-a");
 
-        supervisor.start(spec).expect("start");
-        supervisor.stop("vm-activity2").expect("stop");
+        start_and_wait(&mut supervisor, spec);
+        stop_and_wait(&mut supervisor, "vm-activity2");
         let error = supervisor
             .note_activity("vm-activity2")
             .expect_err("a stopped VM refuses note_activity");
@@ -1396,7 +2222,7 @@ mod tests {
         let (mut supervisor, _guards) = make_supervisor(backend, None);
         let (spec, dir) = make_spec("vm-died", "assign-a");
 
-        supervisor.start(spec).expect("start");
+        start_and_wait(&mut supervisor, spec);
         // Simulate a VMM crash.
         world.lock().unwrap().get_mut("vm-died").unwrap().running = false;
 
@@ -1425,10 +2251,13 @@ mod tests {
         let (mut spec, dir) = make_spec("vm-lifetime", "assign-a");
         spec.lifetime = Duration::from_secs(1); // the minimum the spec allows
 
-        supervisor.start(spec).expect("start");
+        start_and_wait(&mut supervisor, spec);
         std::thread::sleep(Duration::from_millis(1100));
 
-        let events = supervisor.tick();
+        // Tick issues the destroy as a background stop op.
+        supervisor.tick();
+        wait_until_resolved(&mut supervisor, "vm-lifetime");
+        let events = supervisor.drain_events();
         assert!(
             events.iter().any(|event| matches!(
                 event,
@@ -1463,10 +2292,13 @@ mod tests {
         let (mut supervisor, _guards) = make_supervisor(backend, Some(config));
         let (spec, dir) = make_spec("vm-inactive", "assign-a");
 
-        supervisor.start(spec).expect("start");
+        start_and_wait(&mut supervisor, spec);
         std::thread::sleep(Duration::from_millis(400));
 
-        let events = supervisor.tick();
+        // Tick issues the destroy as a background stop op.
+        supervisor.tick();
+        wait_until_resolved(&mut supervisor, "vm-inactive");
+        let events = supervisor.drain_events();
         assert!(
             events.iter().any(|event| matches!(
                 event,
@@ -1486,7 +2318,7 @@ mod tests {
         let (mut supervisor, _guards) = make_supervisor(backend, None);
         let (spec, dir) = make_spec("vm-healthy", "assign-a");
 
-        supervisor.start(spec).expect("start");
+        start_and_wait(&mut supervisor, spec);
         let events = supervisor.tick();
         assert!(events.is_empty(), "no events for a healthy VM: {events:?}");
         let record = supervisor
@@ -1509,8 +2341,8 @@ mod tests {
         let (spec_a, dir_a) = make_spec("vm-recover-a", "assign-a");
         let (spec_b, dir_b) = make_spec("vm-recover-b", "assign-a");
 
-        supervisor.start(spec_a).expect("start A");
-        supervisor.start(spec_b).expect("start B");
+        start_and_wait(&mut supervisor, spec_a);
+        start_and_wait(&mut supervisor, spec_b);
         // A stays running; B dies; an orphan runs outside the registry.
         world
             .lock()
@@ -1555,17 +2387,69 @@ mod tests {
     }
 
     #[test]
+    fn recover_skips_in_flight_starts() {
+        let (backend, _world, _calls) = WorldFakeBackend::new();
+        let (mut supervisor, _guards) = make_supervisor(backend, None);
+        let (spec, dir) = make_spec("vm-recover-starting", "assign-a");
+
+        // A start in flight: the record is `Starting` and the provisioning
+        // thread owns it — recover must not touch it.
+        supervisor.start(spec).expect("start accepted");
+        let report = supervisor.recover().expect("recover");
+        assert!(report.readopted.is_empty(), "no re-adopt: {report:?}");
+        assert!(report.quarantined.is_empty(), "no quarantine: {report:?}");
+        assert!(report.confirmed_gone.is_empty(), "no confirm-gone: {report:?}");
+        let record = supervisor
+            .list()
+            .into_iter()
+            .find(|record| record.instance_id() == "vm-recover-starting")
+            .unwrap();
+        assert_eq!(record.state, VmState::Starting, "in flight, untouched");
+        // The in-flight start still resolves normally afterwards.
+        for _ in 0..1000 {
+            supervisor.poll_completions();
+            let state = supervisor
+                .list()
+                .into_iter()
+                .find(|record| record.instance_id() == "vm-recover-starting")
+                .unwrap()
+                .state;
+            if state != VmState::Starting {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let record = supervisor
+            .list()
+            .into_iter()
+            .find(|record| record.instance_id() == "vm-recover-starting")
+            .unwrap();
+        assert_eq!(record.state, VmState::Running, "resolved normally");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn shutdown_all_stops_every_running_vm() {
         let (backend, world, _calls) = WorldFakeBackend::new();
         let (mut supervisor, guards) = make_supervisor(backend, None);
         let (spec_a, dir_a) = make_spec("vm-shutdown-a", "assign-a");
         let (spec_b, dir_b) = make_spec("vm-shutdown-b", "assign-b");
 
-        supervisor.start(spec_a).expect("start A");
-        supervisor.start(spec_b).expect("start B");
+        start_and_wait(&mut supervisor, spec_a);
+        start_and_wait(&mut supervisor, spec_b);
 
-        let events = supervisor.shutdown_all();
-        assert_eq!(events.len(), 2, "one event per VM: {events:?}");
+        supervisor.shutdown_all();
+        wait_until_resolved(&mut supervisor, "vm-shutdown-a");
+        wait_until_resolved(&mut supervisor, "vm-shutdown-b");
+        let events = supervisor.drain_events();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, VmEvent::Stopped { .. }))
+                .count(),
+            2,
+            "one Stopped event per VM: {events:?}"
+        );
         assert!(
             !world.lock().unwrap().get("vm-shutdown-a").unwrap().running,
             "A is stopped"
@@ -1600,12 +2484,22 @@ mod tests {
         let (spec_a2, dir_a2) = make_spec("vm-term-a2", "assign-a");
         let (spec_b, dir_b) = make_spec("vm-term-b", "assign-b");
 
-        supervisor.start(spec_a1).expect("start A1");
-        supervisor.start(spec_a2).expect("start A2");
-        supervisor.start(spec_b).expect("start B");
+        start_and_wait(&mut supervisor, spec_a1);
+        start_and_wait(&mut supervisor, spec_a2);
+        start_and_wait(&mut supervisor, spec_b);
 
-        let events = supervisor.terminate_assignment("assign-a");
-        assert_eq!(events.len(), 2, "only assign-a's VMs: {events:?}");
+        supervisor.terminate_assignment("assign-a");
+        wait_until_resolved(&mut supervisor, "vm-term-a1");
+        wait_until_resolved(&mut supervisor, "vm-term-a2");
+        let events = supervisor.drain_events();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, VmEvent::Destroyed { .. }))
+                .count(),
+            2,
+            "only assign-a's VMs: {events:?}"
+        );
         assert!(!world.lock().unwrap().get("vm-term-a1").unwrap().running);
         assert!(!world.lock().unwrap().get("vm-term-a2").unwrap().running);
         assert!(
@@ -1633,7 +2527,7 @@ mod tests {
         let (mut supervisor, _guards) = make_supervisor(backend, None);
         let (spec, dir) = make_spec("vm-info", "assign-a");
 
-        supervisor.start(spec).expect("start");
+        start_and_wait(&mut supervisor, spec);
         assert!(
             supervisor.info("vm-info").unwrap().alive,
             "alive while running"
@@ -1657,8 +2551,8 @@ mod tests {
         let (spec_a1, dir_a1) = make_spec("vm-list-a1", "assign-a");
         let (spec_b, dir_b) = make_spec("vm-list-b", "assign-b");
 
-        supervisor.start(spec_a1).expect("start A1");
-        supervisor.start(spec_b).expect("start B");
+        start_and_wait(&mut supervisor, spec_a1);
+        start_and_wait(&mut supervisor, spec_b);
 
         assert_eq!(supervisor.list().len(), 2);
         let list_a = supervisor.list_by_assignment("assign-a");
@@ -1666,6 +2560,176 @@ mod tests {
         assert_eq!(list_a[0].instance_id(), "vm-list-a1");
         assert!(supervisor.list_by_assignment("assign-missing").is_empty());
         std::fs::remove_dir_all(&dir_a1).ok();
+        std::fs::remove_dir_all(&dir_b).ok();
+    }
+
+    #[test]
+    fn capacity_budget_rejects_a_cap_above_the_total() {
+        let (backend, _world, _calls) = WorldFakeBackend::new();
+        let dir = std::env::temp_dir().join(format!("ainigma-sup-guards-bad-{}-{}", std::process::id(), temp_counter()));
+        let guards = StopGuardStore::new(dir);
+        let config = SupervisorConfig {
+            capacity: CapacityBudget {
+                max_memory_mib: 8192,
+                total_memory_mib: 1024, // below the per-VM cap
+                ..CapacityBudget::default()
+            },
+            ..SupervisorConfig::default()
+        };
+        match VmSupervisor::new(backend, guards, config) {
+            Err(error) => {
+                assert!(
+                    matches!(error, WorkerError::InvalidSpec(_)),
+                    "{error}"
+                );
+            }
+            Ok(_) => panic!("an invalid budget must be rejected at construction"),
+        }
+    }
+
+    #[test]
+    fn destroy_releases_a_died_vm() {
+        let (backend, world, _calls) = WorldFakeBackend::new();
+        let (mut supervisor, _guards) = make_supervisor(backend, None);
+        let (spec, dir) = make_spec("vm-died-destroy", "assign-a");
+
+        start_and_wait(&mut supervisor, spec);
+        world
+            .lock()
+            .unwrap()
+            .get_mut("vm-died-destroy")
+            .unwrap()
+            .running = false;
+        supervisor.tick();
+        let record = supervisor
+            .list()
+            .into_iter()
+            .find(|record| record.instance_id() == "vm-died-destroy")
+            .unwrap();
+        assert_eq!(record.state, VmState::Died);
+        assert!(record.counts_toward_capacity(), "a died VM stays reserved");
+
+        // The cleanup path: a dead VM can be destroyed (no restart needed).
+        destroy_and_wait(&mut supervisor, "vm-died-destroy");
+        let record = supervisor
+            .list()
+            .into_iter()
+            .find(|record| record.instance_id() == "vm-died-destroy")
+            .unwrap();
+        assert_eq!(record.state, VmState::Stopped);
+        assert_eq!(record.cleanup, CleanupState::Removed);
+        assert!(!record.counts_toward_capacity(), "the reservation is released");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn shutdown_all_stops_died_vms_too() {
+        let (backend, world, _calls) = WorldFakeBackend::new();
+        let (mut supervisor, _guards) = make_supervisor(backend, None);
+        let (spec, dir) = make_spec("vm-died-shutdown", "assign-a");
+
+        start_and_wait(&mut supervisor, spec);
+        world
+            .lock()
+            .unwrap()
+            .get_mut("vm-died-shutdown")
+            .unwrap()
+            .running = false;
+        supervisor.tick();
+        supervisor.shutdown_all();
+        wait_until_resolved(&mut supervisor, "vm-died-shutdown");
+        let record = supervisor
+            .list()
+            .into_iter()
+            .find(|record| record.instance_id() == "vm-died-shutdown")
+            .unwrap();
+        assert_eq!(record.state, VmState::Stopped);
+        assert!(!record.counts_toward_capacity(), "the reservation is released");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn recover_reatopt_reclaims_the_released_port() {
+        let (backend, world, _calls) = WorldFakeBackend::new();
+        let (mut supervisor, _guards) = make_supervisor(backend, None);
+        let (mut spec_a, dir_a) = make_service_spec("vm-reatopt-a", "assign-a");
+        spec_a.service.as_mut().unwrap().host_port = Some(40050);
+        let (mut spec_b, dir_b) = make_service_spec("vm-reatopt-b", "assign-a");
+        spec_b.service.as_mut().unwrap().host_port = Some(40051);
+
+        start_and_wait(&mut supervisor, spec_a);
+        stop_and_wait(&mut supervisor, "vm-reatopt-a");
+        // An out-of-band start (the guard was cleared out-of-band).
+        world
+            .lock()
+            .unwrap()
+            .get_mut("vm-reatopt-a")
+            .unwrap()
+            .running = true;
+
+        supervisor.recover().expect("recover");
+        // The re-adopted VM's port is allocated again: a new VM cannot
+        // claim it.
+        start_and_wait(&mut supervisor, spec_b);
+        let (mut spec_c, dir_c) = make_service_spec("vm-reatopt-c", "assign-a");
+        spec_c.service.as_mut().unwrap().host_port = Some(40050);
+        let error = supervisor
+            .start(spec_c)
+            .expect_err("the re-claimed port is not allocatable");
+        assert!(matches!(error, WorkerError::CapacityExceeded { .. }), "{error}");
+        std::fs::remove_dir_all(&dir_a).ok();
+        std::fs::remove_dir_all(&dir_b).ok();
+        std::fs::remove_dir_all(&dir_c).ok();
+    }
+
+    #[test]
+    fn recover_reatopt_conflict_stops_the_intruder() {
+        let (backend, world, _calls) = WorldFakeBackend::new();
+        let (mut supervisor, guards) = make_supervisor(backend, None);
+        let (mut spec_a, dir_a) = make_service_spec("vm-conflict-a", "assign-a");
+        spec_a.service.as_mut().unwrap().host_port = Some(40060);
+        let (mut spec_b, dir_b) = make_service_spec("vm-conflict-b", "assign-a");
+        spec_b.service.as_mut().unwrap().host_port = Some(40060);
+
+        start_and_wait(&mut supervisor, spec_a);
+        stop_and_wait(&mut supervisor, "vm-conflict-a");
+        start_and_wait(&mut supervisor, spec_b);
+        // An out-of-band start of A now conflicts with B's port.
+        world
+            .lock()
+            .unwrap()
+            .get_mut("vm-conflict-a")
+            .unwrap()
+            .running = true;
+
+        supervisor.recover().expect("recover");
+        // The intruder's stop is a background op: wait for it.
+        wait_until_resolved(&mut supervisor, "vm-conflict-a");
+        let record_a = supervisor
+            .list()
+            .into_iter()
+            .find(|record| record.instance_id() == "vm-conflict-a")
+            .unwrap();
+        assert_eq!(
+            record_a.state,
+            VmState::Stopped,
+            "the conflicting out-of-band VM is stopped"
+        );
+        assert!(
+            guards.load("vm-conflict-a").unwrap().is_some(),
+            "the stop guard is written"
+        );
+        assert!(
+            !world.lock().unwrap().get("vm-conflict-a").unwrap().running,
+            "the intruder is actually stopped"
+        );
+        let record_b = supervisor
+            .list()
+            .into_iter()
+            .find(|record| record.instance_id() == "vm-conflict-b")
+            .unwrap();
+        assert_eq!(record_b.state, VmState::Running, "B is untouched");
+        std::fs::remove_dir_all(&dir_a).ok();
         std::fs::remove_dir_all(&dir_b).ok();
     }
 }

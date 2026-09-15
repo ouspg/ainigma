@@ -188,15 +188,16 @@ mod tests {
     use super::*;
     use std::time::UNIX_EPOCH;
 
+    static TEMP_COUNTER: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+
+    fn temp_counter() -> u64 {
+        TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
+
     fn temp_store() -> (StopGuardStore, PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "ainigma-guard-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let dir = std::env::temp_dir().join(format!("ainigma-guard-test-{}-{}", std::process::id(), temp_counter()));
         let store = StopGuardStore::new(dir.clone());
         (store, dir)
     }

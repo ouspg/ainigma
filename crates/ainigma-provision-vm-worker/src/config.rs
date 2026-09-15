@@ -358,16 +358,16 @@ mod tests {
         assert!(error.to_string().contains("image path"));
     }
 
+    static TEMP_COUNTER: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+
+    fn temp_counter() -> u64 {
+        TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
     #[test]
     fn image_ref_rootfs_dir_resolves_to_local_reference() {
-        let dir = std::env::temp_dir().join(format!(
-            "ainigma-rootfs-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let dir = std::env::temp_dir().join(format!("ainigma-rootfs-test-{}-{}", std::process::id(), temp_counter()));
         std::fs::create_dir_all(&dir).expect("create temp rootfs dir");
         let image = ImageRef::RootfsDir(dir.clone());
         let resolved = image.resolve().expect("dir should resolve");

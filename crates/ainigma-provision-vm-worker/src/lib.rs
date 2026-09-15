@@ -13,10 +13,12 @@ pub use config::{
 };
 pub use error::{Result, WorkerError};
 pub use fleet::{
-    CleanupState, RecoveryReport, StopReason, VmEvent, VmInfo, VmRecord, VmState,
+    CleanupState, RecoveryReport, StopReason, StoppingInfo, VmEvent, VmInfo, VmRecord,
+    VmState,
 };
 pub use lifecycle::{
-    confirm_stop, ProvisionedVm, SmolVmBackend, StopPolicy, VmBackend, VmClient, VmInstance,
+    confirm_stop, confirm_termination, ProvisionedVm, SmolVmBackend, StopPolicy, VmBackend,
+    VmClient, VmInstance,
 };
 pub use port_allocator::PortAllocator;
 pub use stop_guard::{StopGuard, StopGuardReason, StopGuardStore};

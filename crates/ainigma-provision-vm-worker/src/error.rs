@@ -80,13 +80,6 @@ pub enum WorkerError {
         detail: String,
     },
 
-    /// A `start` exceeded its provisioning timeout (a hung boot/pull is a
-    /// failure; the background handle's drop stops any VM it booted).
-    #[error("start of VM {instance_id} exceeded its provisioning timeout")]
-    ProvisioningTimeout {
-        instance_id: String,
-    },
-
     /// No registry record exists for the `instance_id`.
     #[error("VM {instance_id} was not found in the fleet registry")]
     VmNotFound {

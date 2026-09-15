@@ -11,14 +11,29 @@ use std::time::{Duration, SystemTime};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VmState {
+    /// A start is in flight (the provisioning thread is running).
+    Starting,
     /// The VM is running and (if a service is declared) was verified ready.
     Running,
+    /// A stop is in flight (the stop thread is killing/confirming).
+    Stopping,
     /// Stopped by a confirmed `stop` (or `tick`/`shutdown`). Storage intact.
     Stopped,
     /// The VM process died (VMM crash / external kill). Kept reserved.
     Died,
     /// A start failed (provisioning timeout, boot failure, ...).
     Failed,
+}
+
+/// What a `Stopping` record is stopping: the pre-stop state (for the
+/// revert on an unconfirmed stop / lost thread) and when the stop was
+/// issued (for the tick backstop).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoppingInfo {
+    /// The state the stop was issued from (`Running` or `Died`).
+    pub from: VmState,
+    /// When the stop op was issued.
+    pub issued_at: SystemTime,
 }
 
 /// The cleanup state of a VM resource — tracked separately from the
@@ -67,6 +82,8 @@ pub struct VmRecord {
     /// `restart`, so old cleanup can never target a replacement.
     pub incarnation: u64,
     pub state: VmState,
+    /// Set while a stop op is in flight (the pre-stop state + issue time).
+    pub stopping: Option<StoppingInfo>,
     /// Set when the VM left the running state.
     pub stop_reason: Option<StopReason>,
     pub cleanup: CleanupState,
@@ -84,6 +101,7 @@ impl VmRecord {
             spec,
             incarnation,
             state: VmState::Running,
+            stopping: None,
             stop_reason: None,
             cleanup: CleanupState::Intact,
             created_at: now,
@@ -112,10 +130,14 @@ impl VmRecord {
         self.spec.lifetime
     }
 
-    /// Whether this record counts against the host capacity budget: running
-    /// VMs and dead-but-not-cleaned-up VMs (kept reserved).
+    /// Whether this record counts against the host capacity budget:
+    /// running VMs, in-flight starts/stops, and dead-but-not-cleaned-up
+    /// VMs (kept reserved).
     pub fn counts_toward_capacity(&self) -> bool {
-        matches!(self.state, VmState::Running | VmState::Died)
+        matches!(
+            self.state,
+            VmState::Starting | VmState::Running | VmState::Stopping | VmState::Died
+        )
     }
 }
 
@@ -157,6 +179,13 @@ pub enum VmEvent {
     /// A start was refused by the capacity budget.
     CapacityRefused {
         instance_id: String,
+    },
+    /// A stop op failed (unconfirmed termination, guard write failure, or a
+    /// lost stop thread — the record was reverted, the resource stays
+    /// reserved).
+    StopFailed {
+        instance_id: String,
+        error: String,
     },
     /// A `recover()` re-adopted a running VM that was in the registry.
     Readopted {
@@ -216,6 +245,10 @@ mod tests {
     fn capacity_counting_per_state() {
         let mut record = VmRecord::new_running(spec("vm-cap", "assign-cap"), 1);
         assert!(record.counts_toward_capacity(), "running counts");
+        record.state = VmState::Starting;
+        assert!(record.counts_toward_capacity(), "starting counts (resources committed)");
+        record.state = VmState::Stopping;
+        assert!(record.counts_toward_capacity(), "stopping counts (still running until confirmed)");
         record.state = VmState::Died;
         assert!(record.counts_toward_capacity(), "died stays reserved");
         record.state = VmState::Stopped;

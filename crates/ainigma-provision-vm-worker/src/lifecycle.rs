@@ -73,8 +73,45 @@ pub trait VmClient {
 /// The production backend: wraps SmolVM's `AgentManager`.
 pub struct SmolVmBackend;
 
+/// Reap the named VM's boot subprocess if it has already exited.
+///
+/// The boot subprocess is a child of this process (SmolVM spawns it via
+/// `Command::new` in-process). `waitpid(WNOHANG)` reaps it only when it
+/// has exited; a still-running child returns 0 and a PID that is not our
+/// child (e.g. a VM started by a previous worker instance) returns ECHILD —
+/// both benign. Without this, a dead VM's zombie keeps passing the stop's
+/// liveness check (`kill(pid, 0)`) indefinitely: nothing else reaps it
+/// (SmolVM's selective reaper is Linux-only and belongs to its `serve`
+/// supervisor, not to embedders).
+fn reap_pid_file(pid_file: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        let Ok(content) = std::fs::read_to_string(pid_file) else {
+            return;
+        };
+        let Some(pid_str) = content.lines().next() else {
+            return;
+        };
+        let Ok(pid) = pid_str.trim().parse::<i32>() else {
+            return;
+        };
+        unsafe {
+            libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pid_file;
+}
+
 impl VmBackend for SmolVmBackend {
     fn attach(&self, spec: &VmSpec) -> Result<Arc<dyn VmInstance>> {
+        // This process is the parent of the VM's boot subprocess (SmolVM
+        // spawns it through this process). A dead VM's child stays a
+        // zombie until reaped, and the stop's liveness check
+        // (`kill(pid, 0)`) then reports the dead VM as alive. Reap it
+        // before every stop / probe.
+        let dir = smolvm::agent::vm_data_dir(&spec.instance_id);
+        reap_pid_file(&dir.join("agent.pid"));
         let manager = AgentManager::for_vm_with_sizes(
             &spec.instance_id,
             Some(spec.resources.storage_gib),
@@ -413,6 +450,31 @@ pub fn confirm_stop(
     guards: &StopGuardStore,
     reason: StopGuardReason,
 ) -> Result<()> {
+    confirm_termination(instance, instance_id, host_port, policy)?;
+    // 4. Write the tombstone (atomic, fsynced) that blocks a delayed or
+    //    duplicate start until it is explicitly cleared.
+    let guard = StopGuard {
+        instance_id: instance_id.to_string(),
+        stopped_at: SystemTime::now(),
+        reason,
+    };
+    guards.write(&guard).map_err(|error| WorkerError::StopGuardWriteFailed {
+        instance_id: instance_id.to_string(),
+        detail: error.to_string(),
+    })?;
+    Ok(())
+}
+
+/// The termination part of a strong stop (steps 1–3), without the guard
+/// write. For callers that must decide about the tombstone themselves (the
+/// supervisor applies the guard only when it records the confirmed stop,
+/// so "guard written" and "record says stopped" are established together).
+pub fn confirm_termination(
+    instance: &dyn VmInstance,
+    instance_id: &str,
+    host_port: Option<u16>,
+    policy: StopPolicy,
+) -> Result<()> {
     // 1. Terminate the process subtree. SmolVM performs an
     //    identity-verified kill (PID + start time, vsock ack, or the
     //    unique boot-config cmdline match), SIGTERM then SIGKILL, and
@@ -431,17 +493,6 @@ pub fn confirm_stop(
     if let Some(host_port) = host_port {
         check_host_port_closed(instance_id, host_port)?;
     }
-    // 4. Write the tombstone (atomic, fsynced) that blocks a delayed or
-    //    duplicate start until it is explicitly cleared.
-    let guard = StopGuard {
-        instance_id: instance_id.to_string(),
-        stopped_at: SystemTime::now(),
-        reason,
-    };
-    guards.write(&guard).map_err(|error| WorkerError::StopGuardWriteFailed {
-        instance_id: instance_id.to_string(),
-        detail: error.to_string(),
-    })?;
     Ok(())
 }
 
@@ -723,15 +774,16 @@ mod tests {
         }
     }
 
+    static TEMP_COUNTER: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+
+    fn temp_counter() -> u64 {
+        TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
+
     fn unique_name() -> String {
-        format!(
-            "test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )
+        format!("test-{}-{}", std::process::id(), temp_counter())
     }
 
     fn make_temp_dir() -> std::path::PathBuf {
@@ -1202,5 +1254,66 @@ mod tests {
         assert!(matches!(error, WorkerError::StopGuardUnreadable { .. }), "error: {error}");
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    // Intentional: the test creates a zombie (a SIGKILL'd child that is
+    // not waited on) to verify the reaper removes it.
+    #[allow(clippy::zombie_processes)]
+    fn reap_pid_file_reaps_an_exited_child_but_not_a_running_one() {
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
+
+        // A child we SIGKILL and do NOT wait on becomes a zombie: visible
+        // to `kill(pid, 0)` until reaped — exactly what the stop's
+        // liveness check sees.
+        let dead = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("spawn child");
+        let dead_pid = dead.id() as i32;
+        unsafe {
+            libc::kill(dead_pid, 9);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            unsafe { libc::kill(dead_pid, 0) },
+            0,
+            "the zombie is still visible before the reap"
+        );
+
+        let dir = std::env::temp_dir().join(format!("ainigma-reap-{}-{}", std::process::id(), temp_counter()));
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let pid_file = dir.join("agent.pid");
+        std::fs::write(&pid_file, format!("{dead_pid}\n12345\n")).expect("write pid file");
+
+        reap_pid_file(&pid_file);
+        assert_eq!(
+            unsafe { libc::kill(dead_pid, 0) },
+            -1,
+            "the zombie was reaped (kill(pid, 0) now fails)"
+        );
+
+        // A still-running child is untouched (waitpid WNOHANG returns 0).
+        let mut live = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("spawn child");
+        let live_pid = live.id() as i32;
+        std::fs::write(&pid_file, format!("{live_pid}\n")).expect("write pid file");
+        reap_pid_file(&pid_file);
+        assert_eq!(
+            unsafe { libc::kill(live_pid, 0) },
+            0,
+            "a running child is untouched"
+        );
+        live.kill().ok();
+        live.wait().ok();
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -81,7 +81,20 @@ teardown.
 - **Capacity admission:** a host budget (max VMs, per-VM RAM/CPU/storage, host headroom) bounds `start`; an unconfirmed stop keeps the resource reserved.
 - **Liveness:** a dead VM (VMM crashed / process gone) is detected, reported (`Died`/`Failed`), kept reserved, and its absence is confirmed before any reconstruct.
 - **Idempotent start:** `start` for an existing `instance_id` reconnects or is blocked — never a second VM.
-- **Bounded start:** `start` is bounded by a provisioning timeout (e.g. 120s); a hung boot/pull is a failure.
+- **Non-blocking ops:** `start` and `stop`/`destroy` (and therefore
+  `restart`, `shutdown_all`, `terminate_assignment`) return immediately
+  with the record in `Starting`/`Stopping` (both count toward capacity
+  and hold the port); one background thread per op invocation does the
+  blocking backend work, and all completions arrive on a single channel
+  applied by `poll_completions` (the single point where in-flight
+  records resolve; extending to other commands = a new completion
+  variant + an apply function). A start stuck past the provisioning
+  timeout is `Failed` by the `tick()` backstop; a late completion then
+  stops the VM (fail-closed) and releases the port. An unconfirmed stop
+  reverts the record to its pre-stop state and emits `StopFailed` (the
+  resource stays reserved); a confirmed stop writes the guard only when
+  the supervisor records it ("guard written" and "record says stopped"
+  are established together).
 - **Separate statuses:** execution state (running/stopped) is tracked separately from cleanup state (storage removed).
 - **Quarantine:** `recover()` quarantines VMs running but not in the registry; unrelated host resources are left untouched.
 
@@ -146,9 +159,9 @@ teardown.
 - **Phase 3 — done (verified without a VM).** `VmSupervisor` fleet manager:
   `PortAllocator` (3.1), the record/state/event model with execution state
   tracked separately from cleanup state (3.2), control operations (3.3):
-  idempotent `start` (reconnect, guard-blocked, capacity-admitted, bounded by
-  a provisioning timeout — a hung boot/pull fails and the background
-  handle's drop stops any VM it booted), `stop`/`destroy` (Phase 2 strong
+  idempotent `start` (reconnect, guard-blocked, capacity-admitted; **non-blocking** —
+  `Starting` resolves via `poll_start_completions`, the `tick()` backstop fails a start
+  stuck past the provisioning timeout and a late completion stops the VM), `stop`/`destroy` (Phase 2 strong
   stop via re-attach; the manager is detached before drop so it can never
   stop a VM it did not start), `restart` (confirmed clean of the old run,
   explicit guard clear, fresh incarnation), `note_activity`,
@@ -160,8 +173,59 @@ teardown.
   re-attached manager that saw a verified PID gains child ownership in
   SmolVM, so every probe/stop path detaches before drop. `VmSpec` now
   accepts a `None` host port (the supervisor allocates it); the CLI path
-  (explicit port) is unchanged. A real-VM pass for `tick()`/`recover()`
-  is the recommended verification before Phase 4.
+  (explicit port) is unchanged. **Verified with real VMs**
+  (`examples/real_vm_fleet.rs`, run manually): two VMs, out-of-band kill
+  → `Died`, `destroy` of the dead VM, `restart` (incarnation 2/3), guard
+  block + restart-owned clear, `recover()` re-adopt, `shutdown_all`. The
+  real-VM pass exposed a production bug now fixed: a dead VM's boot
+  subprocess is a child of the worker and stays a zombie (SmolVM's
+  selective reaper is Linux-only), which made the stop's `kill(pid, 0)`
+  liveness check report the dead VM as alive — `SmolVmBackend::attach`
+  now reaps the VM's exited child before every stop/probe
+  (`reap_pid_file`, unit-tested). Orphaned-guard handling: a stop guard
+  with no registry record (e.g. after a worker restart) is cleared by
+  `start` and the start proceeds as a fresh run — the guard's
+  protection window (a delayed start from the previous worker process)
+  ended with that process, and the guard is proof the VM was confirmed
+  absent; an unreadable guard still blocks (fail-closed), the recorded
+  states still refuse a plain start, and the standalone CLI path still
+  blocks on any guard.
+- **Non-blocking ops — done (verified without a VM; real-VM pass pending
+  for this pass).** `start` returns immediately with `Starting` (counts
+  toward capacity, holds the port); `stop`/`destroy` return immediately
+  with `Stopping` (same capacity/port semantics, pre-stop state + issue
+  time recorded for the revert). One background thread per op
+  invocation (each `start`/`stop`/`restart` spawns its own thread; no
+  pool); all completions arrive on a single channel applied by
+  `poll_completions` — the single point where in-flight records
+  resolve (extending to other commands = a new completion variant + an
+  apply function). The stop thread does only the blocking backend work
+  (attach + kill + bounded confirmation, no guard write); the guard is
+  written by the supervisor when it records the confirmed stop ("guard
+  written" and "record says stopped" established together). An
+  unconfirmed stop reverts the record to its pre-stop state and emits
+  `StopFailed` (capacity/port kept); a confirmed stop on an already
+  resolved record (a late completion after the `tick()` backstop)
+  completes the stop (idempotent), while a confirmed stop for a
+  replaced record (a newer incarnation in flight) is dropped. `restart`
+  is a stop op with a `restart` flag (no `Restarting` state): the
+  apply of the confirmed stop clears the guard (the restart owns the
+  clear), wipes the storage, and starts the fresh incarnation; a
+  failed stop reverts and never starts; a restart from a known-gone
+  record (`Stopped`/`Failed`) skips the kill/confirm. `shutdown_all` /
+  `terminate_assignment` fan out background stop ops (the records are
+  the source of truth for "done"); `tick()` enforces the lifetime /
+  inactivity bounds as background destroy ops and backstops stuck
+  `Starting`/`Stopping` records (lost threads); `recover()` skips
+  in-flight starts/stops. `stop` is refused on `Starting` (the
+  provisioning thread owns the VM) and on `Stopped`/`Failed` (nothing
+  to stop — use `restart`). The real-VM pass re-verified the full
+  10-step scenario with the non-blocking start. Also fixed a
+  pre-existing test-infrastructure bug exposed by the extra
+  parallelism: the test temp-dir names used
+  `SystemTime::now().as_nanos()`, which collides between parallel test
+  threads on this host (measured ~34% collision rate), so one test's
+  cleanup deleted another test's dir — names now use an atomic counter.
 - **Phase 4–6 — not started.**
 
 **Phase 0 — Spec extension (no behavior change)**
@@ -239,11 +303,58 @@ teardown.
   - Verify: unit tests — `start` is refused at the capacity ceiling; an
     unconfirmed stop keeps the reservation; a confirmed stop releases it.
 
-**Phase 4 — Durable manifest (recovery + strong-stop tombstones)**
-- 4.1 Local manifest: atomic write + fsync **before** external creation; epoch
-  timestamps; a tombstone per stopped/destroyed VM.
-  - Verify: unit tests — write/read-back, atomicity, fsync, and that a tombstone
-    blocks a delayed start.
+**Phase 4 — Durable manifest + lifetime warning/extension**
+- 4.0 Self-contained commands (DB → pgmq): the DB owns identity and policy — it
+  allocates `assignment_id`/`instance_id`, resolves `assignment_id → image`
+  *before enqueueing*, and enqueues a self-contained message: `assignment_id`,
+  `instance_id`, image ref, resources, service, initial lifetime (default 60 min,
+  configurable), max lifetime (default 3 h, configurable), extend quantum
+  (e.g. 30 min, configurable), warn-ahead (e.g. 5 min, configurable). The
+  worker never queries the DB to provision; its DB dependency stays: queue in,
+  snapshot out.
+- 4.1 Per-VM bounds on the spec: `VmSpec.lifetime` is the initial lifetime
+  (already per-VM); add `VmSpec.max_lifetime` (the extension cap). The
+  inactivity bound stays implemented but is **disabled for this deployment**
+  (student activity is not monitored yet) — config gotcha: the default 30-min
+  inactivity timeout would fire *before* the 60-min lifetime, so the deployed
+  config must set inactivity ≥ max lifetime (or make the per-VM inactivity
+  bound optional/`None`) until activity monitoring exists.
+- 4.2 Lifetime warning + extension (the "dies soon → extend" flow, tied to the
+  lifetime since inactivity is unmonitored): `tick()` uses
+  `effective_deadline = max(created_at + lifetime, extended_deadline)`; when
+  `now >= effective_deadline − warn_ahead` it emits `VmEvent::LifetimeWarning`
+  (once per window; the flag resets when the deadline moves via extension),
+  forwarded to the DB → web app ("extend?"). An `extend {instance_id,
+  duration}` command sets `extended_deadline = max(effective_deadline, now +
+  duration)`, capped at `created_at + max_lifetime` (a push that would exceed
+  the cap is refused / clamped — policy decision: clamp), emitting
+  `VmEvent::Extended` (synced back for the UI). Lifetime expiry → confirmed
+  destroy (existing). `note_activity` stays for when activity monitoring
+  arrives; it does not move the lifetime deadline.
+- 4.3 Durable manifest: a local durable store of the registry (records),
+  written on state transitions, loaded at startup; `recover()` then
+  re-adopts running VMs *with full fidelity* (last_activity, lifetime/extended
+  deadline, assignment labels, incarnation) instead of quarantining everything
+  after a worker restart. **`Starting` records are persisted too**: a worker
+  restart mid-provisioning orphans the in-flight start (its thread died with
+  the process; the boot subprocess may still be running) — `recover()`
+  resolves an orphaned `Starting` by attempting a confirmed stop of the
+  named VM (it may be running, half-booted, or gone) and marking the
+  record `Failed` (port released; a fresh `start`/`restart` re-provisions).
+  The manifest is bookkeeping, not existence — the
+  host is the source of truth for what is running; `recover()` reconciles.
+  Fail-closed fallback: unopenable/corrupt manifest → empty registry +
+  `recover()` quarantine + report (never refuse to start). **Storage format:
+  open (under discussion — SQLite/`rusqlite` vs JSON file).** The stop guards
+  stay JSON files in Phase 4 (proven; the standalone CLI path works without
+  any DB); moving them into the manifest store (transactional guard + record
+  writes) is a small follow-up.
+- 4.4 Verification: unit tests vs the fake backend (manifest write/read-back,
+  restart re-adopt with fidelity, orphaned-`Starting` resolution,
+  corrupt-manifest fallback, warning window
+  once-per-window, extension cap); a real-VM pass: start VMs → kill the
+  worker process → restart the worker → `recover()` re-adopts → `tick()` →
+  `shutdown_all`.
 
 **Phase 5 — Wire up + keep demo**
 - 5.1 Export from `lib.rs`; keep the `main.rs` demo working.

@@ -24,7 +24,9 @@ debugging path, and interactive debugging is done out-of-band
   delayed or duplicate `start` for the same `instance_id` until it is
   explicitly cleared. An unconfirmed stop fails, keeps the resource reserved,
   and leaves storage intact. `destroy()` additionally wipes the VM's storage
-  — only after the confirmed stop.
+  — only after the confirmed stop. The worker reaps a dead VM's boot
+  subprocess (its child) before every stop/probe, so a crashed VM is never
+  stuck as a zombie that the stop's liveness check would call "alive".
 
 ## Fleet manager (`VmSupervisor`)
 
@@ -35,18 +37,35 @@ debugging path, and interactive debugging is done out-of-band
   detached at start (they outlive the handle) and re-attached by name for
   stop/destroy/liveness probes. A re-attached manager is always detached
   before drop so it can never stop a VM it did not start.
-- **Control:** `start` (idempotent, bounded by a provisioning timeout — a
-  hung boot/pull fails and never leaves an untracked VM), `stop`,
-  `destroy`, `restart` (confirmed clean of the old run, explicit guard
-  clear, fresh incarnation), `note_activity`, `terminate_assignment`,
-  `info`, `list`, `list_by_assignment`, `shutdown_all`.
+- **Control:** `start` (idempotent; an orphaned stop guard — no registry
+  record, e.g. after a worker restart — is cleared and the start
+  proceeds as a fresh run; a recorded non-running VM refuses a plain
+  start, use `restart`; **non-blocking** — returns `Starting` at once,
+  the provisioning thread runs in the background, `poll_completions`
+  applies the `Started`/`Failed` transition, and the `tick()` backstop
+  fails a start stuck past the provisioning timeout — a late completion
+  then stops the VM, so a hung boot never leaves an untracked VM),
+  `stop` / `destroy` (**non-blocking** — return `Stopping` at once; the
+  stop thread runs the strong stop — kill + bounded confirmation, no
+  guard write; `poll_completions` applies the confirmed stop (guard
+  written, port released, `Stopped`/`Destroyed` event); an unconfirmed
+  stop reverts the record to its pre-stop state and emits `StopFailed`,
+  keeping the resource reserved), `restart` (fully non-blocking: the stop
+  phase, then the guard clear the restart owns, the storage wipe, and a
+  fresh incarnation — the `Started` event is the ready signal),
+  `note_activity`, `terminate_assignment`, `info`, `list`,
+  `list_by_assignment`, `shutdown_all` (both fleet ops fan out background
+  stop ops; the records are the source of truth for "done").
 - **`tick()`:** liveness observation (dead VM → `Died`, kept reserved),
-  per-VM lifetime and inactivity bounds (confirmed destroy). The
+  in-flight start backstop (stuck `Starting` → `Failed`), in-flight stop
+  backstop (a lost stop thread → revert + `StopFailed`), per-VM lifetime
+  and inactivity bounds (background destroy ops). The
   assignment-wide deadline is not scheduled here — `terminate_assignment`
   is its entry point.
 - **`recover()`:** re-adopt running VMs in the registry, quarantine running
   VMs not in the registry (left untouched), confirm the absence of registry
-  VMs that are gone.
+  VMs that are gone; in-flight starts/stops are skipped (their threads
+  own the records).
 - **Capacity admission:** a host budget (max VMs, per-VM RAM/CPU/storage
   caps, aggregate host totals) bounds `start`; running and dead-but-
   uncleaned VMs count toward it, an unconfirmed stop keeps its

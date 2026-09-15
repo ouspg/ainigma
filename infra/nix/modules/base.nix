@@ -1,4 +1,4 @@
-{ ... }:
+{ config, ... }:
 {
   nix = {
     settings.experimental-features = [
@@ -20,7 +20,7 @@
 
   system.autoUpgrade = {
     enable = true;
-    flake = "github:ouspg/ainigma?dir=infra/nix#ainigma-data";
+    flake = "github:ouspg/ainigma?dir=infra/nix#${config.networking.hostName}";
     dates = "Sun 04:15";
     randomizedDelaySec = "45min";
     allowReboot = false;

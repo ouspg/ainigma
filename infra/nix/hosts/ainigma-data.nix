@@ -1,12 +1,24 @@
-{ pkgs, ... }:
+{ config, pkgs, ... }:
 {
   imports = [
     ../modules/base.nix
+    ../modules/external-access-worker.nix
     ../modules/supabase.nix
     ../modules/sops.nix
   ];
 
   networking.hostName = "ainigma-data";
+
+  ainigma.supabase = {
+    publicUrl = "https://api.staging.ainigma.ouspg.org";
+    siteUrl = "https://staging.ainigma.ouspg.org";
+  };
+
+  ainigma.externalAccessWorker = {
+    enable = true;
+    sopsFile = ../../github/access-worker/secrets/ainigma-test-worker.yaml;
+    environmentSource = config.sops.secrets."ainigma-external-access-worker-config".path;
+  };
 
   systemd.services.ainigma-data-volume-prepare = {
     description = "Prepare the Ainigma Cinder data volume";

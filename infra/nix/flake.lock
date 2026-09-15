@@ -1,5 +1,36 @@
 {
   "nodes": {
+    "accessWorker": {
+      "inputs": {
+        "ainigma-local": "ainigma-local",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "path": "../github/access-worker",
+        "type": "path"
+      },
+      "original": {
+        "path": "../github/access-worker",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "ainigma-local": {
+      "flake": false,
+      "locked": {
+        "path": "../../..",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../..",
+        "type": "path"
+      },
+      "parent": [
+        "accessWorker"
+      ]
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1786943417,
@@ -18,6 +49,7 @@
     },
     "root": {
       "inputs": {
+        "accessWorker": "accessWorker",
         "nixpkgs": "nixpkgs",
         "sops-nix": "sops-nix",
         "supabase": "supabase"
@@ -46,16 +78,16 @@
     "supabase": {
       "flake": false,
       "locked": {
-        "lastModified": 1786442143,
-        "narHash": "sha256-Mf/X6rQXPnmZxLDh6wwcCeEruXzxos83iqDSJ/nwXiw=",
+        "lastModified": 1788961554,
+        "narHash": "sha256-iqh5G1xaLwYx2/5Fmy9L9yj27HYIq9MuE4+IWFFESLM=",
         "owner": "supabase",
         "repo": "supabase",
-        "rev": "241bb11c0627f2981746d37033f57dbfa81d29b0",
+        "rev": "8c7a4d9dbbaf8b552893822e89d7bf06f33f9220",
         "type": "github"
       },
       "original": {
         "owner": "supabase",
-        "ref": "self-hosted/v0.8.0",
+        "ref": "self-hosted/v0.8.1",
         "repo": "supabase",
         "type": "github"
       }

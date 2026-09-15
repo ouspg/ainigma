@@ -39,11 +39,28 @@ dr-xr-xr-x  3 root  nixbld    96B Jan  1  1970 nix-support/
 
 ## Configuring `ainigma-data`
 
-The `ainigma-data` NixOS configuration enables Podman, pins Supabase self-hosted `v0.8.0`, hardens SSH, enables weekly garbage collection and host updates, and opens TCP ports `22`, `443`, `5432`, `6543`, and `8000` in the host firewall.
+The `ainigma-data` NixOS configuration enables Podman, pins Supabase self-hosted `v0.8.1`, hardens SSH, enables weekly garbage collection and host updates, and opens TCP ports `22`, `443`, `5432`, `6543`, and `8000` in the host firewall.
 
 Pulumi must attach the protected Cinder data volume first and reports its ID and device. A small fail-closed NixOS service accepts only a Cinder-style `/dev/vdb`: it formats a blank disk or relabels the initial ext4 label `vdb` to `ainigma-data`, but refuses every other existing filesystem or label. NixOS then mounts only `LABEL=ainigma-data` at `/var/lib/ainigma`, so later remounts do not depend on the Linux device name. Supabase refuses to initialize or start unless that path is a mount point.
 
-Configure an SSH alias named `ainigma-data` for `cloud-user@<FLOATING_IP>` using Pulumi's current output. The host builds and activates its own configuration:
+Configure SSH aliases for the public front host and the private data host using
+Pulumi's `frontServerOutput` and `dataServer` outputs. Reach the data host
+through the front host with an SSH jump:
+
+```sshconfig
+Host ainigma-front
+  HostName <FRONT_FLOATING_IP>
+  User cloud-user
+  IdentityFile ~/.ssh/ainigma-main.pem
+
+Host ainigma-data
+  HostName <DATA_FIXED_IPV4>
+  User cloud-user
+  IdentityFile ~/.ssh/ainigma-main.pem
+  ProxyJump ainigma-front
+```
+
+The data host builds and activates its own configuration:
 
 ```sh
 nix run nixpkgs#nixos-rebuild -- switch \
@@ -53,17 +70,75 @@ nix run nixpkgs#nixos-rebuild -- switch \
   --elevate=sudo
 ```
 
-The complete Supabase configuration is committed as `infra/nix/supabase.env`. SOPS encrypts sensitive values while leaving ordinary configuration readable. To import the working `.env` from a host—or re-encrypt it for a replacement host key—run:
+### Supabase secrets and host replacement
+
+`infra/nix/supabase.env` is the canonical configuration: SOPS encrypts secrets
+for both the data-host SSH host key and a dedicated operator recovery age key,
+while ordinary settings remain readable. Keep the recovery private key outside
+the repository, and never regenerate existing Supabase passwords, JWT keys, or
+encryption keys during replacement.
+
+Generate or rotate the recovery identity locally:
 
 ```sh
-./infra/nix/scripts/import-supabase-env.sh ainigma-data
+mkdir -p ~/.config/sops/age && chmod 700 ~/.config/sops/age
+nix shell nixpkgs#age -c age-keygen \
+  -o ~/.config/sops/age/ainigma-recovery-new.txt
+chmod 600 ~/.config/sops/age/ainigma-recovery-new.txt
+grep '^# public key:' ~/.config/sops/age/ainigma-recovery-new.txt
 ```
 
-The script derives the age recipient from the host's SSH ed25519 public key, updates `.sops.yaml`, downloads the root-owned `.env` through `sudo`, and encrypts it atomically. Review and commit both changed files, then deploy with the `nixos-rebuild` command above. The host's SSH private key never leaves the host; sops-nix uses it to decrypt `supabase.env` to `/var/lib/ainigma/supabase/.env`. Supabase will not start if decryption or the Cinder mount fails.
+Replace the `&ainigma-recovery` public key in `infra/.sops.yaml`, optionally append
+the new private key to `~/.config/sops/age/keys.txt`, then re-encrypt and verify:
 
-To rotate encrypted values, update the live `.env`, rerun the import script, and commit the resulting encrypted file. Plaintext settings can be edited directly in `infra/nix/supabase.env` because the SOPS MAC covers only encrypted fields.
+```sh
+cat ~/.config/sops/age/ainigma-recovery-new.txt >> ~/.config/sops/age/keys.txt
+chmod 600 ~/.config/sops/age/keys.txt
 
-The database data, Deno cache, storage, and Studio snippets remain under `/var/lib/ainigma/supabase` on the Cinder volume and are not written to the Nix store. Supabase's small image-managed PostgreSQL configuration uses its original Podman named volume so first-run defaults are initialized correctly. Ports `8000`, `5432`, and `6543` are temporarily exposed for setup; restrict `supabaseCidr` in Pulumi and add HTTPS before production use.
+export SOPS_AGE_KEY_FILE=~/.config/sops/age/ainigma-recovery-new.txt
+./infra/nix/scripts/import-supabase-env.sh ainigma-data
+sops -d infra/nix/supabase.env >/dev/null
+```
+
+The import script retains the recovery recipient and derives the new host
+recipient from SSH. Review and commit `infra/.sops.yaml`,
+`infra/nix/supabase.env`, and the test-worker secret when changed; use
+`sops updatekeys infra/nix/supabase.env` for later recipient changes. NixOS
+decrypts the result to `/run/secrets/supabase.env` and starts Supabase only
+when that file and the mounted Cinder volume are available. Database state,
+storage, and caches live under `/var/lib/ainigma/supabase` on that volume.
+
+Remote `nixos-rebuild --target-host` transfers only the encrypted SOPS files;
+sops-nix decrypts them during activation on `ainigma-data` with its host SSH
+key. The operator's age private key is not sent to the host.
+
+The external access worker uses the selected encrypted top-level YAML file
+(currently `infra/github/access-worker/secrets/ainigma-test-worker.yaml`):
+sops-nix decrypts it once under `/run`, and the generic launcher exports its
+scalar values to the worker. Change `ainigma.externalAccessWorker.sopsFile` to
+swap environments without changing the Nix configuration for individual keys.
+It waits for both secret installation and `supabase.service`; the Supabase
+ports `8000`, `5432`, and `6543` remain private.
+
+Inspect the service with:
+
+```sh
+sudo systemctl status ainigma-external-access-worker
+sudo journalctl -u ainigma-external-access-worker -f
+```
+
+Local development continues to use the Supabase CLI and the Rust binary
+directly, so the local database URL can point at the CLI-managed PostgreSQL:
+
+```sh
+supabase start
+DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
+  cargo run -p ainigma-external-access-worker -- poll
+```
+
+The access-worker flake still exposes both the native `worker` package and an
+OCI image for deployments that specifically need a container; the NixOS host
+does not need to import or run that image.
 
 The self-hosted PostgREST instance is configured with `PGRST_DB_SCHEMAS=public`; the application
 schema remains reachable only through explicitly granted RPCs and RLS policies. Database
@@ -73,7 +148,60 @@ a trusted administration machine over a protected PostgreSQL connection, for exa
 
 Automatic host deployment reads `infra/nix/flake.nix` from the repository's default GitHub branch. Merge this configuration there before relying on `nixos-upgrade.service`.
 
+## Configuring `ainigma-front`
+
+`ainigma-front` is the public edge host. It builds the Astro application with
+the repository's pinned npm dependency graph, runs the resulting standalone
+Node server as `ainigma-web`, and runs Nginx in front of it. Nginx terminates
+HTTPS with NixOS ACME certificates, accepts only TLS 1.3, applies the outer
+HTTP/TCP limits, proxies the Supabase API/WebSocket paths to the private data
+host, and forwards TCP `31337` to the private worker-ingress host.
+The API vhost returns a static JSON `403` for ordinary HTTP requests instead
+of redirecting them; only its ACME challenge path is served over HTTP.
+
+Before building a front image, replace the deployment inputs in
+`hosts/ainigma-front.nix`:
+
+- `acmeEmail` — the real ACME account email;
+- `publicSupabasePublishableKey` — the staging publishable key (safe to embed
+  in the public browser bundle);
+- `supabaseUpstream` — the data VM's private address and port `8000`;
+- `workerIngressUpstream` — the worker/ingress VM's private address and port
+  `31337`.
+
+Create the staging Basic Auth file on the host before starting Nginx. It is
+kept outside the Nix store and Nginx is conditioned on its existence:
+
+```sh
+sudo install -d -o root -g nginx -m 0750 /var/lib/ainigma-front/secrets
+sudo htpasswd -B -c /var/lib/ainigma-front/secrets/staging.htpasswd tester
+sudo chown root:nginx /var/lib/ainigma-front/secrets/staging.htpasswd
+sudo chmod 0640 /var/lib/ainigma-front/secrets/staging.htpasswd
+```
+
+The source flake is in `infra/nix`, while the Astro source is at repository
+root. A published GitHub flake contains both paths. For a local path build,
+use the repository root explicitly:
+
+```sh
+AINIGMA_SOURCE_ROOT="$PWD" nix build --impure \
+  path:"$PWD/infra/nix"#packages.x86_64-linux.front-image
+```
+
+Pulumi creates the front and worker instances alongside `ainigma-data`, keeps
+the data and worker hosts private, and attaches the only floating IP to the
+front instance. Set the A records for `staging.ainigma.ouspg.org`,
+`api.staging.ainigma.ouspg.org`, and `challenge.staging.ainigma.ouspg.org`
+manually to the front address.
+
 ## Updating Supabase
+
+Check the configured self-hosted release against Supabase's latest coordinated
+release tags without changing any files:
+
+```sh
+./infra/nix/scripts/check-supabase-version.sh
+```
 
 Review the self-hosting changelog and take a database backup. Then change the `self-hosted/v...` tag in `flake.nix`, refresh only that input, build, and deploy:
 
@@ -88,3 +216,55 @@ Do not update individual Supabase container tags: each self-hosted release is te
 ```bash
 ssh cloud-user@86.50.253.185 -i ~/.ssh/ainigma-main.pem
 ```
+
+## SSH to private hosts through the front VM
+
+Pulumi installs the same `ainigma-main` public key for `cloud-user` on each
+host. SSH agent forwarding is disabled in the NixOS base configuration. Use
+`ProxyJump` instead; the local SSH client authenticates to both hosts with the
+same private key, while the front VM only provides the TCP jump.
+
+Replace the placeholder addresses with the Pulumi outputs:
+
+```sshconfig
+Host ainigma-front
+  HostName <FRONT_FLOATING_IP>
+  User cloud-user
+  IdentityFile ~/.ssh/ainigma-main.pem
+  IdentitiesOnly yes
+
+Host ainigma-data
+  HostName <DATA_PRIVATE_IP>
+  User cloud-user
+  IdentityFile ~/.ssh/ainigma-main.pem
+  IdentitiesOnly yes
+  ProxyJump ainigma-front
+
+Host ainigma-worker
+  HostName <WORKER_PRIVATE_IP>
+  User cloud-user
+  IdentityFile ~/.ssh/ainigma-main.pem
+  IdentitiesOnly yes
+  ProxyJump ainigma-front
+```
+
+After `pulumi up`, the private addresses are available in the `dataServer` and
+`workerServerOutput` outputs. The front address is in `frontServerOutput`.
+The corresponding hosts can then be rebuilt remotely:
+
+```sh
+nix run nixpkgs#nixos-rebuild -- switch \
+  --flake path:./infra/nix#ainigma-front \
+  --build-host ainigma-front \
+  --target-host ainigma-front \
+  --elevate=sudo
+
+nix run nixpkgs#nixos-rebuild -- switch \
+  --flake path:./infra/nix#ainigma-data \
+  --build-host ainigma-data \
+  --target-host ainigma-data \
+  --elevate=sudo
+```
+
+Use the same command with `ainigma-worker` after a worker-specific NixOS
+configuration is added.

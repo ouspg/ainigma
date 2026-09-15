@@ -13,7 +13,8 @@ esac
 remote_env="/var/lib/ainigma/supabase/.env"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 nix_dir="$(cd -- "$script_dir/.." && pwd)"
-sops_config="$nix_dir/.sops.yaml"
+infra_dir="$(cd -- "$nix_dir/.." && pwd)"
+sops_config="$infra_dir/.sops.yaml"
 encrypted_env="$nix_dir/supabase.env"
 
 temporary_directory="$(mktemp -d)"
@@ -54,6 +55,11 @@ awk -v recipient="$age_recipient" '
   }
 ' "$sops_config" > "$new_sops_config"
 
+if ! grep -Eq '^[[:space:]]*-[[:space:]]*&ainigma-recovery[[:space:]]+age1[[:alnum:]]+[[:space:]]*$' "$new_sops_config"; then
+  echo "The SOPS config is missing the ainigma-recovery recipient; refusing to re-encrypt without a recovery key" >&2
+  exit 1
+fi
+
 echo "Downloading $remote_env from $ssh_target as root..."
 ssh "$ssh_target" "sudo -n cat '$remote_env'" > "$plain_env"
 chmod 0600 "$plain_env"
@@ -68,7 +74,7 @@ done
 echo "Encrypting configured secret fields..."
 SOPS_CONFIG="$new_sops_config" sops \
   --encrypt \
-  --filename-override supabase.env \
+  --filename-override nix/supabase.env \
   --output "$new_encrypted_env" \
   "$plain_env"
 

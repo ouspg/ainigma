@@ -1,0 +1,39 @@
+keys:
+  # Per-host recipient for the Supabase data host.
+  - &ainigma-data age1vvnxj8f3lrav00ujv7c59j5s55tsg5sza6jz48fa6wa5fes9gdusg53h3t
+  # Operator recovery recipient for the Supabase configuration.
+  - &ainigma-recovery age1yv3uatas0fgp7hy0cywd30yj6ut5luqnl2f2lcwgu7zr8hgrlgaqhed5jr
+  # Existing operator recipient for the access-worker test secret.
+  - &access-worker-operator age14h959770pjya6mjnljypl5dv5ysxfns6c9mkh2qzp24e2c6r7cnqd58y05
+
+creation_rules:
+  - path_regex: (^|/)nix/supabase\.env$
+    # Keep this as a multiline YAML string; the escaped line breaks are not
+    # part of the regular expression.
+    encrypted_regex: "^(POSTGRES_PASSWORD|JWT_SECRET|ANON_KEY|SERVICE_ROLE_KEY|\
+      SUPABASE_(PUBLISHABLE|SECRET)_KEY|JWT_(KEYS|JWKS)|\
+      DASHBOARD_PASSWORD|SECRET_KEY_BASE|\
+      (REALTIME_DB_ENC|VAULT_ENC|PG_META_CRYPTO)_KEY|\
+      LOGFLARE_(PUBLIC|PRIVATE)_ACCESS_TOKEN|\
+      S3_PROTOCOL_ACCESS_KEY_(ID|SECRET)|MINIO_ROOT_PASSWORD|SMTP_PASS|\
+      OPENAI_API_KEY|(GOOGLE|GITHUB|AZURE)_SECRET|\
+      SMS_TWILIO_(AUTH_TOKEN|MESSAGE_SERVICE_SID)|SAML_PRIVATE_KEY|\
+      (ANON|SERVICE_ROLE)_KEY_ASYMMETRIC)$"
+    mac_only_encrypted: true
+    key_groups:
+      - age:
+          - *ainigma-data
+          - *ainigma-recovery
+
+  - path_regex: (^|/)github/access-worker/secrets/ainigma-test-worker\.ya?ml$
+    encrypted_regex: "^(GITHUB_APP_PRIVATE_KEY|GITHUB_TOKEN|DATABASE_URL|\
+      DATABASE_ADMIN_URL|TEST_EMAILS)$"
+    key_groups:
+      - age:
+          - *access-worker-operator
+          - *ainigma-data
+
+  - path_regex: (^|/)github/access-worker/secrets/.*\.ya?ml$
+    encrypted_regex: "^(GITHUB_APP_PRIVATE_KEY|GITHUB_TOKEN|DATABASE_URL|\
+      DATABASE_ADMIN_URL|TEST_EMAILS)$"
+    age: *access-worker-operator

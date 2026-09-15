@@ -26,19 +26,25 @@ chmod 600 ~/.config/openstack/clouds.yaml
 set -x OS_CLOUD openstack # Setting env in fish, use cloud named as `openstack` which is the default by csc.fi
 pulumi login --local # State in local storage
 pulumi -C infra/pulumi stack init dev
-# Restrict temporary Supabase ports when an administrator CIDR is known, otherwise allows all
-pulumi -C infra/pulumi config set supabaseCidr <ADMIN_IP>/32
-# Optional: override the public Supabase URL. Defaults to http://<floating-ip>:8000;
-# set this once a domain + TLS termination exist. Also exported as supabaseAuthUrl
-# (public URL + /auth/v1) and supabaseSiteUrl (defaults to the public URL).
 # Required Cinder volume size in GiB:
 pulumi -C infra/pulumi config set dataVolumeSizeGb <SIZE_GB> # (currently set to 40GB)
+# The default staging split consumes 7 vCPUs:
+# Supabase 4 vCPU / ~7.8 GiB, front 1 vCPU / ~0.9 GiB, worker 2 vCPU / ~1.9 GiB.
+pulumi -C infra/pulumi config set supabaseFlavor standard.large
+pulumi -C infra/pulumi config set frontFlavor standard.tiny
+pulumi -C infra/pulumi config set workerFlavor standard.small
+# Restrict front-host SSH to the administrator's address before deployment.
+pulumi -C infra/pulumi config set sshCidr <ADMIN_IP>/32
 pulumi -C infra/pulumi preview
 pulumi -C infra/pulumi up \
   --logtostderr \
   --verbose 3
 ```
 
-Pulumi uploads the private QCOW2 from `infra/nix/result`. An unchanged SHA-256 digest is not uploaded again. Existing matching images outside Pulumi state must be imported explicitly.
+Pulumi uploads the private base QCOW2 from `infra/nix/result`. An unchanged SHA-256 digest is not uploaded again. Existing matching images outside Pulumi state must be imported explicitly. The same base image is currently used for the front, worker, and Supabase hosts; role-specific images can be introduced later without changing the network layout.
 
-The protected `ainigma-data` Cinder volume is retained if it is removed from Pulumi or the VM is replaced. Its attachment requests `/dev/vdb`; verify the reported `dataServer.dataVolume.device` output before deploying the NixOS mount. Never commit credentials.
+Pulumi creates three private-network VMs: `ainigma-front`, `ainigma-worker`, and the existing `ainigma-data` Supabase host. The only floating IP is attached to the front host. The front security group permits public HTTP/HTTPS/challenge traffic; the worker and Supabase security groups permit only the required private connections. DNS records are managed manually.
+
+The protected `ainigma-data` Cinder volume is retained if it is removed from Pulumi or the VM is replaced. Its attachment requests `/dev/vdb`; verify the reported `dataServer.dataVolume.device` output before deploying the NixOS mount. The base-only worker flavor is sufficient for bootstrap, but it must be resized or the project quota increased before admitting multiple microVMs. Never commit credentials.
+
+CSC documents the current flavor and quota values here: <https://docs.csc.fi/cloud/pouta/vm-flavors-and-billing/>. Verify the project-specific list with `openstack flavor list` before deployment.

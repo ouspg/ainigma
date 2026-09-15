@@ -1,20 +1,22 @@
 {
+  config,
   lib,
   pkgs,
   supabase,
   ...
 }:
 let
+  cfg = config.ainigma.supabase;
   # Persistent state lives on the attached Cinder volume.
   persistentMount = "/var/lib/ainigma";
   stateDirectory = "${persistentMount}/supabase";
   envFile = "/run/secrets/supabase.env";
 
-  # Public Supabase URLs. Supabase is a headless API/auth backend; the web app
-  # users log into is a separate origin.
-  publicIp = "86.50.253.185";
-  publicUrl = "http://${publicIp}:8000";
-  siteUrl = "http://${publicIp}:8000";
+  # Supabase is a headless API/auth backend; the web app users log into is a
+  # separate origin. These values are also used when generating a fresh state
+  # directory; the active /run/secrets/supabase.env remains the service source.
+  publicUrl = cfg.publicUrl;
+  siteUrl = if cfg.siteUrl == null then publicUrl else cfg.siteUrl;
 
   podmanCompose = pkgs.podman-compose.overridePythonAttrs (_: rec {
     version = "1.6.0";
@@ -136,60 +138,76 @@ let
   '';
 in
 {
-  assertions = [
-    {
-      assertion = lib.versionAtLeast podmanCompose.version "1.6.0";
-      message = "Supabase self-hosting requires podman-compose 1.6.0 or newer";
-    }
-  ];
+  options.ainigma.supabase = {
+    publicUrl = lib.mkOption {
+      type = lib.types.str;
+      default = "api.staging.ouspg.org";
+      description = "External HTTPS URL of the Supabase API gateway.";
+    };
 
-  virtualisation.podman = {
-    enable = true;
-    dockerCompat = true;
-    defaultNetwork.settings.dns_enabled = true;
+    siteUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "External URL of the frontend used in Auth links and redirects.";
+    };
   };
 
-  environment.etc."ainigma/supabase".source = supabaseDocker;
-
-  environment.systemPackages = [
-    initializeSupabase
-    podmanCompose
-  ];
-
-  systemd.tmpfiles.rules = [
-    "d ${stateDirectory} 0700 root root -"
-    "d ${stateDirectory}/volumes 0750 root root -"
-    "d ${stateDirectory}/volumes/db 0750 root root -"
-    "d ${stateDirectory}/volumes/db/data 0750 root root -"
-    "d ${stateDirectory}/volumes/deno-cache 0750 root root -"
-    "d ${stateDirectory}/volumes/storage 0750 root root -"
-    "d ${stateDirectory}/volumes/snippets 0750 root root -"
-  ];
-
-  systemd.services.supabase = {
-    description = "Self-hosted Supabase";
-    wantedBy = [ "multi-user.target" ];
-    after = [
-      "network-online.target"
-      "sops-install-secrets.service"
+  config = {
+    assertions = [
+      {
+        assertion = lib.versionAtLeast podmanCompose.version "1.6.0";
+        message = "Supabase self-hosting requires podman-compose 1.6.0 or newer";
+      }
     ];
-    requires = [ "sops-install-secrets.service" ];
-    wants = [ "network-online.target" ];
-    restartTriggers = [ supabaseDocker ];
-    unitConfig = {
-      ConditionPathExists = envFile;
-      ConditionPathIsMountPoint = persistentMount;
-      RequiresMountsFor = [ persistentMount ];
+
+    virtualisation.podman = {
+      enable = true;
+      dockerCompat = true;
+      defaultNetwork.settings.dns_enabled = true;
     };
-    path = [ pkgs.podman ];
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-      WorkingDirectory = stateDirectory;
-      ExecStart = "${podmanCompose}/bin/podman-compose --env-file ${envFile} -f ${supabaseDocker}/docker-compose.yml up -d --wait";
-      ExecStop = "${podmanCompose}/bin/podman-compose --env-file ${envFile} -f ${supabaseDocker}/docker-compose.yml down";
-      TimeoutStartSec = "30min";
-      TimeoutStopSec = "5min";
+
+    environment.etc."ainigma/supabase".source = supabaseDocker;
+
+    environment.systemPackages = [
+      initializeSupabase
+      podmanCompose
+    ];
+
+    systemd.tmpfiles.rules = [
+      "d ${stateDirectory} 0700 root root -"
+      "d ${stateDirectory}/volumes 0750 root root -"
+      "d ${stateDirectory}/volumes/db 0750 root root -"
+      "d ${stateDirectory}/volumes/db/data 0750 root root -"
+      "d ${stateDirectory}/volumes/deno-cache 0750 root root -"
+      "d ${stateDirectory}/volumes/storage 0750 root root -"
+      "d ${stateDirectory}/volumes/snippets 0750 root root -"
+    ];
+
+    systemd.services.supabase = {
+      description = "Self-hosted Supabase";
+      wantedBy = [ "multi-user.target" ];
+      after = [
+        "network-online.target"
+        "sops-install-secrets.service"
+      ];
+      requires = [ "sops-install-secrets.service" ];
+      wants = [ "network-online.target" ];
+      restartTriggers = [ supabaseDocker ];
+      unitConfig = {
+        ConditionPathExists = envFile;
+        ConditionPathIsMountPoint = persistentMount;
+        RequiresMountsFor = [ persistentMount ];
+      };
+      path = [ pkgs.podman ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        WorkingDirectory = stateDirectory;
+        ExecStart = "${podmanCompose}/bin/podman-compose --env-file ${envFile} -f ${supabaseDocker}/docker-compose.yml up -d --wait";
+        ExecStop = "${podmanCompose}/bin/podman-compose --env-file ${envFile} -f ${supabaseDocker}/docker-compose.yml down";
+        TimeoutStartSec = "30min";
+        TimeoutStopSec = "5min";
+      };
     };
   };
 }

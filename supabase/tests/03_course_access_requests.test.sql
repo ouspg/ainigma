@@ -2,7 +2,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(69);
+select extensions.plan(75);
 
 select extensions.has_table('private', 'course_access_requests', 'access request table exists');
 select extensions.has_table('private', 'course_roster_allowlist', 'roster allowlist table exists');
@@ -916,6 +916,98 @@ select extensions.is(
   'revoked'::text,
   'revoked GitHub membership records a revoked local membership'
 );
+
+-- Owner-managed allowlist entries are offering-scoped and can approve matching
+-- pending requests when allowlist_auto is enabled. A learner cannot mutate it.
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000001', true);
+select extensions.throws_ok(
+  $$select public.add_course_roster_allowlist_entry(
+    'access-gate-auto-course-test', 'external_user_id', '97000001'
+  )$$,
+  'PT404',
+  'course_not_found',
+  'a learner cannot modify an offering allowlist'
+);
+
+reset role;
+grant ainigma_maintenance to postgres;
+set role ainigma_maintenance;
+with inserted as (
+  insert into private.course_access_requests (
+    course_id,
+    requester_profile_id,
+    reason,
+    status,
+    decision_source
+  )
+  values (
+    current_setting('ainigma_access_test.auto_course_id')::uuid,
+    current_setting('ainigma_access_test.requester_profile_id')::uuid,
+    'pending before owner allowlist update',
+    'pending',
+    'owner'
+  )
+  returning id
+)
+select set_config(
+  'ainigma_access_test.allowlist_pending_request_id',
+  (select id::text from inserted),
+  true
+);
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000001', true);
+select set_config(
+  'ainigma_access_test.allowlist_result',
+  public.add_course_roster_allowlist_entry(
+    'access-gate-auto-course-test',
+    'external_user_id',
+    '97000001'
+  )::text,
+  true
+);
+select extensions.is(
+  current_setting('ainigma_access_test.allowlist_result')::jsonb->>'auto_approved_request_count',
+  '1',
+  'an owner allowlist update auto-approves a matching pending request'
+);
+reset role;
+select extensions.is(
+  (select request_row.status::text
+   from private.course_access_requests request_row
+   where request_row.id = current_setting('ainigma_access_test.allowlist_pending_request_id')::uuid),
+  'approved',
+  'the matching pending request becomes approved'
+);
+select extensions.is(
+  (select request_row.decision_source::text
+   from private.course_access_requests request_row
+   where request_row.id = current_setting('ainigma_access_test.allowlist_pending_request_id')::uuid),
+  'allowlist',
+  'the automatic decision is recorded as allowlist-sourced'
+);
+select extensions.is(
+  (select access_row.state::text
+   from private.external_course_access access_row
+   where access_row.access_request_id = current_setting('ainigma_access_test.allowlist_pending_request_id')::uuid),
+  'not_started',
+  'automatic approval starts the external access workflow'
+);
+select extensions.is(
+  (select count(*)::bigint
+   from private.course_roster_allowlist allowlist
+   where allowlist.course_id = current_setting('ainigma_access_test.auto_course_id')::uuid
+     and allowlist.identifier_kind::text = 'external_user_id'
+     and allowlist.identifier_issuer = 'github'
+     and allowlist.identifier_scheme_version = 1
+     and allowlist.normalized_identifier_value = '97000001'
+     and allowlist.status = 'active'),
+  1::bigint,
+  'repeating an allowlist add remains idempotent'
+);
+revoke ainigma_maintenance from postgres;
 
 reset role;
 with mismatched_request as (

@@ -104,6 +104,7 @@ alter function private.complete_external_platform_webhook(private.external_provi
 alter function public.list_available_courses() owner to ainigma_function_owner;
 alter function public.list_my_courses() owner to ainigma_function_owner;
 alter function public.list_course_roster(text) owner to ainigma_function_owner;
+alter function public.add_course_roster_allowlist_entry(text, text, text) owner to ainigma_function_owner;
 alter function private.confirm_external_course_access(uuid, uuid, text, text, text, text, text) owner to ainigma_function_owner;
 alter function public.request_course_access(text, text) owner to ainigma_function_owner;
 alter function public.get_my_course_repository(text) owner to ainigma_function_owner;
@@ -146,6 +147,7 @@ revoke all on function
   public.update_my_profile(text),
   public.list_my_courses(),
   public.list_course_roster(text),
+  public.add_course_roster_allowlist_entry(text, text, text),
   private.confirm_external_course_access(uuid, uuid, text, text, text, text, text),
   public.request_course_access(text, text),
   public.get_my_course_repository(text),
@@ -161,6 +163,7 @@ from public, anon, authenticated, service_role, ainigma_maintenance;
 grant execute on function private.current_profile_id() to authenticated;
 grant execute on function private.has_course_role(uuid, private.course_membership_role[]) to authenticated;
 grant execute on function private.can_view_profile(uuid) to authenticated;
+grant execute on function public.add_course_roster_allowlist_entry(text, text, text) to authenticated;
 -- ============================================================================
 -- GENERAL MAINTENANCE API
 grant execute on function private.ensure_auth_user_profile(uuid) to ainigma_maintenance;
@@ -188,10 +191,12 @@ grant execute on function private.confirm_external_course_access(uuid, uuid, tex
 
 -- ============================================================================
 -- EXTERNAL PROVISIONING WORKER API
--- This capability role has no direct table access. Deployment creates a separate restricted LOGIN role as its member.
+-- This capability role has no direct write access. Deployment creates a
+-- separate restricted LOGIN role as its member. The invitation query below
+-- needs only these configuration columns; all workflow state is behind the
+-- SECURITY DEFINER RPCs above.
 grant usage on schema private to ainigma_external_provisioning_worker;
 grant execute on function private.list_external_course_access_to_reconcile() to ainigma_external_provisioning_worker;
-grant execute on function private.record_external_course_access_invitation(uuid, uuid, private.external_invitation_method, text, text) to ainigma_external_provisioning_worker;
 grant execute on function private.record_external_course_access_status(uuid, uuid, private.external_course_access_state, text) to ainigma_external_provisioning_worker;
 grant execute on function private.record_external_course_access_check_failure(uuid, uuid, text) to ainigma_external_provisioning_worker;
 grant execute on function private.record_external_course_access_membership_absence(uuid, uuid) to ainigma_external_provisioning_worker;
@@ -203,12 +208,16 @@ grant execute on function private.purge_external_platform_webhook_events(interva
 grant execute on function private.claim_external_platform_webhook(private.external_provider_kind) to ainigma_external_provisioning_worker;
 grant execute on function private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid) to ainigma_external_provisioning_worker;
 -- The invitation workflow validates email-domain overrides against the course
--- configuration before recording an invitation. Read-only access to those
--- configuration tables; the same data is already exposed to the worker
--- through the security-definer RPCs above.
-grant select on table public.courses to ainigma_external_provisioning_worker;
-grant select on table private.course_definition_external_groups to ainigma_external_provisioning_worker;
-grant select on table private.course_definition_external_email_domains to ainigma_external_provisioning_worker;
+-- configuration before recording an invitation. Keep this as column-level
+-- access so adding a configuration column does not expose it automatically.
+grant select (id, course_definition_key)
+  on table public.courses to ainigma_external_provisioning_worker;
+grant select (course_definition_key, email_domain_enforced)
+  on table private.course_definition_external_groups
+  to ainigma_external_provisioning_worker;
+grant select (course_definition_key, domain_suffix)
+  on table private.course_definition_external_email_domains
+  to ainigma_external_provisioning_worker;
 
 -- The Edge Function calls this public RPC with the service-role key. It is
 -- intentionally not part of the browser API; signature validation happens at

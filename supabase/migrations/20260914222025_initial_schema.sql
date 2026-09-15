@@ -12,6 +12,10 @@ ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" REVOKE ALL ON TA
 
 ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" REVOKE ALL ON TABLES FROM "service_role";
 
+CREATE EXTENSION "pg_cron";
+
+CREATE EXTENSION "pgmq";
+
 CREATE TABLE "private"."auth_user_links" (
   "auth_user_id" uuid                     NOT NULL,
   "profile_id"   uuid                     NOT NULL,
@@ -24,12 +28,10 @@ CREATE TABLE "private"."course_access_requests" (
   "course_id"            uuid                     NOT NULL,
   "requester_profile_id" uuid                     NOT NULL,
   "reason"               text,
-  "decision_source"      text                     NOT NULL DEFAULT 'owner'::text,
   "requested_at"         timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   "decided_at"           timestamp with time zone,
   "decided_by"           uuid,
   "decision_reason"      text,
-  CONSTRAINT "course_access_requests_decision_source_check" CHECK ((decision_source = ANY (ARRAY['owner'::text, 'allowlist'::text]))),
   CONSTRAINT "course_access_requests_id_course_profile_unique" UNIQUE (id, course_id, requester_profile_id),
   CONSTRAINT "course_access_requests_pkey" PRIMARY KEY (id),
   CONSTRAINT "course_access_requests_reason_check" CHECK (((reason IS NULL) OR ((reason = btrim(reason)) AND ((char_length(reason) >= 1) AND (char_length(reason) <= 2000)))))
@@ -52,24 +54,13 @@ CREATE TABLE "private"."course_definition_external_email_domains" (
 );
 
 CREATE TABLE "private"."course_definition_external_groups" (
-  "course_definition_key" text                     NOT NULL,
-  "provider_kind"         text                     NOT NULL,
-  "provider_issuer"       text                     NOT NULL,
-  "external_group_id"     text                     NOT NULL,
-  "external_group_handle" text                     NOT NULL,
-  "email_domain_enforced" boolean                  NOT NULL DEFAULT true,
-  "created_at"            timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "course_definition_external_groups_definition_key_check" CHECK ((course_definition_key ~ '^[a-z][a-z0-9-]{2,63}$'::text)),
-  CONSTRAINT "course_definition_external_groups_group_id_check"
-    CHECK (((external_group_id = btrim(external_group_id)) AND ((char_length(external_group_id) >= 1) AND (char_length(external_group_id) <= 255)))),
-  CONSTRAINT "course_definition_external_groups_org_slug_check"
-    CHECK (((external_group_handle = btrim(external_group_handle)) AND ((char_length(external_group_handle) >= 1) AND (char_length(external_group_handle) <= 255)))),
-  CONSTRAINT "course_definition_external_groups_pkey" PRIMARY KEY (course_definition_key),
-  CONSTRAINT "course_definition_external_groups_provider_issuer_check"
-    CHECK
-    (((provider_issuer = btrim(provider_issuer)) AND ((char_length(provider_issuer) >= 1) AND (char_length(provider_issuer) <= 255)) AND (provider_issuer !~ '[[:space:]]'::text))),
-  CONSTRAINT "course_definition_external_groups_provider_kind_check" CHECK (((provider_kind = btrim(provider_kind)) AND (provider_kind ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
-  CONSTRAINT "course_definition_external_groups_repository_target_unique" UNIQUE (course_definition_key, external_group_id, external_group_handle)
+  "course_definition_key"     text                     NOT NULL,
+  "provider_kind"             text                     NOT NULL,
+  "email_domain_enforced"     boolean                  NOT NULL DEFAULT true,
+  "invitation_retention_days" integer                  NOT NULL DEFAULT 7,
+  "created_at"                timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "course_definition_external_grou_invitation_retention_days_check" CHECK (((invitation_retention_days >= 1) AND (invitation_retention_days <= 365))),
+  CONSTRAINT "course_definition_external_groups_pkey" PRIMARY KEY (course_definition_key)
 );
 
 CREATE TABLE "private"."course_definition_releases" (
@@ -82,7 +73,6 @@ CREATE TABLE "private"."course_definition_releases" (
   CONSTRAINT "course_definition_releases_artifact_ref_check"
     CHECK (((artifact_ref = btrim(artifact_ref)) AND ((char_length(artifact_ref) >= 1) AND (char_length(artifact_ref) <= 2048)))),
   CONSTRAINT "course_definition_releases_definition_digest_unique" UNIQUE (course_definition_key, course_release_digest),
-  CONSTRAINT "course_definition_releases_definition_key_check" CHECK ((course_definition_key ~ '^[a-z][a-z0-9-]{2,63}$'::text)),
   CONSTRAINT "course_definition_releases_digest_check" CHECK ((course_release_digest ~ '^[0-9a-f]{64}$'::text)),
   CONSTRAINT "course_definition_releases_id_definition_key_unique" UNIQUE (id, course_definition_key),
   CONSTRAINT "course_definition_releases_pkey" PRIMARY KEY (id),
@@ -93,11 +83,9 @@ CREATE TABLE "private"."course_membership_events" (
   "id"               bigint                   GENERATED ALWAYS AS IDENTITY NOT NULL,
   "course_id"        uuid                     NOT NULL,
   "profile_id"       uuid                     NOT NULL,
-  "event_kind"       text                     NOT NULL,
   "actor_profile_id" uuid,
   "reason"           text                     NOT NULL,
   "created_at"       timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "course_membership_events_kind_check" CHECK ((event_kind = ANY (ARRAY['created'::text, 'transitioned'::text]))),
   CONSTRAINT "course_membership_events_pkey" PRIMARY KEY (id),
   CONSTRAINT "course_membership_events_reason_check" CHECK (((reason = btrim(reason)) AND ((char_length(reason) >= 1) AND (char_length(reason) <= 2000))))
 );
@@ -107,41 +95,17 @@ CREATE TABLE "private"."course_repository_provisioning" (
   "profile_id"              uuid                     NOT NULL,
   "course_definition_key"   text                     NOT NULL,
   "access_request_id"       uuid                     NOT NULL,
-  "external_group_id"       text                     NOT NULL,
-  "external_group_handle"   text                     NOT NULL,
   "repository_name"         text,
-  "external_repository_id"  text,
   "external_repository_url" text,
-  "state"                   text                     NOT NULL DEFAULT 'queued'::text,
-  "attempt_count"           integer                  NOT NULL DEFAULT 0,
   "lease_token"             uuid,
-  "lease_expires_at"        timestamp with time zone,
-  "next_attempt_at"         timestamp with time zone DEFAULT clock_timestamp(),
+  "work_message_id"         bigint,
+  "work_receipt"            integer,
   "last_error"              text,
   "created_at"              timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   "updated_at"              timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "course_repository_provisioning_attempt_check" CHECK ((attempt_count >= 0)),
-  CONSTRAINT "course_repository_provisioning_error_check" CHECK ((((state = ANY (ARRAY['retry_wait'::text, 'blocked'::text])) AND (last_error IS
-    NOT NULL) AND (last_error = btrim(last_error)) AND ((char_length(last_error) >= 1) AND (char_length(last_error) <= 1000))) OR
-    ((state <> ALL (ARRAY['retry_wait'::text, 'blocked'::text])) AND (last_error IS NULL)))),
-  CONSTRAINT "course_repository_provisioning_group_handle_check"
-    CHECK (((external_group_handle = btrim(external_group_handle)) AND ((char_length(external_group_handle) >= 1) AND (char_length(external_group_handle) <= 255)))),
-  CONSTRAINT "course_repository_provisioning_group_id_check"
-    CHECK (((external_group_id = btrim(external_group_id)) AND ((char_length(external_group_id) >= 1) AND (char_length(external_group_id) <= 255)))),
-  CONSTRAINT "course_repository_provisioning_lease_check" CHECK ((((state = 'provisioning'::text) AND (lease_token IS NOT NULL) AND (lease_expires_at IS
-    NOT NULL)) OR ((state <> 'provisioning'::text) AND (lease_token IS NULL) AND (lease_expires_at IS NULL)))),
   CONSTRAINT "course_repository_provisioning_name_check"
     CHECK (((repository_name IS NULL) OR ((repository_name = btrim(repository_name)) AND ((char_length(repository_name) >= 1) AND (char_length(repository_name) <= 100))))),
-  CONSTRAINT "course_repository_provisioning_next_attempt_check" CHECK ((((state = ANY (ARRAY['queued'::text, 'retry_wait'::text, 'provisioning'::text])) AND (next_attempt_at IS
-    NOT NULL)) OR ((state = ANY (ARRAY['ready'::text, 'blocked'::text])) AND (next_attempt_at IS NULL)))),
   CONSTRAINT "course_repository_provisioning_pkey" PRIMARY KEY (course_id, profile_id),
-  CONSTRAINT "course_repository_provisioning_ready_shape_check" CHECK ((((state = 'ready'::text) AND (repository_name IS NOT NULL) AND (external_repository_id IS
-    NOT NULL) AND (external_repository_url IS NOT NULL)) OR (state <> 'ready'::text))),
-  CONSTRAINT "course_repository_provisioning_repository_id_check"
-    CHECK
-    (((external_repository_id IS NULL) OR ((external_repository_id = btrim(external_repository_id)) AND ((char_length(external_repository_id) >= 1) AND
-    (char_length(external_repository_id) <= 255))))),
-  CONSTRAINT "course_repository_provisioning_state_check" CHECK ((state = ANY (ARRAY['queued'::text, 'provisioning'::text, 'retry_wait'::text, 'ready'::text, 'blocked'::text]))),
   CONSTRAINT "course_repository_provisioning_url_check"
     CHECK
     (((external_repository_url IS NULL) OR ((external_repository_url = btrim(external_repository_url)) AND ((char_length(external_repository_url) >= 1) AND
@@ -155,30 +119,14 @@ ALTER TABLE "private"."course_repository_provisioning"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."course_roster_allowlist" (
-  "id"                          uuid                     NOT NULL DEFAULT gen_random_uuid(),
-  "course_id"                   uuid                     NOT NULL,
-  "identifier_kind"             text                     NOT NULL,
-  "identifier_issuer"           text                     NOT NULL,
-  "identifier_scheme_version"   integer                  NOT NULL,
-  "normalized_identifier_value" text                     NOT NULL,
-  "source"                      text                     NOT NULL,
-  "status"                      text                     NOT NULL DEFAULT 'active'::text,
-  "imported_at"                 timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  "imported_by"                 uuid,
-  "revoked_at"                  timestamp with time zone,
-  CONSTRAINT "course_roster_allowlist_issuer_check"
-    CHECK (((identifier_issuer = btrim(identifier_issuer)) AND ((char_length(identifier_issuer) >= 1) AND (char_length(identifier_issuer) <= 255)))),
-  CONSTRAINT "course_roster_allowlist_kind_check" CHECK ((identifier_kind = ANY (ARRAY['email'::text, 'external_user_id'::text, 'student_identifier'::text]))),
+  "id"          uuid                     NOT NULL DEFAULT gen_random_uuid(),
+  "course_id"   uuid                     NOT NULL,
+  "source"      text                     NOT NULL,
+  "imported_at" timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "imported_by" uuid,
+  "revoked_at"  timestamp with time zone,
   CONSTRAINT "course_roster_allowlist_pkey" PRIMARY KEY (id),
-  CONSTRAINT "course_roster_allowlist_revoked_shape_check" CHECK ((((status = 'active'::text) AND (revoked_at IS NULL)) OR ((status = 'revoked'::text) AND (revoked_at IS
-    NOT NULL)))),
-  CONSTRAINT "course_roster_allowlist_scheme_check" CHECK ((identifier_scheme_version > 0)),
-  CONSTRAINT "course_roster_allowlist_source_check" CHECK (((source = btrim(source)) AND ((char_length(source) >= 1) AND (char_length(source) <= 255)))),
-  CONSTRAINT "course_roster_allowlist_status_check" CHECK ((status = ANY (ARRAY['active'::text, 'revoked'::text]))),
-  CONSTRAINT "course_roster_allowlist_value_check"
-    CHECK
-    (((normalized_identifier_value = btrim(normalized_identifier_value)) AND ((char_length(normalized_identifier_value) >= 1) AND (char_length(normalized_identifier_value) <=
-    512))))
+  CONSTRAINT "course_roster_allowlist_source_check" CHECK (((source = btrim(source)) AND ((char_length(source) >= 1) AND (char_length(source) <= 255))))
 );
 
 ALTER TABLE "private"."course_roster_allowlist"
@@ -188,42 +136,22 @@ ALTER TABLE "private"."course_roster_allowlist"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."external_course_access" (
-  "course_id"                       uuid                     NOT NULL,
-  "profile_id"                      uuid                     NOT NULL,
-  "access_request_id"               uuid                     NOT NULL,
-  "external_group_id"               text,
-  "external_group_handle"           text,
-  "external_user_id"                text                     NOT NULL,
-  "external_user_handle"            text,
-  "external_invitation_id"          text,
-  "invitation_target"               text,
-  "invited_at"                      timestamp with time zone,
-  "accepted_at"                     timestamp with time zone,
-  "last_checked_at"                 timestamp with time zone,
-  "failure_code"                    text,
-  "consecutive_membership_absences" integer                  NOT NULL DEFAULT 0,
+  "course_id"            uuid                     NOT NULL,
+  "profile_id"           uuid                     NOT NULL,
+  "access_request_id"    uuid                     NOT NULL,
+  "external_user_handle" text,
+  "invited_at"           timestamp with time zone,
+  "accepted_at"          timestamp with time zone,
+  "last_checked_at"      timestamp with time zone,
+  "failure_code"         text,
+  "work_message_id"      bigint,
   CONSTRAINT "external_course_access_failure_check"
     CHECK (((failure_code IS NULL) OR ((failure_code = btrim(failure_code)) AND ((char_length(failure_code) >= 1) AND (char_length(failure_code) <= 255))))),
-  CONSTRAINT "external_course_access_group_handle_check"
-    CHECK
-    (((external_group_handle IS NULL) OR ((external_group_handle = btrim(external_group_handle)) AND ((char_length(external_group_handle) >= 1) AND
-    (char_length(external_group_handle) <= 255))))),
-  CONSTRAINT "external_course_access_invitation_id_check"
-    CHECK
-    (((external_invitation_id IS NULL) OR ((external_invitation_id = btrim(external_invitation_id)) AND ((char_length(external_invitation_id) >= 1) AND
-    (char_length(external_invitation_id) <= 255))))),
-  CONSTRAINT "external_course_access_invitation_target_check"
-    CHECK
-    (((invitation_target IS NULL) OR ((invitation_target = btrim(invitation_target)) AND ((char_length(invitation_target) >= 1) AND (char_length(invitation_target) <= 512))))),
-  CONSTRAINT "external_course_access_membership_absences_check" CHECK ((consecutive_membership_absences >= 0)),
   CONSTRAINT "external_course_access_pkey" PRIMARY KEY (course_id, profile_id),
-  CONSTRAINT "external_course_access_repository_identity_unique" UNIQUE (course_id, profile_id, access_request_id, external_group_id, external_group_handle),
   CONSTRAINT "external_course_access_user_handle_check"
     CHECK
     (((external_user_handle IS NULL) OR ((external_user_handle = btrim(external_user_handle)) AND ((char_length(external_user_handle) >= 1) AND (char_length(external_user_handle)
-    <= 255)) AND (external_user_handle !~ '[[:space:]]'::text)))),
-  CONSTRAINT "external_course_access_user_id_check"
-    CHECK (((external_user_id = btrim(external_user_id)) AND ((char_length(external_user_id) >= 1) AND (char_length(external_user_id) <= 255))))
+    <= 255)) AND (external_user_handle !~ '[[:space:]]'::text))))
 );
 
 ALTER TABLE "private"."external_course_access"
@@ -232,28 +160,34 @@ ALTER TABLE "private"."external_course_access"
 ALTER TABLE "private"."external_course_access"
   FORCE ROW LEVEL SECURITY;
 
+CREATE TABLE "private"."external_platform_webhook_events" (
+  "payload"         jsonb                    NOT NULL,
+  "lease_token"     uuid,
+  "work_message_id" bigint,
+  "work_receipt"    integer,
+  "processed_at"    timestamp with time zone,
+  "last_error"      text,
+  "created_at"      timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "updated_at"      timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "external_platform_webhook_payload_check" CHECK ((pg_column_size(payload) <= 1048576))
+);
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE "private"."profile_identifiers" (
-  "id"                   uuid                     NOT NULL DEFAULT gen_random_uuid(),
-  "profile_id"           uuid                     NOT NULL,
-  "kind"                 text                     NOT NULL,
-  "issuer"               text                     NOT NULL,
-  "scheme_version"       integer                  NOT NULL,
-  "normalized_value"     text                     NOT NULL,
-  "verified_at"          timestamp with time zone NOT NULL,
-  "last_verified_at"     timestamp with time zone NOT NULL,
-  "revoked_at"           timestamp with time zone,
-  "source_auth_user_id"  uuid,
-  "provider_identity_id" text,
-  "created_at"           timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  "updated_at"           timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "profile_identifiers_issuer_check" CHECK (((issuer = btrim(issuer)) AND ((char_length(issuer) >= 1) AND (char_length(issuer) <= 255)))),
-  CONSTRAINT "profile_identifiers_kind_check" CHECK ((kind = ANY (ARRAY['email'::text, 'external_user_id'::text, 'external_user_handle'::text, 'student_identifier'::text]))),
-  CONSTRAINT "profile_identifiers_normalized_value_check"
-    CHECK (((normalized_value = btrim(normalized_value)) AND ((char_length(normalized_value) >= 1) AND (char_length(normalized_value) <= 512)))),
+  "id"                  uuid                     NOT NULL DEFAULT gen_random_uuid(),
+  "profile_id"          uuid                     NOT NULL,
+  "verified_at"         timestamp with time zone NOT NULL,
+  "last_verified_at"    timestamp with time zone NOT NULL,
+  "revoked_at"          timestamp with time zone,
+  "source_auth_user_id" uuid,
+  "created_at"          timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "updated_at"          timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT "profile_identifiers_pkey" PRIMARY KEY (id),
-  CONSTRAINT "profile_identifiers_provider_identity_id_check"
-    CHECK (((provider_identity_id IS NULL) OR ((char_length(provider_identity_id) >= 1) AND (char_length(provider_identity_id) <= 255)))),
-  CONSTRAINT "profile_identifiers_scheme_version_check" CHECK ((scheme_version > 0)),
   CONSTRAINT "profile_identifiers_verification_window_check" CHECK (((last_verified_at >= verified_at) AND ((revoked_at IS NULL) OR (revoked_at >= verified_at))))
 );
 
@@ -285,7 +219,6 @@ CREATE TABLE "public"."courses" (
   "created_at"                   timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   "updated_at"                   timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT "courses_code_check" CHECK (((code = btrim(code)) AND ((char_length(code) >= 1) AND (char_length(code) <= 32)))),
-  CONSTRAINT "courses_course_definition_key_check" CHECK ((course_definition_key ~ '^[a-z][a-z0-9-]{2,63}$'::text)),
   CONSTRAINT "courses_external_url_check" CHECK (((external_url IS NULL) OR ((char_length(external_url) <= 2048) AND (external_url ~ '^https?://'::text)))),
   CONSTRAINT "courses_id_definition_key_unique" UNIQUE (id, course_definition_key),
   CONSTRAINT "courses_offering_key_check" CHECK ((offering_key ~ '^[a-z][a-z0-9-]{2,127}$'::text)),
@@ -316,6 +249,140 @@ ALTER TABLE "public"."profiles"
 ALTER TABLE "public"."profiles"
   FORCE ROW LEVEL SECURITY;
 
+CREATE DOMAIN "private"."course_definition_key" AS text CONSTRAINT "course_definition_key_check"
+  CHECK ((VALUE ~ '^[a-z][a-z0-9-]{2,63}$'::text));
+
+CREATE DOMAIN "private"."external_provider_group_handle" AS text CONSTRAINT "external_provider_group_handle_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255))));
+
+ALTER TABLE "private"."course_definition_external_groups"
+  ADD COLUMN "external_group_handle" private.external_provider_group_handle NOT NULL;
+
+ALTER TABLE "private"."course_repository_provisioning"
+  ADD COLUMN "external_group_handle" private.external_provider_group_handle NOT NULL;
+
+ALTER TABLE "private"."external_course_access"
+  ADD COLUMN "external_group_handle" private.external_provider_group_handle;
+
+CREATE DOMAIN "private"."external_provider_issuer" AS text CONSTRAINT "external_provider_issuer_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255)) AND (VALUE !~ '[[:space:]]'::text)));
+
+ALTER TABLE "private"."course_definition_external_groups"
+  ADD COLUMN "provider_issuer" private.external_provider_issuer NOT NULL;
+
+ALTER TABLE "private"."course_roster_allowlist"
+  ADD COLUMN "identifier_issuer" private.external_provider_issuer NOT NULL;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "issuer" private.external_provider_issuer NOT NULL;
+
+CREATE DOMAIN "private"."external_provider_kind" AS text CONSTRAINT "external_provider_kind_check"
+  CHECK (((VALUE = btrim(VALUE)) AND (VALUE ~ '^[a-z][a-z0-9_-]{0,63}$'::text)));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "provider_kind" private.external_provider_kind NOT NULL;
+
+CREATE DOMAIN "private"."external_provider_opaque_id" AS text CONSTRAINT "external_provider_opaque_id_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255))));
+
+ALTER TABLE "private"."course_definition_external_groups"
+  ADD COLUMN "external_group_id" private.external_provider_opaque_id NOT NULL;
+
+ALTER TABLE "private"."course_repository_provisioning"
+  ADD COLUMN "external_group_id" private.external_provider_opaque_id NOT NULL;
+
+ALTER TABLE "private"."course_repository_provisioning"
+  ADD COLUMN "external_repository_id" private.external_provider_opaque_id;
+
+ALTER TABLE "private"."external_course_access"
+  ADD COLUMN "external_group_id" private.external_provider_opaque_id;
+
+ALTER TABLE "private"."external_course_access"
+  ADD COLUMN "external_user_id" private.external_provider_opaque_id;
+
+ALTER TABLE "private"."external_course_access"
+  ADD COLUMN "external_invitation_id" private.external_provider_opaque_id;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "provider_identity_id" private.external_provider_opaque_id;
+
+CREATE DOMAIN "private"."external_webhook_action" AS text CONSTRAINT "external_webhook_action_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 100))));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "action" private.external_webhook_action;
+
+CREATE DOMAIN "private"."external_webhook_delivery_id" AS text CONSTRAINT "external_webhook_delivery_id_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255)) AND (VALUE !~ '[[:space:]]'::text)));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "delivery_id" private.external_webhook_delivery_id NOT NULL;
+
+CREATE DOMAIN "private"."external_webhook_event_name" AS text CONSTRAINT "external_webhook_event_name_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 100)) AND (VALUE ~ '^[A-Za-z0-9_.-]+$'::text)));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "event_name" private.external_webhook_event_name NOT NULL;
+
+CREATE DOMAIN "private"."nonnegative_integer" AS integer CONSTRAINT "nonnegative_integer_check"
+  CHECK ((VALUE >= 0));
+
+ALTER TABLE "private"."course_repository_provisioning"
+  ADD COLUMN "attempt_count" private.nonnegative_integer NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."external_course_access"
+  ADD COLUMN "consecutive_membership_absences" private.nonnegative_integer NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "attempt_count" private.nonnegative_integer NOT NULL DEFAULT 0;
+
+CREATE DOMAIN "private"."normalized_identifier_value" AS text CONSTRAINT "normalized_identifier_value_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 512))));
+
+ALTER TABLE "private"."course_roster_allowlist"
+  ADD COLUMN "normalized_identifier_value" private.normalized_identifier_value NOT NULL;
+
+ALTER TABLE "private"."external_course_access"
+  ADD COLUMN "invitation_target" private.normalized_identifier_value;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "normalized_value" private.normalized_identifier_value NOT NULL;
+
+CREATE DOMAIN "private"."positive_integer" AS integer CONSTRAINT "positive_integer_check"
+  CHECK ((VALUE > 0));
+
+ALTER TABLE "private"."course_roster_allowlist"
+  ADD COLUMN "identifier_scheme_version" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "scheme_version" private.positive_integer NOT NULL;
+
+CREATE DOMAIN "private"."repository_template_name" AS text CONSTRAINT "repository_template_name_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 100)) AND (VALUE !~ '[[:space:]]'::text)));
+
+ALTER TABLE "private"."course_definition_external_groups"
+  ADD COLUMN "repository_template_name" private.repository_template_name NOT NULL;
+
+ALTER TABLE "private"."course_repository_provisioning"
+  ADD COLUMN "repository_template_name" private.repository_template_name NOT NULL;
+
+CREATE DOMAIN "private"."repository_template_owner" AS text CONSTRAINT "repository_template_owner_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255)) AND (VALUE !~ '[[:space:]]'::text)));
+
+ALTER TABLE "private"."course_definition_external_groups"
+  ADD COLUMN "repository_template_owner" private.repository_template_owner NOT NULL;
+
+ALTER TABLE "private"."course_repository_provisioning"
+  ADD COLUMN "repository_template_owner" private.repository_template_owner NOT NULL;
+
+CREATE TYPE "private"."course_access_decision_source" AS ENUM (
+  'owner',
+  'allowlist'
+);
+
+ALTER TABLE "private"."course_access_requests"
+  ADD COLUMN "decision_source" private.course_access_decision_source NOT NULL DEFAULT 'owner'::private.course_access_decision_source;
+
 CREATE TYPE "private"."course_access_request_status" AS ENUM (
   'pending',
   'approved',
@@ -334,6 +401,14 @@ CREATE TYPE "private"."course_enrollment_mode" AS ENUM (
 
 ALTER TABLE "public"."courses"
   ADD COLUMN "enrollment_mode" private.course_enrollment_mode NOT NULL DEFAULT 'approval_required'::private.course_enrollment_mode;
+
+CREATE TYPE "private"."course_membership_event_kind" AS ENUM (
+  'created',
+  'transitioned'
+);
+
+ALTER TABLE "private"."course_membership_events"
+  ADD COLUMN "event_kind" private.course_membership_event_kind NOT NULL;
 
 CREATE TYPE "private"."course_membership_role" AS ENUM (
   'owner',
@@ -388,6 +463,14 @@ CREATE TYPE "private"."course_offering_status" AS ENUM (
 ALTER TABLE "public"."courses"
   ADD COLUMN "status" private.course_offering_status NOT NULL DEFAULT 'draft'::private.course_offering_status;
 
+CREATE TYPE "private"."course_roster_allowlist_status" AS ENUM (
+  'active',
+  'revoked'
+);
+
+ALTER TABLE "private"."course_roster_allowlist"
+  ADD COLUMN "status" private.course_roster_allowlist_status NOT NULL DEFAULT 'active'::private.course_roster_allowlist_status;
+
 CREATE TYPE "private"."external_course_access_state" AS ENUM (
   'not_started',
   'invitation_pending',
@@ -408,6 +491,44 @@ CREATE TYPE "private"."external_invitation_method" AS ENUM (
 ALTER TABLE "private"."external_course_access"
   ADD COLUMN "invitation_method" private.external_invitation_method NOT NULL DEFAULT 'external_user_id'::private.external_invitation_method;
 
+CREATE TYPE "private"."external_platform_webhook_state" AS ENUM (
+  'queued',
+  'processing',
+  'processed',
+  'blocked'
+);
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "state" private.external_platform_webhook_state NOT NULL DEFAULT 'queued'::private.external_platform_webhook_state;
+
+CREATE TYPE "private"."profile_identifier_kind" AS ENUM (
+  'email',
+  'external_user_id',
+  'external_user_handle',
+  'student_identifier'
+);
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "kind" private.profile_identifier_kind NOT NULL;
+
+CREATE DOMAIN "private"."course_roster_identifier_kind" AS private.profile_identifier_kind CONSTRAINT "course_roster_identifier_kind_check"
+  CHECK
+    ((VALUE = ANY (ARRAY['email'::private.profile_identifier_kind, 'external_user_id'::private.profile_identifier_kind, 'student_identifier'::private.profile_identifier_kind])));
+
+ALTER TABLE "private"."course_roster_allowlist"
+  ADD COLUMN "identifier_kind" private.course_roster_identifier_kind NOT NULL;
+
+CREATE TYPE "private"."repository_provisioning_state" AS ENUM (
+  'queued',
+  'provisioning',
+  'retry_wait',
+  'ready',
+  'blocked'
+);
+
+ALTER TABLE "private"."course_repository_provisioning"
+  ADD COLUMN "state" private.repository_provisioning_state NOT NULL DEFAULT 'queued'::private.repository_provisioning_state;
+
 CREATE OR REPLACE FUNCTION private.activate_course_membership_from_request (
   p_access_request_id uuid,
   p_reason            text
@@ -419,13 +540,14 @@ CREATE OR REPLACE FUNCTION private.activate_course_membership_from_request (
   AS $function$
 declare
   v_request private.course_access_requests%rowtype;
+  v_previous public.course_memberships%rowtype;
 begin
   if p_access_request_id is null then
-    raise exception using errcode = '22004', message = 'access_request_id_required';
+    raise exception using errcode = 'null_value_not_allowed', message = 'access_request_id_required';
   end if;
 
   if p_reason is null or p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 2000 then
-    raise exception using errcode = '22023', message = 'invalid_course_membership_reason';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_course_membership_reason';
   end if;
 
   perform 1
@@ -442,35 +564,50 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'access_request_not_found';
+    raise exception using errcode = 'no_data_found', message = 'access_request_not_found';
   end if;
 
   if v_request.status <> 'approved' then
-    raise exception using errcode = '42501', message = 'course_access_not_approved';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_access_not_approved';
   end if;
 
   if v_request.requested_role <> 'learner' then
-    raise exception using errcode = '22023', message = 'requested_role_not_supported';
+    raise exception using errcode = 'invalid_parameter_value', message = 'requested_role_not_supported';
   end if;
+
+  select * into v_previous from public.course_memberships
+  where course_id = v_request.course_id and profile_id = v_request.requester_profile_id for update;
 
   insert into public.course_memberships (
     course_id, profile_id, role, status, created_from_access_request_id
   ) values (
     v_request.course_id, v_request.requester_profile_id, 'learner', 'active', v_request.id
   )
-  on conflict (course_id, profile_id) do nothing;
+  on conflict (course_id, profile_id) do update
+  set status = 'active', revoked_at = null, suspended_at = null,
+      created_from_access_request_id = excluded.created_from_access_request_id
+  -- Only a NEW approved request can restore revoked membership. Replaying an
+  -- old GitHub confirmation must never undo an instructor's revocation.
+  where course_memberships.status = 'revoked'
+    and course_memberships.created_from_access_request_id is distinct from excluded.created_from_access_request_id;
 
   if not found then
     return;
   end if;
 
   insert into private.course_membership_events (
-    course_id, profile_id, event_kind, new_role, new_status, actor_profile_id, reason
+    course_id, profile_id, event_kind, previous_role, previous_status,
+    new_role, new_status, actor_profile_id, reason
   ) values (
     v_request.course_id,
     v_request.requester_profile_id,
-    'created',
-    'learner',
+    (
+      case when v_previous.profile_id is null then 'created'
+        else 'transitioned' end
+    )::private.course_membership_event_kind,
+    v_previous.role,
+    v_previous.status,
+    coalesce(v_previous.role, 'learner'),
     'active',
     null,
     p_reason
@@ -497,14 +634,14 @@ declare
 begin
   if p_role is null or p_role not in ('instructor', 'learner') then
     if p_role = 'owner' then
-      raise exception using errcode = '42501', message = 'course_owner_transfer_required';
+      raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_owner_transfer_required';
     end if;
-    raise exception using errcode = '22023', message = 'invalid_course_membership_role';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_course_membership_role';
   end if;
 
   perform 1 from public.courses as course where course.id = p_course_id for update;
   if not found then
-    raise exception using errcode = '23503', message = 'course_not_found';
+    raise exception using errcode = 'no_data_found', message = 'course_not_found';
   end if;
 
   select membership.role
@@ -519,7 +656,7 @@ begin
     or (p_role in ('owner', 'instructor') and v_actor_role <> 'owner')
     or (p_role = 'learner' and v_actor_role not in ('owner', 'instructor'))
   then
-    raise exception using errcode = '42501', message = 'course_membership_admin_required';
+    raise exception using errcode = 'insufficient_privilege', message = 'course_membership_admin_required';
   end if;
 
   insert into public.course_memberships (course_id, profile_id, role, status)
@@ -566,7 +703,7 @@ begin
   where release.id = p_course_definition_release_id;
 
   if v_course_definition_key is null then
-    raise exception using errcode = '23503', message = 'course_definition_release_not_found';
+    raise exception using errcode = 'no_data_found', message = 'course_definition_release_not_found';
   end if;
 
   update public.courses as course
@@ -607,13 +744,13 @@ begin
   where release.id = p_course_definition_release_id;
 
   if v_course_definition_key is null then
-    raise exception using errcode = '23503', message = 'course_definition_release_not_found';
+    raise exception using errcode = 'no_data_found', message = 'course_definition_release_not_found';
   end if;
 
   if not exists (
     select 1 from public.profiles as profile where profile.id = p_owner_profile_id
   ) then
-    raise exception using errcode = '23503', message = 'owner_profile_not_found';
+    raise exception using errcode = 'no_data_found', message = 'owner_profile_not_found';
   end if;
 
   insert into public.courses (
@@ -711,197 +848,213 @@ CREATE OR REPLACE FUNCTION private.claim_course_repository_provisioning (
   p_provider_kind text    DEFAULT NULL::text
 )
   RETURNS TABLE (
-    course_id               uuid,
-    profile_id              uuid,
-    access_request_id       uuid,
-    offering_key            text,
-    provider_kind           text,
-    provider_issuer         text,
-    external_group_id       text,
-    external_group_handle   text,
-    repository_name         text,
-    external_repository_id  text,
-    external_repository_url text,
-    external_user_handle    text,
-    external_user_id        text,
-    lease_token             uuid,
-    attempt_count           integer
+    course_id                 uuid,
+    profile_id                uuid,
+    access_request_id         uuid,
+    offering_key              text,
+    provider_kind             text,
+    provider_issuer           private.external_provider_issuer,
+    external_group_id         private.external_provider_opaque_id,
+    external_group_handle     private.external_provider_group_handle,
+    repository_template_owner private.repository_template_owner,
+    repository_template_name  private.repository_template_name,
+    repository_name           text,
+    external_repository_id    private.external_provider_opaque_id,
+    external_repository_url   text,
+    external_user_handle      text,
+    external_user_id          private.external_provider_opaque_id,
+    lease_token               uuid,
+    attempt_count             private.nonnegative_integer
   )
   LANGUAGE plpgsql
   SECURITY DEFINER
   SET search_path TO ''
   AS $function$
+declare
+  v_work record;
+  v_job private.course_repository_provisioning%rowtype;
+  v_context record;
+  v_filter jsonb := jsonb_strip_nulls(jsonb_build_object(
+    'course_id', p_course_id, 'profile_id', p_profile_id, 'provider_kind', p_provider_kind));
 begin
   if p_limit is null or p_limit < 1 or p_limit > 100 then
-    raise exception using errcode = '22023', message = 'invalid_repository_claim_limit';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_repository_claim_limit';
   end if;
 
-  return query
-  with candidates as (
-    select
-      repository.course_id,
-      repository.profile_id,
-      repository.access_request_id,
-      course.offering_key,
-      organization.provider_kind,
-      organization.provider_issuer,
-      repository.external_group_id,
-      repository.external_group_handle,
-      repository.external_repository_id,
-      repository.external_repository_url,
-      resolved_identity.external_user_id,
-      resolved_identity.external_user_handle,
-      case
-        when resolved_identity.external_user_handle is null then null
-        when char_length('submissions-' || course.offering_key || '-' || resolved_identity.external_user_handle) <= 100
-          then 'submissions-' || course.offering_key || '-' || resolved_identity.external_user_handle
-        else
-          'submissions-' || left(course.offering_key, 58) || '-' ||
-          right(md5(course.offering_key || ':' || resolved_identity.external_user_handle), 8) || '-' ||
-          left(resolved_identity.external_user_handle, 20)
-      end as generated_repository_name
-    from private.course_repository_provisioning as repository
-    join private.course_access_requests as request_row
-      on request_row.id = repository.access_request_id
-     and request_row.course_id = repository.course_id
-     and request_row.requester_profile_id = repository.profile_id
-    join public.course_memberships as membership
-      on membership.course_id = repository.course_id
-     and membership.profile_id = repository.profile_id
-     and membership.created_from_access_request_id = repository.access_request_id
-     and membership.status = 'active'
-    join public.courses as course on course.id = repository.course_id
-     and course.course_definition_key = repository.course_definition_key
-    join private.course_definition_external_groups as organization
-      on organization.course_definition_key = repository.course_definition_key
-    left join private.external_course_access as access_row
-      on access_row.course_id = repository.course_id
-     and access_row.profile_id = repository.profile_id
-     and access_row.access_request_id = repository.access_request_id
-     and access_row.external_group_id = repository.external_group_id
-     and access_row.external_group_handle = repository.external_group_handle
-    left join lateral (
-      select
-        -- The membership mode is the source-of-truth boundary. An external
-        -- membership snapshot must not override a first-party profile fact,
-        -- and an unexpected stale access row must not override approval-only
-        -- provisioning.
-        case
-          when course.membership_verification = 'external_membership'
-            then access_row.external_user_id
-          when course.membership_verification = 'approval_only'
-            then private.unique_active_profile_identifier(
-              repository.profile_id,
-              'external_user_id',
-              organization.provider_issuer
-            )
-          else null
-        end as external_user_id,
-        case
-          when course.membership_verification = 'external_membership'
-            then access_row.external_user_handle
-          when course.membership_verification = 'approval_only'
-            then private.unique_active_profile_identifier(
-              repository.profile_id,
-              'external_user_handle',
-              organization.provider_issuer
-            )
-          else null
-        end as external_user_handle
-    ) as resolved_identity on true
-    where request_row.status = 'approved'
-      and (
-        course.membership_verification = 'approval_only'
-        or (
-          access_row.state = 'active'
-          and access_row.external_user_handle is not null
-          and access_row.failure_code is null
-          and access_row.last_checked_at >= clock_timestamp() - interval '5 minutes'
-        )
-      )
-      and resolved_identity.external_user_id is not null
-      and resolved_identity.external_user_handle is not null
-      and (p_course_id is null or repository.course_id = p_course_id)
-      and (p_profile_id is null or repository.profile_id = p_profile_id)
-      and (p_provider_kind is null or organization.provider_kind = p_provider_kind)
-      and (
-        repository.state = 'queued'
-        or (repository.state = 'retry_wait' and repository.next_attempt_at <= clock_timestamp())
-        or (repository.state = 'provisioning' and repository.lease_expires_at <= clock_timestamp())
-      )
-    order by repository.updated_at, repository.created_at
-    limit p_limit
-    for update of repository skip locked
-  ), claimed as (
-    update private.course_repository_provisioning as repository
-    set state = 'provisioning',
-        lease_token = gen_random_uuid(),
-        lease_expires_at = clock_timestamp() + interval '5 minutes',
-        attempt_count = repository.attempt_count + 1,
-        repository_name = coalesce(repository.repository_name, candidates.generated_repository_name),
-        last_error = null,
-        updated_at = clock_timestamp()
-    from candidates
-    where repository.course_id = candidates.course_id
-      and repository.profile_id = candidates.profile_id
-    returning repository.*
-  )
-  select
-    claimed.course_id,
-    claimed.profile_id,
-    claimed.access_request_id,
-    course.offering_key,
-    organization.provider_kind,
-    organization.provider_issuer,
-    claimed.external_group_id,
-    claimed.external_group_handle,
-    claimed.repository_name,
-    claimed.external_repository_id,
-    claimed.external_repository_url,
-    resolved_identity.external_user_handle,
-    resolved_identity.external_user_id,
-    claimed.lease_token,
-    claimed.attempt_count
-  from claimed
-  join public.courses as course on course.id = claimed.course_id
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  left join private.external_course_access as access_row
-    on access_row.course_id = claimed.course_id
-   and access_row.profile_id = claimed.profile_id
-   and access_row.access_request_id = claimed.access_request_id
-   and access_row.external_group_id = claimed.external_group_id
-   and access_row.external_group_handle = claimed.external_group_handle
-  left join lateral (
-    select
-      case
-        when course.membership_verification = 'external_membership'
-          then access_row.external_user_id
-        when course.membership_verification = 'approval_only'
-          then private.unique_active_profile_identifier(
-            claimed.profile_id,
-            'external_user_id',
-            organization.provider_issuer
-          )
-        else null
-      end as external_user_id,
-      case
-        when course.membership_verification = 'external_membership'
-          then access_row.external_user_handle
-        when course.membership_verification = 'approval_only'
-          then private.unique_active_profile_identifier(
-            claimed.profile_id,
-            'external_user_handle',
-            organization.provider_issuer
-          )
-        else null
-      end as external_user_handle
-  ) as resolved_identity on true
-  ;
+  for i in 1..p_limit loop
+    select * into v_work from private.read_work('course_repositories', v_filter);
+    if not found then return; end if;
+    select r.* into v_job from private.course_repository_provisioning r
+    where r.work_message_id = v_work.message_id for update;
+    if not found then
+      perform private.finish_work('course_repositories', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+
+    select c.offering_key, c.status as course_status, c.membership_verification,
+      g.provider_kind, g.provider_issuer,
+      m.status as membership_status, a.state as access_state,
+      a.failure_code, a.last_checked_at,
+      case when c.membership_verification = 'external_membership' then a.external_user_id
+        else private.unique_active_profile_identifier(v_job.profile_id, 'external_user_id', g.provider_issuer)
+      end as user_id,
+      case when c.membership_verification = 'external_membership' then a.external_user_handle
+        else private.unique_active_profile_identifier(v_job.profile_id, 'external_user_handle', g.provider_issuer)
+      end as user_handle
+    into v_context
+    from public.courses c
+    join private.course_definition_external_groups g on g.course_definition_key = c.course_definition_key
+    join private.course_access_requests r on r.id = v_job.access_request_id and r.status = 'approved'
+    join public.course_memberships m on m.course_id = c.id and m.profile_id = v_job.profile_id
+      and m.created_from_access_request_id = r.id
+    left join private.external_course_access a on a.course_id = c.id and a.profile_id = v_job.profile_id
+      and a.access_request_id = r.id
+      and a.external_group_id = v_job.external_group_id
+      and a.external_group_handle = v_job.external_group_handle
+    where c.id = v_job.course_id;
+
+    if not found or v_context.membership_status <> 'active' or v_context.course_status <> 'published'
+      or (v_context.membership_verification = 'external_membership' and v_context.access_state = 'revoked')
+      or v_job.attempt_count >= 8
+      or v_job.state in ('ready', 'blocked') then
+      if v_job.state not in ('ready', 'blocked') then
+        update private.course_repository_provisioning r
+        set state = 'blocked', last_error = 'repository_access_or_attempts_exhausted', lease_token = null
+        where r.course_id = v_job.course_id and r.profile_id = v_job.profile_id;
+      end if;
+      perform private.finish_work('course_repositories', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+    if v_context.user_id is null or v_context.user_handle is null
+      or (v_context.membership_verification = 'external_membership' and
+        (v_context.access_state is distinct from 'active' or v_context.failure_code is not null
+         or v_context.last_checked_at is null
+         or v_context.last_checked_at < clock_timestamp() - interval '5 minutes')) then
+      -- Waiting for identity/reconciliation is not a provisioning attempt.
+      perform private.finish_work('course_repositories', v_work.message_id, v_work.receipt, 30);
+      continue;
+    end if;
+
+    update private.course_repository_provisioning r
+    set state = 'provisioning', lease_token = gen_random_uuid(), work_receipt = v_work.receipt,
+      attempt_count = r.attempt_count + 1, last_error = null,
+      repository_name = coalesce(r.repository_name,
+        case when char_length('submissions-' || v_context.offering_key || '-' || v_context.user_handle) <= 100
+          then 'submissions-' || v_context.offering_key || '-' || v_context.user_handle
+          else 'submissions-' || left(v_context.offering_key, 58) || '-' ||
+            right(encode(extensions.digest(v_context.offering_key || ':' || v_context.user_handle, 'sha256'), 'hex'), 8) || '-' ||
+            left(v_context.user_handle, 20) end)
+    where r.course_id = v_job.course_id and r.profile_id = v_job.profile_id
+    returning r.* into v_job;
+
+    return query select v_job.course_id, v_job.profile_id, v_job.access_request_id,
+      v_context.offering_key, v_context.provider_kind::text, v_context.provider_issuer,
+      v_job.external_group_id, v_job.external_group_handle,
+      v_job.repository_template_owner, v_job.repository_template_name,
+      v_job.repository_name, v_job.external_repository_id, v_job.external_repository_url,
+      v_context.user_handle, v_context.user_id::private.external_provider_opaque_id,
+      v_job.lease_token, v_job.attempt_count;
+  end loop;
 end
 $function$;
 
 ALTER FUNCTION "private"."claim_course_repository_provisioning"(integer, uuid, uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.claim_external_invitation (
+  p_provider_kind text,
+  p_course_id     uuid DEFAULT NULL::uuid,
+  p_profile_id    uuid DEFAULT NULL::uuid
+)
+  RETURNS TABLE (
+    course_id         uuid,
+    profile_id        uuid,
+    invitation_method text,
+    message_id        bigint,
+    receipt           integer
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_work record; v_access private.external_course_access%rowtype;
+begin
+  for i in 1..25 loop
+    select * into v_work from private.read_work('course_invitations', jsonb_strip_nulls(jsonb_build_object(
+      'provider_kind', p_provider_kind, 'course_id', p_course_id, 'profile_id', p_profile_id)));
+    if not found then return; end if;
+    -- Match the outcome RPC's queue -> course -> access lock order.
+    perform 1 from public.courses where id = (v_work.payload->>'course_id')::uuid for update;
+    select a.* into v_access from private.external_course_access a
+      join private.course_access_requests r on r.id = a.access_request_id and r.status = 'approved'
+      join public.courses c on c.id = a.course_id and c.status = 'published' and c.membership_verification = 'external_membership'
+      where a.work_message_id = v_work.message_id
+        and a.state in ('not_started', 'failed') and a.external_invitation_id is null
+        and not exists (select 1 from public.course_memberships m where m.course_id = a.course_id
+          and m.profile_id = a.profile_id and m.status <> 'active'
+          and m.created_from_access_request_id = a.access_request_id)
+      for update of a;
+    if not found then
+      perform private.finish_work('course_invitations', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+    if v_work.receipt > 8 then
+      perform private.record_external_course_access_status(v_access.course_id, v_access.profile_id, 'failed', 'invitation_attempts_exhausted');
+      perform private.finish_work('course_invitations', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+    return query select v_access.course_id, v_access.profile_id, v_access.invitation_method::text, v_work.message_id, v_work.receipt;
+    return;
+  end loop;
+end
+$function$;
+
+ALTER FUNCTION "private"."claim_external_invitation"(text, uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.claim_external_platform_webhook (
+  p_provider_kind private.external_provider_kind
+)
+  RETURNS TABLE (
+    provider_kind text,
+    delivery_id   text,
+    event_name    text,
+    action        text,
+    lease_token   uuid,
+    attempt_count private.nonnegative_integer,
+    payload       jsonb
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_work record;
+begin
+  if p_provider_kind is null then
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_provider_kind';
+  end if;
+  for i in 1..25 loop
+    select * into v_work from private.read_work('external_webhooks',
+      jsonb_build_object('provider_kind', p_provider_kind));
+    if not found then return; end if;
+    if v_work.receipt > 8 then
+      update private.external_platform_webhook_events w
+      set state = 'blocked', lease_token = null, last_error = 'webhook_attempts_exhausted'
+      where w.work_message_id = v_work.message_id;
+      perform private.finish_work('external_webhooks', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+    return query update private.external_platform_webhook_events w
+      set state = 'processing', lease_token = gen_random_uuid(),
+          attempt_count = v_work.receipt, work_receipt = v_work.receipt
+      where w.work_message_id = v_work.message_id
+      returning w.provider_kind::text, w.delivery_id::text, w.event_name::text,
+        w.action::text, w.lease_token, w.attempt_count, w.payload;
+    if found then return; end if;
+    perform private.finish_work('external_webhooks', v_work.message_id, v_work.receipt);
+  end loop;
+end
+$function$;
+
+ALTER FUNCTION "private"."claim_external_platform_webhook"(private.external_provider_kind) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.complete_course_repository_provisioning (
   p_course_id               uuid,
@@ -929,8 +1082,13 @@ begin
     or p_external_repository_url <> btrim(p_external_repository_url)
     or char_length(p_external_repository_url) not between 1 and 2048
   then
-    raise exception using errcode = '22023', message = 'invalid_external_repository';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_repository';
   end if;
+
+  -- Use the same queue-before-domain lock order as claim.
+  perform private.lock_work('course_repositories', r.work_message_id, r.work_receipt)
+  from private.course_repository_provisioning r
+  where r.course_id = p_course_id and r.profile_id = p_profile_id;
 
   select repository.*
   into v_repository
@@ -940,7 +1098,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'repository_provisioning_not_started';
+    raise exception using errcode = 'no_data_found', message = 'repository_provisioning_not_started';
   end if;
 
   if v_repository.state = 'ready' then
@@ -950,26 +1108,30 @@ begin
     then
       return;
     end if;
-    raise exception using errcode = '55000', message = 'repository_already_bound';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_already_bound';
   end if;
 
   if v_repository.state <> 'provisioning'
     or v_repository.lease_token is distinct from p_lease_token
+    or not private.lock_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt)
   then
-    raise exception using errcode = '55000', message = 'repository_lease_invalid';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_lease_invalid';
   end if;
 
   if v_repository.repository_name is distinct from p_repository_name then
-    raise exception using errcode = '42501', message = 'repository_name_mismatch';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_name_mismatch';
   end if;
 
+  -- A local revocation after claim must not publish a successful result.
+  if private.repository_provisioning_identity(p_course_id, p_profile_id, p_lease_token) is null then
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_membership_revoked';
+  end if;
+  perform private.finish_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt);
   update private.course_repository_provisioning
   set state = 'ready',
       external_repository_id = p_external_repository_id,
       external_repository_url = p_external_repository_url,
       lease_token = null,
-      lease_expires_at = null,
-      next_attempt_at = null,
       last_error = null,
       updated_at = clock_timestamp()
   where course_id = p_course_id and profile_id = p_profile_id;
@@ -977,6 +1139,83 @@ end
 $function$;
 
 ALTER FUNCTION "private"."complete_course_repository_provisioning"(uuid, uuid, uuid, text, text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.complete_external_invitation (
+  p_course_id     uuid,
+  p_profile_id    uuid,
+  p_message_id    bigint,
+  p_receipt       integer,
+  p_invitation_id text,
+  p_member_login  text,
+  p_error         text,
+  p_retryable     boolean
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_access private.external_course_access%rowtype; v_group record;
+begin
+  if not private.lock_work('course_invitations', p_message_id, p_receipt) then return; end if;
+  perform 1 from public.courses where id = p_course_id for update;
+  select * into v_access from private.external_course_access
+    where course_id = p_course_id and profile_id = p_profile_id for update;
+  if not found or v_access.work_message_id is distinct from p_message_id
+    or not private.lock_work('course_invitations', p_message_id, p_receipt) then return; end if;
+  if v_access.state in ('active', 'revoked') or exists (
+    select 1 from public.course_memberships where course_id = p_course_id and profile_id = p_profile_id and status <> 'active'
+      and created_from_access_request_id = v_access.access_request_id
+  ) then
+    perform private.finish_work('course_invitations', p_message_id, p_receipt);
+    return;
+  end if;
+  select g.* into strict v_group from public.courses c
+    join private.course_definition_external_groups g on g.course_definition_key = c.course_definition_key where c.id = p_course_id;
+  if p_error is not null then
+    perform private.record_external_course_access_status(p_course_id, p_profile_id, 'failed', p_error);
+  elsif p_member_login is not null then
+    perform private.confirm_external_course_access(p_course_id, p_profile_id, v_group.external_group_id,
+      v_group.external_group_handle, v_access.external_invitation_id, v_access.external_user_id, p_member_login);
+  else
+    perform private.record_external_course_access_invitation(p_course_id, p_profile_id, v_access.invitation_method,
+      case when v_access.invitation_method = 'external_user_id' then v_access.external_user_id else v_access.invitation_target end,
+      p_invitation_id);
+  end if;
+  perform private.finish_work('course_invitations', p_message_id, p_receipt,
+    case when p_error is not null and p_retryable and p_receipt < 8 then least(3600, 30 * (2 ^ (p_receipt - 1))::integer) else null end);
+end
+$function$;
+
+ALTER FUNCTION "private"."complete_external_invitation"(uuid, uuid, bigint, integer, text, text, text, boolean) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.complete_external_platform_webhook (
+  p_provider_kind private.external_provider_kind,
+  p_delivery_id   private.external_webhook_delivery_id,
+  p_lease_token   uuid
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_event private.external_platform_webhook_events%rowtype;
+begin
+  perform private.lock_work('external_webhooks', e.work_message_id, e.work_receipt)
+  from private.external_platform_webhook_events e
+  where e.provider_kind = p_provider_kind and e.delivery_id = p_delivery_id;
+  select * into v_event from private.external_platform_webhook_events
+  where provider_kind = p_provider_kind and delivery_id = p_delivery_id for update;
+  if not found or v_event.state <> 'processing'
+    or v_event.lease_token is distinct from p_lease_token then return; end if;
+  if not private.finish_work('external_webhooks', v_event.work_message_id, v_event.work_receipt) then return; end if;
+  update private.external_platform_webhook_events
+  set state = 'processed', lease_token = null, processed_at = clock_timestamp()
+  where provider_kind = p_provider_kind and delivery_id = p_delivery_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."complete_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.confirm_external_course_access (
   p_course_id              uuid,
@@ -1018,7 +1257,7 @@ begin
     or char_length(p_external_user_handle) not between 1 and 255
     or p_external_user_handle ~ '[[:space:]]'
   then
-    raise exception using errcode = '22023', message = 'invalid_external_membership_identity';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_membership_identity';
   end if;
 
   select organization.external_group_id,
@@ -1037,11 +1276,11 @@ begin
   for update of course;
 
   if not found then
-    raise exception using errcode = '55000', message = 'course_offering_not_reconcilable';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_offering_not_reconcilable';
   end if;
 
   if v_membership_verification <> 'external_membership' then
-    raise exception using errcode = '42501', message = 'external_access_not_required';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'external_access_not_required';
   end if;
 
   select access_row.* into v_access
@@ -1049,22 +1288,24 @@ begin
   where access_row.course_id = p_course_id and access_row.profile_id = p_profile_id
   for update;
 
-  if not found then raise exception using errcode = '23503', message = 'external_access_not_started'; end if;
+  if not found then raise exception using errcode = 'no_data_found', message = 'external_access_not_started'; end if;
+
+  if v_access.state = 'revoked' then return; end if;
 
   select request_row.* into v_request
   from private.course_access_requests as request_row
   where request_row.id = v_access.access_request_id and request_row.status = 'approved';
-  if not found then raise exception using errcode = '42501', message = 'course_access_not_approved'; end if;
+  if not found then raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_access_not_approved'; end if;
 
   if p_external_group_id is distinct from v_expected_external_group_id
     or p_external_group_handle is distinct from v_expected_external_group_handle
   then
-    raise exception using errcode = '42501', message = 'external_group_mismatch';
+    raise exception using errcode = 'insufficient_privilege', message = 'external_group_mismatch';
   end if;
 
   if v_access.external_invitation_id is distinct from p_external_invitation_id
   then
-    raise exception using errcode = '42501', message = 'external_invitation_mismatch';
+    raise exception using errcode = 'insufficient_privilege', message = 'external_invitation_mismatch';
   end if;
 
   if not exists (
@@ -1075,8 +1316,75 @@ begin
       and identifier.normalized_value = p_external_user_id
       and identifier.revoked_at is null
   ) then
-    raise exception using errcode = '42501', message = 'external_identity_mismatch';
+    if v_access.external_user_id is not null
+      or v_access.invitation_method <> 'email'
+      or p_external_invitation_id is null
+    then
+      raise exception using errcode = 'insufficient_privilege', message = 'external_identity_mismatch';
+    end if;
+
+    if exists (
+      select 1
+      from private.profile_identifiers as identifier
+      where identifier.kind = 'external_user_id'
+        and identifier.issuer = v_provider_issuer
+        and identifier.scheme_version = 1
+        and identifier.normalized_value = p_external_user_id
+        and identifier.profile_id <> p_profile_id
+        and identifier.revoked_at is null
+    ) or exists (
+      select 1
+      from private.profile_identifiers as identifier
+      where identifier.profile_id = p_profile_id
+        and identifier.kind = 'external_user_id'
+        and identifier.issuer = v_provider_issuer
+        and identifier.scheme_version = 1
+        and identifier.normalized_value <> p_external_user_id
+        and identifier.revoked_at is null
+    ) then
+      update private.external_course_access
+      set state = 'failed',
+          last_checked_at = clock_timestamp(),
+          failure_code = 'external_identity_conflict'
+      where course_id = p_course_id and profile_id = p_profile_id;
+      return;
+    end if;
+
+    -- Email invitations may discover the provider identity only after
+    -- acceptance. The trusted worker has already matched this accepted
+    -- invitation ID to p_external_user_id.
+    perform private.upsert_verified_identifier(
+      p_profile_id,
+      'external_user_id',
+      v_provider_issuer,
+      1,
+      p_external_user_id,
+      clock_timestamp(),
+      null,
+      null
+    );
   end if;
+
+  update private.profile_identifiers
+  set revoked_at = clock_timestamp(),
+      last_verified_at = clock_timestamp()
+  where profile_id = p_profile_id
+    and kind = 'external_user_handle'
+    and issuer = v_provider_issuer
+    and scheme_version = 1
+    and normalized_value <> p_external_user_handle
+    and revoked_at is null;
+
+  perform private.upsert_verified_identifier(
+    p_profile_id,
+    'external_user_handle',
+    v_provider_issuer,
+    1,
+    p_external_user_handle,
+    clock_timestamp(),
+    null,
+    null
+  );
 
   update private.external_course_access
   set external_group_id = p_external_group_id,
@@ -1133,6 +1441,103 @@ $function$;
 
 ALTER FUNCTION "private"."current_profile_id"() OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.enqueue_course_repository_provisioning (
+  p_course_id  uuid,
+  p_profile_id uuid
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_course_definition_key text;
+  v_access_request_id uuid;
+  v_external_group_id text;
+  v_external_group_handle text;
+  v_repository_template_owner text;
+  v_repository_template_name text;
+begin
+  select
+    course.course_definition_key,
+    request_row.id,
+    organization.external_group_id,
+    organization.external_group_handle,
+    organization.repository_template_owner,
+    organization.repository_template_name
+  into
+    v_course_definition_key,
+    v_access_request_id,
+    v_external_group_id,
+    v_external_group_handle,
+    v_repository_template_owner,
+    v_repository_template_name
+  from public.courses as course
+  join public.course_memberships as membership
+    on membership.course_id = course.id
+   and membership.profile_id = p_profile_id
+   and membership.role = 'learner'
+   and membership.status = 'active'
+  join private.course_access_requests as request_row
+    on request_row.course_id = course.id
+   and request_row.requester_profile_id = p_profile_id
+   and request_row.id = membership.created_from_access_request_id
+   and request_row.status = 'approved'
+  join private.course_definition_external_groups as organization
+    on organization.course_definition_key = course.course_definition_key
+  where course.id = p_course_id
+    and course.status = 'published'
+    and (
+      course.membership_verification = 'approval_only'
+      or exists (
+        select 1
+        from private.external_course_access as access_row
+        where access_row.course_id = course.id
+          and access_row.profile_id = p_profile_id
+          and access_row.state = 'active'
+          and access_row.external_group_id = organization.external_group_id
+          and access_row.external_group_handle = organization.external_group_handle
+      )
+    )
+  for update of course;
+
+  if v_access_request_id is null then
+    return false;
+  end if;
+
+  insert into private.course_repository_provisioning (
+    course_id,
+    profile_id,
+    course_definition_key,
+    access_request_id,
+    external_group_id,
+    external_group_handle,
+    repository_template_owner,
+    repository_template_name
+  ) values (
+    p_course_id,
+    p_profile_id,
+    v_course_definition_key,
+    v_access_request_id,
+    v_external_group_id,
+    v_external_group_handle,
+    v_repository_template_owner,
+    v_repository_template_name
+  )
+  on conflict (course_id, profile_id) do update
+  set access_request_id = excluded.access_request_id,
+      state = (
+        case when course_repository_provisioning.state = 'ready' then 'ready' else 'queued' end
+      )::private.repository_provisioning_state,
+      lease_token = null, attempt_count = 0, last_error = null
+  where course_repository_provisioning.access_request_id <> excluded.access_request_id;
+
+  return true;
+end
+$function$;
+
+ALTER FUNCTION "private"."enqueue_course_repository_provisioning"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.ensure_auth_user_profile (
   p_auth_user_id uuid
 )
@@ -1145,7 +1550,7 @@ declare
   v_profile_id uuid;
 begin
   if p_auth_user_id is null then
-    raise exception using errcode = '22004', message = 'auth_user_id_required';
+    raise exception using errcode = 'null_value_not_allowed', message = 'auth_user_id_required';
   end if;
 
   perform pg_catalog.pg_advisory_xact_lock(
@@ -1157,7 +1562,7 @@ begin
   where auth_user.id = p_auth_user_id;
 
   if not found then
-    raise exception using errcode = '23503', message = 'auth_user_not_found';
+    raise exception using errcode = 'no_data_found', message = 'auth_user_not_found';
   end if;
 
   select link.profile_id
@@ -1180,6 +1585,28 @@ end
 $function$;
 
 ALTER FUNCTION "private"."ensure_auth_user_profile"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.finish_work (
+  p_queue      text,
+  p_message_id bigint,
+  p_receipt    integer,
+  p_delay      integer DEFAULT NULL::integer
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if not private.lock_work(p_queue, p_message_id, p_receipt) then return false; end if;
+  if p_delay is null then
+    perform pgmq.delete(p_queue, p_message_id);
+  else
+    perform pgmq.set_vt(p_queue, p_message_id, greatest(1, p_delay));
+  end if;
+  return true;
+end
+$function$;
 
 CREATE OR REPLACE FUNCTION private.handle_auth_identity_changed()
   RETURNS TRIGGER
@@ -1240,6 +1667,68 @@ end
 $function$;
 
 ALTER FUNCTION "private"."has_course_role"(uuid, private.course_membership_role[]) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.lock_work (
+  p_queue      text,
+  p_message_id bigint,
+  p_receipt    integer
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_current boolean;
+begin
+  execute format('select true from pgmq.%I where msg_id = $1 and read_ct = $2 and vt > clock_timestamp() for update', 'q_' || p_queue)
+    into v_current using p_message_id, p_receipt;
+  return coalesce(v_current, false);
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION private.purge_external_platform_webhook_events (
+  p_retention interval DEFAULT '7 days'::interval
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_purged integer;
+begin
+  if p_retention is null or p_retention <= interval '0' then
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_webhook_retention';
+  end if;
+
+  delete from private.external_platform_webhook_events
+  where state in ('processed', 'blocked')
+    and updated_at < clock_timestamp() - p_retention;
+
+  get diagnostics v_purged = row_count;
+  return v_purged;
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION private.read_work (
+  p_queue  text,
+  p_filter jsonb DEFAULT '{}'::jsonb
+)
+  RETURNS TABLE (
+    message_id bigint,
+    receipt    integer,
+    payload    jsonb
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if pg_catalog.to_regclass(format('pgmq.%I', 'q_' || p_queue)) is null then return; end if;
+  return query select msg.msg_id, msg.read_ct, msg.message
+    from pgmq.read(p_queue, 300, 1, p_filter) msg;
+end
+$function$;
 
 CREATE OR REPLACE FUNCTION private.reconcile_auth_identities()
   RETURNS TABLE (
@@ -1330,8 +1819,13 @@ begin
     or char_length(p_error_code) not between 1 and 255
     or p_retryable is null
   then
-    raise exception using errcode = '22023', message = 'invalid_repository_failure';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_repository_failure';
   end if;
+
+  -- Use the same queue-before-domain lock order as claim.
+  perform private.lock_work('course_repositories', r.work_message_id, r.work_receipt)
+  from private.course_repository_provisioning r
+  where r.course_id = p_course_id and r.profile_id = p_profile_id;
 
   select repository.*
   into v_repository
@@ -1341,7 +1835,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'repository_provisioning_not_started';
+    raise exception using errcode = 'no_data_found', message = 'repository_provisioning_not_started';
   end if;
 
   if v_repository.state in ('retry_wait', 'blocked')
@@ -1352,8 +1846,9 @@ begin
 
   if v_repository.state <> 'provisioning'
     or v_repository.lease_token is distinct from p_lease_token
+    or not private.lock_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt)
   then
-    raise exception using errcode = '55000', message = 'repository_lease_invalid';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_lease_invalid';
   end if;
 
   v_retry_after_seconds := least(
@@ -1361,18 +1856,16 @@ begin
     30 * (2 ^ least(greatest(v_repository.attempt_count - 1, 0), 7))::integer
   );
 
+  perform private.finish_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt,
+    case when p_retryable and v_repository.attempt_count < 8 then v_retry_after_seconds else null end);
   update private.course_repository_provisioning
-  set state = case
-        when p_retryable and v_repository.attempt_count < 8 then 'retry_wait'
-        else 'blocked'
-      end,
+  set state = (
+        case
+          when p_retryable and v_repository.attempt_count < 8 then 'retry_wait'
+          else 'blocked'
+        end
+      )::private.repository_provisioning_state,
       lease_token = null,
-      lease_expires_at = null,
-      next_attempt_at = case
-        when p_retryable and v_repository.attempt_count < 8
-          then clock_timestamp() + make_interval(secs => v_retry_after_seconds)
-        else null
-      end,
       last_error = p_error_code,
       updated_at = clock_timestamp()
   where course_id = p_course_id and profile_id = p_profile_id;
@@ -1395,7 +1888,7 @@ declare
   v_failure_code text := nullif(btrim(p_failure_code), '');
 begin
   if v_failure_code is null or char_length(v_failure_code) > 255 then
-    raise exception using errcode = '22023', message = 'invalid_external_access_failure_code';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_access_failure_code';
   end if;
 
   update private.external_course_access as access_row
@@ -1414,7 +1907,7 @@ begin
     and access_row.state <> 'revoked';
 
   if not found then
-    raise exception using errcode = '23503', message = 'external_access_not_reconcilable';
+    raise exception using errcode = 'no_data_found', message = 'external_access_not_reconcilable';
   end if;
 end
 $function$;
@@ -1451,7 +1944,7 @@ begin
     or p_external_invitation_id <> btrim(p_external_invitation_id)
     or char_length(p_external_invitation_id) not between 1 and 255
   then
-    raise exception using errcode = '22023', message = 'invalid_external_invitation_target';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_invitation_target';
   end if;
 
   if p_invitation_method = 'email' then
@@ -1459,7 +1952,7 @@ begin
     v_email_domain := split_part(p_invitation_target, '@', 2);
     if p_invitation_target !~ '^[^@[:space:]]+@[^@[:space:]]+$'
       or v_email_domain ~ '(^[.]|[.]$|[.][.])' then
-      raise exception using errcode = '22023', message = 'email_domain_not_allowed';
+      raise exception using errcode = 'invalid_parameter_value', message = 'email_domain_not_allowed';
     end if;
 
     select organization.email_domain_enforced,
@@ -1478,7 +1971,7 @@ begin
 
     if coalesce(v_email_domain_enforced, true)
       and not coalesce(v_email_domain_allowed, false) then
-      raise exception using errcode = '22023', message = 'email_domain_not_allowed';
+      raise exception using errcode = 'invalid_parameter_value', message = 'email_domain_not_allowed';
     end if;
   end if;
 
@@ -1489,11 +1982,11 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'course_not_found';
+    raise exception using errcode = 'no_data_found', message = 'course_not_found';
   end if;
 
   if v_membership_verification <> 'external_membership' then
-    raise exception using errcode = '42501', message = 'external_access_not_required';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'external_access_not_required';
   end if;
 
   select access_row.*
@@ -1504,7 +1997,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'external_access_not_started';
+    raise exception using errcode = 'no_data_found', message = 'external_access_not_started';
   end if;
 
   perform 1
@@ -1515,13 +2008,13 @@ begin
     and request_row.status = 'approved';
 
   if not found then
-    raise exception using errcode = '42501', message = 'course_access_not_approved';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_access_not_approved';
   end if;
 
   if p_invitation_method <> 'email' then
     v_expected_target := v_access.external_user_id;
     if v_expected_target is null or v_expected_target <> p_invitation_target then
-      raise exception using errcode = '42501', message = 'external_invitation_identity_mismatch';
+      raise exception using errcode = 'insufficient_privilege', message = 'external_invitation_identity_mismatch';
     end if;
   end if;
 
@@ -1533,10 +2026,10 @@ begin
   where course.id = p_course_id;
 
   if not found then
-    raise exception using errcode = '23503', message = 'external_group_not_configured';
+    raise exception using errcode = 'no_data_found', message = 'external_group_not_configured';
   end if;
 
-  if v_access.state = 'active' then
+  if v_access.state in ('active', 'revoked') then
     return;
   end if;
 
@@ -1589,7 +2082,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'published_course_not_found';
+    raise exception using errcode = 'no_data_found', message = 'published_course_not_found';
   end if;
 
   update private.external_course_access as access_row
@@ -1607,7 +2100,7 @@ begin
   returning access_row.consecutive_membership_absences into v_absence_count;
 
   if not found then
-    raise exception using errcode = '23503', message = 'active_external_access_not_reconcilable';
+    raise exception using errcode = 'no_data_found', message = 'active_external_access_not_reconcilable';
   end if;
 
   if v_absence_count < 3 then
@@ -1645,11 +2138,11 @@ declare
   v_failure_code text := nullif(btrim(p_failure_code), '');
 begin
   if p_state not in ('invitation_pending', 'sso_required', 'failed', 'revoked') then
-    raise exception using errcode = '22023', message = 'invalid_external_course_access_state';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_course_access_state';
   end if;
 
   if p_state = 'failed' and v_failure_code is null then
-    raise exception using errcode = '22023', message = 'external_access_failure_code_required';
+    raise exception using errcode = 'invalid_parameter_value', message = 'external_access_failure_code_required';
   end if;
 
   perform 1
@@ -1658,7 +2151,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'course_not_found';
+    raise exception using errcode = 'no_data_found', message = 'course_not_found';
   end if;
 
   select access_row.*
@@ -1669,7 +2162,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'external_access_not_started';
+    raise exception using errcode = 'no_data_found', message = 'external_access_not_started';
   end if;
 
   select request_row.*
@@ -1681,7 +2174,7 @@ begin
     and request_row.status = 'approved';
 
   if not found then
-    raise exception using errcode = '42501', message = 'course_access_not_approved';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_access_not_approved';
   end if;
 
   select organization.external_group_id, organization.external_group_handle
@@ -1692,11 +2185,11 @@ begin
   where course.id = p_course_id;
 
   if not found then
-    raise exception using errcode = '23503', message = 'external_group_not_configured';
+    raise exception using errcode = 'no_data_found', message = 'external_group_not_configured';
   end if;
 
   if v_access.state = 'active' and p_state <> 'revoked' then
-    raise exception using errcode = '55000', message = 'active_external_access_requires_confirmation';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'active_external_access_requires_confirmation';
   end if;
 
   if v_access.state = p_state and v_access.failure_code is not distinct from v_failure_code then
@@ -1797,7 +2290,7 @@ begin
       or v_release.artifact_ref <> p_artifact_ref
     then
       raise exception using
-        errcode = '23505',
+        errcode = 'raise_exception',
         message = 'course_definition_release_metadata_mismatch';
     end if;
   end if;
@@ -1815,7 +2308,7 @@ CREATE OR REPLACE FUNCTION private.reject_mutation()
   AS $function$
 begin
   raise exception using
-    errcode = '55000',
+    errcode = 'object_not_in_prerequisite_state',
     message = format('%I.%I is append-only', tg_table_schema, tg_table_name);
 end
 $function$;
@@ -1830,6 +2323,64 @@ BEGIN ATOMIC
   AS uid;
 END;
 
+CREATE OR REPLACE FUNCTION private.schedule_course_repository()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if new.state = 'ready' then return new; end if;
+  update private.course_repository_provisioning set work_message_id = private.send_work('course_repositories', jsonb_build_object(
+    'course_id', new.course_id, 'profile_id', new.profile_id,
+    'provider_kind', (select provider_kind from private.course_definition_external_groups
+                      where course_definition_key = new.course_definition_key)))
+    where course_id = new.course_id and profile_id = new.profile_id;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."schedule_course_repository"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.schedule_external_invitation()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if new.state = 'not_started' then
+    update private.external_course_access set work_message_id = private.send_work('course_invitations', jsonb_build_object(
+      'course_id', new.course_id, 'profile_id', new.profile_id,
+      'provider_kind', (select g.provider_kind from public.courses c
+        join private.course_definition_external_groups g on g.course_definition_key = c.course_definition_key
+        where c.id = new.course_id)))
+      where course_id = new.course_id and profile_id = new.profile_id;
+  end if;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."schedule_external_invitation"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.send_work (
+  p_queue   text,
+  p_message jsonb
+)
+  RETURNS bigint
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if pg_catalog.to_regclass(format('pgmq.%I', 'q_' || p_queue)) is null then
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('queue:' || p_queue, 0));
+    perform pgmq.create(p_queue);
+  end if;
+  return pgmq.send(p_queue, p_message);
+end
+$function$;
+
 CREATE OR REPLACE FUNCTION private.set_updated_at()
   RETURNS TRIGGER
   LANGUAGE plpgsql
@@ -1840,6 +2391,35 @@ begin
   return new;
 end
 $function$;
+
+CREATE OR REPLACE FUNCTION private.start_external_course_access (
+  p_request_id uuid
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_request private.course_access_requests%rowtype; v_user_id text;
+begin
+  select * into strict v_request from private.course_access_requests where id = p_request_id and status = 'approved';
+  select private.unique_active_profile_identifier(v_request.requester_profile_id, 'external_user_id', g.provider_issuer)
+    into v_user_id from public.courses c join private.course_definition_external_groups g
+    on g.course_definition_key = c.course_definition_key where c.id = v_request.course_id;
+  if v_user_id is null then raise sqlstate 'PT403' using message = 'external_identity_not_provisioned'; end if;
+  insert into private.external_course_access(course_id, profile_id, access_request_id, external_user_id)
+  values(v_request.course_id, v_request.requester_profile_id, v_request.id, v_user_id)
+  on conflict(course_id, profile_id) do update set access_request_id = excluded.access_request_id,
+    external_user_id = excluded.external_user_id, external_user_handle = null,
+    invitation_method = 'external_user_id', invitation_target = null, external_invitation_id = null,
+    external_group_id = null, external_group_handle = null, state = 'not_started',
+    invited_at = null, accepted_at = null, last_checked_at = null, failure_code = null,
+    consecutive_membership_absences = 0
+  where external_course_access.access_request_id <> excluded.access_request_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."start_external_course_access"(uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.sync_auth_identity (
   p_identity_id uuid
@@ -1868,14 +2448,14 @@ begin
   where identity_row.id = p_identity_id;
 
   if not found then
-    raise exception using errcode = '23503', message = 'auth_identity_not_found';
+    raise exception using errcode = 'no_data_found', message = 'auth_identity_not_found';
   end if;
 
   v_profile_id := private.ensure_auth_user_profile(v_identity.user_id);
 
   v_external_user_id := btrim(coalesce(v_identity.provider_id, ''));
   if v_external_user_id = '' then
-    raise exception using errcode = '22023', message = 'external_subject_required';
+    raise exception using errcode = 'invalid_parameter_value', message = 'external_subject_required';
   end if;
 
   v_provider_issuer := btrim(coalesce(
@@ -1883,7 +2463,7 @@ begin
     v_identity.provider
   ));
   if v_provider_issuer = '' then
-    raise exception using errcode = '22023', message = 'identity_issuer_required';
+    raise exception using errcode = 'invalid_parameter_value', message = 'identity_issuer_required';
   end if;
 
   perform private.upsert_verified_identifier(
@@ -1909,7 +2489,7 @@ begin
     and btrim(candidate) !~ '[[:space:]]';
 
   if cardinality(v_username_candidates) > 1 then
-    raise exception using errcode = '22023', message = 'ambiguous_external_user_handle';
+    raise exception using errcode = 'invalid_parameter_value', message = 'ambiguous_external_user_handle';
   end if;
 
   v_username := v_username_candidates[1];
@@ -1986,11 +2566,11 @@ declare
   v_target_membership public.course_memberships%rowtype;
 begin
   if p_course_id is null or p_new_owner_profile_id is null or p_actor_profile_id is null then
-    raise exception using errcode = '22004', message = 'course_ownership_transfer_arguments_required';
+    raise exception using errcode = 'null_value_not_allowed', message = 'course_ownership_transfer_arguments_required';
   end if;
 
   if p_reason is null or p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 2000 then
-    raise exception using errcode = '22023', message = 'invalid_course_membership_reason';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_course_membership_reason';
   end if;
 
   -- All membership mutations lock the course row, so ownership changes are
@@ -2001,7 +2581,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'course_not_found';
+    raise exception using errcode = 'no_data_found', message = 'course_not_found';
   end if;
 
   select membership.profile_id
@@ -2013,11 +2593,11 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23514', message = 'course_requires_active_owner';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_requires_active_owner';
   end if;
 
   if p_actor_profile_id <> v_current_owner_profile_id then
-    raise exception using errcode = '42501', message = 'course_owner_required';
+    raise exception using errcode = 'insufficient_privilege', message = 'course_owner_required';
   end if;
 
   if p_new_owner_profile_id = v_current_owner_profile_id then
@@ -2033,11 +2613,11 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'course_owner_target_membership_not_found';
+    raise exception using errcode = 'no_data_found', message = 'course_owner_target_membership_not_found';
   end if;
 
   if v_target_membership.role <> 'instructor' then
-    raise exception using errcode = '42501', message = 'course_owner_target_must_be_instructor';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_owner_target_must_be_instructor';
   end if;
 
   -- Demote first so the partial unique index can enforce one active owner
@@ -2121,16 +2701,16 @@ declare
   v_active_owner_count integer;
 begin
   if p_new_role is null or p_new_role not in ('owner', 'instructor', 'learner') then
-    raise exception using errcode = '22023', message = 'invalid_course_membership_role';
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_course_membership_role';
   end if;
 
   if p_new_role = 'owner' then
-    raise exception using errcode = '42501', message = 'course_owner_transfer_required';
+    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_owner_transfer_required';
   end if;
 
   perform 1 from public.courses as course where course.id = p_course_id for update;
   if not found then
-    raise exception using errcode = '23503', message = 'course_not_found';
+    raise exception using errcode = 'no_data_found', message = 'course_not_found';
   end if;
 
   select membership.role
@@ -2151,7 +2731,7 @@ begin
       and v_actor_role not in ('owner', 'instructor')
     )
   then
-    raise exception using errcode = '42501', message = 'course_membership_admin_required';
+    raise exception using errcode = 'insufficient_privilege', message = 'course_membership_admin_required';
   end if;
 
   select membership.*
@@ -2162,11 +2742,11 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = '23503', message = 'course_membership_not_found';
+    raise exception using errcode = 'no_data_found', message = 'course_membership_not_found';
   end if;
 
   if v_actor_role = 'instructor' and v_membership.role <> 'learner' then
-    raise exception using errcode = '42501', message = 'course_staff_admin_required';
+    raise exception using errcode = 'insufficient_privilege', message = 'course_staff_admin_required';
   end if;
 
   if v_membership.role = p_new_role and v_membership.status = p_new_status then
@@ -2185,7 +2765,7 @@ begin
       and membership.status = 'active';
 
     if v_active_owner_count <= 1 then
-      raise exception using errcode = '23514', message = 'course_requires_active_owner';
+      raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_requires_active_owner';
     end if;
   end if;
 
@@ -2226,7 +2806,7 @@ ALTER FUNCTION "private"."transition_course_membership"(uuid, uuid, private.cour
 
 CREATE OR REPLACE FUNCTION private.unique_active_profile_identifier (
   p_profile_id uuid,
-  p_kind       text,
+  p_kind       private.profile_identifier_kind,
   p_issuer     text
 )
   RETURNS text
@@ -2251,16 +2831,17 @@ CREATE OR REPLACE FUNCTION private.list_external_course_access_to_reconcile()
     access_request_id              uuid,
     offering_key                   text,
     provider_kind                  text,
-    provider_issuer                text,
-    expected_external_group_id     text,
-    expected_external_group_handle text,
-    external_user_id               text,
+    provider_issuer                private.external_provider_issuer,
+    expected_external_group_id     private.external_provider_opaque_id,
+    expected_external_group_handle private.external_provider_group_handle,
+    external_user_id               private.external_provider_opaque_id,
     external_user_handle           text,
-    external_invitation_id         text,
-    external_email                 text,
+    external_invitation_id         private.external_provider_opaque_id,
+    external_email                 private.normalized_identifier_value,
     invitation_method              private.external_invitation_method,
-    invitation_target              text,
-    state                          private.external_course_access_state
+    invitation_target              private.normalized_identifier_value,
+    state                          private.external_course_access_state,
+    invitation_expired             boolean
   )
   LANGUAGE sql
   STABLE
@@ -2281,25 +2862,50 @@ BEGIN ATOMIC
      email.normalized_value,
      access_row.invitation_method,
      access_row.invitation_target,
-     access_row.state
+     access_row.state,
+     COALESCE(((access_row.invited_at + make_interval(days => organization.invitation_retention_days)) <= clock_timestamp()), false)
+  AS "coalesce"
     FROM ((((private.external_course_access access_row
-      JOIN private.course_access_requests request_row
-        ON (((request_row.id = access_row.access_request_id) AND (request_row.course_id = access_row.course_id) AND (request_row.requester_profile_id = access_row.profile_id))))
+      JOIN private.course_access_requests request_row ON (((request_row.id = access_row.access_request_id) AND (request_row.course_id = access_row.course_id) AND (request_row.requester_profile_id = access_row.profile_id))))
       JOIN public.courses course ON ((course.id = access_row.course_id)))
       JOIN private.course_definition_external_groups organization ON ((organization.course_definition_key = course.course_definition_key)))
-      LEFT JOIN LATERAL ( SELECT private.unique_active_profile_identifier(access_row.profile_id, 'email'::text, organization.provider_issuer) AS normalized_value) email ON (true))
-   WHERE
-     ((request_row.status = 'approved'::private.course_access_request_status) AND (course.status = 'published'::private.course_offering_status) AND (course.membership_verification
-     = 'external_membership'::private.course_membership_verification) AND (access_row.state <> 'revoked'::private.external_course_access_state));
+      LEFT JOIN LATERAL ( SELECT private.unique_active_profile_identifier(access_row.profile_id, 'email'::private.profile_identifier_kind, (organization.provider_issuer)::text) AS normalized_value) email ON (true))
+   WHERE ((request_row.status = 'approved'::private.course_access_request_status) AND (course.status = 'published'::private.course_offering_status) AND (course.membership_verification = 'external_membership'::private.course_membership_verification) AND (access_row.state <> 'revoked'::private.external_course_access_state) AND (access_row.failure_code IS DISTINCT FROM 'invitation_expired'::text) AND (NOT (EXISTS ( SELECT 1
+            FROM public.course_memberships m
+           WHERE ((m.course_id = access_row.course_id) AND (m.profile_id = access_row.profile_id) AND (m.status <> 'active'::private.course_membership_status) AND (m.created_from_access_request_id = access_row.access_request_id))))));
 END;
 
 ALTER FUNCTION "private"."list_external_course_access_to_reconcile"() OWNER TO "ainigma_function_owner";
 
-ALTER FUNCTION "private"."unique_active_profile_identifier"(uuid, text, text) OWNER TO "ainigma_function_owner";
+CREATE OR REPLACE FUNCTION private.repository_provisioning_identity (
+  p_course_id   uuid,
+  p_profile_id  uuid,
+  p_lease_token uuid
+)
+  RETURNS text
+  LANGUAGE sql
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT private.unique_active_profile_identifier(repository_provisioning_identity.p_profile_id, 'external_user_id'::private.profile_identifier_kind, (g.provider_issuer)::text)
+  AS unique_active_profile_identifier
+    FROM ((((private.course_repository_provisioning j
+      JOIN public.courses c ON (((c.id = j.course_id) AND (c.status = 'published'::private.course_offering_status))))
+      JOIN private.course_definition_external_groups g ON ((g.course_definition_key = c.course_definition_key)))
+      JOIN public.course_memberships m ON (((m.course_id = j.course_id) AND (m.profile_id = j.profile_id) AND (m.status = 'active'::private.course_membership_status) AND (m.created_from_access_request_id = j.access_request_id))))
+      JOIN private.course_access_requests r ON (((r.id = j.access_request_id) AND (r.status = 'approved'::private.course_access_request_status))))
+   WHERE ((j.course_id = repository_provisioning_identity.p_course_id) AND (j.profile_id = repository_provisioning_identity.p_profile_id) AND (j.state = 'provisioning'::private.repository_provisioning_state) AND (j.lease_token = repository_provisioning_identity.p_lease_token) AND private.lock_work('course_repositories'::text, j.work_message_id, j.work_receipt) AND ((c.membership_verification = 'approval_only'::private.course_membership_verification) OR (EXISTS ( SELECT 1
+            FROM private.external_course_access a
+           WHERE ((a.course_id = j.course_id) AND (a.profile_id = j.profile_id) AND (a.access_request_id = j.access_request_id) AND (a.state = 'active'::private.external_course_access_state) AND (a.failure_code IS NULL))))));
+END;
+
+ALTER FUNCTION "private"."repository_provisioning_identity"(uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
+
+ALTER FUNCTION "private"."unique_active_profile_identifier"(uuid, private.profile_identifier_kind, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.upsert_verified_identifier (
   p_profile_id           uuid,
-  p_kind                 text,
+  p_kind                 private.profile_identifier_kind,
   p_issuer               text,
   p_scheme_version       integer,
   p_normalized_value     text,
@@ -2328,7 +2934,7 @@ begin
         and identifier.revoked_at is null
     )
   then
-    raise exception using errcode = '23505', message = 'verified_identifier_conflict';
+    raise exception using errcode = 'unique_violation', message = 'verified_identifier_conflict';
   end if;
 
   select identifier.id, identifier.profile_id
@@ -2343,7 +2949,7 @@ begin
 
   if v_identifier_id is not null then
     if v_existing_profile_id <> p_profile_id then
-      raise exception using errcode = '23505', message = 'verified_identifier_conflict';
+      raise exception using errcode = 'unique_violation', message = 'verified_identifier_conflict';
     end if;
 
     update private.profile_identifiers
@@ -2383,7 +2989,182 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."upsert_verified_identifier"(uuid, text, text, integer, text, timestamp WITH time zone, uuid, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."upsert_verified_identifier"(uuid, private.profile_identifier_kind, text, integer, text, timestamp
+  WITH time zone, uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.add_course_roster_allowlist_entry (
+  p_offering_key     text,
+  p_identifier_kind  text,
+  p_identifier_value text
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid := private.current_profile_id();
+  v_course_id uuid;
+  v_provider_issuer private.external_provider_issuer;
+  v_enrollment_mode private.course_enrollment_mode;
+  v_membership_verification private.course_membership_verification;
+  v_identifier_kind private.course_roster_identifier_kind;
+  v_identifier_value private.normalized_identifier_value;
+  v_allowlist_id uuid;
+  v_auto_approved_request_ids uuid[] := '{}'::uuid[];
+  v_skipped_request_count integer := 0;
+  v_pending record;
+begin
+  if p_identifier_kind is null
+    or p_identifier_kind not in ('email', 'external_user_id', 'student_identifier')
+  then
+    raise sqlstate 'PT400' using message = 'invalid_allowlist_identifier_kind';
+  end if;
+
+  if p_identifier_value is null then
+    raise sqlstate 'PT400' using message = 'allowlist_identifier_required';
+  end if;
+
+  v_identifier_kind := p_identifier_kind::private.course_roster_identifier_kind;
+  v_identifier_value := (
+    case when v_identifier_kind::text = 'email'
+      then lower(btrim(p_identifier_value))
+      else btrim(p_identifier_value)
+    end
+  )::private.normalized_identifier_value;
+
+  select course.id,
+         organization.provider_issuer,
+         course.enrollment_mode,
+         course.membership_verification
+  into v_course_id,
+       v_provider_issuer,
+       v_enrollment_mode,
+       v_membership_verification
+  from public.courses as course
+  join private.course_definition_external_groups as organization
+    on organization.course_definition_key = course.course_definition_key
+  where course.offering_key = p_offering_key
+  for update of course;
+
+  if v_course_id is null
+    or not private.has_course_role(
+      v_course_id,
+      array['owner']::private.course_membership_role[]
+    )
+  then
+    raise sqlstate 'PT404' using message = 'course_not_found';
+  end if;
+
+  insert into private.course_roster_allowlist (
+    course_id,
+    identifier_kind,
+    identifier_issuer,
+    identifier_scheme_version,
+    normalized_identifier_value,
+    source,
+    imported_by
+  )
+  values (
+    v_course_id,
+    v_identifier_kind,
+    v_provider_issuer,
+    1,
+    v_identifier_value,
+    'owner_api',
+    v_actor_profile_id
+  )
+  on conflict (
+    course_id,
+    identifier_kind,
+    identifier_issuer,
+    identifier_scheme_version,
+    normalized_identifier_value
+  ) where status = 'active' do nothing
+  returning id into v_allowlist_id;
+
+  if v_allowlist_id is null then
+    select allowlist.id
+    into v_allowlist_id
+    from private.course_roster_allowlist as allowlist
+    where allowlist.course_id = v_course_id
+      and allowlist.identifier_kind::private.profile_identifier_kind = v_identifier_kind::private.profile_identifier_kind
+      and allowlist.identifier_issuer = v_provider_issuer
+      and allowlist.identifier_scheme_version = 1
+      and allowlist.normalized_identifier_value = v_identifier_value
+      and allowlist.status = 'active';
+  end if;
+
+  if v_enrollment_mode = 'allowlist_auto' then
+    for v_pending in
+      select request_row.id, request_row.requester_profile_id
+      from private.course_access_requests as request_row
+      join private.profile_identifiers as identifier
+        on identifier.profile_id = request_row.requester_profile_id
+       and identifier.kind = v_identifier_kind::private.profile_identifier_kind
+       and identifier.issuer = v_provider_issuer
+       and identifier.scheme_version = 1
+       and identifier.normalized_value = v_identifier_value
+       and identifier.revoked_at is null
+      where request_row.course_id = v_course_id
+        and request_row.status = 'pending'
+        and request_row.requested_role = 'learner'
+      order by request_row.requested_at, request_row.id
+      for update of request_row
+    loop
+      -- External-provider access still requires the stable provider identity.
+      -- An email allowlist entry may match a profile before GitHub identity
+      -- synchronization has provided that identity; leave that request
+      -- pending rather than creating an unusable approved access record.
+      if v_membership_verification = 'external_membership'
+        and private.unique_active_profile_identifier(
+          v_pending.requester_profile_id,
+          'external_user_id',
+          v_provider_issuer
+        ) is null
+      then
+        v_skipped_request_count := v_skipped_request_count + 1;
+        continue;
+      end if;
+
+      update private.course_access_requests as request_row
+      set status = 'approved',
+          decision_source = 'allowlist',
+          decided_at = clock_timestamp(),
+          decided_by = null
+      where request_row.id = v_pending.id
+        and request_row.status = 'pending';
+
+      if v_membership_verification = 'approval_only' then
+        perform private.activate_course_membership_from_request(
+          v_pending.id,
+          'Course access request approved from owner-managed allowlist'
+        );
+      else
+        perform private.start_external_course_access(v_pending.id);
+      end if;
+
+      v_auto_approved_request_ids := array_append(
+        v_auto_approved_request_ids,
+        v_pending.id
+      );
+    end loop;
+  end if;
+
+  return jsonb_build_object(
+    'allowlist_entry_id', v_allowlist_id,
+    'offering_key', p_offering_key,
+    'identifier_kind', v_identifier_kind::text,
+    'identifier_issuer', v_provider_issuer::text,
+    'identifier_scheme_version', 1,
+    'auto_approved_request_ids', to_jsonb(v_auto_approved_request_ids),
+    'auto_approved_request_count', cardinality(v_auto_approved_request_ids),
+    'skipped_request_count', v_skipped_request_count
+  );
+end
+$function$;
+
+ALTER FUNCTION "public"."add_course_roster_allowlist_entry"(text, text, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.approve_course_access_requests (
   p_offering_key text,
@@ -2467,20 +3248,9 @@ begin
       );
     end loop;
   else
-    insert into private.external_course_access (course_id, profile_id, access_request_id, external_user_id, state)
-    select request_row.course_id,
-           request_row.requester_profile_id,
-           request_row.id,
-           identifier.normalized_value,
-           'not_started'
-    from private.course_access_requests as request_row
-    join private.profile_identifiers as identifier
-      on identifier.profile_id = request_row.requester_profile_id
-     and identifier.kind = 'external_user_id'
-     and identifier.issuer = v_provider_issuer
-     and identifier.revoked_at is null
-    where request_row.id = any (v_changed_request_ids)
-    on conflict (course_id, profile_id) do update set access_request_id = excluded.access_request_id;
+    foreach v_request_id in array v_changed_request_ids loop
+      perform private.start_external_course_access(v_request_id);
+    end loop;
   end if;
 
   return v_count;
@@ -2656,7 +3426,7 @@ begin
         select 1
         from private.course_roster_allowlist as allowlist
         join private.profile_identifiers as identifier
-          on identifier.kind = allowlist.identifier_kind
+          on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
          and identifier.issuer = allowlist.identifier_issuer
          and identifier.scheme_version = allowlist.identifier_scheme_version
          and identifier.normalized_value = allowlist.normalized_identifier_value
@@ -2688,7 +3458,7 @@ begin
           select 1
           from private.course_roster_allowlist as allowlist
           join private.profile_identifiers as identifier
-            on identifier.kind = allowlist.identifier_kind
+            on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
            and identifier.issuer = allowlist.identifier_issuer
            and identifier.scheme_version = allowlist.identifier_scheme_version
            and identifier.normalized_value = allowlist.normalized_identifier_value
@@ -2840,6 +3610,60 @@ END;
 
 ALTER FUNCTION "public"."list_my_courses"() OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION public.receive_external_platform_webhook (
+  p_provider_kind private.external_provider_kind,
+  p_delivery_id   private.external_webhook_delivery_id,
+  p_event_name    private.external_webhook_event_name,
+  p_action        private.external_webhook_action,
+  p_payload       jsonb
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_inserted integer;
+begin
+  if p_provider_kind is null
+    or p_delivery_id is null
+    or p_event_name is null
+    or p_payload is null
+    or p_payload = 'null'::jsonb
+    or pg_column_size(p_payload) > 1048576
+  then
+    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_platform_webhook';
+  end if;
+
+  insert into private.external_platform_webhook_events (
+    provider_kind,
+    delivery_id,
+    event_name,
+    action,
+    payload
+  ) values (
+    p_provider_kind,
+    p_delivery_id,
+    p_event_name,
+    p_action,
+    p_payload
+  )
+  on conflict (provider_kind, delivery_id) do nothing;
+
+  get diagnostics v_inserted = row_count;
+  if v_inserted = 1 then
+    update private.external_platform_webhook_events
+    set work_message_id = private.send_work('external_webhooks', jsonb_build_object('provider_kind', p_provider_kind))
+    where provider_kind = p_provider_kind and delivery_id = p_delivery_id;
+  end if;
+  return v_inserted = 1;
+end
+$function$;
+
+ALTER FUNCTION
+  "public"."receive_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name,
+  private.external_webhook_action, jsonb) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION public.reject_course_access_requests (
   p_offering_key    text,
   p_request_ids     uuid[] DEFAULT NULL::uuid[],
@@ -2890,7 +3714,6 @@ declare
   v_course_id uuid;
   v_enrollment_mode text;
   v_membership_verification private.course_membership_verification;
-  v_provider_issuer text;
   v_auto_approved boolean;
   v_request private.course_access_requests%rowtype;
   v_membership public.course_memberships%rowtype;
@@ -2901,12 +3724,9 @@ begin
 
   select course.id,
          course.enrollment_mode::text,
-         course.membership_verification,
-         organization.provider_issuer
-  into v_course_id, v_enrollment_mode, v_membership_verification, v_provider_issuer
+         course.membership_verification
+  into v_course_id, v_enrollment_mode, v_membership_verification
   from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
   where course.offering_key = p_offering_key
     and course.status = 'published'
   for update of course;
@@ -2937,7 +3757,15 @@ begin
   order by request_row.requested_at desc
   limit 1;
 
-  if found and v_request.status in ('pending', 'approved') then
+  if v_membership.status = 'suspended' then
+    raise sqlstate 'PT403' using message = 'course_membership_suspended';
+  end if;
+
+  if found and (v_request.status = 'pending' or (v_request.status = 'approved'
+    and v_membership.status is distinct from 'revoked'
+    and not exists (select 1 from private.external_course_access a
+      where a.course_id = v_course_id and a.profile_id = v_profile_id
+        and (a.state = 'revoked' or a.failure_code = 'invitation_expired')))) then
     return jsonb_build_object(
       'state', case
         when v_request.status = 'approved'
@@ -2953,28 +3781,20 @@ begin
 
   select
       v_enrollment_mode = 'allowlist_auto'
+    and v_membership.status is distinct from 'revoked'
+    and not exists (select 1 from private.external_course_access a where a.course_id = v_course_id
+      and a.profile_id = v_profile_id and a.state = 'revoked')
     and exists (
       select 1
       from private.course_roster_allowlist as allowlist
       join private.profile_identifiers as identifier
-        on identifier.kind = allowlist.identifier_kind
+        on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
        and identifier.issuer = allowlist.identifier_issuer
        and identifier.scheme_version = allowlist.identifier_scheme_version
        and identifier.normalized_value = allowlist.normalized_identifier_value
        and identifier.profile_id = v_profile_id
        and identifier.revoked_at is null
       where allowlist.course_id = v_course_id and allowlist.status = 'active'
-    )
-    and (
-      v_membership_verification = 'approval_only'
-      or exists (
-        select 1
-        from private.profile_identifiers as identifier
-        where identifier.profile_id = v_profile_id
-          and identifier.kind = 'external_user_id'
-          and identifier.issuer = v_provider_issuer
-          and identifier.revoked_at is null
-      )
     )
   into v_auto_approved;
 
@@ -2992,7 +3812,9 @@ begin
     nullif(btrim(p_reason), ''),
     case when v_auto_approved then 'approved'::private.course_access_request_status
          else 'pending'::private.course_access_request_status end,
-    case when v_auto_approved then 'allowlist' else 'owner' end,
+    (
+      case when v_auto_approved then 'allowlist' else 'owner' end
+    )::private.course_access_decision_source,
     case when v_auto_approved then clock_timestamp() else null end
   )
   returning * into v_request;
@@ -3011,24 +3833,7 @@ begin
       );
     end if;
 
-    insert into private.external_course_access (
-      course_id, profile_id, access_request_id, external_user_id, state
-    )
-    select
-      v_course_id,
-      v_profile_id,
-      v_request.id,
-      private.unique_active_profile_identifier(
-        v_profile_id,
-        'external_user_id',
-        v_provider_issuer
-      ),
-      'not_started'
-    where private.unique_active_profile_identifier(
-      v_profile_id,
-      'external_user_id',
-      v_provider_issuer
-    ) is not null;
+    perform private.start_external_course_access(v_request.id);
 
     return jsonb_build_object(
       'state', 'awaiting_external_access',
@@ -3058,72 +3863,20 @@ CREATE OR REPLACE FUNCTION public.request_my_course_repository (
 declare
   v_profile_id uuid := private.current_profile_id();
   v_course_id uuid;
-  v_access_request_id uuid;
-  v_course_definition_key text;
-  v_external_group_id text;
-  v_external_group_handle text;
 begin
-  select
-    course.id,
-    course.course_definition_key,
-    request_row.id,
-    organization.external_group_id,
-    organization.external_group_handle
-  into
-    v_course_id,
-    v_course_definition_key,
-    v_access_request_id,
-    v_external_group_id,
-    v_external_group_handle
+  select course.id
+  into v_course_id
   from public.courses as course
-  join public.course_memberships as membership
-    on membership.course_id = course.id
-   and membership.profile_id = v_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
-  join private.course_access_requests as request_row
-    on request_row.course_id = course.id
-   and request_row.requester_profile_id = v_profile_id
-   and request_row.id = membership.created_from_access_request_id
-   and request_row.status = 'approved'
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
   where course.offering_key = p_offering_key
-    and course.status = 'published'
-    and (
-      course.membership_verification = 'approval_only'
-      or exists (
-        select 1
-        from private.external_course_access as access_row
-        where access_row.course_id = course.id
-          and access_row.profile_id = v_profile_id
-          and access_row.state = 'active'
-          and access_row.external_group_id = organization.external_group_id
-          and access_row.external_group_handle = organization.external_group_handle
-      )
-    )
-  for update of course;
+  for update;
 
   if v_course_id is null then
     raise sqlstate 'PT403' using message = 'course_repository_request_not_allowed';
   end if;
 
-  insert into private.course_repository_provisioning (
-    course_id,
-    profile_id,
-    course_definition_key,
-    access_request_id,
-    external_group_id,
-    external_group_handle
-  ) values (
-    v_course_id,
-    v_profile_id,
-    v_course_definition_key,
-    v_access_request_id,
-    v_external_group_id,
-    v_external_group_handle
-  )
-  on conflict (course_id, profile_id) do nothing;
+  if not private.enqueue_course_repository_provisioning(v_course_id, v_profile_id) then
+    raise sqlstate 'PT403' using message = 'course_repository_request_not_allowed';
+  end if;
 
   return public.get_my_course_repository(p_offering_key);
 end
@@ -3161,12 +3914,24 @@ ALTER TABLE "private"."course_access_requests"
     CHECK
     ((((status = ANY (ARRAY['pending'::private.course_access_request_status, 'cancelled'::private.course_access_request_status])) AND (decided_at IS NULL) AND (decided_by IS NULL))
     OR ((status = 'approved'::private.course_access_request_status) AND (decided_at IS NOT NULL) AND ((decided_by IS
-    NOT NULL) OR (decision_source = 'allowlist'::text))) OR ((status = 'rejected'::private.course_access_request_status) AND (decided_at IS NOT NULL) AND (decided_by IS
-    NOT NULL) AND (decision_source = 'owner'::text))));
+    NOT NULL) OR (decision_source = 'allowlist'::private.course_access_decision_source))) OR ((status = 'rejected'::private.course_access_request_status) AND (decided_at IS
+    NOT NULL) AND (decided_by IS NOT NULL) AND (decision_source = 'owner'::private.course_access_decision_source))));
+
+ALTER TABLE "private"."course_definition_external_groups"
+  ADD CONSTRAINT "course_definition_external_groups_definition_key_check" CHECK (((course_definition_key)::private.course_definition_key IS NOT NULL));
 
 ALTER TABLE "private"."course_definition_external_email_domains"
   ADD CONSTRAINT "course_definition_external_email_dom_course_definition_key_fkey" FOREIGN KEY (course_definition_key)
     REFERENCES private.course_definition_external_groups(course_definition_key) ON DELETE CASCADE;
+
+ALTER TABLE "private"."course_definition_external_groups"
+  ADD CONSTRAINT "course_definition_external_groups_provider_kind_check" CHECK (((provider_kind)::private.external_provider_kind IS NOT NULL));
+
+ALTER TABLE "private"."course_definition_external_groups"
+  ADD CONSTRAINT "course_definition_external_groups_repository_target_unique" UNIQUE (course_definition_key, external_group_id, external_group_handle);
+
+ALTER TABLE "private"."course_definition_releases"
+  ADD CONSTRAINT "course_definition_releases_definition_key_check" CHECK (((course_definition_key)::private.course_definition_key IS NOT NULL));
 
 ALTER TABLE "private"."course_definition_releases"
   ADD CONSTRAINT "course_definition_releases_external_group_fkey" FOREIGN KEY (course_definition_key) REFERENCES private.course_definition_external_groups(course_definition_key)
@@ -3174,16 +3939,37 @@ ALTER TABLE "private"."course_definition_releases"
 
 ALTER TABLE "private"."course_membership_events"
   ADD CONSTRAINT "course_membership_events_shape_check"
-    CHECK ((((event_kind = 'created'::text) AND (previous_role IS NULL) AND (previous_status IS NULL)) OR ((event_kind = 'transitioned'::text) AND (previous_role IS
-    NOT NULL) AND (previous_status IS NOT NULL))));
+    CHECK
+    ((((event_kind = 'created'::private.course_membership_event_kind) AND (previous_role IS NULL) AND (previous_status IS NULL)) OR ((event_kind =
+    'transitioned'::private.course_membership_event_kind) AND (previous_role IS NOT NULL) AND (previous_status IS NOT NULL))));
 
 ALTER TABLE "private"."course_repository_provisioning"
   ADD CONSTRAINT "course_repository_provisioning_access_request_fkey" FOREIGN KEY (access_request_id, course_id, profile_id)
     REFERENCES private.course_access_requests(id, course_id, requester_profile_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."course_repository_provisioning"
+  ADD CONSTRAINT "course_repository_provisioning_error_check"
+    CHECK ((((state = ANY (ARRAY['retry_wait'::private.repository_provisioning_state, 'blocked'::private.repository_provisioning_state])) AND (last_error IS
+    NOT NULL) AND (last_error = btrim(last_error)) AND ((char_length(last_error) >= 1) AND (char_length(last_error) <= 1000))) OR
+    ((state <> ALL (ARRAY['retry_wait'::private.repository_provisioning_state, 'blocked'::private.repository_provisioning_state])) AND (last_error IS NULL))));
+
+ALTER TABLE "private"."course_repository_provisioning"
+  ADD CONSTRAINT "course_repository_provisioning_lease_check" CHECK ((((state = 'provisioning'::private.repository_provisioning_state) AND (lease_token IS
+    NOT NULL)) OR ((state <> 'provisioning'::private.repository_provisioning_state) AND (lease_token IS NULL))));
+
+ALTER TABLE "private"."course_repository_provisioning"
+  ADD CONSTRAINT "course_repository_provisioning_ready_shape_check" CHECK ((((state = 'ready'::private.repository_provisioning_state) AND (repository_name IS
+    NOT NULL) AND (external_repository_id IS NOT NULL) AND (external_repository_url IS NOT NULL)) OR (state <> 'ready'::private.repository_provisioning_state)));
+
+ALTER TABLE "private"."course_repository_provisioning"
   ADD CONSTRAINT "course_repository_provisioning_repository_target_fkey" FOREIGN KEY (course_definition_key, external_group_id, external_group_handle)
     REFERENCES private.course_definition_external_groups(course_definition_key, external_group_id, external_group_handle) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."course_roster_allowlist"
+  ADD CONSTRAINT "course_roster_allowlist_revoked_shape_check"
+    CHECK
+    ((((status = 'active'::private.course_roster_allowlist_status) AND (revoked_at IS NULL)) OR ((status = 'revoked'::private.course_roster_allowlist_status) AND (revoked_at IS
+    NOT NULL))));
 
 ALTER TABLE "private"."external_course_access"
   ADD CONSTRAINT "external_course_access_group_shape_check"
@@ -3192,8 +3978,31 @@ ALTER TABLE "private"."external_course_access"
     'not_started'::private.external_course_access_state) AND (external_group_id IS NOT NULL) AND (external_group_handle IS NOT NULL))));
 
 ALTER TABLE "private"."external_course_access"
+  ADD CONSTRAINT "external_course_access_identity_shape_check" CHECK (((external_user_id IS
+    NOT NULL) OR ((invitation_method = 'email'::private.external_invitation_method) AND (state <> 'active'::private.external_course_access_state))));
+
+ALTER TABLE "private"."external_course_access"
+  ADD CONSTRAINT "external_course_access_repository_identity_unique" UNIQUE (course_id, profile_id, access_request_id, external_group_id, external_group_handle);
+
+ALTER TABLE "private"."external_course_access"
   ADD CONSTRAINT "external_course_access_request_course_profile_fk" FOREIGN KEY (access_request_id, course_id, profile_id)
     REFERENCES private.course_access_requests(id, course_id, requester_profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD CONSTRAINT "external_platform_webhook_error_check" CHECK ((((state = 'blocked'::private.external_platform_webhook_state) AND (last_error IS
+    NOT NULL) AND (last_error = btrim(last_error)) AND ((char_length(last_error) >= 1) AND (char_length(last_error) <= 255))) OR
+    ((state <> 'blocked'::private.external_platform_webhook_state) AND (last_error IS NULL))));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD CONSTRAINT "external_platform_webhook_events_pkey" PRIMARY KEY (provider_kind, delivery_id);
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD CONSTRAINT "external_platform_webhook_lease_check" CHECK ((((state = 'processing'::private.external_platform_webhook_state) AND (lease_token IS
+    NOT NULL)) OR ((state <> 'processing'::private.external_platform_webhook_state) AND (lease_token IS NULL))));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD CONSTRAINT "external_platform_webhook_processed_check" CHECK ((((state = 'processed'::private.external_platform_webhook_state) AND (processed_at IS
+    NOT NULL)) OR ((state <> 'processed'::private.external_platform_webhook_state) AND (processed_at IS NULL))));
 
 ALTER TABLE "private"."profile_identifiers"
   ADD CONSTRAINT "profile_identifiers_source_auth_user_id_fkey" FOREIGN KEY (source_auth_user_id) REFERENCES auth.users(id) ON DELETE SET NULL;
@@ -3213,6 +4022,9 @@ ALTER TABLE "public"."course_memberships"
 ALTER TABLE "public"."courses"
   ADD CONSTRAINT "courses_course_definition_external_group_fkey" FOREIGN KEY (course_definition_key) REFERENCES private.course_definition_external_groups(course_definition_key)
     ON DELETE RESTRICT;
+
+ALTER TABLE "public"."courses"
+  ADD CONSTRAINT "courses_course_definition_key_check" CHECK (((course_definition_key)::private.course_definition_key IS NOT NULL));
 
 ALTER TABLE "public"."courses"
   ADD CONSTRAINT "courses_course_definition_release_fkey" FOREIGN KEY (course_definition_release_id, course_definition_key)
@@ -3330,30 +4142,34 @@ CREATE INDEX course_membership_events_course_created_idx ON private.course_membe
 
 CREATE INDEX course_membership_events_profile_created_idx ON private.course_membership_events USING btree (profile_id, created_at DESC);
 
-CREATE INDEX course_repository_provisioning_claim_idx ON private.course_repository_provisioning USING btree (state, next_attempt_at, lease_expires_at, updated_at);
-
 CREATE UNIQUE INDEX course_repository_provisioning_org_name_uidx ON private.course_repository_provisioning USING btree (external_group_id, repository_name)
   WHERE (repository_name IS NOT NULL);
 
 CREATE UNIQUE INDEX course_repository_provisioning_repository_id_uidx ON private.course_repository_provisioning USING btree (external_repository_id)
   WHERE (external_repository_id IS NOT NULL);
 
+CREATE UNIQUE INDEX course_repository_provisioning_work_uidx ON private.course_repository_provisioning USING btree (work_message_id);
+
 CREATE UNIQUE INDEX course_roster_allowlist_active_uidx ON private.course_roster_allowlist
   USING btree (course_id, identifier_kind, identifier_issuer, identifier_scheme_version, normalized_identifier_value)
-  WHERE (status = 'active'::text);
+  WHERE (status = 'active'::private.course_roster_allowlist_status);
 
 CREATE INDEX course_roster_allowlist_course_idx ON private.course_roster_allowlist USING btree (course_id, status);
 
 CREATE UNIQUE INDEX external_course_access_request_uidx ON private.external_course_access USING btree (access_request_id);
 
+CREATE UNIQUE INDEX external_course_access_work_uidx ON private.external_course_access USING btree (work_message_id);
+
+CREATE UNIQUE INDEX external_platform_webhook_work_uidx ON private.external_platform_webhook_events USING btree (work_message_id);
+
 CREATE UNIQUE INDEX profile_identifiers_active_external_user_uidx ON private.profile_identifiers USING btree (profile_id, issuer, scheme_version)
-  WHERE ((kind = 'external_user_id'::text) AND (revoked_at IS NULL));
+  WHERE ((kind = 'external_user_id'::private.profile_identifier_kind) AND (revoked_at IS NULL));
 
 CREATE UNIQUE INDEX profile_identifiers_active_identity_uidx ON private.profile_identifiers USING btree (kind, issuer, scheme_version, normalized_value)
   WHERE (revoked_at IS NULL);
 
 CREATE UNIQUE INDEX profile_identifiers_active_provider_fact_uidx ON private.profile_identifiers USING btree (profile_id, kind, issuer, scheme_version)
-  WHERE ((kind = ANY (ARRAY['email'::text, 'external_user_handle'::text])) AND (revoked_at IS NULL));
+  WHERE ((kind = ANY (ARRAY['email'::private.profile_identifier_kind, 'external_user_handle'::private.profile_identifier_kind])) AND (revoked_at IS NULL));
 
 CREATE INDEX profile_identifiers_profile_active_idx ON private.profile_identifiers USING btree (profile_id, kind, issuer, scheme_version)
   WHERE (revoked_at IS NULL);
@@ -3397,8 +4213,23 @@ CREATE TRIGGER course_membership_events_reject_mutation
   FOR EACH ROW
   EXECUTE FUNCTION private.reject_mutation();
 
+CREATE TRIGGER course_repository_enqueue
+  AFTER INSERT OR UPDATE OF access_request_id ON private.course_repository_provisioning
+  FOR EACH ROW
+  EXECUTE FUNCTION private.schedule_course_repository();
+
 CREATE TRIGGER course_repository_provisioning_set_updated_at
   BEFORE UPDATE ON private.course_repository_provisioning
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER external_invitation_enqueue
+  AFTER INSERT OR UPDATE OF access_request_id ON private.external_course_access
+  FOR EACH ROW
+  EXECUTE FUNCTION private.schedule_external_invitation();
+
+CREATE TRIGGER external_platform_webhook_set_updated_at
+  BEFORE UPDATE ON private.external_platform_webhook_events
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
@@ -3441,6 +4272,12 @@ CREATE POLICY "external_course_access_function_access" ON "private"."external_co
   USING (true)
   WITH CHECK (true);
 
+CREATE POLICY "external_platform_webhook_function_access" ON "private"."external_platform_webhook_events"
+  FOR ALL
+  TO "ainigma_function_owner", "ainigma_maintenance"
+  USING (true)
+  WITH CHECK (true);
+
 CREATE POLICY "course_memberships_function_owner_access" ON "public"."course_memberships"
   FOR ALL
   TO "ainigma_function_owner"
@@ -3470,6 +4307,13 @@ CREATE POLICY "courses_select_enrolled" ON "public"."courses"
     ((status = 'draft'::private.course_offering_status) AND ( SELECT private.has_course_role(courses.id, ARRAY['owner'::private.course_membership_role,
     'instructor'::private.course_membership_role]) AS has_course_role))));
 
+CREATE POLICY "courses_select_external_provisioning" ON "public"."courses"
+  FOR SELECT
+  TO "ainigma_external_provisioning_worker"
+  USING ((EXISTS ( SELECT 1
+   FROM private.course_definition_external_groups organization
+  WHERE (organization.course_definition_key = courses.course_definition_key))));
+
 CREATE POLICY "profiles_function_owner_access" ON "public"."profiles"
   FOR ALL
   TO "ainigma_function_owner"
@@ -3493,9 +4337,15 @@ COMMENT ON COLUMN "private"."course_definition_external_groups"."external_group_
 
 COMMENT ON COLUMN "private"."course_definition_external_groups"."external_group_id" IS 'Stable provider group ID used for external membership verification when configured; the handle is only a display snapshot.';
 
+COMMENT ON COLUMN "private"."course_definition_external_groups"."invitation_retention_days" IS 'How long an unaccepted provider invitation remains locally recoverable.';
+
 COMMENT ON COLUMN "private"."course_definition_external_groups"."provider_issuer" IS 'Trusted identity namespace used to select verified profile facts for this provider target.';
 
 COMMENT ON COLUMN "private"."course_definition_external_groups"."provider_kind" IS 'Opaque provider adapter key used to route external membership and repository operations.';
+
+COMMENT ON COLUMN "private"."course_definition_external_groups"."repository_template_name" IS 'Provider repository name of the public template used for student repositories.';
+
+COMMENT ON COLUMN "private"."course_definition_external_groups"."repository_template_owner" IS 'Provider owner of the public repository template; it may differ from the access group.';
 
 COMMENT ON COLUMN "private"."course_definition_releases"."artifact_ref" IS 'Immutable deployable artifact reference resolved by the compiler and deployment system.';
 
@@ -3503,11 +4353,17 @@ COMMENT ON COLUMN "private"."course_repository_provisioning"."external_repositor
 
 COMMENT ON COLUMN "private"."course_repository_provisioning"."repository_name" IS 'Deterministic offering-specific repository name, normally submissions-<offering_key>-<user_handle>.';
 
+COMMENT ON COLUMN "private"."course_repository_provisioning"."repository_template_name" IS 'Snapshot of the public repository template name used for this job.';
+
+COMMENT ON COLUMN "private"."course_repository_provisioning"."repository_template_owner" IS 'Snapshot of the public repository template owner used for this job; it may differ from the target group.';
+
 COMMENT ON COLUMN "private"."external_course_access"."external_invitation_id" IS 'Provider invitation ID for the current invitation attempt; acceptance must match this ID.';
 
-COMMENT ON COLUMN "private"."external_course_access"."external_user_handle" IS 'Current provider login or handle cached from verified membership; it may change and is not an identity key.';
+COMMENT ON COLUMN "private"."external_course_access"."external_user_handle" IS 'Current provider login or handle cached from verified membership (e.g. GitHub username). It may change and is not an identity key.';
 
-COMMENT ON COLUMN "private"."external_course_access"."external_user_id" IS 'Stable external provider account ID. This is the identity key for the offering access record.';
+COMMENT ON COLUMN "private"."external_course_access"."external_user_id" IS 'Stable external provider account ID. It is bound after the invitation is accepted and is the identity key thereafter.';
+
+COMMENT ON COLUMN "private"."external_platform_webhook_events"."payload" IS 'Parsed signed provider payload retained for audit and future event-specific handling; the worker re-fetches authoritative state.';
 
 COMMENT ON COLUMN "public"."courses"."course_definition_key" IS 'Immutable key of the reusable Git-authored course definition rendered for this offering.';
 
@@ -3517,7 +4373,11 @@ COMMENT ON COLUMN "public"."courses"."membership_verification" IS 'Post-approval
 
 COMMENT ON COLUMN "public"."courses"."offering_key" IS 'Globally unique immutable key for one term, cohort, or operational course space.';
 
-COMMENT ON FUNCTION "private"."unique_active_profile_identifier"(uuid, text, text) IS 'Returns one active profile identifier only when the requested provider fact is unambiguous.';
+COMMENT ON EXTENSION "pg_cron" IS 'Job scheduler for PostgreSQL';
+
+COMMENT ON EXTENSION "pgmq" IS 'A lightweight message queue. Like AWS SQS and RSMQ but on Postgres.';
+
+COMMENT ON FUNCTION "private"."unique_active_profile_identifier"(uuid, private.profile_identifier_kind, text) IS 'Returns one active profile identifier only when the requested provider fact is unambiguous.';
 
 COMMENT ON TABLE "private"."course_definition_external_email_domains" IS 'Allowed email domain suffixes for invitations to a course definition.';
 
@@ -3527,9 +4387,39 @@ COMMENT ON TABLE "private"."course_definition_releases" IS 'Immutable Ainigma co
 
 COMMENT ON TABLE "private"."course_repository_provisioning" IS 'Durable idempotent outbox for one external submissions repository per offering and profile.';
 
+COMMENT ON TABLE "private"."external_platform_webhook_events" IS 'Durable, deduplicated provider webhook inbox; payloads are hints and never direct authorization.';
+
 COMMENT ON TABLE "public"."courses" IS 'Operational course offerings. Titles, navigation, and authored content remain in Git.';
 
 COMMENT ON TABLE "public"."profiles" IS 'Provider-neutral application identities. Authorization claims remain private.';
+
+GRANT USAGE ON TYPE "private"."course_definition_key" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."course_roster_identifier_kind" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."external_provider_group_handle" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."external_provider_issuer" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."external_provider_kind" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."external_provider_opaque_id" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."external_webhook_action" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."external_webhook_delivery_id" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."external_webhook_event_name" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."nonnegative_integer" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."normalized_identifier_value" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."positive_integer" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."repository_template_name" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."repository_template_owner" TO "postgres";
 
 REVOKE ALL ON FUNCTION "private"."activate_course_membership_from_request"(uuid, text) FROM PUBLIC;
 
@@ -3559,9 +4449,27 @@ REVOKE ALL ON FUNCTION "private"."claim_course_repository_provisioning"(integer,
 
 GRANT EXECUTE ON FUNCTION "private"."claim_course_repository_provisioning"(integer, uuid, uuid, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
 
+REVOKE ALL ON FUNCTION "private"."claim_external_invitation"(text, uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."claim_external_invitation"(text, uuid, uuid) TO "ainigma_external_provisioning_worker";
+
+REVOKE ALL ON FUNCTION "private"."claim_external_platform_webhook"(private.external_provider_kind) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."claim_external_platform_webhook"(private.external_provider_kind) TO "ainigma_external_provisioning_worker";
+
 REVOKE ALL ON FUNCTION "private"."complete_course_repository_provisioning"(uuid, uuid, uuid, text, text, text) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."complete_course_repository_provisioning"(uuid, uuid, uuid, text, text, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."complete_external_invitation"(uuid, uuid, bigint, integer, text, text, text, boolean) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."complete_external_invitation"(uuid, uuid, bigint, integer, text, text, text, boolean) TO "ainigma_external_provisioning_worker";
+
+REVOKE ALL ON FUNCTION "private"."complete_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, uuid) FROM PUBLIC;
+
+GRANT EXECUTE
+  ON FUNCTION "private"."complete_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, uuid)
+  TO "ainigma_external_provisioning_worker";
 
 REVOKE ALL ON FUNCTION "private"."confirm_external_course_access"(uuid, uuid, text, text, text, text, text) FROM PUBLIC;
 
@@ -3571,9 +4479,17 @@ REVOKE ALL ON FUNCTION "private"."current_profile_id"() FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."current_profile_id"() TO "authenticated";
 
+REVOKE ALL ON FUNCTION "private"."enqueue_course_repository_provisioning"(uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."enqueue_course_repository_provisioning"(uuid, uuid) TO "ainigma_maintenance";
+
 REVOKE ALL ON FUNCTION "private"."ensure_auth_user_profile"(uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."ensure_auth_user_profile"(uuid) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."finish_work"(text, bigint, integer, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."finish_work"(text, bigint, integer, integer) TO "ainigma_function_owner", "postgres";
 
 REVOKE ALL ON FUNCTION "private"."handle_auth_identity_changed"() FROM PUBLIC;
 
@@ -3586,6 +4502,18 @@ GRANT EXECUTE ON FUNCTION "private"."has_course_role"(uuid, private.course_membe
 REVOKE ALL ON FUNCTION "private"."list_external_course_access_to_reconcile"() FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."list_external_course_access_to_reconcile"() TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."lock_work"(text, bigint, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."lock_work"(text, bigint, integer) TO "ainigma_function_owner", "postgres";
+
+REVOKE ALL ON FUNCTION "private"."purge_external_platform_webhook_events"(interval) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."purge_external_platform_webhook_events"(interval) TO "ainigma_maintenance", "postgres";
+
+REVOKE ALL ON FUNCTION "private"."read_work"(text, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."read_work"(text, jsonb) TO "ainigma_function_owner", "postgres";
 
 REVOKE ALL ON FUNCTION "private"."reconcile_auth_identities"() FROM PUBLIC;
 
@@ -3607,9 +4535,7 @@ GRANT EXECUTE ON FUNCTION "private"."record_external_course_access_check_failure
 
 REVOKE ALL ON FUNCTION "private"."record_external_course_access_invitation"(uuid, uuid, private.external_invitation_method, text, text) FROM PUBLIC;
 
-GRANT EXECUTE
-  ON FUNCTION "private"."record_external_course_access_invitation"(uuid, uuid, private.external_invitation_method, text, text)
-  TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+GRANT EXECUTE ON FUNCTION "private"."record_external_course_access_invitation"(uuid, uuid, private.external_invitation_method, text, text) TO "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."record_external_course_access_membership_absence"(uuid, uuid) FROM PUBLIC;
 
@@ -3633,13 +4559,27 @@ REVOKE ALL ON FUNCTION "private"."report_identity_anomalies"() FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."report_identity_anomalies"() TO "ainigma_maintenance";
 
+REVOKE ALL ON FUNCTION "private"."repository_provisioning_identity"(uuid, uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."repository_provisioning_identity"(uuid, uuid, uuid) TO "ainigma_external_provisioning_worker";
+
 REVOKE ALL ON FUNCTION "private"."request_auth_user_id"() FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."request_auth_user_id"() TO "ainigma_function_owner", "postgres";
 
+REVOKE ALL ON FUNCTION "private"."schedule_course_repository"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."schedule_external_invitation"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."send_work"(text, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."send_work"(text, jsonb) TO "ainigma_function_owner", "postgres";
+
 REVOKE ALL ON FUNCTION "private"."set_updated_at"() FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."set_updated_at"() TO "postgres";
+
+REVOKE ALL ON FUNCTION "private"."start_external_course_access"(uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."sync_auth_identity"(uuid) FROM PUBLIC;
 
@@ -3655,9 +4595,17 @@ GRANT EXECUTE
   ON FUNCTION "private"."transition_course_membership"(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text)
   TO "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."unique_active_profile_identifier"(uuid, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."unique_active_profile_identifier"(uuid, private.profile_identifier_kind, text) FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."upsert_verified_identifier"(uuid, text, text, integer, text, timestamp WITH time zone, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."upsert_verified_identifier"(uuid, private.profile_identifier_kind, text, integer, text, timestamp WITH time zone, uuid, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "public"."add_course_roster_allowlist_entry"(text, text, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "public"."add_course_roster_allowlist_entry"(text, text, text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."add_course_roster_allowlist_entry"(text, text, text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."add_course_roster_allowlist_entry"(text, text, text) TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."approve_course_access_requests"(text, uuid[]) FROM PUBLIC;
 
@@ -3723,6 +4671,30 @@ GRANT EXECUTE ON FUNCTION "public"."list_my_courses"() TO "ainigma_function_owne
 
 GRANT EXECUTE ON FUNCTION "public"."list_my_courses"() TO "authenticated";
 
+REVOKE ALL
+  ON FUNCTION
+    "public"."receive_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name,
+    private.external_webhook_action, jsonb)
+  FROM PUBLIC;
+
+REVOKE ALL
+  ON FUNCTION
+    "public"."receive_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name,
+    private.external_webhook_action, jsonb)
+  FROM "ainigma_function_owner";
+
+GRANT EXECUTE
+  ON FUNCTION
+    "public"."receive_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name,
+    private.external_webhook_action, jsonb)
+  TO "ainigma_function_owner";
+
+GRANT EXECUTE
+  ON FUNCTION
+    "public"."receive_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name,
+    private.external_webhook_action, jsonb)
+  TO "service_role";
+
 REVOKE ALL ON FUNCTION "public"."reject_course_access_requests"(text, uuid[], text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "public"."reject_course_access_requests"(text, uuid[], text) FROM "ainigma_function_owner";
@@ -3771,9 +4743,17 @@ GRANT INSERT, SELECT, UPDATE ON TABLE "private"."course_access_requests" TO "ain
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."course_access_requests" TO "postgres";
 
+GRANT SELECT ("course_definition_key") ON TABLE "private"."course_definition_external_email_domains" TO "ainigma_external_provisioning_worker";
+
+GRANT SELECT ("domain_suffix") ON TABLE "private"."course_definition_external_email_domains" TO "ainigma_external_provisioning_worker";
+
 GRANT SELECT ON TABLE "private"."course_definition_external_email_domains" TO "ainigma_function_owner";
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."course_definition_external_email_domains" TO "postgres";
+
+GRANT SELECT ("course_definition_key") ON TABLE "private"."course_definition_external_groups" TO "ainigma_external_provisioning_worker";
+
+GRANT SELECT ("email_domain_enforced") ON TABLE "private"."course_definition_external_groups" TO "ainigma_external_provisioning_worker";
 
 GRANT SELECT ON TABLE "private"."course_definition_external_groups" TO "ainigma_function_owner";
 
@@ -3799,6 +4779,10 @@ GRANT INSERT, SELECT, UPDATE ON TABLE "private"."external_course_access" TO "ain
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."external_course_access" TO "postgres";
 
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."external_platform_webhook_events" TO "ainigma_function_owner", "ainigma_maintenance";
+
+GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."external_platform_webhook_events" TO "postgres";
+
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."profile_identifiers" TO "ainigma_function_owner";
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."profile_identifiers" TO "postgres";
@@ -3806,6 +4790,10 @@ GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON
 GRANT INSERT, SELECT, UPDATE ON TABLE "public"."course_memberships" TO "ainigma_function_owner";
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."course_memberships" TO "postgres";
+
+GRANT SELECT ("course_definition_key") ON TABLE "public"."courses" TO "ainigma_external_provisioning_worker";
+
+GRANT SELECT ("id") ON TABLE "public"."courses" TO "ainigma_external_provisioning_worker";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "public"."courses" TO "ainigma_function_owner";
 
@@ -3815,9 +4803,13 @@ GRANT INSERT, SELECT, UPDATE ON TABLE "public"."profiles" TO "ainigma_function_o
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."profiles" TO "postgres";
 
+GRANT USAGE ON TYPE "private"."course_access_decision_source" TO "postgres";
+
 GRANT USAGE ON TYPE "private"."course_access_request_status" TO "postgres";
 
 GRANT USAGE ON TYPE "private"."course_enrollment_mode" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."course_membership_event_kind" TO "postgres";
 
 GRANT USAGE ON TYPE "private"."course_membership_role" TO "postgres";
 
@@ -3827,9 +4819,17 @@ GRANT USAGE ON TYPE "private"."course_membership_verification" TO "postgres";
 
 GRANT USAGE ON TYPE "private"."course_offering_status" TO "postgres";
 
+GRANT USAGE ON TYPE "private"."course_roster_allowlist_status" TO "postgres";
+
 GRANT USAGE ON TYPE "private"."external_course_access_state" TO "postgres";
 
 GRANT USAGE ON TYPE "private"."external_invitation_method" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."external_platform_webhook_state" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."profile_identifier_kind" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."repository_provisioning_state" TO "postgres";
 
 GRANT SELECT ON TABLE "private"."auth_identities" TO "ainigma_function_owner";
 
@@ -3838,3 +4838,5 @@ GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON
 GRANT SELECT ON TABLE "private"."auth_users" TO "ainigma_function_owner";
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."auth_users" TO "postgres";
+
+SELECT cron.schedule_in_database('purge-external-platform-webhooks', '0 3 * * *', 'select private.purge_external_platform_webhook_events()', 'postgres', NULL, true);

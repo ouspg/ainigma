@@ -1,18 +1,18 @@
 use crate::error::{Result, WorkerError};
 use serde::{Deserialize, Serialize};
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 pub const DEFAULT_CPUS: u8 = 1;
 pub const DEFAULT_MEMORY_MIB: u32 = 512;
 pub const DEFAULT_STORAGE_GIB: u64 = 2;
 pub const DEFAULT_OVERLAY_GIB: u64 = 2;
-pub const MAX_ACTIVE_SHELL_SESSIONS_PER_VM: usize = 1;
 pub const DEFAULT_LIFETIME: Duration = Duration::from_secs(45 * 60);
 pub const MAX_LIFETIME: Duration = Duration::from_secs(2 * 60 * 60);
-// Keep this component short: macOS gives processes a relatively long
-// per-user temporary-directory prefix, and Unix socket paths are bounded.
-const SOCKET_ROOT_NAME: &str = "ainigma-vm";
+/// Start of the worker-owned loopback port range.
+pub const PORT_RANGE_START: u16 = 40000;
+/// Number of reserved loopback ports (>= 100 VMs).
+pub const PORT_RANGE_SIZE: u16 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceSpec {
@@ -74,59 +74,111 @@ impl ResourceSpec {
     }
 }
 
+/// A guest TCP service mapped to a worker-owned loopback host port.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ShellServiceSpec {
-    pub host_socket: PathBuf,
-    pub shell_path: PathBuf,
-    pub tty: bool,
+pub struct ServiceSpec {
+    /// Port the guest's service listens on.
+    pub guest_port: u16,
+    /// Host loopback port allocated from the worker-owned range.
+    pub host_port: Option<u16>,
 }
 
-impl Default for ShellServiceSpec {
-    fn default() -> Self {
-        Self {
-            host_socket: PathBuf::new(),
-            shell_path: PathBuf::from("/bin/sh"),
-            tty: false,
+/// How the VM's image is provided. Registry pull is intentionally absent:
+/// every image (including the Alpine demo) is materialized on the host first,
+/// then staged into the VM. Both variants resolve to a local source that the
+/// guest reads via a virtiofs mount — no network pull ever happens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ImageRef {
+    /// A `docker save` / `podman save` tar archive (optionally gzipped).
+    Tar(PathBuf),
+    /// An already-unpacked root filesystem directory (used as-is, no extraction).
+    RootfsDir(PathBuf),
+}
+
+/// A resolved, launchable local image. Produced host-side (no VM required):
+/// a tar is content-hashed and staged into SmolVM's shared archive cache, an
+/// unpacked directory is canonicalized and used in place. The guest reads the
+/// `packed_layers_dir` through a virtiofs mount and skips any network pull.
+#[derive(Debug, Clone)]
+pub struct ResolvedImage {
+    /// The reference to pass to pull/run (`local:<hash>` / `local-dir:<path>`).
+    pub reference: String,
+    /// Host directory mounted into the guest via virtiofs (packed layers).
+    pub packed_layers_dir: PathBuf,
+}
+
+impl ImageRef {
+    /// Validate the reference (non-empty path). Existence is checked by
+    /// [`Self::resolve`], which also performs the staging.
+    pub fn validate(&self) -> Result<()> {
+        match self {
+            ImageRef::Tar(path) | ImageRef::RootfsDir(path) => {
+                if path.as_os_str().is_empty() {
+                    return Err(WorkerError::InvalidSpec(
+                        "image path must not be empty".to_string(),
+                    ));
+                }
+                Ok(())
+            }
         }
     }
-}
 
-impl ShellServiceSpec {
-    pub fn validate(&self) -> Result<()> {
-        validate_socket_path(&self.host_socket, "host_socket")?;
-        validate_socket_path(&self.shell_path, "shell_path")?;
-        Ok(())
+    /// Resolve to a launchable local image. For a tar this stages the archive
+    /// into SmolVM's content-addressed cache (identical inputs dedupe and
+    /// re-runs skip staging); for a directory it canonicalizes and uses it in
+    /// place. No VM is started here — this is pure host-side preparation.
+    pub fn resolve(&self) -> Result<ResolvedImage> {
+        use smolvm::data::image_source::{
+            resolve as smol_resolve, ArchiveInput, ImageSource,
+            ResolvedImage as SmolResolved,
+        };
+        let source = match self {
+            ImageRef::Tar(path) => ImageSource::Archive(ArchiveInput::File(path.clone())),
+            ImageRef::RootfsDir(path) => ImageSource::Directory(path.clone()),
+        };
+        match smol_resolve(source)? {
+            SmolResolved::Local { reference, packed_layers_dir } => Ok(ResolvedImage {
+                reference,
+                packed_layers_dir,
+            }),
+            // Unreachable from our two variants; guard against a smolvm change.
+            SmolResolved::Registry(_) => Err(WorkerError::InvalidSpec(
+                "image resolved to a registry reference, but registry pull is disabled".to_string(),
+            )),
+        }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VmSpec {
-    pub name: String,
-    pub image: String,
+    /// Stable per-learner instance identity; names the VM and keys the fleet.
+    pub instance_id: String,
+    /// Label that groups VMs for assignment-wide teardown.
+    pub assignment_id: String,
+    pub image: ImageRef,
     pub resources: ResourceSpec,
-    pub shell_service: ShellServiceSpec,
+    /// Optional guest TCP service (loopback-mapped). `None` when no guest
+    /// service is declared.
+    pub service: Option<ServiceSpec>,
     #[serde(with = "duration_seconds")]
     pub lifetime: Duration,
 }
 
 impl VmSpec {
     pub fn validate(&self) -> Result<()> {
-        smolvm::data::validate_vm_name(&self.name, "VM name").map_err(WorkerError::InvalidSpec)?;
+        smolvm::data::validate_vm_name(&self.instance_id, "instance_id")
+            .map_err(WorkerError::InvalidSpec)?;
 
-        if self.image.trim().is_empty() {
+        if self.assignment_id.trim().is_empty() {
             return Err(WorkerError::InvalidSpec(
-                "image must not be empty".to_string(),
+                "assignment_id must not be empty".to_string(),
             ));
         }
-        if self.image.chars().any(char::is_whitespace) {
-            return Err(WorkerError::InvalidSpec(
-                "image must not contain whitespace".to_string(),
-            ));
-        }
+
+        self.image.validate()?;
 
         self.resources.validate()?;
-        self.shell_service.validate()?;
-        validate_managed_socket_path(&self.name, &self.shell_service.host_socket)?;
+        self.validate_service()?;
 
         if self.lifetime.is_zero() || self.lifetime > MAX_LIFETIME {
             return Err(WorkerError::InvalidSpec(format!(
@@ -134,80 +186,49 @@ impl VmSpec {
                 MAX_LIFETIME.as_secs()
             )));
         }
-        if !self.resources.network {
+
+        Ok(())
+    }
+
+    /// The loopback port mapping for the declared service, if any. Present only
+    /// when a service is declared *and* a host port is set (both are required by
+    /// validation). Auto-allocation of the host port arrives with the
+    /// `PortAllocator` (Phase 3.1); until then the caller supplies it.
+    pub fn port_mapping(&self) -> Option<smolvm::agent::PortMapping> {
+        let service = self.service.as_ref()?;
+        let host = service.host_port?;
+        Some(smolvm::agent::PortMapping { host, guest: service.guest_port })
+    }
+
+    fn validate_service(&self) -> Result<()> {
+        let Some(service) = &self.service else {
+            return Ok(());
+        };
+        if service.guest_port == 0 {
             return Err(WorkerError::InvalidSpec(
-                "network access is required to pull an OCI image; pass --net".to_string(),
+                "service.guest_port must be non-zero".to_string(),
             ));
         }
-
+        // A `None` host port is valid: the supervisor's `PortAllocator`
+        // allocates one from the reserved range. An explicit port must be in
+        // the reserved range.
+        if let Some(host_port) = service.host_port
+            && !is_in_port_range(host_port)
+        {
+            return Err(WorkerError::InvalidSpec(format!(
+                "service.host_port {} is outside the reserved range {}-{}",
+                host_port,
+                PORT_RANGE_START,
+                PORT_RANGE_START.saturating_add(PORT_RANGE_SIZE - 1)
+            )));
+        }
         Ok(())
     }
 }
 
-/// Root directory for worker-owned per-VM Unix sockets.
-pub fn managed_socket_root() -> PathBuf {
-    std::env::temp_dir().join(SOCKET_ROOT_NAME)
-}
-
-/// Default host socket for a named VM.
-pub fn default_socket_path(name: &str) -> PathBuf {
-    managed_socket_dir(name).join("shell.sock")
-}
-
-pub(crate) fn managed_socket_dir(name: &str) -> PathBuf {
-    // Use the same bounded, deterministic directory component as SmolVM's
-    // VM data directory. Unix socket paths are short on macOS and Linux, so
-    // using the full VM name here would make otherwise valid names fail.
-    managed_socket_root().join(smolvm::agent::vm_dir_hash(name))
-}
-
-fn validate_managed_socket_path(name: &str, socket: &Path) -> Result<()> {
-    let expected_parent = managed_socket_dir(name);
-    if socket.parent() != Some(expected_parent.as_path()) {
-        return Err(WorkerError::InvalidSpec(format!(
-            "host_socket must be inside the worker-managed VM directory {}",
-            expected_parent.display()
-        )));
-    }
-    Ok(())
-}
-
-fn validate_socket_path(path: &Path, field: &str) -> Result<()> {
-    let text = path
-        .to_str()
-        .ok_or_else(|| WorkerError::InvalidSpec(format!("{field} must be valid UTF-8")))?;
-    if text.is_empty() {
-        return Err(WorkerError::InvalidSpec(format!(
-            "{field} must not be empty"
-        )));
-    }
-    if !path.is_absolute() {
-        return Err(WorkerError::InvalidSpec(format!(
-            "{field} must be an absolute path (got {text:?})"
-        )));
-    }
-    if path
-        .components()
-        .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
-    {
-        return Err(WorkerError::InvalidSpec(format!(
-            "{field} must not contain dot or parent path components"
-        )));
-    }
-    if text.len() > 100 {
-        return Err(WorkerError::InvalidSpec(format!(
-            "{field} is too long for a Unix socket path"
-        )));
-    }
-    if !text
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'-' | b'.'))
-    {
-        return Err(WorkerError::InvalidSpec(format!(
-            "{field} contains an unsupported character: {text:?}"
-        )));
-    }
-    Ok(())
+/// Whether a host port is within the worker-owned reserved range.
+pub fn is_in_port_range(port: u16) -> bool {
+    (PORT_RANGE_START..PORT_RANGE_START.saturating_add(PORT_RANGE_SIZE)).contains(&port)
 }
 
 mod duration_seconds {
@@ -234,18 +255,13 @@ mod duration_seconds {
 mod tests {
     use super::*;
 
-    fn spec(network: bool) -> VmSpec {
+    fn spec() -> VmSpec {
         VmSpec {
-            name: "alpine-demo".to_string(),
-            image: "alpine:3.22".to_string(),
-            resources: ResourceSpec {
-                network,
-                ..Default::default()
-            },
-            shell_service: ShellServiceSpec {
-                host_socket: default_socket_path("alpine-demo"),
-                ..Default::default()
-            },
+            instance_id: "alpine-demo".to_string(),
+            assignment_id: "demo-assignment".to_string(),
+            image: ImageRef::Tar(PathBuf::from("/tmp/image.tar")),
+            resources: ResourceSpec::default(),
+            service: None,
             lifetime: DEFAULT_LIFETIME,
         }
     }
@@ -258,42 +274,140 @@ mod tests {
     }
 
     #[test]
-    fn oci_image_pull_requires_network() {
-        let error = spec(false)
-            .validate()
-            .expect_err("network must be required");
-        assert!(error.to_string().contains("required to pull"));
+    fn local_image_does_not_require_network() {
+        // Registry pull is gone: a local image needs no outbound network, and a
+        // declared service's loopback mapping is provided by the port mapping
+        // (virtio-net), not by `network`.
+        let mut value = spec();
+        value.resources.network = false;
+        value.validate().expect("a local image must not require network");
     }
 
     #[test]
-    fn socket_paths_reject_shell_metacharacters() {
-        let mut value = spec(true);
-        value.shell_service.host_socket = managed_socket_dir("alpine-demo").join("a;rm");
-        let error = value.validate().expect_err("unsafe path must be rejected");
-        assert!(error.to_string().contains("unsupported"));
+    fn mandatory_assignment_id_is_required() {
+        let mut value = spec();
+        value.assignment_id = "   ".to_string();
+        let error = value.validate().expect_err("empty assignment_id must be rejected");
+        assert!(error.to_string().contains("assignment_id"));
     }
 
     #[test]
-    fn socket_paths_must_be_worker_managed() {
-        let mut value = spec(true);
-        value.shell_service.host_socket = PathBuf::from("/tmp/alpine-demo.sock");
-        let error = value
-            .validate()
-            .expect_err("unmanaged path must be rejected");
-        assert!(error.to_string().contains("worker-managed"));
+    fn mandatory_instance_id_is_required() {
+        let mut value = spec();
+        value.instance_id = "".to_string();
+        let error = value.validate().expect_err("empty instance_id must be rejected");
+        assert!(error.to_string().contains("instance_id"));
     }
 
     #[test]
-    fn default_socket_path_is_bounded_and_vm_scoped() {
-        let path = default_socket_path(&"a".repeat(256));
-        assert!(path.to_string_lossy().len() <= 100);
-        assert_eq!(
-            path.file_name().and_then(|name| name.to_str()),
-            Some("shell.sock")
+    fn service_rejects_zero_guest_port() {
+        let mut value = spec();
+        value.service = Some(ServiceSpec {
+            guest_port: 0,
+            host_port: None,
+        });
+        let error = value.validate().expect_err("zero guest port must be rejected");
+        assert!(error.to_string().contains("guest_port"));
+    }
+
+    #[test]
+    fn service_rejects_host_port_outside_range() {
+        let mut value = spec();
+        value.service = Some(ServiceSpec {
+            guest_port: 31337,
+            host_port: Some(9999),
+        });
+        let error = value.validate().expect_err("out-of-range host port must be rejected");
+        assert!(error.to_string().contains("reserved range"));
+    }
+
+    #[test]
+    fn service_accepts_host_port_in_range() {
+        let mut value = spec();
+        value.service = Some(ServiceSpec {
+            guest_port: 31337,
+            host_port: Some(PORT_RANGE_START),
+        });
+        value.validate().expect("in-range host port should be accepted");
+    }
+
+    #[test]
+    fn port_range_boundaries() {
+        assert!(is_in_port_range(PORT_RANGE_START));
+        assert!(is_in_port_range(PORT_RANGE_START + PORT_RANGE_SIZE - 1));
+        assert!(!is_in_port_range(PORT_RANGE_START - 1));
+        assert!(!is_in_port_range(PORT_RANGE_START + PORT_RANGE_SIZE));
+    }
+
+    #[test]
+    fn image_ref_tar_validates() {
+        let image = ImageRef::Tar(PathBuf::from("/tmp/image.tar"));
+        image.validate().expect("tar path should be valid");
+    }
+
+    #[test]
+    fn image_ref_rootfs_dir_validates() {
+        let image = ImageRef::RootfsDir(PathBuf::from("/tmp/rootfs"));
+        image.validate().expect("rootfs dir path should be valid");
+    }
+
+    #[test]
+    fn image_ref_rejects_empty_path() {
+        let image = ImageRef::Tar(PathBuf::new());
+        let error = image.validate().expect_err("empty path must be rejected");
+        assert!(error.to_string().contains("image path"));
+    }
+
+    #[test]
+    fn image_ref_rootfs_dir_resolves_to_local_reference() {
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-rootfs-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp rootfs dir");
+        let image = ImageRef::RootfsDir(dir.clone());
+        let resolved = image.resolve().expect("dir should resolve");
+        assert!(
+            resolved.reference.starts_with("local-dir:"),
+            "reference: {}",
+            resolved.reference
         );
-        assert_eq!(
-            path.parent().and_then(Path::parent),
-            Some(managed_socket_root().as_path())
-        );
+        assert_eq!(resolved.packed_layers_dir, dir.canonicalize().unwrap());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn image_ref_tar_missing_file_fails_resolve() {
+        let image = ImageRef::Tar(PathBuf::from("/nonexistent-ainigma-image.tar"));
+        image.resolve().expect_err("missing tar must fail to resolve");
+    }
+
+    #[test]
+    fn service_accepts_missing_host_port_for_allocation() {
+        // A `None` host port means "the supervisor allocates it" (Phase 3.1);
+        // only an explicit out-of-range port is rejected at spec level.
+        let mut value = spec();
+        value.service = Some(ServiceSpec {
+            guest_port: 31337,
+            host_port: None,
+        });
+        value.validate().expect("a missing host port is allocated by the supervisor");
+    }
+
+    #[test]
+    fn port_mapping_derived_from_service() {
+        let mut value = spec();
+        assert!(value.port_mapping().is_none(), "no service => no mapping");
+        value.service = Some(ServiceSpec {
+            guest_port: 31337,
+            host_port: Some(PORT_RANGE_START),
+        });
+        let mapping = value.port_mapping().expect("mapping should be present");
+        assert_eq!(mapping.host, PORT_RANGE_START);
+        assert_eq!(mapping.guest, 31337);
     }
 }

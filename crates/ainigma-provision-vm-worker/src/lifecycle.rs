@@ -1,520 +1,1206 @@
-use crate::config::{
-    MAX_ACTIVE_SHELL_SESSIONS_PER_VM, VmSpec, managed_socket_dir, managed_socket_root,
-};
+use crate::config::{ResolvedImage, VmSpec};
 use crate::error::{Result, WorkerError};
-use smolvm::agent::{AgentManager, InteractiveInput, InteractiveOutput, LaunchFeatures, RunConfig};
-use std::fs;
-use std::io::{Read, Write};
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
-    mpsc,
-};
-use std::thread;
-use std::time::Duration;
+use crate::stop_guard::{StopGuard, StopGuardReason, StopGuardStore};
+use smolvm::agent::{AgentManager, LaunchFeatures, PortMapping, PullOptions, RunConfig, VmResources};
+use smolvm_protocol::OverlayInfo;
+use std::net::TcpStream;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
-const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+// ============================================================================
+// Backend seam
+//
+// The provisioning logic in `ProvisionedVm` is written against these traits so
+// it can be exercised without a real microVM (tests use a fake; production uses
+// `SmolVmBackend`). The seam is deliberately narrow: it covers exactly the
+// SmolVM operations the worker performs.
+// ============================================================================
 
-/// A running named SmolVM plus the worker-owned host shell endpoint.
-///
-/// The endpoint deliberately uses SmolVM's channel-driven interactive OCI API
-/// instead of exposing a Unix socket created inside an OCI container. The
-/// latter lives in the container's mount namespace and is not reachable by the
-/// VM-root socket relay.
-pub struct ProvisionedVm {
+/// Abstraction over the concrete microVM runtime. `Sync` so a shared
+/// `Arc<dyn VmBackend>` can cross threads (the supervisor's bounded start).
+pub trait VmBackend: Send + Sync {
+    /// Attach to a named VM (creates the handle; does not start it).
+    fn attach(&self, spec: &VmSpec) -> Result<Arc<dyn VmInstance>>;
+    /// Enumerate the named VMs currently running on this host (for
+    /// `recover()`). Unrelated host resources are not listed.
+    fn enumerate_running(&self) -> Result<Vec<String>>;
+}
+
+/// A named VM's lifecycle handle. `Send + Sync` so it can be shared through an
+/// `Arc` across operations.
+pub trait VmInstance: Send + Sync {
+    /// True if a VM with this name is already running and we reconnected to it.
+    fn try_connect_existing(&self) -> bool;
+    fn resources_match(&self, resources: &VmResources) -> bool;
+    fn mounts_match(&self) -> bool;
+    fn ports_match(&self, ports: &[PortMapping]) -> bool;
+    /// Start the VM with the spec's resources, port mapping, and image features.
+    fn start(
+        &self,
+        resources: &VmResources,
+        ports: &[PortMapping],
+        image: &ResolvedImage,
+    ) -> Result<()>;
+    /// Open a fresh client connection (one per operation).
+    fn connect(&self) -> Result<Box<dyn VmClient>>;
+    fn stop(&self) -> Result<()>;
+    /// Wipe the VM's storage (data directory) so a later start begins clean.
+    fn cleanup_storage(&self);
+    fn detach(&self);
+    fn is_detached(&self) -> bool;
+}
+
+/// A single client session to the VM agent. Created per operation and used on
+/// the calling thread (not `Send`).
+pub trait VmClient {
+    fn ping(&mut self) -> Result<()>;
+    /// Pull/stage the resolved image (local: no network).
+    fn pull(&mut self, reference: &str) -> Result<()>;
+    /// Start the image's ENTRYPOINT in the background (detached) so it persists
+    /// for the VM's lifetime. `persistent_overlay_id` keys the container's
+    /// overlay so a later reconnect can rejoin it; an empty command runs the
+    /// image's own ENTRYPOINT+CMD.
+    fn run(&mut self, reference: &str, persistent_overlay_id: &str) -> Result<()>;
+    /// Prepare a per-workload overlay over the shared base image (the caching
+    /// shortcut; idempotent — reuses if mounted, remounts if the upper exists).
+    fn prepare_overlay(&mut self, image: &str, workload_id: &str) -> Result<OverlayInfo>;
+}
+
+// ============================================================================
+// Production backend (wraps SmolVM's AgentManager)
+// ============================================================================
+
+/// The production backend: wraps SmolVM's `AgentManager`.
+pub struct SmolVmBackend;
+
+impl VmBackend for SmolVmBackend {
+    fn attach(&self, spec: &VmSpec) -> Result<Arc<dyn VmInstance>> {
+        let manager = AgentManager::for_vm_with_sizes(
+            &spec.instance_id,
+            Some(spec.resources.storage_gib),
+            Some(spec.resources.overlay_gib),
+        )?;
+        Ok(Arc::new(SmolVmInstance {
+            manager: Arc::new(manager),
+        }))
+    }
+
+    fn enumerate_running(&self) -> Result<Vec<String>> {
+        // The per-VM data dirs hold a plaintext `name` file; a VM counts as
+        // running when a fresh manager's agent probe succeeds. The manager
+        // is detached before drop so the probe can never stop the VM.
+        let root = smolvm::agent::vm_cache_root();
+        let mut names = Vec::new();
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return Ok(names);
+        };
+        for entry in entries.flatten() {
+            let raw = match std::fs::read_to_string(entry.path().join("name")) {
+                Ok(raw) => raw.trim().to_string(),
+                Err(_) => continue,
+            };
+            if raw.is_empty() {
+                continue;
+            }
+            let Ok(manager) = AgentManager::for_vm_with_sizes(&raw, None, None) else {
+                continue;
+            };
+            let running = manager.try_connect_existing().is_some();
+            manager.detach();
+            if running {
+                names.push(raw);
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+}
+
+struct SmolVmInstance {
     manager: Arc<AgentManager>,
-    endpoint: ShellEndpoint,
+}
+
+impl VmInstance for SmolVmInstance {
+    fn try_connect_existing(&self) -> bool {
+        self.manager.try_connect_existing().is_some()
+    }
+    fn resources_match(&self, resources: &VmResources) -> bool {
+        self.manager.resources_match(resources.clone())
+    }
+    fn mounts_match(&self) -> bool {
+        self.manager.mounts_match(&[])
+    }
+    fn ports_match(&self, ports: &[PortMapping]) -> bool {
+        self.manager.ports_match(ports)
+    }
+    fn start(
+        &self,
+        resources: &VmResources,
+        ports: &[PortMapping],
+        image: &ResolvedImage,
+    ) -> Result<()> {
+        // A local image (staged tar / unpacked dir) is mounted into the guest
+        // via virtiofs; the agent reads it and skips any network pull.
+        let features = LaunchFeatures {
+            packed_layers_dir: Some(image.packed_layers_dir.clone()),
+            ..Default::default()
+        };
+        self.manager
+            .start_with_full_config(Vec::new(), ports.to_vec(), resources.clone(), features)
+            .map_err(WorkerError::from)
+    }
+    fn connect(&self) -> Result<Box<dyn VmClient>> {
+        let client = self.manager.connect()?;
+        Ok(Box::new(SmolVmClient { client }))
+    }
+    fn stop(&self) -> Result<()> {
+        self.manager.stop().map_err(WorkerError::from)
+    }
+    fn cleanup_storage(&self) {
+        self.manager.cleanup_data_dir();
+    }
+    fn detach(&self) {
+        self.manager.detach();
+    }
+    fn is_detached(&self) -> bool {
+        self.manager.is_detached()
+    }
+}
+
+struct SmolVmClient {
+    client: smolvm::agent::AgentClient,
+}
+
+impl VmClient for SmolVmClient {
+    fn ping(&mut self) -> Result<()> {
+        self.client.ping().map(|_| ()).map_err(WorkerError::from)
+    }
+    fn pull(&mut self, reference: &str) -> Result<()> {
+        self.client
+            .pull(reference, PullOptions::new())
+            .map(|_| ())
+            .map_err(WorkerError::from)
+    }
+    fn run(&mut self, reference: &str, persistent_overlay_id: &str) -> Result<()> {
+        self.client
+            .run_container_detached(
+                RunConfig::new(reference, Vec::new())
+                    .with_persistent_overlay(Some(persistent_overlay_id.to_string())),
+            )
+            .map(|_| ())
+            .map_err(WorkerError::from)
+    }
+    fn prepare_overlay(&mut self, image: &str, workload_id: &str) -> Result<OverlayInfo> {
+        self.client
+            .prepare_overlay(image, workload_id)
+            .map_err(WorkerError::from)
+    }
+}
+
+// ============================================================================
+// ProvisionedVm
+// ============================================================================
+
+/// How long `stop`/`destroy` wait for termination to be confirmed.
+#[derive(Debug, Clone, Copy)]
+pub struct StopPolicy {
+    /// Upper bound for waiting until the VM is gone after `stop()`.
+    pub confirm_timeout: Duration,
+    /// Poll interval for the "is it gone" check.
+    pub poll_interval: Duration,
+}
+
+impl Default for StopPolicy {
+    fn default() -> Self {
+        Self {
+            confirm_timeout: Duration::from_secs(10),
+            poll_interval: Duration::from_millis(100),
+        }
+    }
+}
+
+/// A running named SmolVM, managed through the backend seam. The guest service
+/// (if declared) is reached over the worker-owned loopback port mapping; there
+/// is no worker-owned shell — interactive debugging is done out-of-band (e.g.
+/// `smolvm machine exec`) or through the guest service itself.
+pub struct ProvisionedVm {
+    instance: Arc<dyn VmInstance>,
     spec: VmSpec,
+    guards: StopGuardStore,
     reused_existing_vm: bool,
 }
 
 impl ProvisionedVm {
+    /// Start (or reconnect to) a named VM using the production SmolVM backend
+    /// and the default stop-guard store.
     pub fn start(spec: VmSpec) -> Result<Self> {
+        Self::start_with_backend(spec, Arc::new(SmolVmBackend), StopGuardStore::default())
+    }
+
+    /// Start (or reconnect to) a named VM using the given backend and stop-
+    /// guard store. The backend seam lets the full provisioning logic be
+    /// exercised without a real VM.
+    ///
+    /// Fail-closed: if a stop guard (tombstone) exists for this `instance_id`,
+    /// the start is blocked — a delayed or duplicate start must not silently
+    /// recreate a VM that was intentionally stopped. This holds even when a VM
+    /// with the name is running (a stale guard after an out-of-band restart
+    /// must be cleared explicitly).
+    pub fn start_with_backend(
+        spec: VmSpec,
+        backend: Arc<dyn VmBackend>,
+        guards: StopGuardStore,
+    ) -> Result<Self> {
         spec.validate()?;
-        prepare_host_socket_parent(&spec.name, &spec.shell_service.host_socket)?;
+        match guards.load(&spec.instance_id) {
+            Ok(None) => {}
+            Ok(Some(guard)) => {
+                return Err(WorkerError::StopGuardActive {
+                    instance_id: spec.instance_id.clone(),
+                    stopped_at: guard.stopped_at,
+                })
+            }
+            Err(error) => {
+                return Err(WorkerError::StopGuardUnreadable {
+                    instance_id: spec.instance_id.clone(),
+                    detail: error.to_string(),
+                })
+            }
+        }
 
         let resources = spec.resources.to_smolvm();
         resources.validate()?;
+        // Host-side image preparation (no VM): stage the tar / canonicalize the
+        // dir. This is the step that makes "all images need a separate step
+        // first" true — nothing is pulled over the network.
+        let image = spec.image.resolve()?;
+        let ports = spec
+            .port_mapping()
+            .map(|mapping| vec![mapping])
+            .unwrap_or_default();
 
-        let manager = Arc::new(AgentManager::for_vm_with_sizes(
-            &spec.name,
-            Some(spec.resources.storage_gib),
-            Some(spec.resources.overlay_gib),
-        )?);
-        let reused_existing_vm = manager.try_connect_existing().is_some();
+        let instance = backend.attach(&spec)?;
+        let reused_existing_vm = instance.try_connect_existing();
 
         if reused_existing_vm {
-            if !manager.resources_match(resources.clone()) {
+            if !instance.resources_match(&resources) {
                 return Err(WorkerError::InvalidSpec(format!(
                     "running VM {} has different resources; stop it before changing cpus, memory, network, or disk sizes",
-                    spec.name
+                    spec.instance_id
                 )));
             }
-            if !manager.mounts_match(&[]) {
+            if !instance.mounts_match() {
                 return Err(WorkerError::InvalidSpec(format!(
                     "running VM {} has host mounts that this worker does not own; stop it before reusing the VM",
-                    spec.name
+                    spec.instance_id
                 )));
             }
-        } else if let Err(error) = manager.start_with_full_config(
-            Vec::new(),
-            Vec::new(),
-            resources,
-            LaunchFeatures::default(),
-        ) {
-            cleanup_failed_start(&manager, false);
-            return Err(error.into());
+            if !instance.ports_match(&ports) {
+                return Err(WorkerError::InvalidSpec(format!(
+                    "running VM {} has different port mappings; stop it before changing the service mapping",
+                    spec.instance_id
+                )));
+            }
+        } else {
+            // Fail fast if the reserved host port is already bound by another
+            // process (e.g. a leftover VM), so a collision is a clear up-front
+            // error instead of a late boot failure deep in the virtio-net runtime.
+            if let Some(mapping) = spec.port_mapping() {
+                check_host_port_free(mapping.host)?;
+            }
+            if let Err(error) = instance.start(&resources, &ports, &image) {
+                cleanup_failed_start(instance.as_ref(), false);
+                return Err(error);
+            }
         }
 
-        if let Err(error) = finish_start(&manager, &spec) {
-            cleanup_failed_start(&manager, reused_existing_vm);
+        if let Err(error) = finish_start(
+            instance.as_ref(),
+            &image,
+            &spec.instance_id,
+            reused_existing_vm,
+        ) {
+            cleanup_failed_start(instance.as_ref(), reused_existing_vm);
             return Err(error);
         }
 
-        let endpoint = match ShellEndpoint::start(Arc::clone(&manager), &spec) {
-            Ok(endpoint) => endpoint,
-            Err(error) => {
-                cleanup_failed_start(&manager, reused_existing_vm);
-                return Err(error);
-            }
-        };
-
         Ok(Self {
-            manager,
-            endpoint,
+            instance,
             spec,
+            guards,
             reused_existing_vm,
         })
     }
 
-    pub fn name(&self) -> &str {
-        &self.spec.name
+    pub fn instance_id(&self) -> &str {
+        &self.spec.instance_id
     }
 
     pub fn spec(&self) -> &VmSpec {
         &self.spec
     }
 
-    pub fn host_socket(&self) -> &Path {
-        &self.spec.shell_service.host_socket
+    /// The loopback host port the declared service is mapped to, if any.
+    pub fn host_port(&self) -> Option<u16> {
+        self.spec
+            .service
+            .as_ref()
+            .and_then(|service| service.host_port)
     }
 
     pub fn reused_existing_vm(&self) -> bool {
         self.reused_existing_vm
     }
 
+    /// Strong stop: terminate the VM's process subtree, wait for the VM to be
+    /// gone, verify the loopback service port is closed (when a service is
+    /// declared), then write a stop guard (tombstone) that blocks a delayed or
+    /// duplicate start until it is explicitly cleared.
+    ///
+    /// Returns `Ok` only after the termination is confirmed. On failure the
+    /// resource stays reserved: no guard is written and storage is untouched.
     pub fn stop(&self) -> Result<()> {
-        let result = self.manager.stop().map_err(WorkerError::from);
-        self.endpoint.shutdown();
-        result
+        self.stop_with_policy(StopPolicy::default())
+    }
+
+    /// Strong stop with an explicit confirmation policy (tests use a short
+    /// timeout).
+    pub fn stop_with_policy(&self, policy: StopPolicy) -> Result<()> {
+        self.confirm_stop(policy, StopGuardReason::Stopped)
+    }
+
+    /// Strong stop + storage wipe, so a later start begins clean. The wipe
+    /// happens only after the termination is confirmed; an unconfirmed stop
+    /// leaves storage intact. The stop guard is written before the wipe and
+    /// lives outside the VM's data directory, so the wipe cannot remove it.
+    pub fn destroy(&self) -> Result<()> {
+        self.destroy_with_policy(StopPolicy::default())
+    }
+
+    /// Strong stop + storage wipe with an explicit confirmation policy.
+    pub fn destroy_with_policy(&self, policy: StopPolicy) -> Result<()> {
+        self.confirm_stop(policy, StopGuardReason::Destroyed)?;
+        self.instance.cleanup_storage();
+        Ok(())
+    }
+
+    /// The strong-stop sequence for this VM (see [`confirm_stop`]).
+    fn confirm_stop(&self, policy: StopPolicy, reason: StopGuardReason) -> Result<()> {
+        confirm_stop(
+            self.instance.as_ref(),
+            self.instance_id(),
+            self.host_port(),
+            policy,
+            &self.guards,
+            reason,
+        )
     }
 
     /// Leave the named VM running after this process exits.
-    ///
-    /// The worker-owned shell endpoint is closed because it is process-local.
-    /// A later worker process can reconnect to the VM and create a new endpoint.
     pub fn detach(&self) {
-        self.endpoint.stop_accepting();
-        self.manager.detach();
+        self.instance.detach();
     }
+}
+
+/// The strong-stop sequence, operating on any attached VM instance. Every
+/// step must succeed; a failure at any step aborts before the guard is
+/// written and before storage is touched.
+pub fn confirm_stop(
+    instance: &dyn VmInstance,
+    instance_id: &str,
+    host_port: Option<u16>,
+    policy: StopPolicy,
+    guards: &StopGuardStore,
+    reason: StopGuardReason,
+) -> Result<()> {
+    // 1. Terminate the process subtree. SmolVM performs an
+    //    identity-verified kill (PID + start time, vsock ack, or the
+    //    unique boot-config cmdline match), SIGTERM then SIGKILL, and
+    //    waits for exit; a still-alive process is an error.
+    if let Err(error) = instance.stop() {
+        return Err(WorkerError::StopNotConfirmed {
+            instance_id: instance_id.to_string(),
+            detail: format!("stop failed: {error}"),
+        });
+    }
+    // 2. Wait for the VM to be gone (agent unreachable / process dead).
+    wait_for_vm_gone(instance, instance_id, policy)?;
+    // 3. Verify the loopback service port is closed (when a service is
+    //    declared). A still-open port means the VM's process is not fully
+    //    gone.
+    if let Some(host_port) = host_port {
+        check_host_port_closed(instance_id, host_port)?;
+    }
+    // 4. Write the tombstone (atomic, fsynced) that blocks a delayed or
+    //    duplicate start until it is explicitly cleared.
+    let guard = StopGuard {
+        instance_id: instance_id.to_string(),
+        stopped_at: SystemTime::now(),
+        reason,
+    };
+    guards.write(&guard).map_err(|error| WorkerError::StopGuardWriteFailed {
+        instance_id: instance_id.to_string(),
+        detail: error.to_string(),
+    })?;
+    Ok(())
 }
 
 impl Drop for ProvisionedVm {
     fn drop(&mut self) {
-        if !self.manager.is_detached() {
-            let _ = self.manager.stop();
-            self.endpoint.shutdown();
-        } else {
-            self.endpoint.stop_accepting();
+        if !self.instance.is_detached() {
+            let _ = self.instance.stop();
         }
     }
 }
 
-fn finish_start(manager: &AgentManager, spec: &VmSpec) -> Result<()> {
-    let mut client = manager.connect()?;
+fn finish_start(
+    instance: &dyn VmInstance,
+    image: &ResolvedImage,
+    instance_id: &str,
+    reused_existing_vm: bool,
+) -> Result<()> {
+    let mut client = instance.connect()?;
     client.ping()?;
-    // Pull through the SmolVM agent rather than treating an OCI reference as a
-    // VM rootfs path. This is the important distinction from the low-level
-    // VmConfig API: Alpine is prepared as an OCI workload on the agent's
-    // storage disk and can then be run with RunConfig.
-    client.pull_with_registry_config(&spec.image)?;
+    // Pull the resolved local reference (not a registry ref): the guest reads
+    // the virtiofs-mounted packed layers and skips any network pull.
+    client.pull(&image.reference)?;
+    // Start the image's ENTRYPOINT in the background (detached) so it persists
+    // for the VM's lifetime. A fresh start has no running container yet; a
+    // reconnect reuses the already-running one, so skip the run there.
+    if !reused_existing_vm {
+        client.run(&image.reference, instance_id)?;
+    }
     Ok(())
 }
 
-fn cleanup_failed_start(manager: &AgentManager, reused_existing_vm: bool) {
+/// Fail fast if the reserved host port is already bound by another process
+/// (e.g. a leftover VM), so a port collision is a clear up-front error instead
+/// of a late boot failure deep in the virtio-net runtime. Probes the loopback
+/// address the virtio-net publisher binds; the probe is released immediately, so
+/// a concurrent bind in the tiny window before the VM starts would still surface
+/// as the runtime's own `Address in use` error (a rare race, acceptable).
+fn check_host_port_free(host_port: u16) -> Result<()> {
+    match std::net::TcpListener::bind(("127.0.0.1", host_port)) {
+        Ok(_probe) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => Err(WorkerError::InvalidSpec(
+            format!(
+                "host port {host_port} is already in use; pick another port in the reserved range (40000-40099) or stop the VM using it"
+            ),
+        )),
+        Err(error) => Err(WorkerError::Io(error)),
+    }
+}
+
+/// Wait until the VM is gone (agent unreachable / process dead), bounded by
+/// the policy's `confirm_timeout`.
+fn wait_for_vm_gone(instance: &dyn VmInstance, instance_id: &str, policy: StopPolicy) -> Result<()> {
+    let deadline = Instant::now() + policy.confirm_timeout;
+    loop {
+        if !instance.try_connect_existing() {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(WorkerError::StopNotConfirmed {
+                instance_id: instance_id.to_string(),
+                detail: format!("VM still reachable after {:?}", policy.confirm_timeout),
+            });
+        }
+        std::thread::sleep(policy.poll_interval);
+    }
+}
+
+/// Verify the loopback service port is closed: a connection attempt must be
+/// refused. Any other outcome (still listening, or a probe error) is
+/// fail-closed: the VM is not confirmed gone.
+fn check_host_port_closed(instance_id: &str, host_port: u16) -> Result<()> {
+    match TcpStream::connect(("127.0.0.1", host_port)) {
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => Ok(()),
+        Ok(_still_listening) => Err(WorkerError::StopNotConfirmed {
+            instance_id: instance_id.to_string(),
+            detail: format!("host port {host_port} is still open"),
+        }),
+        Err(error) => Err(WorkerError::StopNotConfirmed {
+            instance_id: instance_id.to_string(),
+            detail: format!("host port {host_port} probe failed: {error}"),
+        }),
+    }
+}
+
+fn cleanup_failed_start(instance: &dyn VmInstance, reused_existing_vm: bool) {
     if reused_existing_vm {
         return;
     }
-    let Err(error) = manager.stop() else { return };
-    tracing::warn!(%error, "failed to clean up VM after startup failure");
-}
-
-struct ShellEndpoint {
-    inner: Arc<ShellEndpointInner>,
-}
-
-struct ShellEndpointInner {
-    stop: AtomicBool,
-    active_sessions: Arc<AtomicUsize>,
-    host_socket: PathBuf,
-    accept_thread: Mutex<Option<thread::JoinHandle<()>>>,
-    session_threads: Mutex<Vec<thread::JoinHandle<()>>>,
-    manager: Arc<AgentManager>,
-    image: String,
-    shell_path: PathBuf,
-    tty: bool,
-}
-
-impl ShellEndpoint {
-    fn start(manager: Arc<AgentManager>, spec: &VmSpec) -> Result<Self> {
-        prepare_host_socket_path(&spec.shell_service.host_socket)?;
-        let listener = UnixListener::bind(&spec.shell_service.host_socket)?;
-        if let Err(error) = fs::set_permissions(
-            &spec.shell_service.host_socket,
-            fs::Permissions::from_mode(0o600),
-        ) {
-            remove_socket_if_owned(&spec.shell_service.host_socket);
-            return Err(error.into());
-        }
-        if let Err(error) = listener.set_nonblocking(true) {
-            remove_socket_if_owned(&spec.shell_service.host_socket);
-            return Err(error.into());
-        }
-
-        let inner = Arc::new(ShellEndpointInner {
-            stop: AtomicBool::new(false),
-            active_sessions: Arc::new(AtomicUsize::new(0)),
-            host_socket: spec.shell_service.host_socket.clone(),
-            accept_thread: Mutex::new(None),
-            session_threads: Mutex::new(Vec::new()),
-            manager,
-            image: spec.image.clone(),
-            shell_path: spec.shell_service.shell_path.clone(),
-            tty: spec.shell_service.tty,
-        });
-
-        let thread_inner = Arc::clone(&inner);
-        let accept_thread = thread::Builder::new()
-            .name("ainigma-shell-endpoint".to_string())
-            .spawn(move || accept_connections(listener, thread_inner))
-            .map_err(|error| {
-                remove_socket_if_owned(&spec.shell_service.host_socket);
-                WorkerError::from(error)
-            })?;
-        *inner
-            .accept_thread
-            .lock()
-            .expect("accept thread lock poisoned") = Some(accept_thread);
-
-        Ok(Self { inner })
-    }
-
-    fn stop_accepting(&self) {
-        if self.inner.stop.swap(true, Ordering::SeqCst) {
-            return;
-        }
-
-        // Wake a non-blocking accept loop promptly. The connection is dropped
-        // immediately and is never treated as a shell session.
-        let _ = UnixStream::connect(&self.inner.host_socket);
-
-        if let Some(thread) = self
-            .inner
-            .accept_thread
-            .lock()
-            .expect("accept thread lock poisoned")
-            .take()
-        {
-            let _ = thread.join();
-        }
-        remove_socket_if_owned(&self.inner.host_socket);
-    }
-
-    fn shutdown(&self) {
-        self.stop_accepting();
-        let sessions = self
-            .inner
-            .session_threads
-            .lock()
-            .expect("session thread lock poisoned")
-            .drain(..)
-            .collect::<Vec<_>>();
-        for session in sessions {
-            let _ = session.join();
-        }
+    if let Err(error) = instance.stop() {
+        tracing::warn!(%error, "failed to clean up VM after startup failure");
     }
 }
 
-fn accept_connections(listener: UnixListener, endpoint: Arc<ShellEndpointInner>) {
-    while !endpoint.stop.load(Ordering::Acquire) {
-        reap_finished_sessions(&endpoint);
-        match listener.accept() {
-            Ok((stream, _)) => {
-                if endpoint.stop.load(Ordering::Acquire) {
-                    break;
-                }
-                let Some(permit) =
-                    SessionPermit::try_acquire(Arc::clone(&endpoint.active_sessions))
-                else {
-                    reject_busy_connection(stream);
-                    continue;
-                };
-                let session_endpoint = Arc::clone(&endpoint);
-                match thread::Builder::new()
-                    .name("ainigma-shell-session".to_string())
-                    .spawn(move || serve_connection(stream, session_endpoint, permit))
-                {
-                    Ok(session) => endpoint
-                        .session_threads
-                        .lock()
-                        .expect("session thread lock poisoned")
-                        .push(session),
-                    Err(error) => tracing::warn!(%error, "failed to spawn shell session"),
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(ACCEPT_POLL_INTERVAL);
-            }
-            Err(error) => {
-                if !endpoint.stop.load(Ordering::Acquire) {
-                    tracing::warn!(%error, "shell endpoint accept failed");
-                }
-                break;
-            }
-        }
-    }
-}
-
-fn reap_finished_sessions(endpoint: &ShellEndpointInner) {
-    let mut sessions = endpoint
-        .session_threads
-        .lock()
-        .expect("session thread lock poisoned");
-    let mut running = Vec::with_capacity(sessions.len());
-    for session in sessions.drain(..) {
-        if session.is_finished() {
-            let _ = session.join();
-        } else {
-            running.push(session);
-        }
-    }
-    *sessions = running;
-}
-
-fn reject_busy_connection(mut stream: UnixStream) {
-    let _ = stream.write_all(b"AINIGMA_BUSY\n");
-    let _ = stream.shutdown(std::net::Shutdown::Both);
-}
-
-struct SessionPermit {
-    active_sessions: Arc<AtomicUsize>,
-}
-
-impl SessionPermit {
-    fn try_acquire(active_sessions: Arc<AtomicUsize>) -> Option<Self> {
-        let mut current = active_sessions.load(Ordering::Acquire);
-        loop {
-            if current >= MAX_ACTIVE_SHELL_SESSIONS_PER_VM {
-                return None;
-            }
-            match active_sessions.compare_exchange_weak(
-                current,
-                current + 1,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return Some(Self { active_sessions }),
-                Err(observed) => current = observed,
-            }
-        }
-    }
-}
-
-impl Drop for SessionPermit {
-    fn drop(&mut self) {
-        self.active_sessions.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-fn serve_connection(stream: UnixStream, endpoint: Arc<ShellEndpointInner>, _permit: SessionPermit) {
-    let mut output_stream = stream;
-    let input_stream = match output_stream.try_clone() {
-        Ok(stream) => stream,
-        Err(error) => {
-            tracing::debug!(%error, "failed to clone shell connection");
-            return;
-        }
-    };
-    let (input_sender, input_receiver) = mpsc::channel();
-    // Keep the channel connected after the host half-closes. SmolVM's
-    // interactive I/O loop treats a disconnected input channel as an
-    // abandoned session, while an explicit Eof event is allowed to drain the
-    // command's final output.
-    let input_channel_guard = input_sender.clone();
-    let input_thread = match thread::Builder::new()
-        .name("ainigma-shell-input".to_string())
-        .spawn(move || read_connection_input(input_stream, input_sender))
-    {
-        Ok(thread) => thread,
-        Err(error) => {
-            let _ = output_stream.shutdown(std::net::Shutdown::Both);
-            tracing::debug!(%error, "failed to spawn shell input reader");
-            return;
-        }
-    };
-
-    let result = (|| -> Result<()> {
-        let mut client = endpoint.manager.connect()?;
-        let command = vec![endpoint.shell_path.display().to_string()];
-        let config = RunConfig::new(endpoint.image.clone(), command).with_tty(endpoint.tty);
-
-        let mut output_error = None;
-        client
-            .run_interactive_io(config, input_receiver, |output| {
-                let bytes = match output {
-                    InteractiveOutput::Stdout(bytes) | InteractiveOutput::Stderr(bytes) => bytes,
-                };
-                if output_error.is_none()
-                    && let Err(error) = output_stream.write_all(&bytes)
-                {
-                    output_error = Some(error);
-                }
-            })
-            .map_err(WorkerError::from)?;
-
-        drop(input_channel_guard);
-        if let Some(error) = output_error {
-            return Err(WorkerError::Io(error));
-        }
-        Ok(())
-    })();
-
-    // Ensure a reader blocked on the host connection wakes after the OCI
-    // session exits. The input thread is best-effort; the shell session has
-    // already completed from the endpoint's perspective.
-    let _ = output_stream.shutdown(std::net::Shutdown::Both);
-    let _ = input_thread.join();
-
-    if let Err(error) = result {
-        tracing::debug!(%error, "shell session ended with an error");
-    }
-}
-
-fn read_connection_input(mut stream: UnixStream, sender: mpsc::Sender<InteractiveInput>) {
-    let mut buffer = [0u8; 16 * 1024];
-    loop {
-        match stream.read(&mut buffer) {
-            Ok(0) => {
-                let _ = sender.send(InteractiveInput::Eof);
-                return;
-            }
-            Ok(read) => {
-                if sender
-                    .send(InteractiveInput::Stdin(buffer[..read].to_vec()))
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(error) => {
-                tracing::debug!(%error, "shell input read failed");
-                let _ = sender.send(InteractiveInput::Eof);
-                return;
-            }
-        }
-    }
-}
-
-fn prepare_host_socket_parent(name: &str, host_socket: &Path) -> Result<()> {
-    let expected_parent = managed_socket_dir(name);
-    if host_socket.parent() != Some(expected_parent.as_path()) {
-        return Err(WorkerError::InvalidSpec(format!(
-            "host socket must be inside {}",
-            expected_parent.display()
-        )));
-    }
-    ensure_private_directory(&managed_socket_root())?;
-    ensure_private_directory(&expected_parent)?;
-    Ok(())
-}
-
-fn ensure_private_directory(path: &Path) -> Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => {
-            if !metadata.file_type().is_dir() {
-                return Err(WorkerError::InvalidSpec(format!(
-                    "managed socket path {} is not a directory",
-                    path.display()
-                )));
-            }
-            if metadata.uid() != unsafe { libc::geteuid() } {
-                return Err(WorkerError::InvalidSpec(format!(
-                    "managed socket directory {} is not owned by the worker user",
-                    path.display()
-                )));
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir(path)?;
-        }
-        Err(error) => return Err(error.into()),
-    }
-
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    Ok(())
-}
-
-fn prepare_host_socket_path(host_socket: &Path) -> Result<()> {
-    match fs::symlink_metadata(host_socket) {
-        Ok(metadata) if metadata.file_type().is_socket() => {
-            if UnixStream::connect(host_socket).is_ok() {
-                return Err(WorkerError::InvalidSpec(format!(
-                    "host socket path {} is already in use",
-                    host_socket.display()
-                )));
-            }
-            fs::remove_file(host_socket)?;
-        }
-        Ok(_) => {
-            return Err(WorkerError::InvalidSpec(format!(
-                "host socket path {} already exists and is not a Unix socket",
-                host_socket.display()
-            )));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
-    Ok(())
-}
-
-fn remove_socket_if_owned(host_socket: &Path) {
-    match fs::symlink_metadata(host_socket) {
-        Ok(metadata) if metadata.file_type().is_socket() => {
-            if let Err(error) = fs::remove_file(host_socket) {
-                tracing::debug!(%error, path = %host_socket.display(), "failed to remove shell socket");
-            }
-        }
-        Ok(_) | Err(_) => {}
-    }
-}
+// ============================================================================
+// Tests (run the full provisioning logic without a real VM)
+// ============================================================================
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{
+        DEFAULT_LIFETIME, ResourceSpec, ServiceSpec, VmSpec,
+    };
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A backend that records calls and returns canned results, so the full
+    /// `ProvisionedVm::start` orchestration runs without a real microVM.
+    #[derive(Default)]
+    struct FakeRecord {
+        calls: Vec<String>,
+        start_ports: Option<Vec<PortMapping>>,
+        start_ref: Option<String>,
+        pull_ref: Option<String>,
+        run_ref: Option<String>,
+        run_overlay: Option<String>,
+    }
+
+    /// Simulated VM liveness and stop behavior.
+    struct FakeVmState {
+        /// A VM with this name is running and reachable.
+        running: bool,
+        /// `stop()` returns an error (SmolVM could not confirm the kill).
+        stop_fails: bool,
+        /// `stop()` returns Ok but the VM stays reachable (stuck teardown).
+        stop_blocks: bool,
+    }
+
+    struct FakeVmBackend {
+        record: Arc<Mutex<FakeRecord>>,
+        state: Arc<Mutex<FakeVmState>>,
+    }
+
+    struct FakeVmInstance {
+        record: Arc<Mutex<FakeRecord>>,
+        state: Arc<Mutex<FakeVmState>>,
+        detached: Arc<AtomicBool>,
+    }
+
+    struct FakeVmClient {
+        record: Arc<Mutex<FakeRecord>>,
+    }
+
+    impl VmBackend for FakeVmBackend {
+        fn attach(&self, spec: &VmSpec) -> Result<Arc<dyn VmInstance>> {
+            self.record
+                .lock()
+                .unwrap()
+                .calls
+                .push(format!("attach:{}", spec.instance_id));
+            Ok(Arc::new(FakeVmInstance {
+                record: Arc::clone(&self.record),
+                state: Arc::clone(&self.state),
+                detached: Arc::new(AtomicBool::new(false)),
+            }))
+        }
+
+        fn enumerate_running(&self) -> Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+    }
+
+    impl VmInstance for FakeVmInstance {
+        fn try_connect_existing(&self) -> bool {
+            self.record
+                .lock()
+                .unwrap()
+                .calls
+                .push("try_connect_existing".to_string());
+            self.state.lock().unwrap().running
+        }
+        fn resources_match(&self, _resources: &VmResources) -> bool {
+            self.record
+                .lock()
+                .unwrap()
+                .calls
+                .push("resources_match".to_string());
+            true
+        }
+        fn mounts_match(&self) -> bool {
+            self.record
+                .lock()
+                .unwrap()
+                .calls
+                .push("mounts_match".to_string());
+            true
+        }
+        fn ports_match(&self, _ports: &[PortMapping]) -> bool {
+            self.record
+                .lock()
+                .unwrap()
+                .calls
+                .push("ports_match".to_string());
+            true
+        }
+        fn start(
+            &self,
+            _resources: &VmResources,
+            ports: &[PortMapping],
+            image: &ResolvedImage,
+        ) -> Result<()> {
+            let mut record = self.record.lock().unwrap();
+            record.calls.push("start".to_string());
+            record.start_ports = Some(ports.to_vec());
+            record.start_ref = Some(image.reference.clone());
+            drop(record);
+            self.state.lock().unwrap().running = true;
+            Ok(())
+        }
+        fn connect(&self) -> Result<Box<dyn VmClient>> {
+            self.record
+                .lock()
+                .unwrap()
+                .calls
+                .push("connect".to_string());
+            Ok(Box::new(FakeVmClient {
+                record: Arc::clone(&self.record),
+            }))
+        }
+        fn stop(&self) -> Result<()> {
+            self.record.lock().unwrap().calls.push("stop".to_string());
+            let mut state = self.state.lock().unwrap();
+            if state.stop_fails {
+                return Err(WorkerError::SmolVm(smolvm::Error::agent(
+                    "stop (fake)",
+                    "simulated: process still alive after stop attempts",
+                )));
+            }
+            if !state.stop_blocks {
+                state.running = false;
+            }
+            Ok(())
+        }
+        fn cleanup_storage(&self) {
+            self.record
+                .lock()
+                .unwrap()
+                .calls
+                .push("cleanup_storage".to_string());
+        }
+        fn detach(&self) {
+            self.record.lock().unwrap().calls.push("detach".to_string());
+            self.detached.store(true, Ordering::SeqCst);
+        }
+        fn is_detached(&self) -> bool {
+            self.detached.load(Ordering::SeqCst)
+        }
+    }
+
+    impl VmClient for FakeVmClient {
+        fn ping(&mut self) -> Result<()> {
+            self.record.lock().unwrap().calls.push("ping".to_string());
+            Ok(())
+        }
+        fn pull(&mut self, reference: &str) -> Result<()> {
+            let mut record = self.record.lock().unwrap();
+            record.calls.push("pull".to_string());
+            record.pull_ref = Some(reference.to_string());
+            Ok(())
+        }
+        fn run(&mut self, reference: &str, persistent_overlay_id: &str) -> Result<()> {
+            let mut record = self.record.lock().unwrap();
+            record.calls.push("run".to_string());
+            record.run_ref = Some(reference.to_string());
+            record.run_overlay = Some(persistent_overlay_id.to_string());
+            Ok(())
+        }
+        fn prepare_overlay(&mut self, image: &str, workload_id: &str) -> Result<OverlayInfo> {
+            self.record
+                .lock()
+                .unwrap()
+                .calls
+                .push(format!("prepare_overlay:{image}:{workload_id}"));
+            Ok(OverlayInfo {
+                rootfs_path: "/rootfs".to_string(),
+                upper_path: "/upper".to_string(),
+                work_path: "/work".to_string(),
+            })
+        }
+    }
+
+    fn unique_name() -> String {
+        format!(
+            "test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )
+    }
+
+    fn make_temp_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(unique_name());
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    fn spec_with(image: crate::config::ImageRef, instance_id: &str) -> VmSpec {
+        VmSpec {
+            instance_id: instance_id.to_string(),
+            assignment_id: "demo-assignment".to_string(),
+            image,
+            resources: ResourceSpec::default(),
+            service: None,
+            lifetime: DEFAULT_LIFETIME,
+        }
+    }
+
+    /// Everything a test needs: the started VM, the call record, the simulated
+    /// VM state, and the stop-guard store (a per-test temp directory).
+    struct FakeEnv {
+        vm: ProvisionedVm,
+        record: Arc<Mutex<FakeRecord>>,
+        state: Arc<Mutex<FakeVmState>>,
+        guards: StopGuardStore,
+    }
+
+    fn start_with_fake(spec: VmSpec, running: bool) -> FakeEnv {
+        start_with_fake_state(spec, FakeVmState {
+            running,
+            stop_fails: false,
+            stop_blocks: false,
+        })
+    }
+
+    fn start_with_fake_state(spec: VmSpec, state: FakeVmState) -> FakeEnv {
+        let dir = make_temp_dir();
+        let guards = StopGuardStore::new(dir);
+        let record = Arc::new(Mutex::new(FakeRecord::default()));
+        let state = Arc::new(Mutex::new(state));
+        let backend = FakeVmBackend {
+            record: Arc::clone(&record),
+            state: Arc::clone(&state),
+        };
+        let vm = ProvisionedVm::start_with_backend(spec, Arc::new(backend), guards.clone())
+            .expect("start should succeed");
+        FakeEnv {
+            vm,
+            record,
+            state,
+            guards,
+        }
+    }
+
+    /// A free port in the worker-owned reserved range, for real-socket tests.
+    fn free_reserved_port() -> u16 {
+        for port in crate::config::PORT_RANGE_START
+            ..crate::config::PORT_RANGE_START + crate::config::PORT_RANGE_SIZE
+        {
+            if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+                return port;
+            }
+        }
+        panic!("no free port in the reserved range");
+    }
 
     #[test]
-    fn only_one_shell_session_can_hold_a_vm_permit() {
-        let active_sessions = Arc::new(AtomicUsize::new(0));
-        let permit = SessionPermit::try_acquire(Arc::clone(&active_sessions))
-            .expect("the first shell session should be admitted");
+    fn start_new_vm_stages_image_and_pulls_resolved_reference() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake(spec, false);
 
-        assert!(SessionPermit::try_acquire(Arc::clone(&active_sessions)).is_none());
+        let record = env.record.lock().unwrap();
+        assert!(record.calls.iter().any(|c| c.starts_with("attach:")), "attach");
+        assert!(record.calls.contains(&"start".to_string()), "start a new VM");
+        assert!(record.calls.contains(&"ping".to_string()), "ping");
+        assert!(record.calls.contains(&"pull".to_string()), "pull");
+        // No reconnect path for a fresh VM.
+        assert!(!record.calls.contains(&"resources_match".to_string()), "no resources_match");
+        // The pull uses the resolved local reference, not the raw dir path.
+        let pull_ref = record.pull_ref.clone().unwrap();
+        assert!(pull_ref.starts_with("local-dir:"), "pull ref: {pull_ref}");
+        let start_ref = record.start_ref.clone().unwrap();
+        assert_eq!(pull_ref, start_ref, "start and pull use the same reference");
+        // No service declared => no port mapping.
+        assert!(
+            record.start_ports.clone().unwrap().is_empty(),
+            "no service => no port mapping"
+        );
+        drop(record);
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
 
-        drop(permit);
-        assert!(SessionPermit::try_acquire(active_sessions).is_some());
+    #[test]
+    fn start_existing_vm_reconnects_without_starting() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake(spec, true);
+
+        assert!(env.vm.reused_existing_vm(), "should report a reused VM");
+        let record = env.record.lock().unwrap();
+        assert!(record.calls.contains(&"try_connect_existing".to_string()));
+        assert!(record.calls.contains(&"resources_match".to_string()), "verify resources");
+        assert!(record.calls.contains(&"mounts_match".to_string()), "verify mounts");
+        assert!(record.calls.contains(&"ports_match".to_string()), "verify ports");
+        assert!(record.calls.contains(&"ping".to_string()));
+        assert!(record.calls.contains(&"pull".to_string()));
+        assert!(!record.calls.contains(&"start".to_string()), "must not start an existing VM");
+        drop(record);
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn start_passes_port_mapping_for_declared_service() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let mut spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        spec.service = Some(ServiceSpec {
+            guest_port: 31337,
+            host_port: Some(40000),
+        });
+        let env = start_with_fake(spec, false);
+
+        let record = env.record.lock().unwrap();
+        let ports = record.start_ports.clone().unwrap();
+        assert_eq!(ports.len(), 1, "one mapping for one service");
+        assert_eq!(ports[0].host, 40000);
+        assert_eq!(ports[0].guest, 31337);
+        drop(record);
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn host_port_accessor_returns_service_host_port() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let mut spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        spec.service = Some(ServiceSpec {
+            guest_port: 31337,
+            host_port: Some(40001),
+        });
+        let env = start_with_fake(spec, false);
+        assert_eq!(env.vm.host_port(), Some(40001));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn check_host_port_free_detects_a_bound_port() {
+        // Bind a port (the OS assigns a free one), verify the check flags it as
+        // in use, then release it and verify the check passes.
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind a free port");
+        let port = listener.local_addr().unwrap().port();
+        let err = check_host_port_free(port).expect_err("a bound port must be detected as in use");
+        assert!(err.to_string().contains("already in use"));
+        drop(listener);
+        check_host_port_free(port).expect("the port is free after the listener is dropped");
+    }
+
+    #[test]
+    fn start_runs_the_image_entrypoint_on_a_fresh_start() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake(spec, false);
+        let record = env.record.lock().unwrap();
+        assert!(
+            record.calls.contains(&"run".to_string()),
+            "a fresh start must run the entrypoint"
+        );
+        assert_eq!(
+            record.run_overlay.as_deref(),
+            Some(name.as_str()),
+            "the run is keyed by the instance id"
+        );
+        drop(record);
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn start_does_not_rerun_the_entrypoint_on_reconnect() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake(spec, true);
+        let record = env.record.lock().unwrap();
+        assert!(
+            !record.calls.contains(&"run".to_string()),
+            "a reconnect must not rerun the entrypoint"
+        );
+        drop(record);
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    fn fresh_fake_backend(running: bool) -> Arc<dyn VmBackend> {
+        Arc::new(FakeVmBackend {
+            record: Arc::new(Mutex::new(FakeRecord::default())),
+            state: Arc::new(Mutex::new(FakeVmState {
+                running,
+                stop_fails: false,
+                stop_blocks: false,
+            })),
+        })
+    }
+
+    /// A short confirmation policy so a stuck stop fails quickly in tests.
+    fn short_stop_policy() -> StopPolicy {
+        StopPolicy {
+            confirm_timeout: Duration::from_millis(200),
+            poll_interval: Duration::from_millis(20),
+        }
+    }
+
+    #[test]
+    fn destroy_stops_wipes_storage_and_writes_guard() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake(spec, false);
+
+        env.vm.destroy().expect("destroy should succeed");
+        let record = env.record.lock().unwrap();
+        assert!(record.calls.contains(&"stop".to_string()), "stop");
+        assert!(record.calls.contains(&"cleanup_storage".to_string()), "wipe storage");
+        // The wipe happens only after the confirmed stop.
+        let stop_idx = record.calls.iter().position(|c| c == "stop").unwrap();
+        let wipe_idx = record
+            .calls
+            .iter()
+            .position(|c| c == "cleanup_storage")
+            .unwrap();
+        assert!(stop_idx < wipe_idx, "stop before wipe");
+        drop(record);
+        let guard = env
+            .guards
+            .load(&name)
+            .expect("guard load")
+            .expect("guard should be written");
+        assert_eq!(guard.reason, StopGuardReason::Destroyed, "guard reason");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn stop_confirms_gone_and_writes_guard() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake(spec, false);
+        assert!(env.state.lock().unwrap().running, "VM is running before stop");
+
+        env.vm.stop().expect("stop should succeed");
+
+        assert!(!env.state.lock().unwrap().running, "VM is gone after stop");
+        let guard = env
+            .guards
+            .load(&name)
+            .expect("guard load")
+            .expect("guard should be written");
+        assert_eq!(guard.instance_id, name);
+        assert_eq!(guard.reason, StopGuardReason::Stopped, "guard reason");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn stop_is_idempotent() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake(spec, false);
+
+        env.vm.stop().expect("first stop should succeed");
+        env.vm.stop().expect("a second stop should also succeed");
+        assert!(env.guards.load(&name).unwrap().is_some(), "guard present");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn stop_fails_when_the_stop_call_fails() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake_state(
+            spec,
+            FakeVmState {
+                running: true,
+                stop_fails: true,
+                stop_blocks: false,
+            },
+        );
+
+        let error = env
+            .vm
+            .stop_with_policy(short_stop_policy())
+            .expect_err("an unconfirmed stop must fail");
+        assert!(matches!(error, WorkerError::StopNotConfirmed { .. }), "error: {error}");
+        assert!(env.state.lock().unwrap().running, "the VM stays reserved");
+        assert!(env.guards.load(&name).unwrap().is_none(), "no guard written");
+        let record = env.record.lock().unwrap();
+        assert!(
+            !record.calls.contains(&"cleanup_storage".to_string()),
+            "storage untouched"
+        );
+        drop(record);
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn stop_fails_when_the_vm_stays_reachable() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake_state(
+            spec,
+            FakeVmState {
+                running: true,
+                stop_fails: false,
+                stop_blocks: true,
+            },
+        );
+
+        let error = env
+            .vm
+            .stop_with_policy(short_stop_policy())
+            .expect_err("a stuck stop must fail at the timeout");
+        assert!(matches!(error, WorkerError::StopNotConfirmed { .. }), "error: {error}");
+        assert!(env.guards.load(&name).unwrap().is_none(), "no guard written");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn stop_fails_while_the_service_port_is_still_open() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let host_port = free_reserved_port();
+        let mut spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        spec.service = Some(ServiceSpec {
+            guest_port: 31337,
+            host_port: Some(host_port),
+        });
+        let env = start_with_fake(spec, false);
+
+        // Simulate the VM's publisher still holding the loopback port.
+        let listener = std::net::TcpListener::bind(("127.0.0.1", host_port))
+            .expect("bind the host port");
+
+        let error = env.vm.stop().expect_err("a still-open port must fail the stop");
+        assert!(matches!(error, WorkerError::StopNotConfirmed { .. }), "error: {error}");
+        assert!(env.guards.load(&name).unwrap().is_none(), "no guard written");
+
+        // The publisher dies: the port is released, the stop confirms.
+        drop(listener);
+        env.vm.stop().expect("stop should succeed once the port is closed");
+        assert!(env.guards.load(&name).unwrap().is_some(), "guard written");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn destroy_keeps_storage_when_the_stop_is_unconfirmed() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake_state(
+            spec,
+            FakeVmState {
+                running: true,
+                stop_fails: false,
+                stop_blocks: true,
+            },
+        );
+
+        env.vm
+            .destroy_with_policy(short_stop_policy())
+            .expect_err("an unconfirmed destroy must fail");
+        let record = env.record.lock().unwrap();
+        assert!(
+            !record.calls.contains(&"cleanup_storage".to_string()),
+            "storage stays intact when the stop is unconfirmed"
+        );
+        drop(record);
+        assert!(env.guards.load(&name).unwrap().is_none(), "no guard written");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn start_is_blocked_by_a_guard_until_it_is_cleared() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake(spec.clone(), false);
+        env.vm.stop().expect("stop writes the guard");
+
+        // A delayed or duplicate start is blocked.
+        let error = match ProvisionedVm::start_with_backend(
+            spec.clone(),
+            fresh_fake_backend(false),
+            env.guards.clone(),
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("a guarded start must be blocked"),
+        };
+        assert!(matches!(error, WorkerError::StopGuardActive { .. }), "error: {error}");
+
+        // An explicit clear unblocks it.
+        env.guards.clear(&name).expect("clear the guard");
+        ProvisionedVm::start_with_backend(spec, fresh_fake_backend(false), env.guards.clone())
+            .expect("start succeeds after the guard is cleared");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn start_is_blocked_by_a_guard_even_when_the_vm_is_running() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake(spec.clone(), false);
+        env.vm.stop().expect("stop writes the guard");
+        // Simulate an out-of-band restart: the VM is running again, but the
+        // guard was never cleared.
+        env.state.lock().unwrap().running = true;
+
+        let error = match ProvisionedVm::start_with_backend(
+            spec,
+            fresh_fake_backend(true),
+            env.guards.clone(),
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("a stale guard must block even a running VM (fail-closed)"),
+        };
+        assert!(matches!(error, WorkerError::StopGuardActive { .. }), "error: {error}");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
+    }
+
+    #[test]
+    fn start_is_blocked_by_an_unreadable_guard() {
+        let name = unique_name();
+        let dir = make_temp_dir();
+        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), &name);
+        let env = start_with_fake(spec.clone(), false);
+        // Corrupt the guard file.
+        std::fs::write(env.guards.path(&name).unwrap(), b"not json")
+            .expect("corrupt the guard");
+
+        let error = match ProvisionedVm::start_with_backend(
+            spec,
+            fresh_fake_backend(false),
+            env.guards.clone(),
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("an unreadable guard must block (fail-closed)"),
+        };
+        assert!(matches!(error, WorkerError::StopGuardUnreadable { .. }), "error: {error}");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(env.guards.dir()).ok();
     }
 }

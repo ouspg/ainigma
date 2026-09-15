@@ -46,9 +46,18 @@ Plan for turning the single-VM Step 1 proof into a durable microVM fleet manager
 - The `ainigma` crate builds the artifact (binaries, OCI image, custom instructions)
   with the correct flags tied to the correct learner; this may run on a different
   host VM.
-- This crate consumes the artifact: it pulls the admitted, digest-pinned OCI image
-  into the microVM and runs the image's own `ENTRYPOINT` + `CMD`. It never builds
-  or personalizes the artifact.
+- This crate consumes the artifact: it passes the admitted, digest-pinned OCI
+  image as a **start argument** — the host-side SmolVM pulls it and boots the VM
+  with it; the VM runs the image's own `ENTRYPOINT` + `CMD`. The image is
+  **never pulled inside the microVM**.
+- Image source is abstracted as `ImageRef` (`Tar` | `RootfsDir` | `Registry`),
+  which maps to the string SmolVM's `classify` expects. We **start with `Tar`**;
+  switching to an unpacked rootfs directory (`RootfsDir`, used as-is, no
+  extraction) is a one-line change.
+- Caching shortcut: SmolVM's `AgentClient::prepare_overlay(image, workload_id)`
+  gives a shared base image + per-workload overlay (the base is cached and
+  reused; only the per-learner delta is new). This replaces the full-size tar
+  re-stage once we move off the monolithic tar.
 
 ### Strong stop guarantee
 
@@ -78,6 +87,83 @@ teardown.
 
 ## Implementation plan (phased; each step is verified before the next)
 
+### Status (as of this pass)
+
+- **Phase 0 — done.** Mandatory `assignment_id`/`instance_id`, `service: Option<ServiceSpec>`,
+  reserved port range `40000`–`40099`, `lifetime` metadata.
+- **Image source — done (registry removed).** `ImageRef` is now `Tar | RootfsDir` only. Every
+  image (including the Alpine demo) is materialized on the host first: `ImageRef::resolve()`
+  stages a tar into SmolVM's content-addressed cache (or canonicalizes an unpacked dir) and
+  yields a `local:…` reference + `packed_layers_dir`, mounted via `LaunchFeatures.packed_layers_dir`.
+  No registry pull, no `--net` requirement. This replicates the SmolVM CLI `--image` path at
+  lib level. `AgentClient::prepare_overlay` (stable) is exposed on the `VmClient` seam as the
+  caching shortcut for later; the initial flow is the tar/dir path.
+- **Testability without a VM — done.** A `VmBackend`/`VmInstance`/`VmClient` seam; production
+  `SmolVmBackend` wraps `AgentManager`; a `#[cfg(test)]` fake drives the full `start`
+  orchestration (validate → resolve → attach → start/reconnect → ping → pull → endpoint) without
+  KVM.
+- **Phase 1.1 — done.** `VmSpec::port_mapping()` → `PortMapping{host,guest}` passed to
+  `start_with_full_config`; `ports_match` verified on reconnect; `host_port()` accessor;
+  `cleanup()` (stop + `cleanup_data_dir` storage wipe). `host_port` is required when a service
+  is declared (auto-allocation arrives with `PortAllocator`, Phase 3.1).
+- **Phase 1.2 — done.** Unix-socket shell removed (`ShellServiceSpec`, `ShellEndpoint`,
+  `shell_service`, `--socket`/`--shell`/`--tty`). Loopback TCP is the debug path; interactive
+  debugging is out-of-band via `smolvm machine exec <name>`.
+- **Phase 1.3 — done (verified on a real macOS microVM).**
+  - 1.3a (done): `--service GUEST_PORT:HOST_PORT` flag in the demo; `parse_service`
+    unit tests.
+  - 1.3b (done): neutral demo image — a raw-TCP **echo server** (`demo/`: Dockerfile +
+    `build.sh`), the shell's replacement; not a CTF workload.
+  - 1.3c (done): integration verified — custom OCI **tar mounts** (packed layers,
+    "skipping network pull"), **boots with the image ENTRYPOINT** (root cause was the
+    missing `run`; fixed via `run_container_detached`, empty command, keyed by
+    `instance_id`, fresh-start only), service **reachable on `127.0.0.1:<host_port>`**,
+    **reconnect finds the VM by `instance_id`** (no 2nd VM, no re-run), **auto-kill on
+    short lifetime** (stop + port freed). Also added the up-front host-port check.
+  - Image path decision: **keep the local tar/dir → virtiofs path** (no guest pull;
+    fully isolated). Registry-pull layer dedup is deferred (see TODO — not urgent while
+    images are ≤~100 MB).
+- **Phase 2 — done (verified without a VM, and on a real macOS microVM).** Strong stop/destroy: `stop()`/
+  `destroy()` confirm termination before reporting success — the process subtree
+  is gone (SmolVM's identity-verified SIGTERM→SIGKILL kill, then a bounded
+  poll of `try_connect_existing`) and the loopback service port is closed
+  (connection probe, when a service is declared). A confirmed stop writes a
+  **stop guard** (tombstone; atomic write + fsync, per-`instance_id` JSON in
+  `<smolvm cache>/ainigma-vm-worker/stop-guards`, outside the VM data dir so
+  `destroy`'s wipe cannot remove it) that blocks a delayed or duplicate
+  `start` until explicitly cleared. An unconfirmed stop fails, keeps the
+  resource reserved (no guard, storage untouched). `start` is fail-closed:
+  a guard blocks even when the VM is running (stale guard after an
+  out-of-band restart) or when the guard file is unreadable. `destroy()` =
+  confirmed stop + storage wipe (wipe only after confirmation). Verified with
+  the fake backend, including real loopback-socket port checks. Real-VM
+  verification (demo echo image, `--service 31337:40000`): lifetime-expiry
+  stop confirmed (process gone, port closed, guard JSON written), a same-id
+  start blocked by the guard with the guard's timestamp, an explicit clear
+  then a fresh start (no duplicate VM), a detached + reconnect start
+  ("reused", no guard while running), and the guard rewritten after the
+  final stop.
+- **Phase 3 — done (verified without a VM).** `VmSupervisor` fleet manager:
+  `PortAllocator` (3.1), the record/state/event model with execution state
+  tracked separately from cleanup state (3.2), control operations (3.3):
+  idempotent `start` (reconnect, guard-blocked, capacity-admitted, bounded by
+  a provisioning timeout — a hung boot/pull fails and the background
+  handle's drop stops any VM it booted), `stop`/`destroy` (Phase 2 strong
+  stop via re-attach; the manager is detached before drop so it can never
+  stop a VM it did not start), `restart` (confirmed clean of the old run,
+  explicit guard clear, fresh incarnation), `note_activity`,
+  `terminate_assignment`, `info`/`list`/`list_by_assignment`, `shutdown_all`;
+  `tick()` (3.4: liveness → `Died` kept reserved, lifetime/inactivity →
+  confirmed destroy); `recover()` + `shutdown_all()` (3.5: re-adopt /
+  quarantine / confirm-gone); capacity admission (3.6: per-VM caps +
+  aggregate host budget; unconfirmed stops keep the reservation). A
+  re-attached manager that saw a verified PID gains child ownership in
+  SmolVM, so every probe/stop path detaches before drop. `VmSpec` now
+  accepts a `None` host port (the supervisor allocates it); the CLI path
+  (explicit port) is unchanged. A real-VM pass for `tick()`/`recover()`
+  is the recommended verification before Phase 4.
+- **Phase 4–6 — not started.**
+
 **Phase 0 — Spec extension (no behavior change)**
 - 0.1 Make `assignment_id` and `instance_id` mandatory on the VM spec; add
   `service: Option<ServiceSpec>` (guest TCP service); add the reserved port range
@@ -92,6 +178,18 @@ teardown.
   - Verify: unit test that a service spec yields the correct mapping; integration
     test that a guest TCP service is reachable via `127.0.0.1:<host>` and
     unreachable via a non-loopback interface.
+- 1.2 Drop the Unix-socket shell: remove `ShellServiceSpec`, the `ShellEndpoint`
+  (and its accept/session threads), `shell_service` from `VmSpec`, and the
+  `--socket` / `--shell` / `--tty` CLI args. The always-on loopback TCP is the
+  local debugging path (`nc 127.0.0.1:<host_port>`), replacing the shell.
+  Interactive debugging, when a shell is needed, is done out-of-band with
+  `smolvm machine exec <name>` — the worker itself no longer provides one.
+  - Verify: `cargo build` clean; `lifecycle.rs` no longer contains the shell
+    endpoint; the demo exposes the guest service over the loopback port.
+- 1.3 Add a minimal guest service for the demo (the shell's replacement) — a tiny
+  `nc`/`socat` echo listener or one-line HTTP server in alpine — so
+  `127.0.0.1:<host_port>` has something to reach.
+  - Verify: integration — the demo VM's service responds on the loopback port.
 
 **Phase 2 — Strong stop/destroy guarantee (critical)**
 - 2.1 Make `stop` / `destroy` confirm termination: terminate the complete process
@@ -153,7 +251,7 @@ teardown.
 
 **Phase 6 — Re-evaluation (per AGENTS.md)**
 - 6.1 Review maintainability, dead code, reuse, idempotency, and performance;
-  confirm no duplicate logic and that the shell socket stays diagnostic-only.
+  confirm no duplicate logic and that the dropped shell left no dead code.
 
 ## Out of scope for this pass (next phase)
 
@@ -162,3 +260,22 @@ teardown.
   verified.
 - OCI image building orchestration (the `ainigma` crate building/publishing the
   artifact, possibly on a different host VM).
+
+## TODO — image size / dedup (deferred; not urgent while images are small)
+
+The per-VM `overlay.raw` (writable) + the staged image are the big per-VM cost.
+Nix-built images share most of their Nix store across variants (only one binary/
+flagfile often changes). Optimize **only when images get large** (the shellcode
+challenge image is expected to be small, ~≤100 MB, so this is not urgent now):
+
+- [ ] **Base + delta image structure.** Build the image so the Nix store is a
+  stable base layer and the per-variant change is a small top layer. SmolVM
+  dedupes by whole-tar content hash (and by layer digest on a registry pull), so
+  the shared Nix store is staged/stored once and only the small delta is new.
+- [ ] **Shared read-only Nix store via virtiofs.** Mount the Nix store read-only
+  (the `packed_layers_dir` / `HostMount` path) and keep only the delta in the
+  image; one host copy shared by every VM.
+- [ ] **Per-instance writable overlay.** Use `persistent_overlay_id` (= `instance_id`)
+  so each learner gets its own writable `upper_path` over the shared base, instead
+  of a full per-VM image. `prepare_overlay(image, workload_id)` is the lighter
+  per-workload variant.

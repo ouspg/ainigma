@@ -11,7 +11,10 @@ with audit_roles(role_name) as (
     ('authenticated'::name),
     ('service_role'::name),
     ('ainigma_function_owner'::name),
-    ('ainigma_maintenance'::name)
+    ('ainigma_maintenance'::name),
+    ('ainigma_external_provisioning_worker'::name),
+    ('ainigma_artifact_builder'::name),
+    ('ainigma_vm_worker'::name)
 ),
 audit_schemas(schema_name) as (
   values

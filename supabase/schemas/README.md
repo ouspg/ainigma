@@ -7,7 +7,12 @@ These ordered files are the declarative source of truth for the application data
 - `02_worker_queues.sql` — private PGMQ transport helpers; domain RPCs own authorization and outcomes.
 - `04_course_definition_external_groups.sql` — trusted external provider group per reusable course definition.
 - `05_course_definition_releases.sql` — immutable compiler-built course-definition releases.
+- `06_assignment_catalog.sql` — immutable assignment definitions, exact versions, subparts, release mappings, and worker support registration.
 - `10_course_offerings.sql` — operational course offerings and their lifecycle fields.
+- `11_assignment_groups.sql` — offering-specific assignment groups, deadlines, learner extensions, and deadline audit events.
+- `12_assignments.sql` — offering-specific assignment identities and release-pinned publication.
+- `23_assignment_generation_state.sql` — learner-assignment serialization, durable generations, and bookmark state.
+- `24_assignment_operations.sql` — fenced generation operations, worker compatibility matching, artifact provenance, and PGMQ enqueueing.
 - `20_course_memberships.sql` — offering memberships, immutable audit events, and membership operations.
 - `21_course_access_requests.sql` — learner access requests and trusted roster allowlists.
 - `22_external_course_access.sql` — provider invitations, membership reconciliation, and access activation.
@@ -16,6 +21,16 @@ These ordered files are the declarative source of truth for the application data
 - `25_course_member_api.sql` — published-course discovery plus authenticated course, roster, access, and repository self-service RPCs.
 - `26_course_staff_api.sql` — authenticated access-request administration RPCs.
 - `27_external_platform_webhooks.sql` — durable, deduplicated provider webhook inbox.
+- `28_assignment_staff_api.sql` — audited offering-scoped assignment deadline extensions.
+- `29_assignment_learner_api.sql` — learner generation summaries, generation requests, and bookmark updates.
+- `31_assignment_grading.sql` — Vault-backed verifier references, immutable submissions, grading evidence, and progress projections.
+- `32_assignment_grading_api.sql` — current-generation answer submission and learner progress RPCs.
+- `33_assignment_staff_api.sql` — offering-scoped grade and submission review RPCs.
+- `34_assignment_retention.sql` — bounded raw-answer retention purge with durable evidence preservation.
+- `35_assignment_artifact_builder.sql` — session-bound artifact-builder leases, generated verifiers, provenance completion, and failure fencing.
+- `36_assignment_vm_orchestration.sql` — VM capacity reservations, instance incarnations, and fenced VM-worker readiness RPCs.
+- `37_assignment_vm_lifecycle.sql` — learner stop/restart intent, VM cleanup leases, and cleanup confirmation fencing.
+- `38_assignment_vm_reconciliation.sql` — bounded maintenance reconciliation for expired, stale, and incompletely cleaned VM reservations.
 - `30_cron_jobs.sql` — scheduled terminal-webhook retention.
 - `99_application_permissions.sql` — final ownership, grants, RLS policies, and table restrictions.
 

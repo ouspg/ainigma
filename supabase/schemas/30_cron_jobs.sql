@@ -1,9 +1,8 @@
 -- Scheduled jobs (pg_cron).
 --
--- All cron jobs live in this file: the extension, the schedules, and
--- the functions that exist only to fulfill a cron job.
+-- Retention-only cron jobs live in this file. Domain-specific schedules stay
+-- beside their domain function so schema ordering remains explicit.
 -- Functions with a broader role stay with their domain.
--- Only job-only functions belong here.
 create extension if not exists pg_cron;
 
 -- ============================================================================

@@ -126,6 +126,31 @@ select private.complete_assignment_vm_provision(current_setting('delivery.vm_op'
 reset role;
 select extensions.is((select count(*)::integer from pgmq.a_provision_vm
   where message->>'operation_id' = current_setting('delivery.vm_op')), 1, 'readiness archives the VM delivery atomically');
+select extensions.ok(exists (
+  select 1
+  from private.assignment_vm_control_operations as control
+  join pgmq.q_cleanup_vm as message
+    on message.message->>'control_operation_id' = control.control_operation_id::text
+  where control.instance_id = current_setting('delivery.instance')::uuid
+    and control.status = 'queued'
+    and message.vt > clock_timestamp()
+), 'readiness creates one delayed durable cleanup event');
+update private.assignment_vm_instances
+set expires_at = clock_timestamp()
+where instance_id = current_setting('delivery.instance')::uuid;
+select set_config('delivery.expiry_control', control_operation_id::text, true)
+from private.assignment_vm_control_operations
+where instance_id = current_setting('delivery.instance')::uuid and status = 'queued';
+set local role ainigma_vm_worker;
+select set_config('delivery.expiry_token', lease_token::text, true)
+from private.claim_assignment_vm_cleanup(
+  current_setting('delivery.expiry_control')::uuid,
+  '71000000-0000-0000-0000-000000000102'
+);
+reset role;
+select extensions.is((select state::text from private.assignment_vm_instances
+  where instance_id = current_setting('delivery.instance')::uuid), 'cleanup_pending',
+  'a due delayed cleanup event atomically starts cleanup');
 set local role authenticated;
 select extensions.is((select count(*)::integer from public.get_my_assignment_outputs(current_setting('delivery.assignment')::uuid)),
   2, 'owner can list committed outputs after readiness');
@@ -175,56 +200,5 @@ select extensions.lives_ok($$select public.request_assignment_generation(current
   '1.0.0', 'six-start-1')$$, 'generation replay does not consume another start');
 reset role;
 
--- Missing deliveries and abandoned pre-instance work cannot hold the slot forever.
-delete from private.assignment_request_limits where scope_key = 'generation';
-set local role authenticated;
-select set_config('delivery.pending', (select generation_id::text from public.request_assignment_generation(
-  current_setting('delivery.other_vm')::uuid, '1.0.0', 'stuck-candidate')), true);
-select public.request_assignment_instance_stop(current_setting('delivery.instance')::uuid, 'stop-old-again');
-reset role;
-select extensions.is((select status::text from private.assignment_generations
-  where generation_id = current_setting('delivery.pending')::uuid), 'pending', 'stopping an old instance preserves another assignment pending generation');
-select pgmq.archive('build_assignment_artifact', msg_id) from pgmq.q_build_assignment_artifact
-where message->>'generation_id' = current_setting('delivery.pending');
-select private.reconcile_assignment_generation_work(100);
-select extensions.ok(exists (select 1 from pgmq.q_build_assignment_artifact as message
-  join private.assignment_generation_operations as operation on operation.operation_id::text = message.message->>'operation_id'
-  where operation.generation_id = current_setting('delivery.pending')::uuid), 'sweep restores a missing delivery');
-update private.assignment_generation_operations set requested_at = clock_timestamp() - interval '16 minutes'
-where generation_id = current_setting('delivery.pending')::uuid;
-select private.reconcile_assignment_generation_work(100);
-select extensions.is((select status::text from private.assignment_generations where generation_id = current_setting('delivery.pending')::uuid),
-  'cancelled', 'bounded queue wait clears an abandoned candidate without an instance');
-select extensions.is((select slot::text from private.assignment_generations where generation_id = current_setting('delivery.generation')::uuid),
-  'current', 'abandoned replacement leaves the current generation unchanged');
-set local role authenticated;
-select set_config('delivery.retry_generation', (select generation_id::text from public.request_assignment_generation(
-  current_setting('delivery.other_vm')::uuid, '1.0.0', 'retry-candidate')), true);
-reset role;
-update private.worker_hosts set database_login_role = 'delivery-vm-login'
-where worker_host_id = '71000000-0000-0000-0000-000000000002';
-update private.worker_hosts set database_login_role = 'postgres'
-where worker_host_id = '71000000-0000-0000-0000-000000000001';
-set local role ainigma_artifact_builder;
-select set_config('delivery.retry_op', operation_id::text, true),
-  set_config('delivery.old_token', claim->>'lease_token', true)
-from private.claim_next_assignment_work('71000000-0000-0000-0000-000000000101', 'build_assignment_artifact');
-reset role;
-update private.assignment_generation_operations set lease_expires_at = clock_timestamp() - interval '1 second'
-where operation_id = current_setting('delivery.retry_op')::uuid;
-select private.reconcile_assignment_generation_work(100);
-select extensions.is((select status::text from private.assignment_generation_operations
-  where operation_id = current_setting('delivery.retry_op')::uuid), 'queued', 'expired pre-instance claim is retryable');
-set local role ainigma_artifact_builder;
-select private.claim_assignment_artifact_build(current_setting('delivery.retry_op')::uuid,
-  '71000000-0000-0000-0000-000000000101');
-select extensions.throws_ok($$select private.get_assignment_work_input(current_setting('delivery.retry_op')::uuid,
-  current_setting('delivery.old_token')::uuid)$$, 'PT404', 'assignment_work_not_found', 'reclaimed work fences the old lease');
-reset role;
-update private.assignment_generation_operations set lease_expires_at = clock_timestamp() - interval '1 second', attempt_count = 3
-where operation_id = current_setting('delivery.retry_op')::uuid;
-select private.reconcile_assignment_generation_work(100);
-select extensions.is((select status::text from private.assignment_generations
-  where generation_id = current_setting('delivery.retry_generation')::uuid), 'cancelled', 'exhausted abandoned claims release the pending slot');
 select * from extensions.finish();
 rollback;

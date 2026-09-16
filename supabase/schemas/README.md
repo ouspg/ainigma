@@ -28,9 +28,9 @@ These ordered files are the declarative source of truth for the application data
 - `33_assignment_staff_api.sql` — offering-scoped grade and submission review RPCs.
 - `34_assignment_retention.sql` — bounded raw-answer retention purge with durable evidence preservation.
 - `35_assignment_artifact_builder.sql` — session-bound artifact-builder leases, generated verifiers, provenance completion, and failure fencing.
-- `36_assignment_vm_orchestration.sql` — VM capacity reservations, instance incarnations, and fenced VM-worker readiness RPCs.
-- `37_assignment_vm_lifecycle.sql` — learner stop/restart intent, VM cleanup leases, and cleanup confirmation fencing.
-- `38_assignment_vm_reconciliation.sql` — bounded maintenance reconciliation for expired, stale, and incompletely cleaned VM reservations.
+- `36_assignment_vm_orchestration.sql` — VM capacity reservations, instance incarnations, and fenced one-time readiness RPCs.
+- `37_assignment_vm_lifecycle.sql` — learner stop/restart intent, delayed expiry cleanup events, and fenced cleanup confirmation.
+- `39_assignment_worker_delivery.sql` — capability-filtered PGMQ delivery that claims one artifact, provision, or cleanup event at a time.
 - `30_cron_jobs.sql` — scheduled terminal-webhook retention.
 - `99_application_permissions.sql` — final ownership, grants, RLS policies, and table restrictions.
 
@@ -105,11 +105,14 @@ do not displace it. Generated answers cannot reuse any previous answer for the s
 assignment, and subpart, including across pepper rotation; historical pepper secrets must
 remain available to check this. Missing historical pepper material fails closed.
 
-Membership revocation cancels pending work and marks live VMs for cleanup immediately.
-The existing five-minute reconciliation job delivers/retries cleanup; only the owning host
-may confirm physical cleanup. Worker mutations and membership changes acquire the course
-lock before assignment-domain locks, and authorization is re-read after locking. Cleanup
-remains allowed after learner revocation.
+Membership revocation cancels pending work and immediately releases the VM's one durable
+cleanup event. A ready VM gets exactly one delayed PGMQ cleanup event at `expires_at`; when
+the owning worker claims that due event, the instance changes to `cleanup_pending` in the
+same transaction. There is no VM-health reporting or lifecycle reconciliation job. PGMQ
+visibility timeout/redelivery retries unacknowledged cleanup, and only the owning host may
+confirm physical cleanup. Worker mutations and membership changes acquire the course lock
+before assignment-domain locks, and authorization is re-read after locking. Cleanup remains
+allowed after learner revocation.
 
 ## Assignment worker delivery
 
@@ -124,9 +127,11 @@ an execution plan. Workers must verify artifact digests before consuming them.
 Only builders register generated flags. They may register immutable download
 metadata or learner-visible instruction JSON with
 `private.register_assignment_generation_output`, then complete the build. VM
-workers provision the resulting image and report readiness. Existing domain lease
-renewals extend queue visibility; terminal completion/cancellation archives the
-delivery in the same transaction. There is no independent acknowledgement RPC.
+workers provision the resulting image and report readiness. Artifact completion
+atomically enqueues the dependent `provision_vm` event only after its provenance,
+image, and verifier material are committed. Provisioning and cleanup leases extend
+queue visibility; terminal completion/cancellation archives the delivery in the same
+transaction. There is no independent acknowledgement RPC.
 
 `public.get_my_assignment_outputs` lists only the caller's current ready outputs,
 without private object locators. This is database support only: an authorized
@@ -135,13 +140,12 @@ Instruction JSON is explicitly learner-visible and must not contain verifier sec
 
 Generation requests share six starts per rolling hour per learner; submissions
 allow two per rolling minute per learner/assignment, across generations. Matching
-idempotent retries do not consume another request. A minute sweep restores missing
-pre-instance deliveries, releases expired queued work using `capacity_wait_seconds`,
-and cancels abandoned claims after three attempts. Existing VM reconciliation retains
-responsibility for physical cleanup and reservations.
+idempotent retries do not consume another request. Assignment delivery has no cron
+or reconciliation sweep: every state transition emits, releases, renews, or archives
+its exact PGMQ message, and visibility timeout handles redelivery.
 
-Lifecycle mutations take the course gate first; discovery/reconciliation skip busy
-courses. Run `supabase test db` and
+Lifecycle mutations take the course gate first; delivery discovery skips busy courses.
+Run `supabase test db` and
 `node supabase/tests/assignment_concurrency.mjs` for the SQL and concurrent-session
 regressions. The latter creates and removes an isolated database and restricted
 test logins in the local database container, without resetting development data.

@@ -6,7 +6,7 @@ select extensions.plan(10);
 -- possession of a worker credential cannot fabricate requests or arbitrary jobs.
 select extensions.ok(not has_schema_privilege('authenticated', 'pgmq', 'USAGE'), 'browser cannot access PGMQ');
 select extensions.ok(not has_schema_privilege('ainigma_external_provisioning_worker', 'pgmq', 'USAGE'), 'worker cannot access arbitrary queues');
-select extensions.ok(not has_function_privilege('ainigma_external_provisioning_worker', 'private.send_work(text,jsonb)', 'EXECUTE'), 'worker cannot inject generic work');
+select extensions.ok(not has_function_privilege('ainigma_external_provisioning_worker', 'private.send_work(text,jsonb,integer)', 'EXECUTE'), 'worker cannot inject generic work');
 select extensions.ok(not has_function_privilege('authenticated', 'private.claim_external_invitation(text,uuid,uuid)', 'EXECUTE'), 'browser cannot claim invitations');
 
 -- Ingress uniqueness and queue intent are a single transaction, including when

@@ -5,14 +5,21 @@ create extension if not exists pgmq;
 
 -- Queue creation is lazy so schema-generated migrations need not capture
 -- pgmq.create() side effects. Only trusted database functions can enqueue.
-create function private.send_work(p_queue text, p_message jsonb)
+create function private.send_work(
+  p_queue text,
+  p_message jsonb,
+  p_delay_seconds integer default 0
+)
 returns bigint language plpgsql security definer set search_path = '' as $$
 begin
+  if p_delay_seconds is null or p_delay_seconds < 0 then
+    raise sqlstate 'PT400' using message = 'invalid_work_delay';
+  end if;
   if pg_catalog.to_regclass(format('pgmq.%I', 'q_' || p_queue)) is null then
     perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('queue:' || p_queue, 0));
     perform pgmq.create(p_queue);
   end if;
-  return pgmq.send(p_queue, p_message);
+  return pgmq.send(p_queue, p_message, p_delay_seconds);
 end
 $$;
 
@@ -54,10 +61,10 @@ begin
 end
 $$;
 
-revoke all on function private.send_work(text, jsonb), private.read_work(text, jsonb),
+revoke all on function private.send_work(text, jsonb, integer), private.read_work(text, jsonb),
   private.lock_work(text, bigint, integer), private.finish_work(text, bigint, integer, integer)
   from public, anon, authenticated, service_role;
-grant execute on function private.send_work(text, jsonb), private.read_work(text, jsonb),
+grant execute on function private.send_work(text, jsonb, integer), private.read_work(text, jsonb),
   private.lock_work(text, bigint, integer), private.finish_work(text, bigint, integer, integer)
   to ainigma_function_owner;
 -- PGMQ itself is not a browser or worker API. Its SECURITY DEFINER wrappers
@@ -77,7 +84,7 @@ declare
   v_found boolean := false;
 begin
   if p_queue not in ('build_assignment_artifact', 'provision_vm', 'cleanup_vm')
-    or p_action not in ('read', 'exists', 'renew', 'archive')
+    or p_action not in ('read', 'exists', 'renew', 'release', 'archive')
     or p_operation_id is null or p_visibility is null or p_visibility not between 1 and 3600
   then
     raise sqlstate 'PT400' using message = 'invalid_assignment_queue_operation';
@@ -98,6 +105,8 @@ begin
       perform pgmq.archive(p_queue, v_message_id);
     elsif p_action = 'renew' then
       perform pgmq.set_vt(p_queue, v_message_id, p_visibility);
+    elsif p_action = 'release' then
+      perform pgmq.set_vt(p_queue, v_message_id, 0);
     end if;
   end loop;
   return v_found;

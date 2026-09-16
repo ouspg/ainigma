@@ -244,33 +244,9 @@ create type private.assignment_generation_operation_status as enum (
 
 create type private.assignment_vm_instance_state as enum (
   'provisioning',
-  'running',
-  'stopping',
-  'unknown',
+  'ready',
   'cleanup_pending',
   'stopped'
-);
-
-create type private.assignment_vm_desired_state as enum (
-  'running',
-  'stop_requested',
-  'cleanup_requested',
-  'stopped'
-);
-
-create type private.assignment_vm_observed_state as enum (
-  'provisioning',
-  'running',
-  'stopping',
-  'stopped',
-  'unknown',
-  'missing'
-);
-
-create type private.assignment_vm_cleanup_state as enum (
-  'not_needed',
-  'pending',
-  'confirmed'
 );
 
 create type private.assignment_vm_control_kind as enum (
@@ -282,7 +258,6 @@ create type private.assignment_vm_control_status as enum (
   'queued',
   'claimed',
   'completed',
-  'failed',
   'cancelled'
 );
 

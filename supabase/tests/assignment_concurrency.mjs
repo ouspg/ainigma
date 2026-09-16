@@ -54,17 +54,14 @@ try {
   const dump = run(['pg_dump', '-U', 'supabase_admin', '-d', 'postgres',
     '--exclude-schema=cron', '--exclude-extension=pg_cron', '--no-publications', '--no-subscriptions']);
   sql(dump, database, 'supabase_admin');
-  const fixture = readFileSync(new URL('./14_assignment_vm_authorization.test.sql', import.meta.url), 'utf8');
-  const boundary = fixture.indexOf('-- throws_ok rolls back');
+  const fixture = readFileSync(new URL('./18_assignment_worker_delivery.test.sql', import.meta.url), 'utf8');
+  const boundary = fixture.indexOf("update private.assignment_vm_instances\nset expires_at = clock_timestamp()");
   assert(boundary > 0, 'VM fixture boundary must exist');
   const setup = sql(fixture.slice(0, boundary) + '\ncommit;');
   assert(!setup.includes('not ok'), 'VM setup assertions must pass');
   const instance = JSON.parse(sql(`select row_to_json(i) from private.assignment_vm_instances i
-    join private.assignments a on a.id=i.assignment_id where a.assignment_key='vm-orchestration-one';`));
-  const processGeneration = '70000000-0000-0000-0000-000000000101';
-  sql(`set role ainigma_vm_worker; select private.complete_assignment_vm_provision(
-    '${instance.operation_id}', '${instance.provision_lease_token}', '${instance.instance_id}',
-    '${instance.instance_incarnation}', 'concurrency-provider');`);
+    join private.assignments a on a.id=i.assignment_id where a.assignment_key='delivery-vm';`));
+  const processGeneration = '71000000-0000-0000-0000-000000000102';
 
   // Hold the course and learner-state locks at the precise ordering boundary.
   // Without the course-first restart gate, restart can take generation then
@@ -98,7 +95,7 @@ try {
   sql("select private.start_worker_process('71000000-0000-0000-0000-000000000199');", database, otherLogin);
   const control = sql(`select control_operation_id from private.assignment_vm_control_operations where instance_id='${instance.instance_id}' and status='queued'`).trim();
   assert.equal(sql("select count(*) from private.claim_next_assignment_work('71000000-0000-0000-0000-000000000199','cleanup_vm');", database, otherLogin).trim(), '0');
-  assert.throws(() => sql(`select private.claim_assignment_vm_cleanup('${control}', '71000000-0000-0000-0000-000000000199');`, database, otherLogin), /vm_control_operation_not_found/);
+  assert.throws(() => sql(`select private.claim_assignment_vm_cleanup('${control}', '71000000-0000-0000-0000-000000000199');`, database, otherLogin), /vm_cleanup_host_mismatch/);
   const claim = JSON.parse(sql(`select row_to_json(c) from private.claim_assignment_vm_cleanup('${control}', '${processGeneration}') c;`, database, ownerLogin));
   console.log('PASS: separate restricted LOGINs cannot claim another host cleanup');
 
@@ -118,10 +115,10 @@ try {
     await new Promise(resolve => setTimeout(resolve, 25));
     assert(n < 59, 'cleanup must wait at the course gate');
   }
-  maintenance.child.stdin.end('select private.reconcile_assignment_vm_instances(100); commit;\n');
+  maintenance.child.stdin.end('commit;\n');
   await Promise.all([maintenance.done, completion.done]);
   assert.equal(sql(`select state from private.assignment_vm_instances where instance_id='${instance.instance_id}'`).trim(), 'stopped');
-  console.log('PASS: simultaneous reconciliation/cleanup serialize without deadlock');
+  console.log('PASS: simultaneous cleanup event processing serializes without deadlock');
 } finally {
   for (const session of sessions) {
     if (session.child.exitCode === null) session.child.kill();

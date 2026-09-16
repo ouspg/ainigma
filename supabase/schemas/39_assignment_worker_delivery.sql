@@ -17,7 +17,7 @@ begin
     v_queue := new.operation_kind::text;
     v_id := new.operation_id;
   end if;
-  if new.status::text in ('completed', 'failed', 'cancelled') then
+  if new.status::text in ('completed', 'cancelled') then
     perform private.assignment_queue_delivery(v_queue, v_id, 'archive');
   elsif new.status::text = 'claimed' then
     perform private.assignment_queue_delivery(v_queue, v_id, 'renew',

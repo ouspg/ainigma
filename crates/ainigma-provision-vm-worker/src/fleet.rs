@@ -26,14 +26,20 @@ pub enum VmState {
 }
 
 /// What a `Stopping` record is stopping: the pre-stop state (for the
-/// revert on an unconfirmed stop / lost thread) and when the stop was
-/// issued (for the tick backstop).
+/// revert on an unconfirmed stop / lost thread), when the stop was issued
+/// (for the tick backstop), and what the stop was (for completing an
+/// orphaned stop in `recover()` — the guard is the tiebreaker).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoppingInfo {
     /// The state the stop was issued from (`Running` or `Died`).
     pub from: VmState,
     /// When the stop op was issued.
     pub issued_at: SystemTime,
+    /// Why the stop was issued (the event reason; also decides whether the
+    /// storage was wiped).
+    pub reason: StopReason,
+    /// Whether this stop wipes the storage (a `destroy`).
+    pub wipe: bool,
 }
 
 /// The cleanup state of a VM resource — tracked separately from the
@@ -91,6 +97,23 @@ pub struct VmRecord {
     pub created_at: SystemTime,
     /// Last `note_activity` (or start) — drives the inactivity bound.
     pub last_activity: SystemTime,
+    /// The boot subprocess's pid while a start is in flight (set as soon as
+    /// the boot is spawned; cleared when the start resolves). A worker
+    /// restart mid-provisioning orphans the boot (it survives the worker's
+    /// death, reparented to init, and may still be booting) — `recover()`
+    /// kills it so a late boot cannot start an untracked VM on a released
+    /// port.
+    #[serde(default)]
+    pub boot_pid: Option<u32>,
+    /// The deadline set by an `extend` (the DB is authoritative for the
+    /// amount; the worker caps it at `created_at + max_lifetime`).
+    #[serde(default)]
+    pub extended_deadline: Option<SystemTime>,
+    /// The effective deadline for which the `LifetimeWarning` was already
+    /// emitted (once per window; an extension moves the deadline and
+    /// re-arms the warning).
+    #[serde(default)]
+    pub warned_for: Option<SystemTime>,
 }
 
 impl VmRecord {
@@ -106,14 +129,17 @@ impl VmRecord {
             cleanup: CleanupState::Intact,
             created_at: now,
             last_activity: now,
+            boot_pid: None,
+            extended_deadline: None,
+            warned_for: None,
         }
     }
 
-    pub fn instance_id(&self) -> &str {
+    pub fn instance_id(&self) -> &crate::config::InstanceId {
         &self.spec.instance_id
     }
 
-    pub fn assignment_id(&self) -> &str {
+    pub fn assignment_id(&self) -> &crate::config::AssignmentId {
         &self.spec.assignment_id
     }
 
@@ -128,6 +154,15 @@ impl VmRecord {
     /// The per-VM lifetime bound.
     pub fn lifetime(&self) -> Duration {
         self.spec.lifetime
+    }
+
+    /// The effective deadline: the later of the initial lifetime and an
+    /// extension.
+    pub fn effective_deadline(&self) -> SystemTime {
+        let base = self.created_at + self.spec.lifetime;
+        self.extended_deadline
+            .map(|extended| base.max(extended))
+            .unwrap_or(base)
     }
 
     /// Whether this record counts against the host capacity budget:
@@ -145,7 +180,8 @@ impl VmRecord {
 #[derive(Debug, Clone)]
 pub struct VmInfo {
     pub record: VmRecord,
-    /// Whether the VM process is reachable right now (agent responds).
+    /// Whether the VM's process is alive (the pid file's process, after
+    /// reaping — even if the guest agent is busy/unreachable).
     pub alive: bool,
 }
 
@@ -154,47 +190,75 @@ pub struct VmInfo {
 pub enum VmEvent {
     /// A start completed and the VM is ready.
     Started {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
         incarnation: u64,
     },
     /// A confirmed stop.
     Stopped {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
         reason: StopReason,
     },
     /// A confirmed destroy (stop + storage wipe).
     Destroyed {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
         reason: StopReason,
     },
     /// A dead VM was detected (liveness observation).
     Died {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
     },
     /// A start failed.
     Failed {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
         error: String,
     },
     /// A start was refused by the capacity budget.
     CapacityRefused {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
     },
     /// A stop op failed (unconfirmed termination, guard write failure, or a
     /// lost stop thread — the record was reverted, the resource stays
     /// reserved).
     StopFailed {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
         error: String,
     },
     /// A `recover()` re-adopted a running VM that was in the registry.
     Readopted {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
     },
     /// A `recover()` found a running VM not in the registry (quarantined:
     /// reported, left untouched).
     Quarantined {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
+    },
+    /// The effective deadline is within `warn_ahead` (once per window;
+    /// forwarded to the DB → web app: "extend?").
+    LifetimeWarning {
+        instance_id: crate::config::InstanceId,
+        deadline: SystemTime,
+    },
+    /// An `extend` moved the effective deadline.
+    Extended {
+        instance_id: crate::config::InstanceId,
+        deadline: SystemTime,
+    },
+    /// An `extend` was refused: the new deadline would exceed the worker's
+    /// `max_lifetime` cap — restart is the only path forward (the worker
+    /// does not auto-restart; the DB decides).
+    LifetimeExtensionRefused {
+        instance_id: crate::config::InstanceId,
+        detail: String,
+    },
+    /// The manifest could not be loaded (fail-open: empty registry +
+    /// `recover()` quarantine).
+    ManifestLoadFailed {
+        detail: String,
+    },
+    /// A manifest flush failed (the dirty flag stays set: the next flush
+    /// retries).
+    ManifestSaveFailed {
+        detail: String,
     },
 }
 
@@ -202,12 +266,12 @@ pub enum VmEvent {
 #[derive(Debug, Clone, Default)]
 pub struct RecoveryReport {
     /// Registry entries whose VM is running (re-adopted).
-    pub readopted: Vec<String>,
+    pub readopted: Vec<crate::config::InstanceId>,
     /// VMs found running but not in the registry (quarantined — left
     /// untouched, unrelated host resources included).
-    pub quarantined: Vec<String>,
+    pub quarantined: Vec<crate::config::InstanceId>,
     /// Registry entries whose VM process is gone (confirmed, marked `Died`).
-    pub confirmed_gone: Vec<String>,
+    pub confirmed_gone: Vec<crate::config::InstanceId>,
 }
 
 #[cfg(test)]
@@ -218,12 +282,13 @@ mod tests {
 
     fn spec(id: &str, assignment: &str) -> VmSpec {
         VmSpec {
-            instance_id: id.to_string(),
-            assignment_id: assignment.to_string(),
+            instance_id: crate::config::InstanceId::from(id),
+            assignment_id: crate::config::AssignmentId::from(assignment),
             image: ImageRef::RootfsDir(PathBuf::from("/tmp/rootfs")),
             resources: ResourceSpec::default(),
             service: None,
             lifetime: Duration::from_secs(60),
+            warn_ahead: std::time::Duration::from_secs(300),
         }
     }
 
@@ -232,8 +297,8 @@ mod tests {
         let record = VmRecord::new_running(spec("vm-serde", "assign-serde"), 2);
         let json = serde_json::to_string(&record).expect("serialize");
         let back: VmRecord = serde_json::from_str(&json).expect("deserialize");
-        assert_eq!(back.instance_id(), "vm-serde");
-        assert_eq!(back.assignment_id(), "assign-serde");
+        assert_eq!(back.instance_id().as_str(), "vm-serde");
+        assert_eq!(back.assignment_id().as_str(), "assign-serde");
         assert_eq!(back.incarnation, 2);
         assert_eq!(back.state, VmState::Running);
         assert_eq!(back.cleanup, CleanupState::Intact);

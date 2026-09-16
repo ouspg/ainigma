@@ -1,15 +1,65 @@
+/// Defines an opaque string newtype with the standard string conveniences
+/// (`new`, `as_str`, `From<&str>`, `From<String>`, `Display`, `AsRef<str>`)
+/// and a transparent serde representation (a plain string on the wire, so
+/// the manifest/pgmq payload shape is unchanged). The wrapper does not
+/// validate; validation stays at the fail-closed point (e.g.
+/// `VmSpec::validate` → smolvm's name check). One macro so every string
+/// identity has identical behavior and cannot drift.
+macro_rules! string_newtype {
+    ($name:ident, $doc:expr) => {
+        #[doc = $doc]
+        #[derive(
+            Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash,
+            serde::Serialize, serde::Deserialize,
+        )]
+        #[serde(transparent)]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn new(id: impl Into<String>) -> Self {
+                Self(id.into())
+            }
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+        impl From<&str> for $name {
+            fn from(value: &str) -> Self {
+                Self(value.to_string())
+            }
+        }
+        impl From<String> for $name {
+            fn from(value: String) -> Self {
+                Self(value)
+            }
+        }
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+        impl AsRef<str> for $name {
+            fn as_ref(&self) -> &str {
+                &self.0
+            }
+        }
+    };
+}
+
 mod config;
 mod error;
 mod fleet;
 mod lifecycle;
+mod manifest;
 mod port_allocator;
 mod stop_guard;
 mod supervisor;
+mod worker;
 
 pub use config::{
-    DEFAULT_CPUS, DEFAULT_LIFETIME, DEFAULT_MEMORY_MIB, DEFAULT_OVERLAY_GIB, DEFAULT_STORAGE_GIB,
-    MAX_LIFETIME, ResourceSpec, ResolvedImage, ServiceSpec, VmSpec, ImageRef, is_in_port_range,
-    PORT_RANGE_SIZE, PORT_RANGE_START,
+    DEFAULT_CPUS, DEFAULT_LIFETIME, DEFAULT_MAX_LIFETIME, DEFAULT_MEMORY_MIB, DEFAULT_OVERLAY_GIB,
+    DEFAULT_STORAGE_GIB, DEFAULT_WARN_AHEAD, AssignmentId, ImageRef, InstanceId, ResolvedImage,
+    ResourceSpec, ServiceSpec, VmSpec, is_in_port_range, PORT_RANGE_SIZE, PORT_RANGE_START,
 };
 pub use error::{Result, WorkerError};
 pub use fleet::{
@@ -17,9 +67,15 @@ pub use fleet::{
     VmState,
 };
 pub use lifecycle::{
-    confirm_stop, confirm_termination, ProvisionedVm, SmolVmBackend, StopPolicy, VmBackend,
-    VmClient, VmInstance,
+    confirm_stop, confirm_termination, is_pid_alive, kill_pid, ProvisionedVm, SmolVmBackend,
+    StopPolicy, VmBackend, VmClient, VmInstance,
 };
+pub use manifest::{JsonFileManifestStore, ManifestStore};
 pub use port_allocator::PortAllocator;
 pub use stop_guard::{StopGuard, StopGuardReason, StopGuardStore};
 pub use supervisor::{CapacityBudget, SupervisorConfig, VmSupervisor};
+pub use worker::{
+    CommandId, CommandOutcome, CommandSource, HostId, InMemoryCommandSource, NoCommandSource,
+    NoopStateSink, ReceivedCommand, StateSink, WorkerConfig, WorkerCommand, drain_shutdown,
+    run_worker,
+};

@@ -44,7 +44,7 @@ pub enum WorkerError {
     /// stays reserved: no stop guard is written and storage is untouched.
     #[error("stop of VM {instance_id} could not be confirmed: {detail}")]
     StopNotConfirmed {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
         detail: String,
     },
 
@@ -52,7 +52,7 @@ pub enum WorkerError {
     /// `instance_id`.
     #[error("start of VM {instance_id} is blocked by a stop guard written at {}", format_system_time(stopped_at))]
     StopGuardActive {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
         stopped_at: SystemTime,
     },
 
@@ -60,7 +60,7 @@ pub enum WorkerError {
     /// an unreadable tombstone still blocks a start.
     #[error("stop guard for VM {instance_id} exists but could not be read: {detail}")]
     StopGuardUnreadable {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
         detail: String,
     },
 
@@ -69,28 +69,55 @@ pub enum WorkerError {
     /// as a clean stop.
     #[error("stop of VM {instance_id} was confirmed but its stop guard could not be written: {detail}")]
     StopGuardWriteFailed {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
         detail: String,
     },
 
     /// A `start` was refused by the host capacity budget.
     #[error("start of VM {instance_id} refused by the capacity budget: {detail}")]
     CapacityExceeded {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
         detail: String,
     },
 
     /// No registry record exists for the `instance_id`.
     #[error("VM {instance_id} was not found in the fleet registry")]
     VmNotFound {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
     },
 
     /// The `instance_id` exists but is not usable for the requested operation
     /// (wrong state, or a failed liveness probe).
     #[error("VM {instance_id} is not available: {detail}")]
     VmUnavailable {
-        instance_id: String,
+        instance_id: crate::config::InstanceId,
+        detail: String,
+    },
+
+    /// An `extend` would push the effective deadline past the worker's
+    /// `max_lifetime` cap; the extension is refused (no clamping) and a
+    /// restart is the only path forward.
+    #[error("extension of VM {instance_id} exceeds the max lifetime cap: {detail}")]
+    LifetimeCapExceeded {
+        instance_id: crate::config::InstanceId,
+        detail: String,
+    },
+
+    /// The durable manifest could not be read or parsed. Fail-open: the
+    /// supervisor starts with an empty registry and `recover()` reconciles
+    /// (the host is the source of truth for what is running).
+    #[error("manifest at {path} could not be loaded: {detail}")]
+    Manifest {
+        path: String,
+        detail: String,
+    },
+
+    /// The `Starting` record could not be durably saved to the manifest
+    /// *before* the VM was started. The start is refused (rolled back: no
+    /// VM booted, port released) so a crash cannot orphan a running VM
+    /// with no durable record. Transient: redelivery retries.
+    #[error("the manifest could not be saved before the VM was started: {detail}")]
+    ManifestSaveFailed {
         detail: String,
     },
 }

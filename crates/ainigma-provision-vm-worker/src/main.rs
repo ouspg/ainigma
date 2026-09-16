@@ -1,6 +1,20 @@
+//! The provision-vm worker: the production entry (Phase 5).
+//!
+//! Service mode (the default): boot → `VmSupervisor` (loads the manifest)
+//! → `recover()` → the main loop (Phase 5: no queue — the control loop
+//! only; Phase 6: the pgmq long-poll is the wait, PostgREST the sink)
+//! → graceful shutdown on SIGINT/SIGTERM/SIGHUP (`shutdown_all()` →
+//! bounded drain → manifest flush).
+//!
+//! Read-only subcommands: `list`, `info <instance-id>` (the production
+//! mutation path is the command source; the CLI never mutates).
+//!
+//! The first check in `main` is the `_boot-vm` re-exec delegation — the
+//! boot subprocess is a re-exec of this binary; without it every VM boot
+//! breaks.
+
 use ainigma_provision_vm_worker::{
-    DEFAULT_CPUS, DEFAULT_LIFETIME, DEFAULT_MEMORY_MIB, DEFAULT_OVERLAY_GIB, DEFAULT_STORAGE_GIB,
-    ImageRef, ProvisionedVm, ResourceSpec, Result, ServiceSpec, VmSpec, WorkerError,
+    Result, VmSupervisor, WorkerConfig, drain_shutdown, run_worker,
 };
 use clap::Parser;
 use std::path::PathBuf;
@@ -8,48 +22,25 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use std::thread;
-use std::time::{Duration, Instant};
-use tracing_subscriber::EnvFilter;
 
-#[derive(Debug, Parser)]
-#[command(
-    name = "ainigma-provision-vm-worker",
-    about = "Start a named SmolVM from a local OCI image and manage its lifecycle"
-)]
+const ABOUT: &str = "The provision-vm capability worker (service mode)";
+
+#[derive(Debug, clap::Subcommand)]
+enum Command {
+    /// List the managed VMs (manifest state + a bounded liveness probe).
+    List,
+    /// Show one managed VM (record + a bounded liveness probe).
+    Info {
+        /// The instance id.
+        instance_id: String,
+    },
+}
+
+#[derive(Debug, clap::Parser)]
+#[command(name = "ainigma-provision-vm-worker", about = ABOUT)]
 struct Arguments {
-    #[arg(long, default_value = "ainigma-vm-demo")]
-    instance_id: String,
-
-    #[arg(long, default_value = "demo-assignment")]
-    assignment_id: String,
-
-    #[arg(long, help = "Local OCI image: a docker-save tar archive or an unpacked rootfs directory (registry pull is disabled; the image must be materialized on the host first)")]
-    image: String,
-
-    #[arg(long, default_value_t = DEFAULT_CPUS)]
-    cpus: u8,
-
-    #[arg(long, default_value_t = DEFAULT_MEMORY_MIB)]
-    memory_mib: u32,
-
-    #[arg(long, default_value_t = DEFAULT_STORAGE_GIB)]
-    storage_gib: u64,
-
-    #[arg(long, default_value_t = DEFAULT_OVERLAY_GIB)]
-    overlay_gib: u64,
-
-    #[arg(long, help = "Give the Alpine workload outbound network access")]
-    net: bool,
-
-    #[arg(long, help = "Guest service mapping as GUEST_PORT:HOST_PORT (host port in the reserved 40000-40099 range), e.g. 31337:40000")]
-    service: Option<String>,
-
-    #[arg(long, default_value_t = DEFAULT_LIFETIME.as_secs())]
-    lifetime_seconds: u64,
-
-    #[arg(long, help = "Leave the VM running and exit after provisioning")]
-    detach: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
 }
 
 fn main() {
@@ -72,65 +63,110 @@ fn run() -> Result<()> {
     smolvm::process::apply_system_data_root(false);
     init_logging();
     let arguments = Arguments::parse();
-    let lifetime = Duration::from_secs(arguments.lifetime_seconds);
-    let service = arguments
-        .service
-        .as_deref()
-        .map(parse_service)
-        .transpose()?;
-
-    let spec = VmSpec {
-        instance_id: arguments.instance_id,
-        assignment_id: arguments.assignment_id,
-        image: parse_image_ref(&arguments.image),
-        resources: ResourceSpec {
-            cpus: arguments.cpus,
-            memory_mib: arguments.memory_mib,
-            network: arguments.net,
-            storage_gib: arguments.storage_gib,
-            overlay_gib: arguments.overlay_gib,
-        },
-        service,
-        lifetime,
-    };
-
-    let vm = ProvisionedVm::start(spec)?;
-    println!("VM {} is ready.", vm.instance_id());
-    if let Some(host_port) = vm.host_port() {
-        println!("Guest service mapped to loopback 127.0.0.1:{host_port}");
+    match arguments.command {
+        Some(Command::List) => list(),
+        Some(Command::Info { instance_id }) => info(&instance_id),
+        None => service(),
     }
-    if vm.reused_existing_vm() {
-        println!("The existing named VM was reused.");
+}
+
+/// Service mode: the worker's main loop.
+fn service() -> Result<()> {
+    let config = WorkerConfig::from_env();
+    let mut supervisor = VmSupervisor::production_with_config(config.supervisor.clone())?;
+
+    // Reconcile with the host: re-adopt running VMs, resolve the
+    // in-flight states a previous worker death left behind.
+    let report = supervisor.recover()?;
+    if !report.readopted.is_empty()
+        || !report.quarantined.is_empty()
+        || !report.confirmed_gone.is_empty()
+    {
+        println!(
+            "recover: re-adopted {}, quarantined {}, confirmed gone {}",
+            report.readopted.len(),
+            report.quarantined.len(),
+            report.confirmed_gone.len()
+        );
     }
 
-    if arguments.detach {
-        vm.detach();
-        println!("VM detached; reconnect with the same name and resource settings.");
-        return Ok(());
-    }
-
-    let interrupted = Arc::new(AtomicBool::new(false));
-    let interrupted_for_handler = Arc::clone(&interrupted);
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let shutdown_for_handler = Arc::clone(&shutdown);
     ctrlc::set_handler(move || {
-        interrupted_for_handler.store(true, Ordering::SeqCst);
+        shutdown_for_handler.store(true, Ordering::SeqCst);
     })
     .map_err(|error| ainigma_provision_vm_worker::WorkerError::SignalHandler(error.to_string()))?;
+    println!("worker {id} up (tick {tick}s); SIGINT/SIGTERM for a graceful shutdown",
+        id = config.host_id,
+        tick = config.tick_interval.as_secs()
+    );
 
-    let deadline = Instant::now() + lifetime;
-    while !interrupted.load(Ordering::SeqCst) && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(250));
-    }
+    // Phase 5: no command source (the control loop only) and no state
+    // sink (the local manifest is the durable state). Phase 6: the pgmq
+    // `CommandSource` and the PostgREST `StateSink` drop in here.
+    let mut source = ainigma_provision_vm_worker::NoCommandSource;
+    let mut sink = ainigma_provision_vm_worker::NoopStateSink;
+    run_worker(&mut supervisor, &mut source, &mut sink, &config, &shutdown);
 
-    if interrupted.load(Ordering::SeqCst) {
-        println!("Stopping VM after Ctrl-C.");
-    } else {
-        println!("Stopping VM after its lifetime expired.");
+    // Graceful shutdown: stop everything, drain the in-flight stop ops
+    // (bounded), the manifest is flushed by the last poll_completions.
+    println!("shutting down (drain bounded to {}s)", config.shutdown_drain_timeout.as_secs());
+    drain_shutdown(&mut supervisor, config.shutdown_drain_timeout);
+    println!("worker stopped");
+    Ok(())
+}
+
+/// Read-only: the manifest state + a bounded liveness probe per record.
+fn list() -> Result<()> {
+    let supervisor = VmSupervisor::production()?;
+    let records = supervisor.list();
+    if records.is_empty() {
+        println!("no managed VMs");
+        return Ok(());
     }
-    // Strong stop: confirmed termination (process gone, loopback port closed)
-    // plus a stop guard that blocks a delayed or duplicate start. On failure
-    // the resource stays reserved and the process exits non-zero.
-    vm.stop()?;
-    println!("VM {} stopped (confirmed).", vm.instance_id());
+    for record in &records {
+        let alive = supervisor
+            .info(record.instance_id())
+            .map(|info| info.alive)
+            .unwrap_or(false);
+        println!(
+            "{:<24} {:<10} inc {:>3}  port {:<6} alive: {}",
+            record.instance_id(),
+            format!("{:?}", record.state).to_lowercase(),
+            record.incarnation,
+            record
+                .host_port()
+                .map(|port| port.to_string())
+                .unwrap_or_else(|| "-".to_string()),
+            alive
+        );
+    }
+    Ok(())
+}
+
+/// Read-only: one record + a bounded liveness probe.
+fn info(instance_id: &str) -> Result<()> {
+    let supervisor = VmSupervisor::production()?;
+    let id = ainigma_provision_vm_worker::InstanceId::from(instance_id);
+    let Some(info) = supervisor.info(&id) else {
+        eprintln!("VM {id} was not found in the fleet registry");
+        std::process::exit(1);
+    };
+    let record = &info.record;
+    println!("instance:   {}", record.instance_id());
+    println!("assignment: {}", record.spec.assignment_id);
+    println!("state:      {:?}", record.state);
+    println!("incarnation: {}", record.incarnation);
+    println!("alive:      {}", info.alive);
+    if let Some(port) = record.host_port() {
+        println!("host port:  {port}");
+    }
+    let deadline = record.effective_deadline();
+    let remaining = deadline
+        .duration_since(std::time::SystemTime::now())
+        .map(|remaining| format!("in {}s", remaining.as_secs()))
+        .unwrap_or_else(|_| "passed".to_string());
+    println!("deadline:   {remaining}");
     Ok(())
 }
 
@@ -147,82 +183,40 @@ fn run_boot_subprocess() -> smolvm::Result<()> {
 
 fn init_logging() {
     let _ = tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env())
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .try_init();
-}
-
-/// Classify the `--image` argument as a local source: an unpacked rootfs
-/// directory (used as-is) or a `docker save` tar archive. Registry references
-/// are no longer accepted — every image is materialized on the host first.
-fn parse_image_ref(image: &str) -> ImageRef {
-    let path = std::path::Path::new(image);
-    if path.is_dir() {
-        ImageRef::RootfsDir(path.to_path_buf())
-    } else {
-        ImageRef::Tar(path.to_path_buf())
-    }
-}
-
-/// Parse a `--service GUEST_PORT:HOST_PORT` value into a `ServiceSpec`. The
-/// host-port range is enforced by `VmSpec::validate`, not here.
-fn parse_service(spec: &str) -> Result<ServiceSpec> {
-    let (guest, host) = spec.split_once(':').ok_or_else(|| {
-        WorkerError::InvalidSpec(format!(
-            "--service must be GUEST_PORT:HOST_PORT (got {spec:?})"
-        ))
-    })?;
-    let guest_port: u16 = guest.trim().parse().map_err(|_| {
-        WorkerError::InvalidSpec(format!(
-            "--service guest port is not a valid port (got {guest:?})"
-        ))
-    })?;
-    let host_port: u16 = host.trim().parse().map_err(|_| {
-        WorkerError::InvalidSpec(format!(
-            "--service host port is not a valid port (got {host:?})"
-        ))
-    })?;
-    Ok(ServiceSpec {
-        guest_port,
-        host_port: Some(host_port),
-    })
 }
 
 #[cfg(test)]
 mod tests {
+    use clap::Parser;
     use super::*;
 
     #[test]
-    fn parse_service_valid() {
-        let spec = parse_service("31337:40000").expect("valid service should parse");
-        assert_eq!(spec.guest_port, 31337);
-        assert_eq!(spec.host_port, Some(40000));
+    fn no_arguments_is_service_mode() {
+        let arguments = Arguments::try_parse_from(["worker"]).expect("parse");
+        assert!(arguments.command.is_none());
     }
 
     #[test]
-    fn parse_service_trims_whitespace() {
-        let spec = parse_service(" 31337 : 40001 ").expect("whitespace should be trimmed");
-        assert_eq!(spec.guest_port, 31337);
-        assert_eq!(spec.host_port, Some(40001));
+    fn list_subcommand_parses() {
+        let arguments = Arguments::try_parse_from(["worker", "list"]).expect("parse");
+        assert!(matches!(arguments.command, Some(Command::List)));
     }
 
     #[test]
-    fn parse_service_rejects_missing_separator() {
-        let err = parse_service("31337").expect_err("missing separator must fail");
-        assert!(err.to_string().contains("GUEST_PORT:HOST_PORT"));
+    fn info_subcommand_parses() {
+        let arguments =
+            Arguments::try_parse_from(["worker", "info", "vm-1"]).expect("parse");
+        assert!(matches!(
+            arguments.command,
+            Some(Command::Info { instance_id }) if instance_id == "vm-1"
+        ));
     }
 
     #[test]
-    fn parse_service_rejects_non_numeric_ports() {
-        let err = parse_service("abc:40000").expect_err("non-numeric guest port must fail");
-        assert!(err.to_string().contains("guest port"));
-        let err = parse_service("31337:xyz").expect_err("non-numeric host port must fail");
-        assert!(err.to_string().contains("host port"));
-    }
-
-    #[test]
-    fn parse_service_rejects_out_of_range_host_port_at_spec_level() {
-        // Parsing accepts any u16; the reserved-range check lives in VmSpec::validate.
-        let spec = parse_service("31337:9999").expect("parse accepts any u16");
-        assert_eq!(spec.host_port, Some(9999));
+    fn an_unknown_subcommand_fails() {
+        let arguments = Arguments::try_parse_from(["worker", "stop", "vm-1"]);
+        assert!(arguments.is_err(), "the CLI is read-only: no mutation subcommands");
     }
 }

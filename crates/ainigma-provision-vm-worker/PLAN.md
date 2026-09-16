@@ -308,29 +308,48 @@ teardown.
   allocates `assignment_id`/`instance_id`, resolves `assignment_id → image`
   *before enqueueing*, and enqueues a self-contained message: `assignment_id`,
   `instance_id`, image ref, resources, service, initial lifetime (default 60 min,
-  configurable), max lifetime (default 3 h, configurable), extend quantum
-  (e.g. 30 min, configurable), warn-ahead (e.g. 5 min, configurable). The
-  worker never queries the DB to provision; its DB dependency stays: queue in,
-  snapshot out.
+  configurable), extend quantum (e.g. 30 min, configurable), warn-ahead
+  (e.g. 5 min, configurable). The **max lifetime is worker config, not part
+  of the command** (see 4.2). The worker never queries the DB to
+  provision; its DB dependency stays: queue in, snapshot out.
 - 4.1 Per-VM bounds on the spec: `VmSpec.lifetime` is the initial lifetime
-  (already per-VM); add `VmSpec.max_lifetime` (the extension cap). The
+  (already per-VM, set by the DB command). The extension cap is **worker
+  config** (`SupervisorConfig.max_lifetime`, e.g. 3 h) — the per-incarnation
+  ceiling; there is no per-spec max. The hardcoded `VmSpec` `MAX_LIFETIME`
+  (2 h) validation is replaced by `spec.lifetime <= config.max_lifetime`
+  checked at `start()`. The
   inactivity bound stays implemented but is **disabled for this deployment**
   (student activity is not monitored yet) — config gotcha: the default 30-min
   inactivity timeout would fire *before* the 60-min lifetime, so the deployed
   config must set inactivity ≥ max lifetime (or make the per-VM inactivity
   bound optional/`None`) until activity monitoring exists.
 - 4.2 Lifetime warning + extension (the "dies soon → extend" flow, tied to the
-  lifetime since inactivity is unmonitored): `tick()` uses
+  lifetime since inactivity is unmonitored). **Policy split (confirmed):**
+  the DB is authoritative for extensions — it defines the initial lifetime
+  cap (e.g. 1 h) and the extension quantum (the amount), decides *when* to
+  send `extend`, and carries the duration in the command; the worker is
+  authoritative only for the cap. `tick()` uses
   `effective_deadline = max(created_at + lifetime, extended_deadline)`; when
   `now >= effective_deadline − warn_ahead` it emits `VmEvent::LifetimeWarning`
   (once per window; the flag resets when the deadline moves via extension),
   forwarded to the DB → web app ("extend?"). An `extend {instance_id,
-  duration}` command sets `extended_deadline = max(effective_deadline, now +
-  duration)`, capped at `created_at + max_lifetime` (a push that would exceed
-  the cap is refused / clamped — policy decision: clamp), emitting
-  `VmEvent::Extended` (synced back for the UI). Lifetime expiry → confirmed
-  destroy (existing). `note_activity` stays for when activity monitoring
-  arrives; it does not move the lifetime deadline.
+  duration}` command computes `new_deadline = effective_deadline + duration`:
+  - `new_deadline > created_at + max_lifetime` → **refused** (no clamping —
+    the worker must not silently hide a misconfigured command), emits
+    `VmEvent::LifetimeExtensionRefused { instance_id,
+    reason: MaxLifetimeReached }`; the event signals that **restart is the
+    only path forward** — the worker does not auto-restart, the DB decides.
+  - otherwise `extended_deadline = new_deadline` and the warning re-arms for
+    the new window.
+  The **cap window resets per incarnation**: `created_at` is the start of the
+  current incarnation; a restart is a fresh run with a fresh DB lifetime
+  (fresh flag, per the CTF restart semantics), so the cap bounds one
+  incarnation's total — total-time policy stays the DB's (it decides restart
+  vs. stop). `extend` is accepted on `Running`/`Died` (reserved states);
+  refused otherwise (in-flight or already released). Lifetime expiry →
+  confirmed destroy (existing, at the *effective* deadline). `note_activity`
+  stays for when activity monitoring arrives; it does not move the lifetime
+  deadline.
 - 4.3 Durable manifest: a local durable store of the registry (records),
   written on state transitions, loaded at startup; `recover()` then
   re-adopts running VMs *with full fidelity* (last_activity, lifetime/extended
@@ -344,8 +363,15 @@ teardown.
   The manifest is bookkeeping, not existence — the
   host is the source of truth for what is running; `recover()` reconciles.
   Fail-closed fallback: unopenable/corrupt manifest → empty registry +
-  `recover()` quarantine + report (never refuse to start). **Storage format:
-  open (under discussion — SQLite/`rusqlite` vs JSON file).** The stop guards
+  `recover()` quarantine + report (never refuse to start). **Storage format
+  (decided): JSON file** (`manifest.json` next to the stop guards, path in
+  `SupervisorConfig`), behind a small `ManifestStore` trait (`load()` —
+  absent → empty, corrupt → `Err`; `save(&[records])` — atomic via
+  write-temp + fsync + `rename`) so a later `rusqlite` (SQLite) store is a
+  drop-in swap. Single writer (the supervisor thread); dirty-flag + flush
+  at the end of `tick()`/`poll_completions()`/`extend()`; a failed flush
+  keeps the flag (self-healing retry) and emits a `ManifestSaveFailed`
+  event. The stop guards
   stay JSON files in Phase 4 (proven; the standalone CLI path works without
   any DB); moving them into the manifest store (transactional guard + record
   writes) is a small follow-up.
@@ -354,21 +380,177 @@ teardown.
   corrupt-manifest fallback, warning window
   once-per-window, extension cap); a real-VM pass: start VMs → kill the
   worker process → restart the worker → `recover()` re-adopts → `tick()` →
-  `shutdown_all`.
+  `shutdown_all`. **Done:** 100 tests (95 lib + 5 main) pass, clippy clean,
+  5/5 repeated full-suite runs with 0 failures; real-VM 11-step scenario
+  (2 VMs, demo echo image) PASS — including the worker-restart section
+  (the supervisor dies, `recover()` re-adopts both with full fidelity,
+  restart/stop/restart/recover/shutdown_all all confirmed, no leftover
+  VMs/ports). Note: smolvm v1.16.1 refuses a graceful stop when the guest
+  agent does not confirm the filesystem sync (the demo image's agent has
+  no safe-shutdown support) — the worker falls back to smolvm's
+  identity-verified force kill (`SmolVmInstance::stop`).
 
-**Phase 5 — Wire up + keep demo**
-- 5.1 Export from `lib.rs`; keep the `main.rs` demo working.
-  - Verify: `cargo build`; demo runs.
+**Phase 5 — The worker: main loop with the supervisor**
+- 5.1 `main.rs` becomes the worker (the production entry): boot →
+  `VmSupervisor` (loads the manifest) → `recover()` → the loop (pgmq-less
+  for now: command source is the CLI/subcommands; the loop is
+  `poll_completions()` + `tick()` + manifest flush) → graceful shutdown on
+  SIGINT/SIGTERM (`shutdown_all()` → bounded drain of `poll_completions()`
+  until resolved → manifest flush). The first check in `main` is the
+  `_boot-vm` re-exec delegation to `smolvm::internal_boot::run` (the boot
+  subprocess is a re-exec of the current binary — without this every VM
+  boot breaks). Read-only `list`/`info` subcommands (manifest load +
+  probe); the production mutation path is the command source, the CLI is
+  read-only.
+- 5.2 The current single-VM demo moves to `examples/single_vm_demo.rs`
+  (local-only, never shipped — per AGENTS.md).
+  - Verify: `cargo build`; worker boots, `recover()`, ticks, shuts down
+    gracefully; demo runs from `examples/`.
+  - **Done:** 115 tests (111 lib + 4 main) pass, clippy clean, 5/5
+    repeated full-suite runs with 0 failures. Worker binary: boots,
+    `recover()`, ticks, SIGINT/SIGTERM → graceful shutdown (bounded
+    drain) → clean exit; `list`/`info` read-only subcommands verified
+    (unknown id → exit 1; the CLI never mutates). Real-VM worker pass
+    (2 VMs, demo echo image, two phases): the loop provisions both (the
+    `_boot-vm` re-exec delegation is exercised), a simulated crash
+    (process exit mid-provisioning → orphaned `Starting`), a worker
+    restart → `recover()` re-adopts both with full fidelity →
+    `drain_shutdown` (the graceful-shutdown path) → both confirmed
+    stopped + guards written; no leftover VMs/ports. The pass also
+    surfaced and fixed a real bug: the liveness probe was the guest
+    agent's vsock reachability — a VM with a busy agent was marked
+    `Died`, and a `provision` command then restarted (killed) a running
+    VM. The probe is now the VM's *process* (`VmBackend::process_alive`:
+    the pid file's process, after reaping — `enumerate_running` uses it
+    too, and no longer creates a manager per VM).
+- **Phase 5 review — done** (invalid states, panics, clarity, security;
+  re-verified on a real VM):
+  - **Error handling is state-based, not string-based.** `handle_command()`
+    maps on the record's `VmState` (and the typed `WorkerError` variants
+    via `matches!`), never on error-message text. `run_worker()` is
+    fault-tolerant (a `wait_for_command` failure warns and retries on the
+    next tick; ack/snapshot failures are best-effort) and returns `()`.
+  - **Identity is newtyped so arguments cannot be mixed up.**
+    `InstanceId`, `AssignmentId`, `HostId`, `CommandId` are transparent
+    serde newtypes (with `Display`/`AsRef<str>`/`From<&str>`/`From<String>`)
+    carried by `VmSpec`, `VmRecord`, `VmEvent`, `RecoveryReport`,
+    `StopGuard`, `WorkerCommand`, `WorkerConfig`, and the supervisor /
+    backend / guard seams. A `&str` no longer reaches an identity
+    parameter; validation stays at `VmSpec::validate()` / the smolvm name
+    checks / the guard-name checks.
+  - **`ProvisionedVm` drop never kills.** A dropped handle detaches (the
+    VM survives, reparented, and `recover()` re-adopts it); the
+    fail-closed late-completion kill is explicit in
+    `apply_start_resolution()`. Regression test added (a dropped handle
+    detaches, never stops, and the VM survives). A clean worker exit no
+    longer kills a running/booting VM whose start completion is still in
+    the supervisor's channel.
+  - **`start_pending()` flushes the manifest** (fresh `start()` and the
+    restart start phase), so a hard crash before the next tick cannot
+    lose the `Starting` record and quarantine the surviving VM.
+  - **SIGTERM** triggers graceful shutdown (`ctrlc` `termination`
+    feature); `drain_shutdown()` counts only `Stopping` records (an
+    in-flight `Starting` is left to recovery — the start backstop
+    outlives the drain); the final `poll_completions()` after the loop
+    closes the shutdown race in the common case.
+  - `InMemoryCommandSource` is FIFO; the racy scheduling assertion and a
+    flaky shared-host port test were fixed; `process_alive` takes an
+    `InstanceId` and treats a malformed/non-positive pid file as unknown
+    (`None`), not a wrapped "dead". Real-VM two-phase worker pass:
+    PASS (both VMs survive the simulated clean exit; `recover()`
+    re-adopts both; `drain_shutdown()` confirms both stops + guards
+    written; no leftover VMs/ports).
 
-**Phase 6 — Re-evaluation (per AGENTS.md)**
-- 6.1 Review maintainability, dead code, reuse, idempotency, and performance;
+**Phase 6 — Supabase bridge (the final phase)**
+
+- **Pre-Phase-6 fixes — done (verified).** Two safety/design fixes landed
+  before the bridge, so the bridge builds on a sound base:
+  - **`start_pending()` ordering fix:** the `Starting` record is now flushed
+    to the manifest *before* the boot child is spawned; a failed flush rolls
+    back (no VM booted, port released, record removed, dirty flag restored)
+    and fails the op with `WorkerError::ManifestSaveFailed` (mapped to
+    `Transient` — redelivery retries). A running VM with no durable record
+    can no longer be orphaned (quarantined) on a crash. Regression test:
+    `a_start_is_refused_when_the_manifest_cannot_be_saved`; the tick-flush
+    retry test now uses a `FlakyManifestStore`.
+  - **No ack-on-accept:** `CommandSource` has **no `ack()`** —
+    `wait_for_command` is an in-flight, non-destructive read and the command
+    stays in the queue until the DB side archives it on the terminal commit
+    (by message id). `CommandOutcome::should_ack()` is replaced by
+    `is_terminal()`; the worker loop no longer deletes the message. A
+    command is never deleted unless its terminal outcome is durably committed
+    (no "queue deleted but DB outcome missing").
+
+- **6.0 Architecture (revised): hybrid async/sync, claim-based, direct
+  Postgres.** The worker is a **hybrid**: async **Tokio/SQLx** for DB
+  polling, RPCs, timers, and concurrency; the existing **synchronous
+  supervisor/provider core** runs behind `spawn_blocking` (or
+  `tokio::process` where applicable). It connects through a **dedicated
+  direct Postgres worker role** (not the Supabase service-role HTTP APIs);
+  the database maps `session_user` to the worker host and enforces the
+  claims. **No continuous VM-health reporting:** the DB does not need
+  continuous VM state — the worker claims work, does it, and reports
+  completion/terminal-failure (see 6.2).
+  - **Do not hold a DB transaction or connection while creating/checking a
+    VM** (VM creation is slow — minutes; holding a connection would
+    exhaust the pool). The supervisor runs behind `spawn_blocking`; DB
+    RPCs are short and on the async side.
+  - **Bound concurrent provisions with a semaphore matching DB capacity**
+    (the host's VM capacity / the DB's expected concurrency).
+- 6.1 Worker startup + main loop (async). On startup: **register
+  `process_generation`** (a process-level generation/lease — if the worker
+  dies, the generation stops renewing and the DB can reassign its in-flight
+  work). Then the main loop **repeatedly calls `claim_next_assignment_work`**
+  for `provision_vm` and `cleanup_vm` (an atomic DB claim — no
+  read-then-process race). Local PGMQ lacks long polling, so when no claim
+  exists the loop uses **bounded async backoff** (a bounded sleep between
+  claim attempts), not a long-poll. The synchronous supervisor tick/recover/
+  manifest still run (behind `spawn_blocking`), so inactivity/lifetime
+  enforcement and the local manifest stay intact; a DB outage never gates the
+  control loop (the claim fails → backoff + retry; the supervisor keeps
+  ticking).
+- 6.2 Provisioning (idempotent) + completion/terminal-failure policy. After a
+  `provision_vm` claim: **fetch the committed artifact input**, then
+  **create/recover the VM using `operation_id`/`instance_id` as the provider
+  idempotency key** (a redelivered claim recovers the existing VM instead of
+  double-creating), then perform **one bounded readiness check**.
+  - **Completion** is called **only after the readiness check succeeds**.
+  - **Terminal failure** is called **only for deterministic failures**
+    (invalid spec, image not found — retry cannot help).
+  - **Uncertain/transient failures are NOT acknowledged** — the claim is left
+    for the queue to **redeliver** (retry). This preserves the invariant: a
+    work item is never completed/failed unless the outcome is deterministic
+    and committed.
+  - **Lease renewal only while a provisioning or cleanup op is actively
+    running** (an **operation lease**, renewed on a timer; if the worker dies
+    mid-op, the lease expires and the DB reassigns the op). It is not
+    continuous VM-health reporting.
+  - `cleanup_vm` claims: stop/destroy the VM (the strong-stop path), then
+    completion.
+- 6.3 DB side (schema per the Supabase declarative-schema workflow): the
+  **dedicated worker role** (minimal grants: claim, fetch artifact input,
+  completion/terminal-failure, lease renewal, `process_generation` — no other
+  tables), the `session_user → host` mapping + claim enforcement,
+  `claim_next_assignment_work` (atomic claim for `provision_vm`/
+  `cleanup_vm`), the **command producer** (student action → resolve
+  `assignment_id → image` → enqueue), the **artifact input** (committed,
+  fetched on claim), and the **operation lease** + `process_generation`
+  (renewal + expiry → reassignment). Ingress lookup reads the routing table
+  the DB maintains from completion.
+  - Verify: unit tests against a **mock Postgres** (claim, artifact fetch,
+    idempotent create/recover, completion/terminal-failure, lease renewal,
+    backoff) since a live Supabase is reserved; a live end-to-end pass
+    (claim in, completion out, DB outage → the worker stays autonomous) is
+    deferred until the DB user is provisioned.
+
+**Phase 7 — Re-evaluation (per AGENTS.md)**
+- 7.1 Review maintainability, dead code, reuse, idempotency, and performance;
   confirm no duplicate logic and that the dropped shell left no dead code.
 
 ## Out of scope for this pass (next phase)
 
-- The database-mirroring control loop (poll control commands, write events to
-  Supabase) and the Supabase schema/RPCs — separate, after the fleet manager is
-  verified.
+- The Supabase bridge (pgmq in, snapshot out) and the Supabase schema/RPCs —
+  Phase 6, after the worker (Phase 5) and the manifest (Phase 4) are verified.
 - OCI image building orchestration (the `ainigma` crate building/publishing the
   artifact, possibly on a different host VM).
 

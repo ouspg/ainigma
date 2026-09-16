@@ -59,17 +59,82 @@ debugging path, and interactive debugging is done out-of-band
 - **`tick()`:** liveness observation (dead VM → `Died`, kept reserved),
   in-flight start backstop (stuck `Starting` → `Failed`), in-flight stop
   backstop (a lost stop thread → revert + `StopFailed`), per-VM lifetime
-  and inactivity bounds (background destroy ops). The
-  assignment-wide deadline is not scheduled here — `terminate_assignment`
-  is its entry point.
+  (effective deadline = max(created + lifetime, extended deadline)) and
+  inactivity bounds (background destroy ops), and the once-per-window
+  lifetime warning (`LifetimeWarning`, re-armed by an extension).
+  The assignment-wide deadline is not scheduled here —
+  `terminate_assignment` is its entry point.
+- **`extend()`:** the DB-authoritative lifetime extension. The new deadline
+  is `effective_deadline + duration`; past the worker's per-incarnation
+  `max_lifetime` cap it is refused (`LifetimeExtensionRefused`, restart
+  required — the worker never auto-restarts). The cap window resets per
+  incarnation (a restart is a fresh run with a fresh lifetime).
+- **Durable manifest + crash recovery:** the registry is persisted to a
+  JSON manifest (default `~/Library/Caches/smolvm/ainigma-vm-worker/
+  manifest.json`, behind the `ManifestStore` trait — a SQLite store is a
+  drop-in swap). A corrupt/missing manifest never bricks the worker: it
+  falls back to an empty registry + quarantine. `recover()` then
+  resolves the in-flight states a worker death leaves behind: an orphaned
+  `Starting` is either re-adopted (the VM came up) or failed (the boot
+  child is killed, the VM confirmed gone); an orphaned `Stopping` uses
+  the stop guard as the tiebreaker (guard → stopped; no guard + alive →
+  reverted; no guard + dead → guard written now, stopped).
 - **`recover()`:** re-adopt running VMs in the registry, quarantine running
-  VMs not in the registry (left untouched), confirm the absence of registry
-  VMs that are gone; in-flight starts/stops are skipped (their threads
-  own the records).
+  VMs not in the registry (left untouched), confirm the absence of
+  registry VMs that are gone, and resolve orphaned in-flight starts
+  (re-adopt or kill-boot-child + fail) and stops (guard tiebreaker —
+  see above).
 - **Capacity admission:** a host budget (max VMs, per-VM RAM/CPU/storage
   caps, aggregate host totals) bounds `start`; running and dead-but-
   uncleaned VMs count toward it, an unconfirmed stop keeps its
   reservation.
+
+## The worker (production entry, Phase 5)
+
+`ainigma-provision-vm-worker` (no subcommand) is the capability worker:
+boot → `VmSupervisor` (loads the durable manifest) → `recover()` (re-
+adopts running VMs, resolves the in-flight states a previous worker
+death left behind) → the main loop → graceful shutdown on SIGINT/
+SIGTERM (`shutdown_all()` → bounded drain → manifest flush).
+
+The loop is `poll_completions()` → bounded command wait → `tick()` →
+best-effort event send. The command source and the state sink are
+traits (`CommandSource` / `StateSink`); Phase 5 ships `NoCommandSource`
+(control loop only — the CLI is read-only: `list`, `info <id>`) and
+`NoopStateSink`. Phase 6 drops in a pgmq `CommandSource` (a sync
+Postgres client long-poll in — **no ack-on-accept**: the command stays
+in-flight in the queue until the DB side archives it on the terminal
+commit) and a pgmq **event** `StateSink` (events out, with the ingress
+meta + the command message id) — the loop shape does not change.
+Commands are self-contained (`WorkerCommand`: `provision` / `stop` /
+`restart` / `extend` / `terminate`); the worker never queries the DB to
+provision, and a DB outage never gates the control loop.
+
+The liveness probe is the VM's *process* (the pid file's process,
+after reaping a dead child) — not the guest agent's vsock
+reachability. A VM with a busy agent is still alive; a vsock probe
+would mark it `Died`, and a `provision` command would then restart
+(kill) a running VM.
+
+**Identity is newtyped.** `InstanceId`, `AssignmentId`, `HostId`, and
+`CommandId` are transparent serde newtypes (with `Display`,
+`AsRef<str>`, `From<&str>`, `From<String>`) carried by `VmSpec`,
+`VmRecord`, `VmEvent`, `RecoveryReport`, `StopGuard`, `WorkerCommand`,
+and `WorkerConfig`. An identity parameter no longer accepts a bare
+`&str`, so `instance_id` / `assignment_id` (and the like) cannot be
+mixed up; validation stays at `VmSpec::validate()` / the smolvm name
+checks / the guard-name checks. Error handling is state-based
+(`handle_command()` maps on `VmState` and the typed `WorkerError`
+variants, never on error-message text).
+
+**A dropped `ProvisionedVm` handle never kills the VM.** It detaches
+(the VM survives, reparented, and `recover()` re-adopts it); the
+fail-closed late-completion kill is explicit in the supervisor's
+`apply_start_resolution()`. A clean worker exit therefore never kills a
+running/booting VM whose start completion is still in the supervisor's
+channel. `start_pending()` flushes the manifest (fresh `start()` and
+the restart start phase) so a hard crash before the next tick cannot
+lose the `Starting` record and quarantine the surviving VM.
 
 ## Local smoke test
 

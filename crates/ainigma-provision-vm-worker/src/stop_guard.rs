@@ -30,7 +30,7 @@ pub enum StopGuardReason {
 /// A tombstone recording that a named VM was confirmed stopped/destroyed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StopGuard {
-    pub instance_id: String,
+    pub instance_id: crate::config::InstanceId,
     #[serde(with = "system_time_epoch_seconds")]
     pub stopped_at: SystemTime,
     pub reason: StopGuardReason,
@@ -71,9 +71,9 @@ impl StopGuardStore {
     }
 
     /// The guard file path for `instance_id`.
-    pub fn path(&self, instance_id: &str) -> Result<PathBuf, io::Error> {
-        validate_guard_name(instance_id)?;
-        Ok(self.dir.join(format!("{instance_id}.json")))
+    pub fn path(&self, instance_id: &crate::config::InstanceId) -> Result<PathBuf, io::Error> {
+        validate_guard_name(instance_id.as_str())?;
+        Ok(self.dir.join(format!("{}.json", instance_id.as_str())))
     }
 
     /// Load the guard for `instance_id`.
@@ -82,7 +82,7 @@ impl StopGuardStore {
     /// - `Ok(Some(guard))` — a valid guard: a start must be blocked.
     /// - `Err` — a guard file exists but could not be read or parsed. Callers
     ///   must treat this fail-closed: an unreadable tombstone still blocks.
-    pub fn load(&self, instance_id: &str) -> Result<Option<StopGuard>, io::Error> {
+    pub fn load(&self, instance_id: &crate::config::InstanceId) -> Result<Option<StopGuard>, io::Error> {
         let path = self.path(instance_id)?;
         match fs::read(&path) {
             Ok(bytes) => {
@@ -118,7 +118,7 @@ impl StopGuardStore {
 
     /// Remove the guard for `instance_id`. Idempotent: a missing guard is not
     /// an error.
-    pub fn clear(&self, instance_id: &str) -> Result<(), io::Error> {
+    pub fn clear(&self, instance_id: &crate::config::InstanceId) -> Result<(), io::Error> {
         let path = self.path(instance_id)?;
         match fs::remove_file(path) {
             Ok(()) => Ok(()),
@@ -204,10 +204,14 @@ mod tests {
 
     fn guard(id: &str) -> StopGuard {
         StopGuard {
-            instance_id: id.to_string(),
+            instance_id: crate::config::InstanceId::from(id),
             stopped_at: SystemTime::now(),
             reason: StopGuardReason::Stopped,
         }
+    }
+
+    fn id(s: &str) -> crate::config::InstanceId {
+        crate::config::InstanceId::from(s)
     }
 
     #[test]
@@ -216,7 +220,7 @@ mod tests {
         let value = guard("vm-roundtrip");
         store.write(&value).expect("write should succeed");
         let loaded = store
-            .load("vm-roundtrip")
+            .load(&id("vm-roundtrip"))
             .expect("load should succeed")
             .expect("guard should be present");
         assert_eq!(loaded.instance_id, value.instance_id);
@@ -234,7 +238,7 @@ mod tests {
         let (store, dir) = temp_store();
         assert!(
             store
-                .load("vm-missing")
+                .load(&id("vm-missing"))
                 .expect("load should succeed")
                 .is_none(),
             "a missing guard is None, not an error"
@@ -246,11 +250,11 @@ mod tests {
     fn guard_clear_removes_the_file() {
         let (store, dir) = temp_store();
         store.write(&guard("vm-clear")).expect("write");
-        assert!(store.load("vm-clear").unwrap().is_some(), "written");
-        store.clear("vm-clear").expect("clear");
-        assert!(store.load("vm-clear").unwrap().is_none(), "cleared");
+        assert!(store.load(&id("vm-clear")).unwrap().is_some(), "written");
+        store.clear(&id("vm-clear")).expect("clear");
+        assert!(store.load(&id("vm-clear")).unwrap().is_none(), "cleared");
         // Clearing a missing guard is not an error.
-        store.clear("vm-clear").expect("clear is idempotent");
+        store.clear(&id("vm-clear")).expect("clear is idempotent");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -272,10 +276,10 @@ mod tests {
     fn guard_corrupt_file_is_an_error_not_none() {
         let (store, dir) = temp_store();
         std::fs::create_dir_all(&dir).expect("create dir");
-        std::fs::write(store.path("vm-corrupt").unwrap(), b"not json at all")
+        std::fs::write(store.path(&id("vm-corrupt")).unwrap(), b"not json at all")
             .expect("write corrupt file");
         assert!(
-            store.load("vm-corrupt").is_err(),
+            store.load(&id("vm-corrupt")).is_err(),
             "a corrupt tombstone is an error (fail-closed), never None"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -284,10 +288,10 @@ mod tests {
     #[test]
     fn guard_rejects_path_traversal_instance_ids() {
         let (store, _dir) = temp_store();
-        assert!(store.load("a/b").is_err(), "slash is rejected");
-        assert!(store.load("..").is_err(), "dot-dot is rejected");
-        assert!(store.load("").is_err(), "empty is rejected");
-        assert!(store.path("a/b").is_err(), "path() rejects too");
+        assert!(store.load(&id("a/b")).is_err(), "slash is rejected");
+        assert!(store.load(&id("..")).is_err(), "dot-dot is rejected");
+        assert!(store.load(&id("")).is_err(), "empty is rejected");
+        assert!(store.path(&id("a/b")).is_err(), "path() rejects too");
     }
 
     #[test]
@@ -300,7 +304,7 @@ mod tests {
             ..first.clone()
         };
         store.write(&second).expect("second write");
-        let loaded = store.load("vm-overwrite").unwrap().unwrap();
+        let loaded = store.load(&id("vm-overwrite")).unwrap().unwrap();
         assert_eq!(loaded.reason, StopGuardReason::Destroyed, "overwritten");
         std::fs::remove_dir_all(&dir).ok();
     }

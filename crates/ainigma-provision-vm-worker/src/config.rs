@@ -8,11 +8,34 @@ pub const DEFAULT_MEMORY_MIB: u32 = 512;
 pub const DEFAULT_STORAGE_GIB: u64 = 2;
 pub const DEFAULT_OVERLAY_GIB: u64 = 2;
 pub const DEFAULT_LIFETIME: Duration = Duration::from_secs(45 * 60);
-pub const MAX_LIFETIME: Duration = Duration::from_secs(2 * 60 * 60);
+/// Default for `VmSpec.warn_ahead` (how far before the effective deadline
+/// the `LifetimeWarning` fires).
+pub const DEFAULT_WARN_AHEAD: Duration = Duration::from_secs(5 * 60);
+/// Default for `SupervisorConfig.max_lifetime` — the per-incarnation
+/// extension cap (the worker's policy; the DB is authoritative for the
+/// initial lifetime and the extension quantum).
+pub const DEFAULT_MAX_LIFETIME: Duration = Duration::from_secs(2 * 60 * 60);
 /// Start of the worker-owned loopback port range.
 pub const PORT_RANGE_START: u16 = 40000;
 /// Number of reserved loopback ports (>= 100 VMs).
 pub const PORT_RANGE_SIZE: u16 = 100;
+
+string_newtype!(
+    InstanceId,
+    r"The stable per-learner instance identity: names the VM, keys the fleet
+registry, the stop guards, and the guest's persistent overlay/workload.
+A newtype so it can never be confused with an [`AssignmentId`] or a
+free-form string (the type captures the intent). Validation stays at the
+fail-closed point (`VmSpec::validate` → smolvm's name check); the wrapper
+itself does not validate (manifest/pgmq values are trusted producers)."
+);
+
+string_newtype!(
+    AssignmentId,
+    r"The label that groups VMs for assignment-wide teardown. A newtype so it
+can never be confused with an [`InstanceId`] (they are distinct identities
+that travel together in a [`VmSpec`])."
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceSpec {
@@ -152,9 +175,9 @@ impl ImageRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VmSpec {
     /// Stable per-learner instance identity; names the VM and keys the fleet.
-    pub instance_id: String,
+    pub instance_id: InstanceId,
     /// Label that groups VMs for assignment-wide teardown.
-    pub assignment_id: String,
+    pub assignment_id: AssignmentId,
     pub image: ImageRef,
     pub resources: ResourceSpec,
     /// Optional guest TCP service (loopback-mapped). `None` when no guest
@@ -162,14 +185,22 @@ pub struct VmSpec {
     pub service: Option<ServiceSpec>,
     #[serde(with = "duration_seconds")]
     pub lifetime: Duration,
+    /// How far before the effective deadline the `LifetimeWarning` fires
+    /// (the DB's per-student policy; default 5 min).
+    #[serde(with = "duration_seconds", default = "default_warn_ahead")]
+    pub warn_ahead: Duration,
+}
+
+fn default_warn_ahead() -> Duration {
+    DEFAULT_WARN_AHEAD
 }
 
 impl VmSpec {
     pub fn validate(&self) -> Result<()> {
-        smolvm::data::validate_vm_name(&self.instance_id, "instance_id")
+        smolvm::data::validate_vm_name(self.instance_id.as_str(), "instance_id")
             .map_err(WorkerError::InvalidSpec)?;
 
-        if self.assignment_id.trim().is_empty() {
+        if self.assignment_id.as_str().trim().is_empty() {
             return Err(WorkerError::InvalidSpec(
                 "assignment_id must not be empty".to_string(),
             ));
@@ -180,12 +211,13 @@ impl VmSpec {
         self.resources.validate()?;
         self.validate_service()?;
 
-        if self.lifetime.is_zero() || self.lifetime > MAX_LIFETIME {
-            return Err(WorkerError::InvalidSpec(format!(
-                "lifetime must be between one second and {} seconds",
-                MAX_LIFETIME.as_secs()
-            )));
+        if self.lifetime.is_zero() {
+            return Err(WorkerError::InvalidSpec(
+                "lifetime must be at least one second".to_string(),
+            ));
         }
+        // The extension cap is worker config, not spec policy:
+        // `spec.lifetime <= config.max_lifetime` is checked at `start()`.
 
         Ok(())
     }
@@ -231,7 +263,7 @@ pub fn is_in_port_range(port: u16) -> bool {
     (PORT_RANGE_START..PORT_RANGE_START.saturating_add(PORT_RANGE_SIZE)).contains(&port)
 }
 
-mod duration_seconds {
+pub mod duration_seconds {
     use serde::{Deserialize, Deserializer, Serializer};
     use std::time::Duration;
 
@@ -257,12 +289,13 @@ mod tests {
 
     fn spec() -> VmSpec {
         VmSpec {
-            instance_id: "alpine-demo".to_string(),
-            assignment_id: "demo-assignment".to_string(),
+            instance_id: InstanceId::from("alpine-demo"),
+            assignment_id: AssignmentId::from("demo-assignment"),
             image: ImageRef::Tar(PathBuf::from("/tmp/image.tar")),
             resources: ResourceSpec::default(),
             service: None,
             lifetime: DEFAULT_LIFETIME,
+            warn_ahead: DEFAULT_WARN_AHEAD,
         }
     }
 
@@ -286,7 +319,7 @@ mod tests {
     #[test]
     fn mandatory_assignment_id_is_required() {
         let mut value = spec();
-        value.assignment_id = "   ".to_string();
+        value.assignment_id = AssignmentId::from("   ");
         let error = value.validate().expect_err("empty assignment_id must be rejected");
         assert!(error.to_string().contains("assignment_id"));
     }
@@ -294,7 +327,7 @@ mod tests {
     #[test]
     fn mandatory_instance_id_is_required() {
         let mut value = spec();
-        value.instance_id = "".to_string();
+        value.instance_id = InstanceId::from("");
         let error = value.validate().expect_err("empty instance_id must be rejected");
         assert!(error.to_string().contains("instance_id"));
     }

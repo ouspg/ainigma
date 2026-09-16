@@ -1,9 +1,11 @@
 # NixOS image
 
+Run the flake commands below from the repository root.
+
 Build the private CSC cPouta QCOW2 image on an x86_64 Linux builder:
 
 ```sh
-nix build ./infra/nix#packages.x86_64-linux.openstack-image
+nix build .#packages.x86_64-linux.openstack-image
 ```
 
 The image uses cloud-init, creates `cloud-user` from OpenStack metadata, regenerates SSH host keys, and supports ACPI shutdown and volume hotplug. It contains no secrets.
@@ -18,7 +20,7 @@ For example:
 ```sh
 nix build \
   --store ssh-ng://nixos \
-  ./infra/nix#packages.x86_64-linux.openstack-image \
+  .#packages.x86_64-linux.openstack-image \
   --no-link \
   --print-out-paths
 
@@ -64,7 +66,7 @@ The data host builds and activates its own configuration:
 
 ```sh
 nix run nixpkgs#nixos-rebuild -- switch \
-  --flake path:./infra/nix#ainigma-data \
+  --flake path:.#ainigma-data \
   --build-host ainigma-data \
   --target-host ainigma-data \
   --elevate=sudo
@@ -83,19 +85,19 @@ Generate or rotate the recovery identity locally:
 ```sh
 mkdir -p ~/.config/sops/age && chmod 700 ~/.config/sops/age
 nix shell nixpkgs#age -c age-keygen \
-  -o ~/.config/sops/age/ainigma-recovery-new.txt
-chmod 600 ~/.config/sops/age/ainigma-recovery-new.txt
-grep '^# public key:' ~/.config/sops/age/ainigma-recovery-new.txt
+  -o ~/.config/sops/age/ainigma-recover-new.txt
+chmod 600 ~/.config/sops/age/ainigma-recover-new.txt
+grep '^# public key:' ~/.config/sops/age/ainigma-recover-new.txt
 ```
 
-Replace the `&ainigma-recovery` public key in `infra/.sops.yaml`, optionally append
+Replace the `&ainigma-recover` public key in `infra/.sops.yaml`, optionally append
 the new private key to `~/.config/sops/age/keys.txt`, then re-encrypt and verify:
 
 ```sh
-cat ~/.config/sops/age/ainigma-recovery-new.txt >> ~/.config/sops/age/keys.txt
+cat ~/.config/sops/age/ainigma-recover-new.txt >> ~/.config/sops/age/keys.txt
 chmod 600 ~/.config/sops/age/keys.txt
 
-export SOPS_AGE_KEY_FILE=~/.config/sops/age/ainigma-recovery-new.txt
+export SOPS_AGE_KEY_FILE=~/.config/sops/age/ainigma-recover-new.txt
 ./infra/nix/scripts/import-supabase-env.sh ainigma-data
 sops -d infra/nix/supabase.env >/dev/null
 ```
@@ -107,17 +109,26 @@ recipient from SSH. Review and commit `infra/.sops.yaml`,
 decrypts the result to `/run/secrets/supabase.env` and starts Supabase only
 when that file and the mounted Cinder volume are available. Database state,
 storage, and caches live under `/var/lib/ainigma/supabase` on that volume.
+On a fresh host, after the volume is mounted, initialize the persistent
+Supabase environment with:
+
+```sh
+sudo ainigma-supabase-init
+```
+
+The initializer creates `/var/lib/ainigma/supabase` itself if tmpfiles has not
+run yet. It refuses to write unless `/var/lib/ainigma` is actually mounted.
 
 Remote `nixos-rebuild --target-host` transfers only the encrypted SOPS files;
 sops-nix decrypts them during activation on `ainigma-data` with its host SSH
 key. The operator's age private key is not sent to the host.
 
 The external access worker uses the selected encrypted top-level YAML file
-(currently `infra/github/access-worker/secrets/ainigma-test-worker.yaml`):
-sops-nix decrypts it once under `/run`, and the generic launcher exports its
-scalar values to the worker. Change `ainigma.externalAccessWorker.sopsFile` to
-swap environments without changing the Nix configuration for individual keys.
-It waits for both secret installation and `supabase.service`; the Supabase
+(currently `infra/nix/secrets/ainigma-test-worker.yaml`): the
+shared SOPS entrypoint decrypts it at startup, exports its scalar values only
+to the worker process, and drops to the dedicated worker user. It re-decrypts
+on every restart, so swapping `ainigma.externalAccessWorker.sopsFile` changes
+the complete environment without enumerating individual keys. The Supabase
 ports `8000`, `5432`, and `6543` remain private.
 
 Inspect the service with:
@@ -136,7 +147,7 @@ DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
   cargo run -p ainigma-external-access-worker -- poll
 ```
 
-The access-worker flake still exposes both the native `worker` package and an
+The root flake exposes both the native `external-access-worker` package and an
 OCI image for deployments that specifically need a container; the NixOS host
 does not need to import or run that image.
 
@@ -146,7 +157,7 @@ migrations are not run automatically by `supabase.service`: apply the repository
 a trusted administration machine over a protected PostgreSQL connection, for example with
 `supabase db push --db-url ... --include-roles`. Do not expose the database ports publicly.
 
-Automatic host deployment reads `infra/nix/flake.nix` from the repository's default GitHub branch. Merge this configuration there before relying on `nixos-upgrade.service`.
+Automatic host deployment reads the root `flake.nix` from the repository's default GitHub branch. Merge this configuration there before relying on `nixos-upgrade.service`.
 
 ## Configuring `ainigma-front`
 
@@ -179,13 +190,11 @@ sudo chown root:nginx /var/lib/ainigma-front/secrets/staging.htpasswd
 sudo chmod 0640 /var/lib/ainigma-front/secrets/staging.htpasswd
 ```
 
-The source flake is in `infra/nix`, while the Astro source is at repository
-root. A published GitHub flake contains both paths. For a local path build,
-use the repository root explicitly:
+The canonical flake is at repository root; the NixOS modules and image
+definitions remain under `infra/nix`. Build the front image from the root:
 
 ```sh
-AINIGMA_SOURCE_ROOT="$PWD" nix build --impure \
-  path:"$PWD/infra/nix"#packages.x86_64-linux.front-image
+nix build .#packages.x86_64-linux.front-image
 ```
 
 Pulumi creates the front and worker instances alongside `ainigma-data`, keeps
@@ -206,7 +215,7 @@ release tags without changing any files:
 Review the self-hosting changelog and take a database backup. Then change the `self-hosted/v...` tag in `flake.nix`, refresh only that input, build, and deploy:
 
 ```sh
-nix flake update supabase --flake ./infra/nix
+nix flake update supabase --flake .
 ```
 
 Do not update individual Supabase container tags: each self-hosted release is tested as one coordinated Compose bundle.
@@ -254,13 +263,13 @@ The corresponding hosts can then be rebuilt remotely:
 
 ```sh
 nix run nixpkgs#nixos-rebuild -- switch \
-  --flake path:./infra/nix#ainigma-front \
+  --flake path:.#ainigma-front \
   --build-host ainigma-front \
   --target-host ainigma-front \
   --elevate=sudo
 
 nix run nixpkgs#nixos-rebuild -- switch \
-  --flake path:./infra/nix#ainigma-data \
+  --flake path:.#ainigma-data \
   --build-host ainigma-data \
   --target-host ainigma-data \
   --elevate=sudo

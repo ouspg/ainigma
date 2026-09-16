@@ -1,5 +1,5 @@
--- Offering-specific assignment identities. The exact release mapping is
--- snapshotted here so a later course release cannot silently rewrite history.
+-- Stable offering identities point to the current published contract.
+-- Generations and grading evidence retain their own immutable release context.
 
 create table private.assignments (
   id uuid primary key default gen_random_uuid(),
@@ -55,9 +55,7 @@ create table private.assignments (
     id,
     course_id,
     course_definition_key,
-    course_definition_release_id,
     assignment_definition_id,
-    assignment_version_id,
     assignment_key
   )
 );
@@ -95,8 +93,8 @@ begin atomic
 end;
 
 -- Registering offering assignments is a publisher action. Natural keys make
--- retries safe, while conflicting remaps fail instead of changing a published
--- assignment behind an existing generation.
+-- retries safe. Version advancement updates the live pointer, never the
+-- immutable context of an existing generation.
 create function private.publish_course_offering_assignments(
   p_offering_key text,
   p_assignments jsonb
@@ -172,13 +170,9 @@ begin
       )
       values (v_course_id, v_group_key, v_deadline)
       returning id into v_group_id;
-    elsif (
-      select group_row.submission_deadline
-      from private.assignment_groups as group_row
-      where group_row.id = v_group_id
-    ) is distinct from v_deadline then
-      raise sqlstate 'PT409' using message = 'assignment_group_deadline_mismatch';
     end if;
+    -- Publication initializes new groups only. Existing deadlines belong to
+    -- the audited staff API, so release retries cannot undo their extensions.
 
     select release_assignment.assignment_definition_id,
            release_assignment.assignment_version_id
@@ -222,13 +216,18 @@ begin
         and assignment.assignment_key = v_assignment_key
       for update;
 
-      if v_existing.course_definition_release_id <> v_release_id
-        or v_existing.assignment_definition_id <> v_definition_id
-        or v_existing.assignment_version_id <> v_version_id
+      if v_existing.assignment_definition_id <> v_definition_id
         or v_existing.assignment_group_id <> v_group_id
       then
         raise sqlstate 'PT409' using message = 'assignment_publication_conflict';
       end if;
+
+      update private.assignments
+      set course_definition_release_id = v_release_id,
+          assignment_version_id = v_version_id
+      where id = v_existing.id
+        and (course_definition_release_id <> v_release_id
+          or assignment_version_id <> v_version_id);
     else
       v_inserted := v_inserted + 1;
     end if;
@@ -239,6 +238,33 @@ end
 $function$;
 
 comment on table private.assignments is
-  'Offering-specific assignment identities pinned to one exact release and group.';
+  'Stable offering assignment identities with current release/version pointers; evidence is independently pinned.';
 comment on function private.publish_course_offering_assignments(text, jsonb) is
   'Publisher-only idempotent publication of release assignments into one offering.';
+
+-- Ordinary release advancement updates only mapped contracts. An omitted
+-- assignment remains available in this offering until explicitly disabled.
+create function private.advance_offering_assignment_contracts()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+begin
+  update private.assignments as assignment
+  set course_definition_release_id = mapping.course_definition_release_id,
+      assignment_version_id = mapping.assignment_version_id
+  from private.course_release_assignments as mapping
+  where assignment.course_id = new.id
+    and mapping.course_definition_release_id = new.course_definition_release_id
+    and mapping.assignment_definition_id = assignment.assignment_definition_id
+    and mapping.assignment_key = assignment.assignment_key
+    and (assignment.course_definition_release_id <> mapping.course_definition_release_id
+      or assignment.assignment_version_id <> mapping.assignment_version_id);
+  return new;
+end
+$function$;
+
+create trigger courses_advance_assignment_contracts
+after update of course_definition_release_id on public.courses
+for each row execute function private.advance_offering_assignment_contracts();

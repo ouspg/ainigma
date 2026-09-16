@@ -41,8 +41,6 @@ declare
   v_points_awarded integer := 0;
   v_attempt_number integer;
   v_answer_subpart_count integer;
-  v_required_subpart_count integer;
-  v_completed_required_subpart_count integer;
   v_already_completed boolean := false;
   v_grading_event_id bigint;
   v_deadline timestamptz;
@@ -50,6 +48,8 @@ declare
   v_submission private.assignment_submissions%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
+  perform private.lock_assignment_execution(assignment.course_id, v_actor_profile_id, false)
+  from private.assignments as assignment where assignment.id = p_assignment_id;
 
   -- Assignment and active learner membership are resolved before validating
   -- any answer, idempotency, or subpart input.
@@ -197,6 +197,8 @@ begin
     raise sqlstate 'PT409' using message = 'assignment_deadline_closed';
   end if;
 
+  perform private.consume_assignment_request_limit(v_actor_profile_id, v_assignment.id);
+
   if octet_length(p_answer) > 65536 then
     raise sqlstate 'PT400' using message = 'answer_too_large';
   end if;
@@ -284,14 +286,14 @@ begin
   from private.assignment_submissions as submission
   where submission.profile_id = v_actor_profile_id
     and submission.assignment_id = v_assignment.id
-    and submission.subpart_id = v_subpart.id;
+    and submission.subpart_key = v_subpart.subpart_key;
 
   select exists (
     select 1
     from private.assignment_subpart_progress as progress
     where progress.profile_id = v_actor_profile_id
       and progress.assignment_id = v_assignment.id
-      and progress.subpart_id = v_subpart.id
+      and progress.subpart_key = v_subpart.subpart_key
   )
   into v_already_completed;
 
@@ -327,9 +329,9 @@ begin
     v_assignment.id,
     v_assignment.course_id,
     v_assignment.course_definition_key,
-    v_assignment.course_definition_release_id,
+    v_generation.course_definition_release_id,
     v_assignment.assignment_definition_id,
-    v_assignment.assignment_version_id,
+    v_generation.assignment_version_id,
     v_assignment.assignment_key,
     v_generation.generation_id,
     v_subpart.id,
@@ -391,9 +393,9 @@ begin
       v_assignment.id,
       v_assignment.course_id,
       v_assignment.course_definition_key,
-      v_assignment.course_definition_release_id,
+      v_generation.course_definition_release_id,
       v_assignment.assignment_definition_id,
-      v_assignment.assignment_version_id,
+      v_generation.assignment_version_id,
       v_assignment.assignment_key,
       v_generation.generation_id,
       v_subpart.id,
@@ -412,7 +414,7 @@ begin
       where event_row.event_kind = 'award'
         and event_row.profile_id = v_actor_profile_id
         and event_row.assignment_id = v_assignment.id
-        and event_row.subpart_id = v_subpart.id;
+        and event_row.subpart_key = v_subpart.subpart_key;
     end if;
 
     insert into private.assignment_subpart_progress (
@@ -435,9 +437,9 @@ begin
       v_assignment.id,
       v_assignment.course_id,
       v_assignment.course_definition_key,
-      v_assignment.course_definition_release_id,
+      v_generation.course_definition_release_id,
       v_assignment.assignment_definition_id,
-      v_assignment.assignment_version_id,
+      v_generation.assignment_version_id,
       v_assignment.assignment_key,
       v_subpart.id,
       v_subpart.subpart_key,
@@ -447,34 +449,7 @@ begin
     )
     on conflict on constraint assignment_subpart_progress_pkey do nothing;
 
-    select count(*)::integer
-    into v_required_subpart_count
-    from private.assignment_version_subparts as subpart
-    where subpart.assignment_version_id = v_generation.assignment_version_id
-      and subpart.assignment_definition_id = v_generation.assignment_definition_id
-      and subpart.assignment_key = v_generation.assignment_key
-      and subpart.is_required
-      and subpart.subpart_type in ('learner_answer', 'shared_answer');
-
-    select count(*)::integer
-    into v_completed_required_subpart_count
-    from private.assignment_version_subparts as subpart
-    join private.assignment_subpart_progress as progress
-      on progress.profile_id = v_actor_profile_id
-     and progress.assignment_id = v_assignment.id
-     and progress.subpart_id = subpart.id
-     and progress.assignment_version_id = subpart.assignment_version_id
-     and progress.assignment_definition_id = subpart.assignment_definition_id
-     and progress.assignment_key = subpart.assignment_key
-    where subpart.assignment_version_id = v_generation.assignment_version_id
-      and subpart.assignment_definition_id = v_generation.assignment_definition_id
-      and subpart.assignment_key = v_generation.assignment_key
-      and subpart.is_required
-      and subpart.subpart_type in ('learner_answer', 'shared_answer');
-
-    if v_required_subpart_count > 0
-      and v_completed_required_subpart_count = v_required_subpart_count
-    then
+    if private.assignment_required_answers_complete(v_assignment.id, v_actor_profile_id) then
       update private.assignment_learner_states as state
       set generation_locked_at = coalesce(state.generation_locked_at, clock_timestamp())
       where state.profile_id = v_actor_profile_id
@@ -577,43 +552,7 @@ begin
 
   return query
   with subpart_rows as (
-    select subpart.id as subpart_id,
-           subpart.subpart_key,
-           subpart.subpart_type,
-           subpart.is_required,
-           subpart.points::integer as available_points,
-           case
-             when subpart.subpart_type = 'bookmark' then coalesce(bookmark.completed, false)
-             else progress.profile_id is not null
-           end as completed,
-           case
-             when subpart.subpart_type = 'bookmark' and bookmark.completed then 'bookmark'
-             when subpart.subpart_type <> 'bookmark' and progress.profile_id is not null then 'verification'
-             else null
-           end as completion_source,
-           coalesce(bookmark.completed, false) as bookmarked,
-           coalesce(progress.points_earned, 0)::integer as earned_points
-    from private.assignment_version_subparts as subpart
-    left join private.assignment_subpart_progress as progress
-      on progress.profile_id = v_actor_profile_id
-     and progress.assignment_id = v_assignment_id
-     and progress.subpart_id = subpart.id
-     and progress.assignment_version_id = subpart.assignment_version_id
-     and progress.assignment_definition_id = subpart.assignment_definition_id
-     and progress.assignment_key = subpart.assignment_key
-    left join private.assignment_bookmarks as bookmark
-      on bookmark.profile_id = v_actor_profile_id
-     and bookmark.assignment_id = v_assignment_id
-     and bookmark.subpart_id = subpart.id
-     and bookmark.assignment_version_id = subpart.assignment_version_id
-     and bookmark.assignment_definition_id = subpart.assignment_definition_id
-     and bookmark.assignment_key = subpart.assignment_key
-    where subpart.assignment_version_id = (
-      select assignment.assignment_version_id
-      from private.assignments as assignment
-      where assignment.id = v_assignment_id
-        and assignment.course_id = v_course_id
-    )
+    select * from private.assignment_subpart_scores(v_actor_profile_id, v_course_id, v_assignment_id)
   ),
   activity as (
     select coalesce(state.started_at is not null, false)
@@ -654,13 +593,7 @@ begin
          rows.bookmarked,
          v_effective_deadline,
          coalesce(state.generation_locked_at is not null, false),
-         case
-           when summary.required_total = 0 and summary.has_activity then 'in_progress'
-           when summary.required_total = 0 then 'not_started'
-           when summary.required_completed = summary.required_total then 'completed'
-           when summary.has_activity then 'in_progress'
-           else 'not_started'
-         end,
+         private.assignment_progress_status(summary.required_total, summary.required_completed, summary.has_activity)::text,
          summary.required_completed,
          summary.required_total,
          summary.earned_total,
@@ -717,46 +650,7 @@ begin
 
   return query
   with subpart_rows as (
-    select assignment.id as assignment_id,
-           subpart.id as subpart_id,
-           subpart.is_required,
-           subpart.points::integer as available_points,
-           case
-             when subpart.subpart_type = 'bookmark' then coalesce(bookmark.completed, false)
-             else progress.profile_id is not null
-           end as completed,
-           coalesce(progress.points_earned, 0)::integer as earned_points,
-           state.generation_locked_at is not null as generation_locked,
-           state.started_at is not null
-             or progress.profile_id is not null
-             or bookmark.profile_id is not null as has_activity
-    from private.assignments as assignment
-    join public.courses as course
-      on course.id = assignment.course_id
-     and course.course_definition_release_id = assignment.course_definition_release_id
-    join private.assignment_version_subparts as subpart
-      on subpart.assignment_version_id = assignment.assignment_version_id
-     and subpart.assignment_definition_id = assignment.assignment_definition_id
-     and subpart.assignment_key = assignment.assignment_key
-    left join private.assignment_subpart_progress as progress
-      on progress.profile_id = v_actor_profile_id
-     and progress.assignment_id = assignment.id
-     and progress.subpart_id = subpart.id
-     and progress.assignment_version_id = subpart.assignment_version_id
-     and progress.assignment_definition_id = subpart.assignment_definition_id
-     and progress.assignment_key = subpart.assignment_key
-    left join private.assignment_bookmarks as bookmark
-      on bookmark.profile_id = v_actor_profile_id
-     and bookmark.assignment_id = assignment.id
-     and bookmark.subpart_id = subpart.id
-     and bookmark.assignment_version_id = subpart.assignment_version_id
-     and bookmark.assignment_definition_id = subpart.assignment_definition_id
-     and bookmark.assignment_key = subpart.assignment_key
-    left join private.assignment_learner_states as state
-      on state.profile_id = v_actor_profile_id
-     and state.assignment_id = assignment.id
-     and state.course_id = assignment.course_id
-    where assignment.course_id = v_course_id
+    select * from private.assignment_subpart_scores(v_actor_profile_id, v_course_id)
   ),
   summary as (
     select count(*) filter (where rows.is_required)::integer as required_total,
@@ -776,13 +670,7 @@ begin
            when summary.required_total = 0 then null
            else summary.required_completed * 100 / summary.required_total
          end,
-         case
-           when summary.required_total = 0 and summary.has_activity then 'in_progress'
-           when summary.required_total = 0 then 'not_started'
-           when summary.required_completed = summary.required_total then 'completed'
-           when summary.has_activity then 'in_progress'
-           else 'not_started'
-         end,
+         private.assignment_progress_status(summary.required_total, summary.required_completed, summary.has_activity)::text,
          summary.locked_count
   from summary;
 end
@@ -793,4 +681,27 @@ comment on function public.submit_assignment_answer(uuid, text, text, text) is
 comment on function public.get_my_assignment_progress(text, text) is
   'Return current learner subpart completion, points, bookmark state, deadline, and generation-lock summary.';
 comment on function public.get_my_course_progress(text) is
-  'Return current-release learner course totals without editable or independently stored totals.';
+  'Return current offering totals, repricing stable completed subparts using published points without rewriting award history.';
+
+create function private.refresh_assignment_generation_locks()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+begin
+  -- A points-only edit preserves completion. New unfinished required answer
+  -- parts unlock generation, while bookmarks never impose a generation lock.
+  update private.assignment_learner_states as state
+  set generation_locked_at = case
+    when private.assignment_required_answers_complete(new.id, state.profile_id) then coalesce(state.generation_locked_at, clock_timestamp())
+    else null end
+  where state.assignment_id = new.id;
+  return new;
+end
+$function$;
+
+create trigger assignments_refresh_generation_locks
+after update of assignment_version_id on private.assignments
+for each row when (old.assignment_version_id is distinct from new.assignment_version_id)
+execute function private.refresh_assignment_generation_locks();

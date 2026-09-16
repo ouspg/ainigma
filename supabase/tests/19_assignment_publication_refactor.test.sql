@@ -1,0 +1,146 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+grant usage on schema extensions to ainigma_publisher;
+select extensions.no_plan();
+select set_config('publication.pepper', private.register_assignment_verifier_pepper(
+  vault.create_secret('publication-refactor-pepper', null, 'Publication test', null))::text, true);
+select set_config('publication.r1', private.register_course_definition_release(
+  'test-course-a', repeat('6',40), repeat('6',64), 'artifact://publication-one')::text, true);
+select set_config('publication.r2', private.register_course_definition_release(
+  'test-course-a', repeat('7',40), repeat('7',64), 'artifact://publication-two')::text, true);
+select set_config('publication.r3', private.register_course_definition_release(
+  'test-course-a', repeat('8',40), repeat('8',64), 'artifact://publication-three')::text, true);
+
+create function pg_temp.publication_manifest(p_version text, p_points integer, p_extra boolean default false)
+returns jsonb language sql as $$
+  select jsonb_build_array(jsonb_build_object(
+    'assignment_key', 'publication-task', 'assignment_version', p_version, 'backend', 'static',
+    'group_key', 'publication-week', 'submission_deadline', '2099-01-01T00:00:00Z',
+    'subparts', jsonb_build_array(jsonb_build_object(
+      'subpart_key', 'answer', 'subpart_type', 'learner_answer', 'points', p_points,
+      'is_required', true, 'normalizer', 'trim-v1', 'verifier_kind', 'shared',
+      'max_answer_bytes', 128, 'shared_answer', 'first-answer', 'pepper_id', current_setting('publication.pepper')),
+      jsonb_build_object('subpart_key', 'bookmark', 'subpart_type', 'bookmark', 'points', 0, 'is_required', false))
+    || case when p_extra then jsonb_build_array(jsonb_build_object(
+      'subpart_key', 'extra', 'subpart_type', 'learner_answer', 'points', 3,
+      'is_required', true, 'normalizer', 'trim-v1', 'verifier_kind', 'shared',
+      'max_answer_bytes', 128, 'shared_answer', 'extra-answer', 'pepper_id', current_setting('publication.pepper')))
+      else '[]'::jsonb end));
+$$;
+
+select extensions.ok(not private.valid_assignment_subpart_contract('learner_answer', 5, 'trim-v1', 'shared', null),
+  'answer contracts reject a missing size bound rather than returning SQL NULL');
+select extensions.ok(not private.valid_assignment_subpart_contract('bookmark', 1, null, null, null),
+  'bookmark contracts cannot award points');
+select extensions.ok(not private.valid_assignment_labels('{"host":null}')
+  and not private.valid_assignment_labels('{"host":42}'), 'labels must contain actual strings');
+select extensions.throws_ok($$select 65537::private.assignment_answer_byte_limit$$,
+  '23514', null, 'answer-size domain rejects oversized bounds');
+select extensions.throws_ok($$select private.parse_assignment_subpart_input(
+  '{"subpart_key":"read","subpart_type":"bookmark","points":0.5,"is_required":true}')$$,
+  'PT400', 'invalid_assignment_subpart_input', 'fractional JSON points cannot be silently rounded');
+select extensions.throws_ok($$select private.parse_assignment_subpart_input(
+  '{"subpart_key":"read","subpart_type":"bookmark","points":0,"is_required":"true"}')$$,
+  'PT400', 'invalid_assignment_subpart_input', 'boolean strings cannot masquerade as typed flags');
+select extensions.throws_ok($$select private.parse_assignment_subpart_input(
+  '{"subpart_key":"read","subpart_type":"bookmark","points":0,"is_required":true,"point":7}')$$,
+  'PT400', 'invalid_assignment_subpart_input', 'unknown keys are rejected instead of ignoring typos');
+select extensions.throws_ok($$select private.parse_assignment_subpart_input(
+  '{"subpart_key":"read","subpart_type":"bookmark","points":0,"is_required":null}')$$,
+  'PT400', 'invalid_assignment_subpart_input', 'required fields cannot be null');
+select extensions.throws_ok($$select private.parse_assignment_subpart_input(
+  '{"subpart_key":"answer","subpart_type":"learner_answer","points":5,"is_required":true,"normalizer":"trim-v1","verifier_kind":"shared","max_answer_bytes":128}')$$,
+  'PT400', 'invalid_assignment_subpart_input', 'shared publication requires its verifier input');
+select extensions.ok(not has_function_privilege('authenticated', 'private.assignment_subpart_scores(uuid,uuid,uuid)', 'execute')
+  and not has_function_privilege('service_role', 'private.publish_assignment_release(text,uuid,jsonb,uuid)', 'execute')
+  and not has_function_privilege('ainigma_vm_worker', 'private.publish_assignment_release(text,uuid,jsonb,uuid)', 'execute'),
+  'internal scoring and publication have no browser/service/worker execution grants');
+
+set local role ainigma_publisher;
+select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
+  pg_temp.publication_manifest('1.0.0', 5), '60000000-0000-0000-0000-000000000001'),
+  1, 'one publisher call registers, seals, advances and exposes an assignment');
+select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
+  pg_temp.publication_manifest('1.0.0', 5), '60000000-0000-0000-0000-000000000001'),
+  0, 'complete publication replay is idempotent');
+reset role;
+select set_config('publication.assignment', (select id::text from private.assignments where assignment_key='publication-task'), true);
+select extensions.is((select count(*)::integer from private.assignment_version_subparts
+  where assignment_key='publication-task'), 2, 'retries do not duplicate subparts');
+select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+set local role authenticated;
+select set_config('publication.generation', (select generation_id::text from public.request_assignment_generation(
+  current_setting('publication.assignment')::uuid, '1.0.0', 'publication-generation-one')), true);
+select extensions.is((select points_awarded from public.submit_assignment_answer(
+  current_setting('publication.assignment')::uuid, 'first-answer', 'publication-answer-one', 'answer')), 5,
+  'published shared verifier grades independently');
+reset role;
+
+set local role ainigma_publisher;
+select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r2')::uuid,
+  pg_temp.publication_manifest('1.1.0', 8, true), current_setting('publication.r1')::uuid),
+  0, 'point edits and added parts preserve the offering assignment identity');
+select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
+  pg_temp.publication_manifest('1.0.0', 5), '60000000-0000-0000-0000-000000000001')$$,
+  'PT409', 'course_release_changed', 'delayed publication retry cannot roll back a newer offering');
+reset role;
+select extensions.is((select course_definition_release_id from private.assignment_generations
+  where generation_id=current_setting('publication.generation')::uuid), current_setting('publication.r1')::uuid,
+  'publication leaves existing generation provenance pinned');
+select extensions.is((select sum(points_awarded)::integer from private.assignment_grading_events
+  where assignment_id=current_setting('publication.assignment')::uuid), 5, 'historical award retains five points');
+set local role authenticated;
+select extensions.is((select earned_points::text || '/' || available_points::text from public.get_my_course_progress('test-course-a-local')),
+  '8/11', 'current course totals reprice completion and include the new part');
+select extensions.is((select sum(earned_points)::integer from public.get_my_assignment_progress('test-course-a-local','publication-task')),
+  8, 'assignment and course scoring projections agree');
+select extensions.ok((select not generation_locked from public.get_my_assignment_progress('test-course-a-local','publication-task') limit 1),
+  'new required part unlocks generation without discarding completion');
+select public.request_assignment_generation(current_setting('publication.assignment')::uuid, '1.1.0', 'publication-generation-two');
+select extensions.is((select points_awarded from public.submit_assignment_answer(
+  current_setting('publication.assignment')::uuid, 'extra-answer', 'publication-answer-two', 'extra')), 3,
+  'added subpart can be graded on the new generation');
+select extensions.is((select progress_status from public.get_my_course_progress('test-course-a-local')),
+  'completed', 'shared progress status follows the complete required set');
+reset role;
+
+-- A late conflict must roll back new versions, release mappings and live pointers.
+set local role ainigma_publisher;
+select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r3')::uuid,
+  jsonb_set(pg_temp.publication_manifest('1.2.0', 9, true), '{0,group_key}', '"different-week"'), current_setting('publication.r2')::uuid)$$,
+  'PT409', 'assignment_publication_conflict', 'late offering conflict aborts the whole publication');
+select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r3')::uuid,
+  pg_temp.publication_manifest('1.2.0', 9) || pg_temp.publication_manifest('1.2.0', 9), current_setting('publication.r2')::uuid)$$,
+  'PT400', 'invalid_assignment_publication', 'duplicate assignment keys cannot create ambiguous contracts');
+select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r2')::uuid,
+  pg_temp.publication_manifest('1.1.0', 8), current_setting('publication.r1')::uuid)$$,
+  'PT409', 'assignment_subpart_set_mismatch', 'a subset cannot masquerade as an identical version replay');
+reset role;
+select extensions.is((select count(*)::integer from private.assignment_versions where assignment_key='publication-task' and assignment_version='1.2.0'),
+  0, 'failed publication leaves no partial version');
+select extensions.is((select count(*)::integer from private.course_release_assignments where course_definition_release_id=current_setting('publication.r3')::uuid),
+  0, 'failed publication leaves no partial release mapping');
+select extensions.is((select course_definition_release_id from public.courses where offering_key='test-course-a-local'),
+  current_setting('publication.r2')::uuid, 'failed publication preserves the live release');
+select extensions.ok(to_regclass('private.assignment_definitions_course_definition_idx') is null
+  and to_regclass('private.assignment_versions_definition_idx') is null
+  and to_regclass('private.assignment_version_subparts_version_idx') is null,
+  'duplicate lookup indexes have been removed');
+set local role ainigma_publisher;
+select extensions.throws_ok($$select private.register_assignment_version_subpart(
+  private.register_assignment_version(private.register_assignment_definition('test-course-a','invalid-contract'), '1.0.0', 'static'),
+  'answer', 'learner_answer', 5, true, 'trim-v1', 'shared', null)$$,
+  '23514', null, 'stored contract enforces answer bounds even through the lower-level API');
+select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r3')::uuid,
+  jsonb_set(pg_temp.publication_manifest('1.2.0', 9), '{0,subparts}',
+    '[{"subpart_key":"generated","subpart_type":"learner_answer","points":1,"is_required":true,"normalizer":"trim-v1","verifier_kind":"generated","max_answer_bytes":128}]'),
+  current_setting('publication.r2')::uuid)$$,
+  'PT400', 'static_assignment_requires_shared_verifier', 'static publication cannot require an unavailable builder flag');
+select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r3')::uuid,
+  jsonb_set(pg_temp.publication_manifest('1.2.0', 9), '{0,subparts}',
+    '[{"subpart_key":"read","subpart_type":"bookmark","points":0,"is_required":true},{"subpart_key":"read","subpart_type":"bookmark","points":0,"is_required":true}]'),
+  current_setting('publication.r2')::uuid)$$,
+  'PT400', 'duplicate_assignment_subpart', 'duplicate subpart keys cannot create ambiguous contracts');
+reset role;
+select * from extensions.finish();
+rollback;

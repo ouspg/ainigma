@@ -17,6 +17,7 @@ let
   # directory; the active /run/secrets/supabase.env remains the service source.
   publicUrl = cfg.publicUrl;
   siteUrl = if cfg.siteUrl == null then publicUrl else cfg.siteUrl;
+  poolerTenantId = cfg.poolerTenantId;
 
   podmanCompose = pkgs.podman-compose.overridePythonAttrs (_: rec {
     version = "1.6.0";
@@ -28,60 +29,11 @@ let
     doCheck = false;
   });
 
-  supabaseDocker = pkgs.runCommand "supabase-docker" { } ''
-    cp -R ${supabase}/docker "$out"
-    chmod -R u+w "$out"
-
-    # add-new-auth-keys.sh normally enables these after generating ES256 keys.
-    # Our Compose file is immutable, so enable them during the Nix build.
-    # GitHub OAuth is intentionally disabled for now.
-    # -e '/^[[:space:]]*#[[:space:]]*GOTRUE_EXTERNAL_GITHUB_ENABLED:/ s/#[[:space:]]*//' \
-    # -e '/^[[:space:]]*#[[:space:]]*GOTRUE_EXTERNAL_GITHUB_CLIENT_ID:/ s/#[[:space:]]*//' \
-    # -e '/^[[:space:]]*#[[:space:]]*GOTRUE_EXTERNAL_GITHUB_SECRET:/ s/#[[:space:]]*//' \
-    # -e '/^[[:space:]]*#[[:space:]]*GOTRUE_EXTERNAL_GITHUB_REDIRECT_URI:/ s/#[[:space:]]*//' \
-    sed -i \
-      -e '/^[[:space:]]*#GOTRUE_JWT_KEYS:/ s/#//' \
-      -e '/^[[:space:]]*#API_JWT_JWKS:/ s/#//' \
-      -e '/^[[:space:]]*#JWT_JWKS:/ s/#//' \
-      -e '/^[[:space:]]*#SUPABASE_JWKS:/ s/#//' \
-      "$out/docker-compose.yml"
-
-      # GitHub OAuth is intentionally disabled for now.
-      # GOTRUE_EXTERNAL_GITHUB_ENABLED
-      # GOTRUE_EXTERNAL_GITHUB_CLIENT_ID
-      # GOTRUE_EXTERNAL_GITHUB_SECRET
-      # GOTRUE_EXTERNAL_GITHUB_REDIRECT_URI; do
-    for setting in \
-      GOTRUE_JWT_KEYS \
-      API_JWT_JWKS \
-      JWT_JWKS \
-      SUPABASE_JWKS; do
-      if ! grep -q "^[[:space:]]*$setting:" "$out/docker-compose.yml"; then
-        echo "Failed to enable $setting in docker-compose.yml" >&2
-        exit 1
-      fi
-    done
-
-    # Keep mutable state outside the Nix store. All other bind mounts use the
-    # immutable, pinned Supabase configuration directly.
-    substituteInPlace "$out/docker-compose.yml" \
-      --replace-fail "./volumes/snippets" "${stateDirectory}/volumes/snippets" \
-      --replace-fail "./volumes/storage" "${stateDirectory}/volumes/storage" \
-      --replace-fail "./volumes/db/data" "${stateDirectory}/volumes/db/data" \
-      --replace-fail "deno-cache:/root/.cache/deno" "${stateDirectory}/volumes/deno-cache:/root/.cache/deno" \
-      --replace-fail "./volumes/" "$out/volumes/"
-
-    sed -i \
-      -e "\|$out/volumes/| s/:ro,z$/:ro/" \
-      -e "\|$out/volumes/| s/:z$/:ro/" \
-      -e "\|$out/volumes/| s/:Z$/:ro/" \
-      "$out/docker-compose.yml"
-
-    if grep -q '^[[:space:]]*- \./volumes/' "$out/docker-compose.yml"; then
-      echo "An unhandled relative Supabase volume remains" >&2
-      exit 1
-    fi
-  '';
+  supabaseDocker =
+    (import ../packages/supabase-docker.nix {
+      inherit pkgs supabase;
+      inherit stateDirectory;
+    }).supabaseDocker;
 
   initializeSupabase = pkgs.writeShellScriptBin "ainigma-supabase-init" ''
     set -eu
@@ -106,6 +58,10 @@ let
       exit 1
     fi
 
+    # tmpfiles normally creates this directory at boot, but this command is
+    # also used during first-run bootstrap and may be invoked before tmpfiles.
+    install -d -m 0700 ${stateDirectory}
+
     if [ -e ${stateDirectory}/.env ]; then
       echo "Refusing to replace the existing Supabase .env" >&2
       exit 1
@@ -127,6 +83,7 @@ let
         -e 's|^API_EXTERNAL_URL=.*$|API_EXTERNAL_URL=${publicUrl}/auth/v1|' \
         -e 's|^SITE_URL=.*$|SITE_URL=${siteUrl}|' \
         -e 's|^ADDITIONAL_REDIRECT_URLS=.*$|ADDITIONAL_REDIRECT_URLS=|' \
+        -e 's|^POOLER_TENANT_ID=.*$|POOLER_TENANT_ID=${poolerTenantId}|' \
         .env
     )
 
@@ -149,6 +106,12 @@ in
       type = lib.types.nullOr lib.types.str;
       default = null;
       description = "External URL of the frontend used in Auth links and redirects.";
+    };
+
+    poolerTenantId = lib.mkOption {
+      type = lib.types.str;
+      default = "ainigma-v1";
+      description = "Supavisor tenant identifier written as POOLER_TENANT_ID into the generated Supabase .env.";
     };
   };
 

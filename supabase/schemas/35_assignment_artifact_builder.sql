@@ -30,6 +30,10 @@ declare
   v_state private.assignment_learner_states%rowtype;
   v_assignment_version private.assignment_versions%rowtype;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  from private.assignment_generation_operations as target
+  where target.operation_id = p_operation_id;
+
   if p_operation_id is null or p_process_generation is null
     or p_lease_seconds is null or p_lease_seconds not between 30 and 3600
   then
@@ -116,18 +120,7 @@ begin
     raise sqlstate 'PT409' using message = 'assignment_version_not_found';
   end if;
 
-  if not exists (
-    select 1
-    from private.worker_assignment_support as support
-    where support.worker_host_id = v_worker_host_id
-      and support.assignment_backend = v_generation.backend
-      and private.assignment_version_satisfies_range(
-        v_assignment_version.assignment_version,
-        support.assignment_version_range
-      )
-      and support.capabilities @> v_assignment_version.required_capabilities
-      and support.labels @> v_assignment_version.required_labels
-  ) then
+  if not private.worker_supports_assignment_version(v_worker_host_id, v_generation.assignment_version_id) then
     raise sqlstate 'PT409' using message = 'worker_assignment_compatibility_mismatch';
   end if;
 
@@ -194,6 +187,10 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  from private.assignment_generation_operations as target
+  where target.operation_id = p_operation_id;
+
   if p_operation_id is null or p_lease_token is null
     or p_lease_seconds is null or p_lease_seconds not between 30 and 3600
   then
@@ -279,7 +276,13 @@ declare
   v_expected_digest bytea;
   v_existing private.assignment_verifiers%rowtype;
   v_verifier_id uuid;
+  v_previous private.assignment_verifiers%rowtype;
+  v_previous_digest bytea;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  from private.assignment_generation_operations as target
+  where target.operation_id = p_operation_id;
+
   if p_operation_id is null or p_lease_token is null
     or p_subpart_key is null or p_expected_answer is null or p_pepper_key_id is null
   then
@@ -409,6 +412,29 @@ begin
     raise sqlstate 'PT500' using message = 'verifier_self_test_failed';
   end if;
 
+  -- The learner-assignment lock above serializes registration and promotion.
+  -- Compare using each historical pepper so rotation cannot permit flag reuse.
+  -- A missing historical key fails closed rather than silently skipping history.
+  for v_previous in
+    select verifier.*
+    from private.assignment_verifiers as verifier
+    where verifier.verifier_kind = 'generated'
+      and verifier.profile_id = v_generation.profile_id
+      and verifier.assignment_id = v_generation.assignment_id
+      and verifier.subpart_key = v_subpart.subpart_key
+      and verifier.generation_id <> v_generation.generation_id
+  loop
+    v_previous_digest := private.assignment_hmac_digest(
+      v_previous.pepper_key_id, v_normalized_answer
+    );
+    if v_previous_digest is null then
+      raise sqlstate 'PT409' using message = 'verifier_history_unavailable';
+    end if;
+    if v_previous_digest = v_previous.expected_digest then
+      raise sqlstate 'PT409' using message = 'generated_answer_reused';
+    end if;
+  end loop;
+
   insert into private.assignment_verifiers (
     verifier_kind,
     assignment_version_id,
@@ -494,6 +520,10 @@ declare
   v_state private.assignment_learner_states%rowtype;
   v_artifact private.assignment_generation_artifacts%rowtype;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  from private.assignment_generation_operations as target
+  where target.operation_id = p_operation_id;
+
   if p_operation_id is null or p_lease_token is null
     or p_artifact_ref is null or p_artifact_digest is null
   then
@@ -761,6 +791,10 @@ declare
   v_generation private.assignment_generations%rowtype;
   v_reason text;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  from private.assignment_generation_operations as target
+  where target.operation_id = p_operation_id;
+
   if p_operation_id is null or p_lease_token is null or p_reason is null then
     raise sqlstate 'PT400' using message = 'artifact_failure_request_required';
   end if;

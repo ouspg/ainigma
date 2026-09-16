@@ -52,13 +52,7 @@ let
           || relativePath == "packages"
           || relativePath == "packages/design-tokens"
           || isWithin "packages/design-tokens" relativePath;
-        # || relativePath == "packages/compiler"
-        # || relativePath == "packages/compiler/package.json"
-        # || relativePath == "infra"
-        # || relativePath == "infra/pulumi"
-        # || relativePath == "infra/pulumi/package.json"
-        # || relativePath == "docs"
-        # || relativePath == "docs/package.json";
+
       in
       !excluded && allowed;
   };

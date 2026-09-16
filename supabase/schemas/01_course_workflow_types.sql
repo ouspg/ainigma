@@ -98,6 +98,14 @@ check (value > 0);
 create domain private.nonnegative_integer as integer
 check (value >= 0);
 
+-- The answer byte bound is shared by publication input and stored contracts.
+create domain private.assignment_answer_byte_limit as integer
+check (value between 1 and 65536);
+
+create type private.assignment_progress_status as enum (
+  'not_started', 'in_progress', 'completed'
+);
+
 create domain private.assignment_key as text
 check (
   value = btrim(value)

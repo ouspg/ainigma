@@ -10,7 +10,7 @@ These ordered files are the declarative source of truth for the application data
 - `06_assignment_catalog.sql` — immutable assignment definitions, exact versions, subparts, release mappings, and worker support registration.
 - `10_course_offerings.sql` — operational course offerings and their lifecycle fields.
 - `11_assignment_groups.sql` — offering-specific assignment groups, deadlines, learner extensions, and deadline audit events.
-- `12_assignments.sql` — offering-specific assignment identities and release-pinned publication.
+- `12_assignments.sql` — stable offering assignment identities and current published contract pointers.
 - `23_assignment_generation_state.sql` — learner-assignment serialization, durable generations, and bookmark state.
 - `24_assignment_operations.sql` — fenced generation operations, worker compatibility matching, artifact provenance, and PGMQ enqueueing.
 - `20_course_memberships.sql` — offering memberships, immutable audit events, and membership operations.
@@ -58,6 +58,93 @@ Multiple offerings may share one `course_definition_key`; their memberships and 
 remain separate. The Ainigma compiler registers immutable definition releases, advances only
 non-archived offerings, and branches a new offering from an explicitly selected release. Edit these
 schema files first, then follow the declarative migration workflow in the parent `README.md`.
+
+## Assignment publication and grading continuity
+
+The preferred publisher entry point is
+`private.publish_assignment_release(offering_key, release_id, assignments, expected_release_id)`.
+It registers versions/subparts and shared verifiers, seals the complete release mapping,
+advances that one non-archived offering, and publishes its assignments in one transaction.
+The release artifact must already be registered through the maintenance API. Pass the
+offering's previously observed release ID to fence competing updates and delayed retries.
+The return value counts newly created offering assignments; an identical retry returns zero.
+
+`assignments` is a nonempty JSON array. Each item requires `assignment_key`,
+`assignment_version`, `backend`, `group_key`, and the complete `subparts` array.
+Optional fields are `required_capabilities`, `required_labels`, `content_digest`, and
+`submission_deadline`. Each subpart requires `subpart_key`, `subpart_type`, `points`
+(nonnegative integer), and `is_required` (boolean). Answer parts also require
+`normalizer`, `verifier_kind`, and `max_answer_bytes` (1–65536). Shared verifiers require
+`shared_answer` and `pepper_id`; generated verifiers must not include them. Bookmarks
+have zero points and no verifier fields. Unknown fields, duplicate keys, wrong JSON
+types, and incomplete contracts fail closed. Do not log payloads containing answers.
+
+The existing lower-level registration/publication operations remain compatible for
+compiler workflows. Register all subparts before sealing a version, and publish a
+complete release mapping in one call. Edits use new immutable versions/releases—not
+manual database edits. Existing offering assignments omitted from a later release
+remain available with their last published contract.
+Publication initializes new group deadlines but preserves existing staff-managed deadlines.
+
+Completion and bookmark identity is `(assignment_id, subpart_key)` across versions;
+`subpart_id` identifies the immutable version-specific contract in historical evidence.
+Points and required status may change in a new version. Current learner/staff totals use
+current points for completed keys; submissions and awards retain their original values.
+Changing a key's subpart type, normalizer, or verifier kind requires a new key. Adding an
+unfinished required answer part unlocks generation without clearing earlier completion.
+
+`assignment_subpart_scores` is the private shared projection for learner task/course
+progress and required-answer completion. Staff grade pages remain evidence-oriented
+queries rather than scanning every learner's full scoring projection. All current
+scores use published points, never the historical award amount. The byte-limit domain,
+typed subpart input, subpart contract predicate, and progress-status enum centralize
+validation without changing the public RPC response types.
+
+Only the current successful generation verifies new submissions. Failed/pending replacements
+do not displace it. Generated answers cannot reuse any previous answer for the same learner,
+assignment, and subpart, including across pepper rotation; historical pepper secrets must
+remain available to check this. Missing historical pepper material fails closed.
+
+Membership revocation cancels pending work and marks live VMs for cleanup immediately.
+The existing five-minute reconciliation job delivers/retries cleanup; only the owning host
+may confirm physical cleanup. Worker mutations and membership changes acquire the course
+lock before assignment-domain locks, and authorization is re-read after locking. Cleanup
+remains allowed after learner revocation.
+
+## Assignment worker delivery
+
+Builders and VM provisioners use separate restricted LOGIN identities and capabilities.
+Call `private.claim_next_assignment_work(process_generation, operation_kind)` for
+`build_assignment_artifact`, `provision_vm`, or host-owned `cleanup_vm`. It claims
+one compatible PGMQ delivery and returns the existing domain claim/lease result.
+Load trusted compiler source or the builder's committed image with
+`private.get_assignment_work_input(operation_id, lease_token)`; queue JSON is not
+an execution plan. Workers must verify artifact digests before consuming them.
+
+Only builders register generated flags. They may register immutable download
+metadata or learner-visible instruction JSON with
+`private.register_assignment_generation_output`, then complete the build. VM
+workers provision the resulting image and report readiness. Existing domain lease
+renewals extend queue visibility; terminal completion/cancellation archives the
+delivery in the same transaction. There is no independent acknowledgement RPC.
+
+`public.get_my_assignment_outputs` lists only the caller's current ready outputs,
+without private object locators. This is database support only: an authorized
+download signer and private object-storage enforcement must precede actual downloads.
+Instruction JSON is explicitly learner-visible and must not contain verifier secrets.
+
+Generation requests share six starts per rolling hour per learner; submissions
+allow two per rolling minute per learner/assignment, across generations. Matching
+idempotent retries do not consume another request. A minute sweep restores missing
+pre-instance deliveries, releases expired queued work using `capacity_wait_seconds`,
+and cancels abandoned claims after three attempts. Existing VM reconciliation retains
+responsibility for physical cleanup and reservations.
+
+Lifecycle mutations take the course gate first; discovery/reconciliation skip busy
+courses. Run `supabase test db` and
+`node supabase/tests/assignment_concurrency.mjs` for the SQL and concurrent-session
+regressions. The latter creates and removes an isolated database and restricted
+test logins in the local database container, without resetting development data.
 
 ## Rust database types
 

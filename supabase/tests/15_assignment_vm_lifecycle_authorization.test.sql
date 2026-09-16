@@ -533,6 +533,34 @@ select extensions.throws_ok(
   'worker_process_fenced',
   'a stale worker process cannot claim VM cleanup'
 );
+reset role;
+-- Bind this session to a different host; SET ROLE alone cannot change
+-- session_user. Neither knowledge of the operation nor a process token grants
+-- authority over the original host's physical resources.
+update private.worker_hosts set database_login_role = 'lifecycle-original-host'
+where worker_host_id = '70000000-0000-0000-0000-000000000012';
+insert into private.worker_hosts (
+  worker_host_id, database_login_role, worker_kind, host_label,
+  current_process_generation
+) values (
+  '70000000-0000-0000-0000-000000000099', 'postgres', 'vm_worker',
+  'other-cleanup-host', '70000000-0000-0000-0000-000000000199'
+);
+set local role ainigma_vm_worker;
+select extensions.throws_ok(
+  $$select * from private.claim_assignment_vm_cleanup(
+    current_setting('ainigma_vm_lifecycle_test.stop_control_one_id')::uuid,
+    '70000000-0000-0000-0000-000000000199', 300
+  )$$,
+  'PT404', 'vm_control_operation_not_found',
+  'a different host cannot claim cleanup for the owning host'
+);
+reset role;
+update private.worker_hosts set database_login_role = 'lifecycle-other-host'
+where worker_host_id = '70000000-0000-0000-0000-000000000099';
+update private.worker_hosts set database_login_role = 'postgres'
+where worker_host_id = '70000000-0000-0000-0000-000000000012';
+set local role ainigma_vm_worker;
 select
   set_config('ainigma_vm_lifecycle_test.cleanup_token_one', claimed.lease_token::text, true)
 from private.claim_assignment_vm_cleanup(
@@ -556,6 +584,34 @@ select extensions.is(
   current_setting('ainigma_vm_lifecycle_test.cleanup_token_one'),
   'a duplicate cleanup claim by the same live process returns the original lease'
 );
+reset role;
+update private.worker_hosts set database_login_role = 'lifecycle-original-host'
+where worker_host_id = '70000000-0000-0000-0000-000000000012';
+update private.worker_hosts set database_login_role = 'postgres'
+where worker_host_id = '70000000-0000-0000-0000-000000000099';
+set local role ainigma_vm_worker;
+select extensions.throws_ok($$select private.renew_assignment_vm_cleanup(
+  current_setting('ainigma_vm_lifecycle_test.stop_control_one_id')::uuid,
+  current_setting('ainigma_vm_lifecycle_test.cleanup_token_one')::uuid, 300)$$,
+  'PT404', 'vm_control_operation_not_found', 'another host cannot renew even with the real cleanup token');
+select extensions.throws_ok($$select private.complete_assignment_vm_cleanup(
+  current_setting('ainigma_vm_lifecycle_test.stop_control_one_id')::uuid,
+  current_setting('ainigma_vm_lifecycle_test.cleanup_token_one')::uuid,
+  current_setting('ainigma_vm_lifecycle_test.instance_one_id')::uuid,
+  current_setting('ainigma_vm_lifecycle_test.incarnation_one')::uuid)$$,
+  'PT404', 'vm_control_operation_not_found', 'another host cannot confirm physical cleanup');
+select extensions.throws_ok($$select private.fail_assignment_vm_cleanup(
+  current_setting('ainigma_vm_lifecycle_test.stop_control_one_id')::uuid,
+  current_setting('ainigma_vm_lifecycle_test.cleanup_token_one')::uuid,
+  current_setting('ainigma_vm_lifecycle_test.instance_one_id')::uuid,
+  current_setting('ainigma_vm_lifecycle_test.incarnation_one')::uuid, 'not my VM')$$,
+  'PT404', 'vm_control_operation_not_found', 'another host cannot fail the owning host cleanup');
+reset role;
+update private.worker_hosts set database_login_role = 'lifecycle-other-host'
+where worker_host_id = '70000000-0000-0000-0000-000000000099';
+update private.worker_hosts set database_login_role = 'postgres'
+where worker_host_id = '70000000-0000-0000-0000-000000000012';
+set local role ainigma_vm_worker;
 select extensions.throws_ok(
   $$select private.renew_assignment_vm_cleanup(
     current_setting('ainigma_vm_lifecycle_test.stop_control_one_id')::uuid,

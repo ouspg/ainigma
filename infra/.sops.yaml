@@ -1,10 +1,10 @@
 keys:
-  # Per-host recipient for the Supabase data host.
-  - &ainigma-data age1vvnxj8f3lrav00ujv7c59j5s55tsg5sza6jz48fa6wa5fes9gdusg53h3t
-  # Operator recovery recipient for the Supabase configuration.
-  - &ainigma-recovery age1yv3uatas0fgp7hy0cywd30yj6ut5luqnl2f2lcwgu7zr8hgrlgaqhed5jr
-  # Existing operator recipient for the access-worker test secret.
-  - &access-worker-operator age14h959770pjya6mjnljypl5dv5ysxfns6c9mkh2qzp24e2c6r7cnqd58y05
+  # Per-host recipients
+  - &ainigma-data age1377jez25zm7jktmf4p4t4nvl4wn7lklzy9t3685vld72fu7wu5lq8xkk3v
+  - &ainigma-front age10p0k8fuqxge5ethsyx9aqxvr5k4394078usuyyuf8z6fav03cfqq2etnsl
+  - &ainigma-worker age1ytfm0ap6nz07erxm7venkuzclxe6fltxpq3hsn4d7z4l39e03ehsm06vwk
+  # Recovery recipient retained for access during host replacement.
+  - &ainigma-recover age1cvmdykr34kqfupththmanydmws8fhwnl3xj3g38czfejfrvhuvzsst46lh
 
 creation_rules:
   - path_regex: (^|/)nix/supabase\.env$
@@ -23,17 +23,12 @@ creation_rules:
     key_groups:
       - age:
           - *ainigma-data
-          - *ainigma-recovery
+          - *ainigma-recover
 
-  - path_regex: (^|/)github/access-worker/secrets/ainigma-test-worker\.ya?ml$
+  - path_regex: (^|/)nix/secrets/ainigma-staging-worker\.ya?ml$
     encrypted_regex: "^(GITHUB_APP_PRIVATE_KEY|GITHUB_TOKEN|DATABASE_URL|\
       DATABASE_ADMIN_URL|TEST_EMAILS)$"
     key_groups:
       - age:
-          - *access-worker-operator
           - *ainigma-data
-
-  - path_regex: (^|/)github/access-worker/secrets/.*\.ya?ml$
-    encrypted_regex: "^(GITHUB_APP_PRIVATE_KEY|GITHUB_TOKEN|DATABASE_URL|\
-      DATABASE_ADMIN_URL|TEST_EMAILS)$"
-    age: *access-worker-operator
+          - *ainigma-recover

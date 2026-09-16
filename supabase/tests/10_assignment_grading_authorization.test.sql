@@ -1,4 +1,5 @@
 begin;
+\ir fixtures/reset_rate_window.inc
 
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance, ainigma_publisher;
@@ -461,6 +462,7 @@ select extensions.is(
   'ready',
   'a static grading assignment has a ready current generation'
 );
+select pg_temp.reset_submission_window();
 select extensions.throws_ok(
   $$select * from public.submit_assignment_answer(
     current_setting('ainigma_grading_test.assignment_id')::uuid,
@@ -484,6 +486,7 @@ select set_config(
   ),
   true
 );
+select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select verdict
@@ -497,6 +500,7 @@ select extensions.is(
   'incorrect',
   'a wrong shared answer produces an incorrect verdict'
 );
+select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select points_awarded
@@ -510,6 +514,7 @@ select extensions.is(
   0,
   'incorrect answers award no points'
 );
+select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select attempt_number
@@ -546,6 +551,7 @@ select extensions.is(
   'the first idempotent key creates one durable submission'
 );
 set local role authenticated;
+select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select submission_id::text
@@ -559,6 +565,7 @@ select extensions.is(
   current_setting('ainigma_grading_test.wrong_submission_id'),
   'matching submission retries return the original submission'
 );
+select pg_temp.reset_submission_window();
 select extensions.throws_ok(
   $$select * from public.submit_assignment_answer(
     current_setting('ainigma_grading_test.assignment_id')::uuid,
@@ -584,6 +591,7 @@ select set_config(
   ),
   true
 );
+select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select verdict
@@ -597,6 +605,7 @@ select extensions.is(
   'correct',
   'the trim normalizer verifies the expected shared answer'
 );
+select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select points_awarded
@@ -610,6 +619,7 @@ select extensions.is(
   5,
   'a first correct learner answer awards its configured points'
 );
+select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select attempt_number
@@ -725,6 +735,7 @@ select set_config(
   ),
   true
 );
+select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select verdict
@@ -738,6 +749,7 @@ select extensions.is(
   'correct',
   'optional answer subparts can be verified independently'
 );
+select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select points_awarded
@@ -786,6 +798,7 @@ select set_config(
   ),
   true
 );
+select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select verdict
@@ -799,6 +812,7 @@ select extensions.is(
   'correct',
   'a correct zero-point shared answer still verifies successfully'
 );
+select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select points_awarded
@@ -1004,6 +1018,7 @@ select extensions.throws_ok(
   'assignment_not_found',
   'a learner in another offering cannot read assignment grading progress'
 );
+select pg_temp.reset_submission_window();
 select extensions.throws_ok(
   $$select * from public.submit_assignment_answer(
     current_setting('ainigma_grading_test.assignment_id')::uuid,
@@ -1035,6 +1050,7 @@ select extensions.throws_ok(
   'course_not_found',
   'revoked learners cannot read course progress'
 );
+select pg_temp.reset_submission_window();
 select extensions.throws_ok(
   $$select * from public.submit_assignment_answer(
     current_setting('ainigma_grading_test.assignment_id')::uuid,

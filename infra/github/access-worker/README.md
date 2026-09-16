@@ -20,9 +20,12 @@ IAT       IAT       IAT
 
 ## OCI access-worker image
 
-`flake.nix` builds a small Linux OCI image for Podman from this checkout. The
-default output is the image; the flake also exposes the worker derivation for
-build-only checks.
+This directory intentionally has no separate flake; use the repository root
+flake for all worker builds.
+
+The repository root `flake.nix` builds a small Linux OCI image for Podman. The
+default root package remains the NixOS image; the worker package and image are
+also exposed explicitly.
 
 The NixOS `ainigma-data` host runs the `worker` derivation directly as a
 systemd service. This image output is retained for non-Nix deployments and
@@ -30,7 +33,7 @@ local container testing; it is not required for local Supabase CLI development.
 
 ```sh
 # On a native Linux host, #image selects the matching supported architecture.
-nix build ./infra/github/access-worker#image
+nix build .#external-access-worker-image
 podman load < result
 ```
 
@@ -38,9 +41,9 @@ The flake exposes both `x86_64-linux` and `aarch64-linux`. Build an explicit
 target when the host is macOS or when using a remote Linux builder:
 
 ```sh
-nix build ./infra/github/access-worker#packages.aarch64-linux.image
+nix build .#packages.aarch64-linux.external-access-worker-image
 # or:
-nix build ./infra/github/access-worker#packages.x86_64-linux.image
+nix build .#packages.x86_64-linux.external-access-worker-image
 podman load < result
 ```
 

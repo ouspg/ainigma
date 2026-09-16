@@ -37,6 +37,8 @@ declare
   v_generation private.assignment_generations%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
+  perform private.lock_assignment_execution(assignment.course_id, v_actor_profile_id, false)
+  from private.assignments as assignment where assignment.id = p_assignment_id;
 
   -- Resolve membership before validating caller-supplied version/key domains.
   -- An unauthorized assignment therefore has one stable outward error.
@@ -188,6 +190,8 @@ begin
     and generation.assignment_id = v_assignment.id
     and generation.slot = 'current'
   for update;
+
+  perform private.consume_assignment_request_limit(v_actor_profile_id);
 
   insert into private.assignment_generations (
     profile_id,
@@ -369,6 +373,8 @@ declare
   v_updated_at timestamptz;
 begin
   v_actor_profile_id := private.current_profile_id();
+  perform private.lock_assignment_execution(course.id, v_actor_profile_id, false)
+  from public.courses as course where course.offering_key = p_offering_key;
 
   if p_completed is null then
     raise sqlstate 'PT400' using message = 'bookmark_completion_required';

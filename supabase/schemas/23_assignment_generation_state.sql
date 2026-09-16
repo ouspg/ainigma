@@ -74,17 +74,13 @@ create table private.assignment_generations (
     assignment_id,
     course_id,
     course_definition_key,
-    course_definition_release_id,
     assignment_definition_id,
-    assignment_version_id,
     assignment_key
   ) references private.assignments (
     id,
     course_id,
     course_definition_key,
-    course_definition_release_id,
     assignment_definition_id,
-    assignment_version_id,
     assignment_key
   ) on delete restrict,
   constraint assignment_generations_version_fkey foreign key (
@@ -114,6 +110,11 @@ create table private.assignment_generations (
     profile_id,
     assignment_id,
     course_id
+  ),
+  constraint assignment_generations_context_unique unique (
+    generation_id, profile_id, assignment_id, course_id,
+    course_definition_key, course_definition_release_id,
+    assignment_definition_id, assignment_version_id, assignment_key
   ),
   constraint assignment_generations_request_unique unique (
     profile_id,
@@ -203,7 +204,7 @@ create table private.assignment_bookmarks (
   completed boolean not null,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
-  constraint assignment_bookmarks_pkey primary key (profile_id, assignment_id, subpart_id),
+  constraint assignment_bookmarks_pkey primary key (profile_id, assignment_id, subpart_key),
   constraint assignment_bookmarks_membership_fkey foreign key (
     course_id,
     profile_id
@@ -212,18 +213,21 @@ create table private.assignment_bookmarks (
     assignment_id,
     course_id,
     course_definition_key,
-    course_definition_release_id,
     assignment_definition_id,
-    assignment_version_id,
     assignment_key
   ) references private.assignments (
     id,
     course_id,
     course_definition_key,
-    course_definition_release_id,
     assignment_definition_id,
-    assignment_version_id,
     assignment_key
+  ) on delete restrict,
+  constraint assignment_bookmarks_release_mapping_fkey foreign key (
+    course_definition_release_id, course_definition_key,
+    assignment_definition_id, assignment_version_id, assignment_key
+  ) references private.course_release_assignments (
+    course_definition_release_id, course_definition_key,
+    assignment_definition_id, assignment_version_id, assignment_key
   ) on delete restrict,
   constraint assignment_bookmarks_subpart_fkey foreign key (
     subpart_id,

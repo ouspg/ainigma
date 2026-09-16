@@ -1,6 +1,33 @@
 -- Durable generation work ownership. Queue delivery is only a hint; these
 -- rows, the learner-assignment lock, and the worker lease own authority.
 
+-- Course membership transitions take this same lock. Always acquire it before
+-- operation, learner-state, generation, or VM locks, then read authorization
+-- again in a fresh statement. Cleanup is allowed after access is revoked.
+create function private.lock_assignment_execution(
+  p_course_id uuid,
+  p_profile_id uuid,
+  p_require_active boolean default true
+)
+returns void
+language plpgsql
+set search_path = ''
+as $function$
+begin
+  if p_course_id is null then
+    return;
+  end if;
+  perform 1 from public.courses where id = p_course_id for update;
+  if p_require_active and not exists (
+    select 1 from public.course_memberships
+    where course_id = p_course_id and profile_id = p_profile_id
+      and role = 'learner' and status = 'active'
+  ) then
+    raise sqlstate 'PT403' using message = 'assignment_membership_inactive';
+  end if;
+end
+$function$;
+
 create function private.assignment_version_satisfies_range(
   p_version private.assignment_semver,
   p_range private.assignment_semver_range
@@ -305,86 +332,14 @@ create table private.assignment_generation_artifacts (
 create index assignment_generation_artifacts_course_idx
   on private.assignment_generation_artifacts (course_id, assignment_id, committed_at desc);
 
-create function private.enqueue_assignment_generation_operation(
-  p_generation_id uuid
-)
+create function private.enqueue_assignment_generation_operation(p_generation_id uuid)
 returns uuid
 language plpgsql
 security definer
 set search_path = ''
 as $function$
-declare
-  v_generation private.assignment_generations%rowtype;
-  v_operation_id uuid;
-  v_operation_kind private.assignment_generation_operation_kind;
-  v_inserted boolean := false;
-  v_assignment_version text;
 begin
-  select generation.*
-  into v_generation
-  from private.assignment_generations as generation
-  where generation.generation_id = p_generation_id
-    and generation.slot = 'pending'
-    and generation.status = 'pending';
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'pending_generation_not_found';
-  end if;
-
-  if v_generation.backend = 'static' then
-    return null;
-  end if;
-
-  v_operation_kind := 'build_assignment_artifact';
-  select version.assignment_version::text
-  into v_assignment_version
-  from private.assignment_versions as version
-  where version.id = v_generation.assignment_version_id
-    and version.assignment_definition_id = v_generation.assignment_definition_id
-    and version.assignment_key = v_generation.assignment_key;
-
-  insert into private.assignment_generation_operations (
-    generation_id,
-    profile_id,
-    assignment_id,
-    course_id,
-    operation_kind
-  )
-  values (
-    v_generation.generation_id,
-    v_generation.profile_id,
-    v_generation.assignment_id,
-    v_generation.course_id,
-    v_operation_kind
-  )
-  on conflict (generation_id, operation_kind) do nothing
-  returning operation_id into v_operation_id;
-
-  if v_operation_id is null then
-    select operation.operation_id
-    into strict v_operation_id
-    from private.assignment_generation_operations as operation
-    where operation.generation_id = v_generation.generation_id
-      and operation.operation_kind = v_operation_kind;
-  else
-    v_inserted := true;
-  end if;
-
-  if v_inserted then
-    perform private.send_work(
-      'build_assignment_artifact',
-      pg_catalog.jsonb_build_object(
-        'operation_id', v_operation_id,
-        'generation_id', v_generation.generation_id,
-        'assignment_id', v_generation.assignment_id,
-        'assignment_version', v_assignment_version,
-        'backend', v_generation.backend::text,
-        'operation', v_operation_kind::text
-      )
-    );
-  end if;
-
-  return v_operation_id;
+  return private.enqueue_assignment_operation(p_generation_id, 'build_assignment_artifact');
 end
 $function$;
 
@@ -468,6 +423,7 @@ begin
     perform private.send_work(
       v_queue,
       pg_catalog.jsonb_build_object(
+        'queue_message_schema_version', 1,
         'operation_id', v_operation_id,
         'generation_id', v_generation.generation_id,
         'assignment_id', v_generation.assignment_id,

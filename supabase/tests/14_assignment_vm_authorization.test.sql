@@ -600,6 +600,43 @@ select extensions.throws_ok(
   'invalid_provider_instance_ref',
   'VM readiness rejects uncanonical provider identifiers'
 );
+reset role;
+-- throws_ok rolls back the attempted transition together with the rejected
+-- completion, leaving the original fixture available for the success path.
+select extensions.throws_ok($test$
+  do $body$
+  begin
+    perform private.transition_course_membership(
+      (select course_id from private.assignments where id = current_setting('ainigma_vm_test.assignment_one_id')::uuid),
+      current_setting('ainigma_vm_test.profile_one_id')::uuid,
+      'learner', 'revoked',
+      (select profile_id from private.auth_user_links where auth_user_id = '50000000-0000-0000-0000-000000000001'),
+      'revocation readiness regression');
+    set local role ainigma_vm_worker;
+    perform private.complete_assignment_vm_provision(
+      current_setting('ainigma_vm_test.vm_operation_one_id')::uuid,
+      current_setting('ainigma_vm_test.provision_token_one')::uuid,
+      current_setting('ainigma_vm_test.instance_one_id')::uuid,
+      current_setting('ainigma_vm_test.incarnation_one')::uuid, 'provider-one');
+  end
+  $body$;
+$test$, 'PT403', 'assignment_membership_inactive',
+  'revocation between claim and completion prevents VM readiness');
+select extensions.throws_ok($test$
+  do $body$
+  begin
+    delete from private.worker_assignment_support where assignment_backend = 'vm';
+    set local role ainigma_vm_worker;
+    perform private.complete_assignment_vm_provision(
+      current_setting('ainigma_vm_test.vm_operation_one_id')::uuid,
+      current_setting('ainigma_vm_test.provision_token_one')::uuid,
+      current_setting('ainigma_vm_test.instance_one_id')::uuid,
+      current_setting('ainigma_vm_test.incarnation_one')::uuid, 'provider-one');
+  end
+  $body$;
+$test$, 'PT409', 'worker_assignment_compatibility_mismatch',
+  'revoked worker support cannot complete provisioning');
+set local role ainigma_vm_worker;
 select extensions.is(
   (
     select operation_status || '/' || generation_status || '/' || slot || '/' || instance_state
@@ -1058,5 +1095,46 @@ select extensions.is(
   'a denied cross-assignment claim does not create a second open VM instance'
 );
 
+select private.transition_course_membership(
+  (select course_id from private.assignments where id = current_setting('ainigma_vm_test.assignment_one_id')::uuid),
+  current_setting('ainigma_vm_test.profile_one_id')::uuid,
+  'learner', 'revoked',
+  (select profile_id from private.auth_user_links where auth_user_id = '50000000-0000-0000-0000-000000000001'),
+  'running VM revocation regression');
+select extensions.is((select state::text || '/' || cleanup_state::text
+  from private.assignment_vm_instances where instance_id = current_setting('ainigma_vm_test.instance_one_id')::uuid),
+  'cleanup_pending/pending', 'revocation durably requests cleanup of an already running VM');
+select extensions.ok(not exists (select 1 from private.assignment_generations
+  where profile_id = current_setting('ainigma_vm_test.profile_one_id')::uuid and slot = 'pending'),
+  'revocation cancels pending replacements');
+set local role ainigma_vm_worker;
+select extensions.throws_ok($$select private.heartbeat_assignment_vm_instance(
+  current_setting('ainigma_vm_test.instance_one_id')::uuid,
+  current_setting('ainigma_vm_test.incarnation_one')::uuid,
+  current_setting('ainigma_vm_test.runtime_token_one')::uuid, 'running')$$,
+  'PT403', 'assignment_membership_inactive', 'revoked access cannot restore a VM with a heartbeat');
+select extensions.throws_ok($$select private.complete_assignment_vm_provision(
+  current_setting('ainigma_vm_test.vm_operation_one_id')::uuid,
+  current_setting('ainigma_vm_test.provision_token_one')::uuid,
+  current_setting('ainigma_vm_test.instance_one_id')::uuid,
+  current_setting('ainigma_vm_test.incarnation_one')::uuid, 'provider-one')$$,
+  'PT403', 'assignment_membership_inactive', 'revocation also fences completion replays');
+reset role;
+set local role ainigma_maintenance;
+select private.reconcile_assignment_vm_instances(100);
+reset role;
+select extensions.ok(exists (select 1 from private.assignment_vm_control_operations
+  where instance_id = current_setting('ainigma_vm_test.instance_one_id')::uuid
+    and status = 'queued' and control_kind = 'stop'),
+  'reconciliation queues cleanup even though the VM lifetime has not expired');
+select set_config('ainigma_vm_test.revocation_control', (select control_operation_id::text
+  from private.assignment_vm_control_operations
+  where instance_id = current_setting('ainigma_vm_test.instance_one_id')::uuid and status = 'queued'), true);
+set local role ainigma_vm_worker;
+select extensions.lives_ok($$select private.claim_assignment_vm_cleanup(
+  current_setting('ainigma_vm_test.revocation_control')::uuid,
+  '70000000-0000-0000-0000-000000000101', 300)$$,
+  'the owning host can still clean up after learner access is revoked');
+reset role;
 select * from extensions.finish();
 rollback;

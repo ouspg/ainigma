@@ -1,5 +1,6 @@
 #!/usr/bin/env nix-shell
 #! nix-shell -i bash -p coreutils gawk gnugrep sops ssh-to-age
+# shellcheck shell=bash
 
 set -euo pipefail
 
@@ -55,13 +56,15 @@ awk -v recipient="$age_recipient" '
   }
 ' "$sops_config" > "$new_sops_config"
 
-if ! grep -Eq '^[[:space:]]*-[[:space:]]*&ainigma-recovery[[:space:]]+age1[[:alnum:]]+[[:space:]]*$' "$new_sops_config"; then
-  echo "The SOPS config is missing the ainigma-recovery recipient; refusing to re-encrypt without a recovery key" >&2
+if ! grep -Eq '^[[:space:]]*-[[:space:]]*&ainigma-recover[[:space:]]+age1[[:alnum:]]+[[:space:]]*$' "$new_sops_config"; then
+  echo "The SOPS config is missing the ainigma-recover recipient; refusing to re-encrypt without a recovery key" >&2
   exit 1
 fi
 
 echo "Downloading $remote_env from $ssh_target as root..."
-ssh "$ssh_target" "sudo -n cat '$remote_env'" > "$plain_env"
+# Keep the remote command literal so the path cannot be expanded by the local
+# shell before it reaches SSH.
+ssh "$ssh_target" 'sudo -n cat /var/lib/ainigma/supabase/.env' > "$plain_env"
 chmod 0600 "$plain_env"
 
 for required_key in POSTGRES_PASSWORD JWT_SECRET SUPABASE_PUBLIC_URL; do

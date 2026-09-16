@@ -1,7 +1,4 @@
-{ config, ... }:
-let
-  workerSopsFile = config.ainigma.externalAccessWorker.sopsFile;
-in
+{ ... }:
 {
   # Decrypt the committed Supabase .env using the host's own SSH ed25519 key.
   # sops-nix converts the SSH key to an age identity at runtime; nothing is
@@ -23,19 +20,6 @@ in
     group = "root";
     mode = "0600";
     restartUnits = [ "supabase.service" ];
-  };
-
-  # Reuse the selected test/production worker file as a whole. The launcher
-  # exports its top-level scalar values to the native worker process.
-  sops.secrets."ainigma-external-access-worker-config" = {
-    format = "yaml";
-    sopsFile = workerSopsFile;
-    key = "";
-    owner = config.ainigma.externalAccessWorker.user;
-    group = config.ainigma.externalAccessWorker.group;
-    mode = "0400";
-    path = "/run/secrets/ainigma-external-access-worker.yaml";
-    restartUnits = [ "ainigma-external-access-worker.service" ];
   };
 
 }

@@ -199,6 +199,10 @@ create unique index assignment_verifiers_generated_uidx
 create index assignment_verifiers_subpart_idx
   on private.assignment_verifiers (assignment_version_id, subpart_key);
 
+create index assignment_verifiers_history_idx
+  on private.assignment_verifiers (profile_id, assignment_id, subpart_key)
+  where verifier_kind = 'generated';
+
 -- Shared verifiers are version-scoped and never retain the expected answer.
 -- The caller is a publisher; the secret lookup and digest operation remain in
 -- the function-owner boundary.
@@ -362,29 +366,29 @@ create table private.assignment_submissions (
     assignment_id,
     course_id,
     course_definition_key,
-    course_definition_release_id,
     assignment_definition_id,
-    assignment_version_id,
     assignment_key
   ) references private.assignments (
     id,
     course_id,
     course_definition_key,
-    course_definition_release_id,
     assignment_definition_id,
-    assignment_version_id,
     assignment_key
   ) on delete restrict,
   constraint assignment_submissions_generation_fkey foreign key (
     generation_id,
     profile_id,
     assignment_id,
-    course_id
+    course_id,
+    course_definition_key, course_definition_release_id,
+    assignment_definition_id, assignment_version_id, assignment_key
   ) references private.assignment_generations (
     generation_id,
     profile_id,
     assignment_id,
-    course_id
+    course_id,
+    course_definition_key, course_definition_release_id,
+    assignment_definition_id, assignment_version_id, assignment_key
   ) on delete restrict,
   constraint assignment_submissions_subpart_fkey foreign key (
     subpart_id,
@@ -440,7 +444,7 @@ create table private.assignment_submissions (
 create index assignment_submissions_course_created_idx
   on private.assignment_submissions (course_id, submitted_at desc, submission_id desc);
 create index assignment_submissions_learner_assignment_idx
-  on private.assignment_submissions (profile_id, assignment_id, subpart_id, submitted_at desc);
+  on private.assignment_submissions (profile_id, assignment_id, subpart_key, attempt_number desc);
 create index assignment_submissions_answer_retention_idx
   on private.assignment_submissions (answer_retention_until, submission_id);
 
@@ -505,29 +509,29 @@ create table private.assignment_grading_events (
     assignment_id,
     course_id,
     course_definition_key,
-    course_definition_release_id,
     assignment_definition_id,
-    assignment_version_id,
     assignment_key
   ) references private.assignments (
     id,
     course_id,
     course_definition_key,
-    course_definition_release_id,
     assignment_definition_id,
-    assignment_version_id,
     assignment_key
   ) on delete restrict,
   constraint assignment_grading_events_generation_fkey foreign key (
     generation_id,
     profile_id,
     assignment_id,
-    course_id
+    course_id,
+    course_definition_key, course_definition_release_id,
+    assignment_definition_id, assignment_version_id, assignment_key
   ) references private.assignment_generations (
     generation_id,
     profile_id,
     assignment_id,
-    course_id
+    course_id,
+    course_definition_key, course_definition_release_id,
+    assignment_definition_id, assignment_version_id, assignment_key
   ) on delete restrict,
   constraint assignment_grading_events_subpart_fkey foreign key (
     subpart_id,
@@ -549,7 +553,7 @@ create table private.assignment_grading_events (
 );
 
 create unique index assignment_grading_events_award_uidx
-  on private.assignment_grading_events (profile_id, assignment_id, subpart_id)
+  on private.assignment_grading_events (profile_id, assignment_id, subpart_key)
   where event_kind = 'award';
 
 create index assignment_grading_events_course_created_idx
@@ -579,7 +583,7 @@ create table private.assignment_subpart_progress (
   verified_at timestamptz not null default clock_timestamp(),
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
-  constraint assignment_subpart_progress_pkey primary key (profile_id, assignment_id, subpart_id),
+  constraint assignment_subpart_progress_pkey primary key (profile_id, assignment_id, subpart_key),
   constraint assignment_subpart_progress_membership_fkey foreign key (
     course_id,
     profile_id
@@ -588,29 +592,29 @@ create table private.assignment_subpart_progress (
     assignment_id,
     course_id,
     course_definition_key,
-    course_definition_release_id,
     assignment_definition_id,
-    assignment_version_id,
     assignment_key
   ) references private.assignments (
     id,
     course_id,
     course_definition_key,
-    course_definition_release_id,
     assignment_definition_id,
-    assignment_version_id,
     assignment_key
   ) on delete restrict,
   constraint assignment_subpart_progress_generation_fkey foreign key (
     source_generation_id,
     profile_id,
     assignment_id,
-    course_id
+    course_id,
+    course_definition_key, course_definition_release_id,
+    assignment_definition_id, assignment_version_id, assignment_key
   ) references private.assignment_generations (
     generation_id,
     profile_id,
     assignment_id,
-    course_id
+    course_id,
+    course_definition_key, course_definition_release_id,
+    assignment_definition_id, assignment_version_id, assignment_key
   ) on delete restrict,
   constraint assignment_subpart_progress_subpart_fkey foreign key (
     subpart_id,
@@ -631,6 +635,68 @@ create table private.assignment_subpart_progress (
 
 create index assignment_subpart_progress_course_profile_idx
   on private.assignment_subpart_progress (course_id, profile_id, assignment_id, subpart_key);
+
+-- One projection of current scoring rules onto durable completion. Historical
+-- award values are deliberately not used to price the current offering.
+create function private.assignment_subpart_scores(
+  p_profile_id uuid, p_course_id uuid, p_assignment_id uuid default null
+)
+returns table (
+  assignment_id uuid, subpart_id uuid, subpart_key private.assignment_subpart_key,
+  subpart_type private.assignment_subpart_type, is_required boolean,
+  available_points integer, earned_points integer, completed boolean,
+  completion_source text, bookmarked boolean, generation_locked boolean, has_activity boolean
+)
+language sql stable set search_path = ''
+as $function$
+  select assignment.id, subpart.id, subpart.subpart_key, subpart.subpart_type,
+    subpart.is_required, subpart.points::integer,
+    case when progress.profile_id is not null then subpart.points else 0 end::integer,
+    case when subpart.subpart_type = 'bookmark' then coalesce(bookmark.completed, false)
+      else progress.profile_id is not null end,
+    case when subpart.subpart_type = 'bookmark' and bookmark.completed then 'bookmark'
+      when subpart.subpart_type <> 'bookmark' and progress.profile_id is not null then 'verification' end,
+    coalesce(bookmark.completed, false), state.generation_locked_at is not null,
+    state.started_at is not null or progress.profile_id is not null or bookmark.profile_id is not null
+  from private.assignments as assignment
+  join private.assignment_version_subparts as subpart
+    on subpart.assignment_version_id = assignment.assignment_version_id
+   and subpart.assignment_definition_id = assignment.assignment_definition_id
+   and subpart.assignment_key = assignment.assignment_key
+  left join private.assignment_subpart_progress as progress
+    on progress.profile_id = p_profile_id and progress.assignment_id = assignment.id
+   and progress.subpart_key = subpart.subpart_key
+   and progress.assignment_definition_id = subpart.assignment_definition_id
+   and progress.assignment_key = subpart.assignment_key
+  left join private.assignment_bookmarks as bookmark
+    on bookmark.profile_id = p_profile_id and bookmark.assignment_id = assignment.id
+   and bookmark.subpart_key = subpart.subpart_key
+   and bookmark.assignment_definition_id = subpart.assignment_definition_id
+   and bookmark.assignment_key = subpart.assignment_key
+  left join private.assignment_learner_states as state
+    on state.profile_id = p_profile_id and state.assignment_id = assignment.id
+   and state.course_id = assignment.course_id
+  where assignment.course_id = p_course_id
+    and (p_assignment_id is null or assignment.id = p_assignment_id);
+$function$;
+
+-- Shared by answer submission and publication-time lock refresh. Completion
+-- follows stable keys, while the required set follows the offering contract.
+create function private.assignment_required_answers_complete(
+  p_assignment_id uuid,
+  p_profile_id uuid
+)
+returns boolean
+language sql
+stable
+set search_path = ''
+begin atomic
+  select count(*) > 0 and bool_and(score.completed)
+  from private.assignments as assignment
+  cross join lateral private.assignment_subpart_scores(p_profile_id, assignment.course_id, assignment.id) as score
+  where assignment.id = p_assignment_id and score.is_required
+    and score.subpart_type in ('learner_answer', 'shared_answer');
+end;
 
 create trigger assignment_subpart_progress_set_updated_at
 before update on private.assignment_subpart_progress

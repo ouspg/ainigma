@@ -14,12 +14,6 @@ begin atomic
   select
     cardinality(p_capabilities) <= 32
     and pg_catalog.array_position(p_capabilities, null) is null
-    and not exists (
-      select 1
-      from pg_catalog.unnest(p_capabilities) as capability(value)
-      where capability.value <> pg_catalog.btrim(capability.value)
-        or capability.value !~ '^[a-z][a-z0-9:_-]{0,63}$'
-    )
     and (
       select count(*)
       from pg_catalog.unnest(p_capabilities) as capability(value)
@@ -44,11 +38,12 @@ begin atomic
     ) <= 64
     and not exists (
       select 1
-      from pg_catalog.jsonb_each_text(p_labels) as label(key, value)
+      from pg_catalog.jsonb_each(p_labels) as label(key, value)
       where label.key !~ '^[a-z][a-z0-9_.:-]{0,63}$'
-        or label.value = pg_catalog.btrim('')
-        or label.value <> pg_catalog.btrim(label.value)
-        or pg_catalog.char_length(label.value) > 128
+        or pg_catalog.jsonb_typeof(label.value) <> 'string'
+        or (label.value #>> '{}') = ''
+        or (label.value #>> '{}') <> pg_catalog.btrim(label.value #>> '{}')
+        or pg_catalog.char_length(label.value #>> '{}') > 128
     );
 end;
 
@@ -132,7 +127,7 @@ create table private.assignment_version_subparts (
   is_required boolean not null default true,
   normalizer private.assignment_normalizer,
   verifier_kind private.assignment_verifier_kind,
-  max_answer_bytes private.positive_integer,
+  max_answer_bytes private.assignment_answer_byte_limit,
   created_at timestamptz not null default clock_timestamp(),
   constraint assignment_version_subparts_version_fkey foreign key (
     assignment_version_id,
@@ -140,22 +135,9 @@ create table private.assignment_version_subparts (
     assignment_key
   ) references private.assignment_versions (id, assignment_definition_id, assignment_key) on delete restrict,
   constraint assignment_version_subparts_contract_check check (
-    (
-      subpart_type = 'bookmark'
-      and points = 0
-      and normalizer is null
-      and verifier_kind is null
-      and max_answer_bytes is null
+    private.valid_assignment_subpart_contract(
+      subpart_type, points, normalizer, verifier_kind, max_answer_bytes
     )
-    or (
-      subpart_type in ('learner_answer', 'shared_answer')
-      and normalizer is not null
-      and verifier_kind is not null
-      and max_answer_bytes between 1 and 65536
-    )
-  ),
-  constraint assignment_version_subparts_shared_zero_check check (
-    subpart_type <> 'shared_answer' or points = 0
   ),
   constraint assignment_version_subparts_key_unique unique (
     assignment_version_id,
@@ -204,12 +186,8 @@ create table private.course_release_assignments (
   )
 );
 
-create index assignment_definitions_course_definition_idx
-  on private.assignment_definitions (course_definition_key, assignment_key);
-create index assignment_versions_definition_idx
-  on private.assignment_versions (assignment_definition_id, assignment_version);
-create index assignment_version_subparts_version_idx
-  on private.assignment_version_subparts (assignment_version_id, subpart_key);
+-- The natural-key UNIQUE constraints already index definition/version/subpart
+-- lookups. The larger tuple below is retained as a historical-evidence FK target.
 create unique index assignment_version_subparts_id_tuple_key_unique
   on private.assignment_version_subparts (
     id,
@@ -453,12 +431,22 @@ declare
   v_version_id uuid;
   v_existing_version_id uuid;
   v_inserted integer := 0;
+  v_already_published boolean;
 begin
   if p_course_definition_release_id is null or p_assignments is null
     or pg_catalog.jsonb_typeof(p_assignments) <> 'array'
   then
     raise sqlstate 'PT400' using message = 'invalid_release_assignment_publication';
   end if;
+
+  -- One atomic mapping set per release; identical/subset retries are safe.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'assignment-release:' || p_course_definition_release_id::text, 0
+  ));
+  select exists (
+    select 1 from private.course_release_assignments
+    where course_definition_release_id = p_course_definition_release_id
+  ) into v_already_published;
 
   select release.course_definition_key
   into v_course_definition_key
@@ -472,6 +460,7 @@ begin
   for v_item in
     select value
     from pg_catalog.jsonb_array_elements(p_assignments) as item(value)
+    order by value->>'assignment_key'
   loop
     if v_item->>'assignment_key' is null or v_item->>'assignment_version' is null then
       raise sqlstate 'PT400' using message = 'invalid_release_assignment_publication';
@@ -494,6 +483,14 @@ begin
 
     if v_definition_id is null or v_version_id is null then
       raise sqlstate 'PT400' using message = 'assignment_version_not_registered';
+    end if;
+
+    if v_already_published and not exists (
+      select 1 from private.course_release_assignments
+      where course_definition_release_id = p_course_definition_release_id
+        and assignment_key = v_assignment_key
+    ) then
+      raise sqlstate 'PT409' using message = 'release_assignment_set_published';
     end if;
 
     insert into private.course_release_assignments (
@@ -531,6 +528,66 @@ begin
   return v_inserted;
 end
 $function$;
+
+-- Version rows remain immutable. A release mapping seals their subpart set;
+-- edits must register a new version. The natural subpart key is the durable
+-- scoring identity, so its verification semantics cannot be repurposed.
+create function private.validate_assignment_subpart_publication()
+returns trigger
+language plpgsql
+set search_path = ''
+as $function$
+begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'assignment-contract:' || new.assignment_definition_id::text, 0
+  ));
+  if exists (
+    select 1 from private.assignment_version_subparts as subpart
+    where subpart.assignment_version_id = new.assignment_version_id
+      and subpart.subpart_key = new.subpart_key
+  ) then
+    return new; -- Registration retries still validate all metadata in the RPC.
+  end if;
+  if exists (
+    select 1 from private.course_release_assignments
+    where assignment_version_id = new.assignment_version_id
+  ) then
+    raise sqlstate 'PT409' using message = 'assignment_version_published';
+  end if;
+  if exists (
+    select 1 from private.assignment_version_subparts as subpart
+    where subpart.assignment_definition_id = new.assignment_definition_id
+      and subpart.subpart_key = new.subpart_key
+      and (subpart.subpart_type is distinct from new.subpart_type
+        or subpart.normalizer is distinct from new.normalizer
+        or subpart.verifier_kind is distinct from new.verifier_kind)
+  ) then
+    raise sqlstate 'PT409' using message = 'assignment_subpart_identity_conflict';
+  end if;
+  return new;
+end
+$function$;
+
+create trigger assignment_subparts_validate_publication
+before insert on private.assignment_version_subparts
+for each row execute function private.validate_assignment_subpart_publication();
+
+create function private.validate_assignment_release_publication()
+returns trigger
+language plpgsql
+set search_path = ''
+as $function$
+begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'assignment-contract:' || new.assignment_definition_id::text, 0
+  ));
+  return new;
+end
+$function$;
+
+create trigger assignment_releases_validate_publication
+before insert on private.course_release_assignments
+for each row execute function private.validate_assignment_release_publication();
 
 create table private.worker_hosts (
   worker_host_id uuid primary key,

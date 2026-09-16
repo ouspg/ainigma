@@ -1,4 +1,4 @@
-{ config, pkgs, ... }:
+{ pkgs, ... }:
 {
   imports = [
     ../modules/base.nix
@@ -16,8 +16,7 @@
 
   ainigma.externalAccessWorker = {
     enable = true;
-    sopsFile = ../../github/access-worker/secrets/ainigma-test-worker.yaml;
-    environmentSource = config.sops.secrets."ainigma-external-access-worker-config".path;
+    sopsFile = ../secrets/ainigma-staging-worker.yaml;
   };
 
   systemd.services.ainigma-data-volume-prepare = {

@@ -63,7 +63,7 @@ begin
          progress.subpart_key::text,
          subpart.is_required,
          subpart.points::integer,
-         progress.points_earned::integer,
+         subpart.points::integer,
          progress.source::text,
          progress.source_generation_id,
          event_row.grading_event_id,
@@ -83,12 +83,11 @@ begin
    and assignment.course_id = progress.course_id
    and assignment.assignment_key = progress.assignment_key
   join private.assignment_versions as version
-    on version.id = progress.assignment_version_id
+    on version.id = assignment.assignment_version_id
    and version.assignment_definition_id = progress.assignment_definition_id
    and version.assignment_key = progress.assignment_key
   join private.assignment_version_subparts as subpart
-    on subpart.id = progress.subpart_id
-   and subpart.assignment_version_id = progress.assignment_version_id
+    on subpart.assignment_version_id = assignment.assignment_version_id
    and subpart.assignment_definition_id = progress.assignment_definition_id
    and subpart.assignment_key = progress.assignment_key
    and subpart.subpart_key = progress.subpart_key

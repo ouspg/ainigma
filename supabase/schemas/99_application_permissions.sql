@@ -346,6 +346,63 @@ alter function private.claim_assignment_vm_provision(uuid, uuid, integer) owner 
 alter function private.complete_assignment_vm_provision(uuid, uuid, uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.fail_assignment_vm_provision(uuid, uuid, uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.heartbeat_assignment_vm_instance(uuid, uuid, uuid, private.assignment_vm_observed_state) owner to ainigma_function_owner;
+alter function private.lock_assignment_execution(uuid, uuid, boolean) owner to ainigma_function_owner;
+alter function private.sync_assignment_queue_delivery() owner to ainigma_function_owner;
+alter function private.reconcile_assignment_generation_work(integer) owner to ainigma_function_owner;
+revoke all on function private.reconcile_assignment_generation_work(integer) from public, anon, authenticated, service_role;
+grant execute on function private.reconcile_assignment_generation_work(integer) to ainigma_maintenance;
+alter function private.worker_supports_assignment_version(uuid, uuid) owner to ainigma_function_owner;
+alter function private.claim_next_assignment_work(uuid, text, integer) owner to ainigma_function_owner;
+alter function private.get_assignment_work_input(uuid, uuid) owner to ainigma_function_owner;
+alter function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, bigint, jsonb) owner to ainigma_function_owner;
+alter function public.get_my_assignment_outputs(uuid) owner to ainigma_function_owner;
+revoke all on function private.sync_assignment_queue_delivery(), private.worker_supports_assignment_version(uuid, uuid),
+  private.claim_next_assignment_work(uuid, text, integer), private.get_assignment_work_input(uuid, uuid),
+  private.register_assignment_generation_output(uuid, uuid, text, text, text, text, bigint, jsonb),
+  public.get_my_assignment_outputs(uuid) from public, anon, authenticated, service_role;
+grant execute on function private.claim_next_assignment_work(uuid, text, integer), private.get_assignment_work_input(uuid, uuid)
+  to ainigma_artifact_builder, ainigma_vm_worker;
+grant execute on function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, bigint, jsonb)
+  to ainigma_artifact_builder;
+grant execute on function public.get_my_assignment_outputs(uuid) to authenticated;
+alter table private.assignment_generation_outputs enable row level security;
+alter table private.assignment_generation_outputs force row level security;
+create policy assignment_generation_outputs_function_access on private.assignment_generation_outputs
+for all to ainigma_function_owner using (true) with check (true);
+grant select, insert on private.assignment_generation_outputs to ainigma_function_owner;
+revoke all on private.assignment_generation_outputs from public, anon, authenticated, service_role;
+alter function private.consume_assignment_request_limit(uuid, uuid) owner to ainigma_function_owner;
+revoke all on function private.consume_assignment_request_limit(uuid, uuid) from public;
+alter table private.assignment_request_limits enable row level security;
+alter table private.assignment_request_limits force row level security;
+create policy assignment_request_limits_function_access on private.assignment_request_limits
+for all to ainigma_function_owner using (true) with check (true);
+grant select, insert, update on private.assignment_request_limits to ainigma_function_owner;
+revoke all on private.assignment_request_limits from public, anon, authenticated, service_role;
+alter function private.assignment_required_answers_complete(uuid, uuid) owner to ainigma_function_owner;
+alter function private.assignment_subpart_scores(uuid, uuid, uuid) owner to ainigma_function_owner;
+alter function private.jsonb_matches_object_shape(jsonb, jsonb, jsonb) owner to ainigma_function_owner;
+alter function private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer) owner to ainigma_function_owner;
+alter function private.parse_assignment_subpart_input(jsonb) owner to ainigma_function_owner;
+alter function private.assignment_progress_status(integer, integer, boolean) owner to ainigma_function_owner;
+alter function private.publish_assignment_release(text, uuid, jsonb, uuid) owner to ainigma_function_owner;
+revoke all on function private.assignment_subpart_scores(uuid, uuid, uuid),
+  private.jsonb_matches_object_shape(jsonb, jsonb, jsonb),
+  private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer),
+  private.parse_assignment_subpart_input(jsonb), private.assignment_progress_status(integer, integer, boolean),
+  private.publish_assignment_release(text, uuid, jsonb, uuid) from public, anon, authenticated, service_role;
+grant execute on function private.publish_assignment_release(text, uuid, jsonb, uuid) to ainigma_publisher;
+revoke all on function private.assignment_required_answers_complete(uuid, uuid) from public;
+alter function private.advance_offering_assignment_contracts() owner to ainigma_function_owner;
+alter function private.refresh_assignment_generation_locks() owner to ainigma_function_owner;
+alter function private.validate_assignment_subpart_publication() owner to ainigma_function_owner;
+alter function private.validate_assignment_release_publication() owner to ainigma_function_owner;
+revoke all on function private.advance_offering_assignment_contracts(),
+  private.refresh_assignment_generation_locks(), private.validate_assignment_subpart_publication(),
+  private.validate_assignment_release_publication() from public;
+revoke all on function private.lock_assignment_execution(uuid, uuid, boolean) from public;
+alter function private.revoke_assignment_execution() owner to ainigma_function_owner;
+revoke all on function private.revoke_assignment_execution() from public;
 alter function private.cancel_assignment_vm_generation(uuid, text) owner to ainigma_function_owner;
 alter function private.assignment_vm_control_result(uuid, uuid) owner to ainigma_function_owner;
 alter function private.renew_assignment_vm_cleanup(uuid, uuid, integer) owner to ainigma_function_owner;

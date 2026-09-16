@@ -337,6 +337,10 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  from private.assignment_generation_operations as target
+  where target.operation_id = p_operation_id;
+
   if p_operation_id is null or p_provision_lease_token is null
     or p_lease_seconds is null or p_lease_seconds not between 30 and 3600
   then
@@ -437,6 +441,10 @@ declare
   v_provision_lease_token uuid;
   v_runtime_lease_token uuid;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  from private.assignment_generation_operations as target
+  where target.operation_id = p_operation_id;
+
   if p_operation_id is null or p_process_generation is null
     or p_lease_seconds is null or p_lease_seconds not between 30 and 3600
   then
@@ -589,18 +597,7 @@ begin
     raise sqlstate 'PT409' using message = 'assignment_version_not_found';
   end if;
 
-  if not exists (
-    select 1
-    from private.worker_assignment_support as support
-    where support.worker_host_id = v_worker_host_id
-      and support.assignment_backend = 'vm'
-      and private.assignment_version_satisfies_range(
-        v_assignment_version.assignment_version,
-        support.assignment_version_range
-      )
-      and support.capabilities @> v_assignment_version.required_capabilities
-      and support.labels @> v_assignment_version.required_labels
-  ) then
+  if not private.worker_supports_assignment_version(v_worker_host_id, v_generation.assignment_version_id) then
     raise sqlstate 'PT409' using message = 'worker_assignment_compatibility_mismatch';
   end if;
 
@@ -764,6 +761,10 @@ declare
   v_state private.assignment_learner_states%rowtype;
   v_instance private.assignment_vm_instances%rowtype;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  from private.assignment_generation_operations as target
+  where target.operation_id = p_operation_id;
+
   if p_operation_id is null or p_provision_lease_token is null
     or p_instance_id is null or p_instance_incarnation is null
     or p_provider_instance_ref is null
@@ -905,6 +906,10 @@ begin
     raise sqlstate 'PT409' using message = 'assignment_generation_not_pending';
   end if;
 
+  if not private.worker_supports_assignment_version(v_worker_host_id, v_generation.assignment_version_id) then
+    raise sqlstate 'PT409' using message = 'worker_assignment_compatibility_mismatch';
+  end if;
+
   if v_state.generation_locked_at is not null then
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
   end if;
@@ -994,6 +999,10 @@ declare
   v_instance private.assignment_vm_instances%rowtype;
   v_reason text;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  from private.assignment_generation_operations as target
+  where target.operation_id = p_operation_id;
+
   if p_operation_id is null or p_provision_lease_token is null
     or p_instance_id is null or p_instance_incarnation is null or p_reason is null
   then
@@ -1176,6 +1185,10 @@ declare
   v_host private.worker_hosts%rowtype;
   v_instance private.assignment_vm_instances%rowtype;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  from private.assignment_vm_instances as target
+  where target.instance_id = p_instance_id;
+
   if p_instance_id is null or p_instance_incarnation is null
     or p_runtime_lease_token is null or p_observed_state is null
   then

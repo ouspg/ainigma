@@ -448,6 +448,10 @@ declare
   v_control private.assignment_vm_control_operations%rowtype;
   v_pending_generation_id uuid;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  from private.assignment_vm_instances as target
+  where target.instance_id = p_instance_id;
+
   if p_instance_id is null then
     raise sqlstate 'PT400' using message = 'instance_id_required';
   end if;
@@ -479,8 +483,9 @@ begin
   into v_existing_control
   from private.assignment_vm_control_operations as control
   where control.profile_id = v_profile_id
-    and control.request_idempotency_key = v_idempotency_key
-  for update;
+    and control.request_idempotency_key = v_idempotency_key;
+  -- Matching controls are protected by the course gate. A conflicting key may
+  -- belong to another course: inspect it without taking an out-of-order lock.
 
   if found then
     if v_existing_control.instance_id <> v_instance.instance_id
@@ -540,6 +545,8 @@ begin
     select generation.generation_id
     from private.assignment_generations as generation
     where generation.profile_id = v_profile_id
+      and generation.assignment_id = v_instance.assignment_id
+      and generation.course_id = v_instance.course_id
       and generation.backend = 'vm'
       and generation.slot = 'pending'
     for update
@@ -585,6 +592,7 @@ begin
     perform private.send_work(
       'cleanup_vm',
       pg_catalog.jsonb_build_object(
+        'queue_message_schema_version', 1,
         'control_operation_id', v_control.control_operation_id,
         'instance_id', v_control.instance_id,
         'instance_incarnation', v_control.instance_incarnation,
@@ -667,6 +675,10 @@ declare
   v_successor_generation_id uuid;
   v_successor_request_key private.assignment_idempotency_key;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  from private.assignment_vm_instances as target
+  where target.instance_id = p_instance_id;
+
   if p_instance_id is null then
     raise sqlstate 'PT400' using message = 'instance_id_required';
   end if;
@@ -698,8 +710,9 @@ begin
   into v_existing_control
   from private.assignment_vm_control_operations as control
   where control.profile_id = v_profile_id
-    and control.request_idempotency_key = v_idempotency_key
-  for update;
+    and control.request_idempotency_key = v_idempotency_key;
+  -- Matching controls are protected by the course gate. A conflicting key may
+  -- belong to another course: inspect it without taking an out-of-order lock.
 
   if found then
     if v_existing_control.instance_id <> v_instance.instance_id
@@ -837,6 +850,7 @@ begin
     perform private.send_work(
       'cleanup_vm',
       pg_catalog.jsonb_build_object(
+        'queue_message_schema_version', 1,
         'control_operation_id', v_control.control_operation_id,
         'instance_id', v_control.instance_id,
         'instance_incarnation', v_control.instance_incarnation,
@@ -901,6 +915,10 @@ declare
   v_control private.assignment_vm_control_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  from private.assignment_vm_control_operations as target
+  where target.control_operation_id = p_control_operation_id;
+
   if p_control_operation_id is null or p_lease_token is null
     or p_lease_seconds is null or p_lease_seconds not between 30 and 3600
   then
@@ -926,6 +944,12 @@ begin
   into v_control
   from private.assignment_vm_control_operations as control
   where control.control_operation_id = p_control_operation_id
+    and exists (
+      select 1 from private.assignment_vm_instances as instance
+      where instance.instance_id = control.instance_id
+        and instance.instance_incarnation = control.instance_incarnation
+        and instance.worker_host_id = v_worker_host_id
+    )
   for update;
 
   if not found then
@@ -990,6 +1014,10 @@ declare
   v_control private.assignment_vm_control_operations%rowtype;
   v_instance private.assignment_vm_instances%rowtype;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  from private.assignment_vm_control_operations as target
+  where target.control_operation_id = p_control_operation_id;
+
   if p_control_operation_id is null or p_process_generation is null
     or p_lease_seconds is null or p_lease_seconds not between 30 and 3600
   then
@@ -1019,6 +1047,12 @@ begin
   into v_control
   from private.assignment_vm_control_operations as control
   where control.control_operation_id = p_control_operation_id
+    and exists (
+      select 1 from private.assignment_vm_instances as instance
+      where instance.instance_id = control.instance_id
+        and instance.instance_incarnation = control.instance_incarnation
+        and instance.worker_host_id = v_worker_host_id
+    )
   for update;
 
   if not found then
@@ -1146,6 +1180,10 @@ declare
   v_control private.assignment_vm_control_operations%rowtype;
   v_instance private.assignment_vm_instances%rowtype;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  from private.assignment_vm_control_operations as target
+  where target.control_operation_id = p_control_operation_id;
+
   if p_control_operation_id is null or p_lease_token is null
     or p_instance_id is null or p_instance_incarnation is null
   then
@@ -1171,6 +1209,12 @@ begin
   into v_control
   from private.assignment_vm_control_operations as control
   where control.control_operation_id = p_control_operation_id
+    and exists (
+      select 1 from private.assignment_vm_instances as instance
+      where instance.instance_id = control.instance_id
+        and instance.instance_incarnation = control.instance_incarnation
+        and instance.worker_host_id = v_worker_host_id
+    )
   for update;
 
   if not found then
@@ -1291,6 +1335,10 @@ declare
   v_instance private.assignment_vm_instances%rowtype;
   v_reason text;
 begin
+  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  from private.assignment_vm_control_operations as target
+  where target.control_operation_id = p_control_operation_id;
+
   if p_control_operation_id is null or p_lease_token is null
     or p_instance_id is null or p_instance_incarnation is null or p_reason is null
   then
@@ -1321,6 +1369,12 @@ begin
   into v_control
   from private.assignment_vm_control_operations as control
   where control.control_operation_id = p_control_operation_id
+    and exists (
+      select 1 from private.assignment_vm_instances as instance
+      where instance.instance_id = control.instance_id
+        and instance.instance_incarnation = control.instance_incarnation
+        and instance.worker_host_id = v_worker_host_id
+    )
   for update;
 
   if not found then

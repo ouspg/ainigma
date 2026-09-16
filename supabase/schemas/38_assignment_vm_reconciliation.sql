@@ -15,6 +15,7 @@ declare
   v_now timestamptz;
   v_processed integer := 0;
   v_cleanup_required boolean;
+  v_access_revoked boolean;
   v_deadline timestamptz;
   v_reason text;
   v_pending_generation_id uuid;
@@ -37,6 +38,13 @@ begin
     select instance.*
     from private.assignment_vm_instances as instance
     where (
+      (instance.state in ('provisioning', 'running', 'unknown') and not exists (
+        select 1 from public.course_memberships as membership
+        where membership.course_id = instance.course_id
+          and membership.profile_id = instance.profile_id
+          and membership.role = 'learner' and membership.status = 'active'
+      ))
+      or
       (
         instance.state = 'provisioning'
         and (
@@ -63,9 +71,27 @@ begin
     )
     order by instance.expires_at, instance.created_at, instance.instance_id
     limit v_limit
-    for update skip locked
   loop
+    -- Membership transitions and worker RPCs lock the course first. Re-read
+    -- the instance after acquiring it; a candidate may have changed meanwhile.
+    perform 1 from public.courses where id = v_instance.course_id
+    for update skip locked;
+    if not found then
+      continue;
+    end if;
+    select instance.* into v_instance
+    from private.assignment_vm_instances as instance
+    where instance.instance_id = v_instance.instance_id
+    for update;
+
+    v_access_revoked := not exists (
+      select 1 from public.course_memberships as membership
+      where membership.course_id = v_instance.course_id
+        and membership.profile_id = v_instance.profile_id
+        and membership.role = 'learner' and membership.status = 'active'
+    );
     v_cleanup_required :=
+      (v_access_revoked and v_instance.state in ('provisioning', 'running', 'unknown')) or
       (
         v_instance.state = 'provisioning'
         and (
@@ -89,7 +115,10 @@ begin
         v_instance.profile_id
       );
 
-      if v_instance.state = 'provisioning'
+      if v_access_revoked then
+        v_reason := 'assignment membership revoked';
+        perform private.cancel_assignment_vm_generation(v_instance.generation_id, v_reason);
+      elsif v_instance.state = 'provisioning'
         and (
           v_instance.provisioning_deadline_at <= v_now
           or v_instance.expires_at <= v_now
@@ -111,7 +140,7 @@ begin
       -- A closed submission deadline abandons only the pending generation
       -- belonging to this instance. Other assignments for the same learner
       -- remain independent and are not cancelled by this sweep.
-      if v_deadline is not null and v_deadline <= v_now then
+      if v_access_revoked or (v_deadline is not null and v_deadline <= v_now) then
         for v_pending_generation_id in
           select generation.generation_id
           from private.assignment_generations as generation
@@ -123,7 +152,7 @@ begin
         loop
           perform private.cancel_assignment_vm_generation(
             v_pending_generation_id,
-            'assignment deadline closed'
+            case when v_access_revoked then 'assignment membership revoked' else 'assignment deadline closed' end
           );
         end loop;
       end if;
@@ -167,6 +196,7 @@ begin
           perform private.send_work(
             'cleanup_vm',
             pg_catalog.jsonb_build_object(
+              'queue_message_schema_version', 1,
               'control_operation_id', v_open_control.control_operation_id,
               'instance_id', v_open_control.instance_id,
               'instance_incarnation', v_open_control.instance_incarnation,
@@ -269,6 +299,7 @@ begin
         perform private.send_work(
           'cleanup_vm',
           pg_catalog.jsonb_build_object(
+            'queue_message_schema_version', 1,
             'control_operation_id', v_new_control.control_operation_id,
             'instance_id', v_new_control.instance_id,
             'instance_incarnation', v_new_control.instance_incarnation,
@@ -312,3 +343,46 @@ select cron.schedule(
   '*/5 * * * *',
   $$select private.reconcile_assignment_vm_instances()$$
 );
+
+-- Access revocation fences pending work synchronously. Cleanup intent is
+-- durable even if no worker is online; the regular sweep delivers/retries it.
+create function private.revoke_assignment_execution()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+begin
+  if old.role = 'learner' and old.status = 'active'
+    and (new.role <> 'learner' or new.status <> 'active')
+  then
+    perform private.lock_assignment_execution(new.course_id, new.profile_id, false);
+    with cancelled as (
+      update private.assignment_generations as generation
+      set slot = null, status = 'cancelled', cancelled_at = clock_timestamp(),
+          terminal_reason = 'assignment membership revoked'
+      where generation.course_id = new.course_id
+        and generation.profile_id = new.profile_id
+        and generation.slot = 'pending'
+      returning generation.generation_id
+    )
+    update private.assignment_generation_operations as operation
+    set status = 'cancelled', cancelled_at = clock_timestamp(),
+        terminal_reason = 'assignment membership revoked'
+    where operation.generation_id in (select generation_id from cancelled)
+      and operation.status in ('queued', 'claimed');
+
+    update private.assignment_vm_instances as instance
+    set state = 'cleanup_pending', desired_state = 'cleanup_requested',
+        observed_state = 'unknown', cleanup_state = 'pending',
+        failure_reason = 'assignment membership revoked'
+    where instance.course_id = new.course_id and instance.profile_id = new.profile_id
+      and instance.state in ('provisioning', 'running', 'unknown', 'stopping', 'cleanup_pending');
+  end if;
+  return new;
+end
+$function$;
+
+create trigger course_memberships_revoke_assignment_execution
+after update of role, status on public.course_memberships
+for each row execute function private.revoke_assignment_execution();

@@ -20,7 +20,7 @@
 
   system.autoUpgrade = {
     enable = true;
-    flake = "github:ouspg/ainigma?dir=infra/nix#${config.networking.hostName}";
+    flake = "github:ouspg/ainigma#${config.networking.hostName}";
     dates = "Sun 04:15";
     randomizedDelaySec = "45min";
     allowReboot = false;

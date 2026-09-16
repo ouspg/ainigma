@@ -6,7 +6,7 @@ grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance,
 grant ainigma_maintenance to postgres;
 grant ainigma_artifact_builder to postgres;
 
-select extensions.plan(50);
+select extensions.plan(54);
 
 select extensions.has_table(
   'private',
@@ -601,6 +601,32 @@ select set_config(
   ),
   true
 );
+select extensions.throws_ok(
+  $$select private.register_generated_assignment_verifier(
+    current_setting('ainigma_builder_test.failed_operation_id')::uuid,
+    current_setting('ainigma_builder_test.failed_lease_token')::uuid,
+    'answer', ' generated-answer ',
+    current_setting('ainigma_builder_test.pepper_key_id')::uuid
+  )$$,
+  'PT409', 'generated_answer_reused',
+  'a replacement cannot reuse a normalized flag from an earlier generation'
+);
+reset role;
+select set_config('ainigma_builder_test.rotated_pepper_key_id',
+  private.register_assignment_verifier_pepper(
+    vault.create_secret('rotated-builder-test-pepper', null, 'Test pepper rotation', null)
+  )::text, true);
+set local role ainigma_artifact_builder;
+select extensions.throws_ok(
+  $$select private.register_generated_assignment_verifier(
+    current_setting('ainigma_builder_test.failed_operation_id')::uuid,
+    current_setting('ainigma_builder_test.failed_lease_token')::uuid,
+    'answer', 'generated-answer',
+    current_setting('ainigma_builder_test.rotated_pepper_key_id')::uuid
+  )$$,
+  'PT409', 'generated_answer_reused',
+  'pepper rotation cannot permit an old flag in a replacement generation'
+);
 select extensions.is(
   (
     select operation_status || '/' || generation_status
@@ -764,5 +790,50 @@ select extensions.ok(
   'the VM candidate remains pending for the later VM-worker readiness transaction'
 );
 
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+select set_config('ainigma_builder_test.replacement_generation_id', generation_id::text, true)
+from public.request_assignment_generation(
+  current_setting('ainigma_builder_test.artifact_assignment_id')::uuid,
+  '1.2.3+build-7', 'builder-artifact-generation-3'
+);
+reset role;
+select set_config('ainigma_builder_test.replacement_operation_id', operation_id::text, true)
+from private.assignment_generation_operations
+where generation_id = current_setting('ainigma_builder_test.replacement_generation_id')::uuid
+  and operation_kind = 'build_assignment_artifact';
+set local role ainigma_artifact_builder;
+select set_config('ainigma_builder_test.replacement_token', lease_token::text, true)
+from private.claim_assignment_artifact_build(
+  current_setting('ainigma_builder_test.replacement_operation_id')::uuid,
+  '70000000-0000-0000-0000-000000000001', 300
+);
+select private.register_generated_assignment_verifier(
+  current_setting('ainigma_builder_test.replacement_operation_id')::uuid,
+  current_setting('ainigma_builder_test.replacement_token')::uuid,
+  'answer', 'new-generation-answer',
+  current_setting('ainigma_builder_test.rotated_pepper_key_id')::uuid
+);
+select * from private.complete_assignment_artifact_build(
+  current_setting('ainigma_builder_test.replacement_operation_id')::uuid,
+  current_setting('ainigma_builder_test.replacement_token')::uuid,
+  'artifact://replacement', repeat('f', 64)
+);
+reset role;
+set local role authenticated;
+select extensions.is(
+  (select verdict from public.submit_assignment_answer(
+    current_setting('ainigma_builder_test.artifact_assignment_id')::uuid,
+    'generated-answer', 'old-flag-after-promotion', 'answer'
+  )), 'incorrect', 'a superseded generation flag cannot pass new evaluation'
+);
+select extensions.is(
+  (select verdict from public.submit_assignment_answer(
+    current_setting('ainigma_builder_test.artifact_assignment_id')::uuid,
+    'new-generation-answer', 'new-flag-after-promotion', 'answer'
+  )), 'correct', 'only the successfully promoted generation flag passes'
+);
+reset role;
 select * from extensions.finish();
 rollback;

@@ -88,6 +88,8 @@ select set_config(
     current_setting('ainigma_staff_test.definition_id')::uuid,
     '1.0.0',
     'static',
+    5,
+    1,
     '{}'::private.assignment_capability[],
     '{}'::jsonb,
     null
@@ -259,7 +261,7 @@ select extensions.is(
 );
 select extensions.is(
   (
-    select earned_points
+    select earned_points_numerator || '/' || earned_points_denominator
     from public.list_course_assignment_grades(
       'test-course-a-local',
       'staff-review-one',
@@ -267,7 +269,7 @@ select extensions.is(
       10
     )
   ),
-  5,
+  '5/1',
   'staff grade review reports points from immutable subparts'
 );
 select extensions.is(

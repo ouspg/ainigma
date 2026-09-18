@@ -87,6 +87,8 @@ create table private.assignment_versions (
   assignment_key private.assignment_key not null,
   assignment_version private.assignment_semver not null,
   backend private.assignment_backend not null,
+  points_numerator private.exact_fraction_numerator not null,
+  points_denominator private.exact_fraction_denominator not null,
   required_capabilities private.assignment_capability[] not null default '{}',
   required_labels jsonb not null default '{}'::jsonb,
   content_digest text,
@@ -104,6 +106,9 @@ create table private.assignment_versions (
   ),
   constraint assignment_versions_content_digest_check check (
     content_digest is null or content_digest ~ '^[0-9a-f]{64}$'
+  ),
+  constraint assignment_versions_points_check check (
+    private.valid_reduced_fraction(points_numerator, points_denominator)
   ),
   constraint assignment_versions_definition_version_unique unique (
     assignment_definition_id,
@@ -123,8 +128,9 @@ create table private.assignment_version_subparts (
   assignment_key private.assignment_key not null,
   subpart_key private.assignment_subpart_key not null,
   subpart_type private.assignment_subpart_type not null,
-  points private.nonnegative_integer not null default 0,
+  weight private.assignment_weight not null default 0,
   is_required boolean not null default true,
+  grading_mode private.assignment_grading_mode not null default 'automatic',
   normalizer private.assignment_normalizer,
   verifier_kind private.assignment_verifier_kind,
   max_answer_bytes private.assignment_answer_byte_limit,
@@ -136,7 +142,7 @@ create table private.assignment_version_subparts (
   ) references private.assignment_versions (id, assignment_definition_id, assignment_key) on delete restrict,
   constraint assignment_version_subparts_contract_check check (
     private.valid_assignment_subpart_contract(
-      subpart_type, points, normalizer, verifier_kind, max_answer_bytes
+      subpart_type, weight, normalizer, verifier_kind, max_answer_bytes, grading_mode
     )
   ),
   constraint assignment_version_subparts_key_unique unique (
@@ -259,6 +265,8 @@ create function private.register_assignment_version(
   p_assignment_definition_id uuid,
   p_assignment_version text,
   p_backend private.assignment_backend,
+  p_points_numerator integer,
+  p_points_denominator integer default 1,
   p_required_capabilities private.assignment_capability[] default '{}',
   p_required_labels jsonb default '{}',
   p_content_digest text default null
@@ -276,6 +284,13 @@ declare
 begin
   v_version := p_assignment_version::private.assignment_semver;
 
+  if not private.valid_reduced_fraction(p_points_numerator, p_points_denominator)
+    or p_points_numerator > 1000000000
+    or p_points_denominator > 1000000000
+  then
+    raise sqlstate 'PT400' using message = 'invalid_assignment_points';
+  end if;
+
   select definition.*
   into v_definition
   from private.assignment_definitions as definition
@@ -291,6 +306,8 @@ begin
     assignment_key,
     assignment_version,
     backend,
+    points_numerator,
+    points_denominator,
     required_capabilities,
     required_labels,
     content_digest
@@ -301,6 +318,8 @@ begin
     v_definition.assignment_key,
     v_version,
     p_backend,
+    p_points_numerator,
+    p_points_denominator,
     coalesce(p_required_capabilities, '{}'),
     coalesce(p_required_labels, '{}'),
     p_content_digest
@@ -316,6 +335,8 @@ begin
       and version.assignment_version = v_version;
 
     if v_existing.backend <> p_backend
+      or v_existing.points_numerator <> p_points_numerator
+      or v_existing.points_denominator <> p_points_denominator
       or v_existing.required_capabilities <> coalesce(p_required_capabilities, '{}')
       or v_existing.required_labels <> coalesce(p_required_labels, '{}')
       or v_existing.content_digest is distinct from p_content_digest
@@ -334,11 +355,12 @@ create function private.register_assignment_version_subpart(
   p_assignment_version_id uuid,
   p_subpart_key text,
   p_subpart_type private.assignment_subpart_type,
-  p_points integer default 0,
+  p_weight integer default 0,
   p_is_required boolean default true,
   p_normalizer private.assignment_normalizer default null,
   p_verifier_kind private.assignment_verifier_kind default null,
-  p_max_answer_bytes integer default null
+  p_max_answer_bytes integer default null,
+  p_grading_mode private.assignment_grading_mode default 'automatic'
 )
 returns uuid
 language plpgsql
@@ -368,8 +390,9 @@ begin
     assignment_key,
     subpart_key,
     subpart_type,
-    points,
+    weight,
     is_required,
+    grading_mode,
     normalizer,
     verifier_kind,
     max_answer_bytes
@@ -380,8 +403,9 @@ begin
     v_version.assignment_key,
     v_subpart_key,
     p_subpart_type,
-    p_points,
+    p_weight,
     p_is_required,
+    p_grading_mode,
     p_normalizer,
     p_verifier_kind,
     p_max_answer_bytes
@@ -397,8 +421,9 @@ begin
       and subpart.subpart_key = v_subpart_key;
 
     if v_existing.subpart_type <> p_subpart_type
-      or v_existing.points <> p_points
+      or v_existing.weight <> p_weight
       or v_existing.is_required <> p_is_required
+      or v_existing.grading_mode <> p_grading_mode
       or v_existing.normalizer is distinct from p_normalizer
       or v_existing.verifier_kind is distinct from p_verifier_kind
       or v_existing.max_answer_bytes is distinct from p_max_answer_bytes
@@ -430,6 +455,8 @@ declare
   v_definition_id uuid;
   v_version_id uuid;
   v_existing_version_id uuid;
+  v_points_numerator integer;
+  v_total_weight bigint;
   v_inserted integer := 0;
   v_already_published boolean;
 begin
@@ -475,14 +502,23 @@ begin
     where definition.course_definition_key = v_course_definition_key
       and definition.assignment_key = v_assignment_key;
 
-    select version.id
-    into v_version_id
+    select version.id, version.points_numerator
+    into v_version_id, v_points_numerator
     from private.assignment_versions as version
     where version.assignment_definition_id = v_definition_id
       and version.assignment_version = v_assignment_version;
 
     if v_definition_id is null or v_version_id is null then
       raise sqlstate 'PT400' using message = 'assignment_version_not_registered';
+    end if;
+
+    select coalesce(sum(subpart.weight), 0)
+    into v_total_weight
+    from private.assignment_version_subparts as subpart
+    where subpart.assignment_version_id = v_version_id;
+
+    if v_points_numerator > 0 and v_total_weight = 0 then
+      raise sqlstate 'PT400' using message = 'invalid_assignment_weight_total';
     end if;
 
     if v_already_published and not exists (
@@ -559,6 +595,7 @@ begin
     where subpart.assignment_definition_id = new.assignment_definition_id
       and subpart.subpart_key = new.subpart_key
       and (subpart.subpart_type is distinct from new.subpart_type
+        or subpart.grading_mode is distinct from new.grading_mode
         or subpart.normalizer is distinct from new.normalizer
         or subpart.verifier_kind is distinct from new.verifier_kind)
   ) then
@@ -828,6 +865,9 @@ begin
   return v_worker_host_id;
 end
 $function$;
+
+comment on function private.start_worker_process(uuid) is
+  'Install a host-local process fencing epoch. This is not a health lease: a newer epoch fences and may recover only that host''s in-flight work; per-operation leases remain authoritative.';
 
 comment on table private.assignment_definitions is
   'Stable authored assignment identities within a reusable course definition.';

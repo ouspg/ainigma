@@ -13,7 +13,8 @@ returns table (
   assignment_id uuid,
   subpart_key text,
   verdict text,
-  points_awarded integer,
+  points_awarded_numerator text,
+  points_awarded_denominator text,
   attempt_number integer,
   generation_id uuid,
   submitted_at timestamptz
@@ -38,10 +39,13 @@ declare
   v_computed_digest bytea;
   v_submission_verdict private.assignment_submission_verdict;
   v_submitted_verifier_id uuid;
-  v_points_awarded integer := 0;
+  v_credit_awarded_numerator integer := 0;
+  v_credit_awarded_denominator integer := 1;
+  v_points_awarded private.rational_value;
   v_attempt_number integer;
   v_answer_subpart_count integer;
   v_already_completed boolean := false;
+  v_has_staff_review boolean := false;
   v_grading_event_id bigint;
   v_deadline timestamptz;
   v_retention_until timestamptz;
@@ -131,7 +135,8 @@ begin
          v_existing_submission.assignment_id,
          v_existing_submission.subpart_key::text,
          v_existing_submission.verdict::text,
-         v_existing_submission.points_awarded::integer,
+         v_existing_submission.points_awarded_numerator::text,
+         v_existing_submission.points_awarded_denominator::text,
          v_existing_submission.attempt_number::integer,
            v_existing_submission.generation_id,
            v_existing_submission.submitted_at;
@@ -214,17 +219,19 @@ begin
     raise sqlstate 'PT503' using message = 'submission_fingerprint_unavailable';
   end if;
 
-  v_normalized_answer := private.normalize_assignment_answer(
-    v_subpart.normalizer,
-    p_answer
-  );
-
-  if octet_length(p_answer) > v_subpart.max_answer_bytes
-    or octet_length(v_normalized_answer) > v_subpart.max_answer_bytes
-  then
+  if octet_length(p_answer) > v_subpart.max_answer_bytes then
     v_submission_verdict := 'invalid_format';
+  elsif v_subpart.grading_mode = 'manual' then
+    v_submission_verdict := 'submitted_for_review';
   else
-    if v_subpart.verifier_kind = 'shared' then
+    v_normalized_answer := private.normalize_assignment_answer(
+      v_subpart.normalizer,
+      p_answer
+    );
+
+    if octet_length(v_normalized_answer) > v_subpart.max_answer_bytes then
+      v_submission_verdict := 'invalid_format';
+    elsif v_subpart.verifier_kind = 'shared' then
       select verifier.*
       into v_verifier
       from private.assignment_verifiers as verifier
@@ -251,7 +258,9 @@ begin
         and verifier.course_id = v_assignment.course_id;
     end if;
 
-    if not found then
+    if v_submission_verdict = 'invalid_format' then
+      null;
+    elsif not found then
       v_submission_verdict := 'verifier_error';
     else
       v_computed_digest := private.assignment_hmac_digest(
@@ -270,6 +279,21 @@ begin
       end if;
     end if;
   end if;
+
+  /*
+   * Manual review is authoritative once present. A later automatic retry may
+   * still record its immutable verdict, but it cannot silently replace the
+   * instructor's current projection.
+   */
+  select exists (
+    select 1
+    from private.assignment_grading_events as event_row
+    where event_row.event_kind = 'review'
+      and event_row.profile_id = v_actor_profile_id
+      and event_row.assignment_id = v_assignment.id
+      and event_row.subpart_key = v_subpart.subpart_key
+  )
+  into v_has_staff_review;
 
   v_submission_fingerprint := private.assignment_submission_fingerprint(
     v_fingerprint_pepper_key_id,
@@ -297,9 +321,19 @@ begin
   )
   into v_already_completed;
 
-  if v_submission_verdict = 'correct' and not v_already_completed then
-    v_points_awarded := v_subpart.points;
+  if v_submission_verdict = 'correct'
+    and not v_already_completed
+    and not v_has_staff_review
+  then
+    v_credit_awarded_numerator := 1;
   end if;
+
+  v_points_awarded := private.assignment_version_subpart_points(
+    v_generation.assignment_version_id,
+    v_subpart.id,
+    v_credit_awarded_numerator,
+    v_credit_awarded_denominator
+  );
 
   v_retention_until := coalesce(v_deadline, clock_timestamp()) + interval '90 days';
 
@@ -321,7 +355,10 @@ begin
     verdict,
     verifier_id,
     attempt_number,
-    points_awarded,
+    credit_awarded_numerator,
+    credit_awarded_denominator,
+    points_awarded_numerator,
+    points_awarded_denominator,
     answer_retention_until
   )
   values (
@@ -345,7 +382,10 @@ begin
       else null
     end,
     v_attempt_number,
-    v_points_awarded,
+    v_credit_awarded_numerator,
+    v_credit_awarded_denominator,
+    (v_points_awarded).numerator,
+    (v_points_awarded).denominator,
     v_retention_until
   )
   returning * into v_submission;
@@ -367,7 +407,10 @@ begin
     v_normalized_answer
   );
 
-  if v_submission_verdict = 'correct' and not v_already_completed then
+  if v_submission_verdict = 'correct'
+    and not v_already_completed
+    and not v_has_staff_review
+  then
     v_grading_event_id := null;
 
     insert into private.assignment_grading_events (
@@ -385,7 +428,10 @@ begin
       subpart_key,
       source_submission_id,
       attempt_number,
-      points_awarded
+      credit_numerator,
+      credit_denominator,
+      points_awarded_numerator,
+      points_awarded_denominator
     )
     values (
       'award',
@@ -402,7 +448,10 @@ begin
       v_subpart.subpart_key,
       v_submission.submission_id,
       v_attempt_number,
-      v_subpart.points
+      1,
+      1,
+      (v_points_awarded).numerator,
+      (v_points_awarded).denominator
     )
     on conflict do nothing
     returning grading_event_id into v_grading_event_id;
@@ -430,7 +479,8 @@ begin
       subpart_key,
       source_generation_id,
       source_grading_event_id,
-      points_earned
+      credit_numerator,
+      credit_denominator
     )
     values (
       v_actor_profile_id,
@@ -445,7 +495,8 @@ begin
       v_subpart.subpart_key,
       v_generation.generation_id,
       v_grading_event_id,
-      v_subpart.points
+      1,
+      1
     )
     on conflict on constraint assignment_subpart_progress_pkey do nothing;
 
@@ -472,7 +523,8 @@ begin
          v_submission.assignment_id,
          v_submission.subpart_key::text,
          v_submission.verdict::text,
-         v_submission.points_awarded::integer,
+         v_submission.points_awarded_numerator::text,
+         v_submission.points_awarded_denominator::text,
          v_submission.attempt_number::integer,
          v_submission.generation_id,
          v_submission.submitted_at;
@@ -484,13 +536,17 @@ create function public.get_my_assignment_progress(
   p_assignment_key text
 )
 returns table (
+  assignment_id uuid,
   assignment_key text,
   assignment_version text,
   subpart_key text,
   subpart_type text,
   required boolean,
-  available_points integer,
-  earned_points integer,
+  weight integer,
+  available_points_numerator text,
+  available_points_denominator text,
+  earned_points_numerator text,
+  earned_points_denominator text,
   completed boolean,
   completion_source text,
   bookmarked boolean,
@@ -499,8 +555,10 @@ returns table (
   progress_status text,
   required_subparts_completed integer,
   required_subparts_total integer,
-  earned_points_total integer,
-  available_points_total integer,
+  earned_points_total_numerator text,
+  earned_points_total_denominator text,
+  available_points_total_numerator text,
+  available_points_total_denominator text,
   required_progress_percent integer
 )
 language plpgsql
@@ -576,18 +634,28 @@ begin
   summary as (
     select count(*) filter (where rows.is_required)::integer as required_total,
            count(*) filter (where rows.is_required and rows.completed)::integer as required_completed,
-           coalesce(sum(rows.earned_points), 0)::integer as earned_total,
-           coalesce(sum(rows.available_points), 0)::integer as available_total,
+           private.rational_sum(
+             rows.earned_points_numerator,
+             rows.earned_points_denominator
+           ) as earned_total,
+           private.rational_sum(
+             rows.available_points_numerator,
+             rows.available_points_denominator
+           ) as available_total,
            coalesce((select activity.has_activity from activity), false) as has_activity
     from subpart_rows as rows
   )
-  select v_assignment_key::text,
+  select v_assignment_id,
+         v_assignment_key::text,
          v_assignment_version::text,
          rows.subpart_key::text,
          rows.subpart_type::text,
          rows.is_required,
-         rows.available_points,
-         rows.earned_points,
+         rows.weight,
+         rows.available_points_numerator::text,
+         rows.available_points_denominator::text,
+         rows.earned_points_numerator::text,
+         rows.earned_points_denominator::text,
          rows.completed,
          rows.completion_source,
          rows.bookmarked,
@@ -596,8 +664,10 @@ begin
          private.assignment_progress_status(summary.required_total, summary.required_completed, summary.has_activity)::text,
          summary.required_completed,
          summary.required_total,
-         summary.earned_total,
-         summary.available_total,
+         (summary.earned_total).numerator::text,
+         (summary.earned_total).denominator::text,
+         (summary.available_total).numerator::text,
+         (summary.available_total).denominator::text,
          case
            when summary.required_total = 0 then null
            else summary.required_completed * 100 / summary.required_total
@@ -618,8 +688,10 @@ returns table (
   offering_key text,
   required_subparts_completed integer,
   required_subparts_total integer,
-  earned_points integer,
-  available_points integer,
+  earned_points_numerator text,
+  earned_points_denominator text,
+  available_points_numerator text,
+  available_points_denominator text,
   progress_percent integer,
   progress_status text,
   locked_assignments integer
@@ -655,8 +727,14 @@ begin
   summary as (
     select count(*) filter (where rows.is_required)::integer as required_total,
            count(*) filter (where rows.is_required and rows.completed)::integer as required_completed,
-           coalesce(sum(rows.earned_points), 0)::integer as earned_total,
-           coalesce(sum(rows.available_points), 0)::integer as available_total,
+           private.rational_sum(
+             rows.earned_points_numerator,
+             rows.earned_points_denominator
+           ) as earned_total,
+           private.rational_sum(
+             rows.available_points_numerator,
+             rows.available_points_denominator
+           ) as available_total,
            coalesce(bool_or(rows.has_activity), false) as has_activity,
            count(distinct rows.assignment_id) filter (where rows.generation_locked)::integer as locked_count
     from subpart_rows as rows
@@ -664,8 +742,10 @@ begin
   select p_offering_key,
          summary.required_completed,
          summary.required_total,
-         summary.earned_total,
-         summary.available_total,
+         (summary.earned_total).numerator::text,
+         (summary.earned_total).denominator::text,
+         (summary.available_total).numerator::text,
+         (summary.available_total).denominator::text,
          case
            when summary.required_total = 0 then null
            else summary.required_completed * 100 / summary.required_total
@@ -676,12 +756,252 @@ begin
 end
 $function$;
 
+create function public.list_my_assignment_submissions(
+  p_offering_key text,
+  p_assignment_key text,
+  p_cursor_submitted_at timestamptz default null,
+  p_cursor_submission_id uuid default null,
+  p_limit integer default 50
+)
+returns table (
+  submission_id uuid,
+  assignment_id uuid,
+  assignment_key text,
+  assignment_version text,
+  subpart_key text,
+  grading_mode text,
+  verdict text,
+  automatic_points_awarded_numerator text,
+  automatic_points_awarded_denominator text,
+  attempt_number integer,
+  generation_id uuid,
+  submitted_at timestamptz,
+  current_completed boolean,
+  current_points_awarded_numerator text,
+  current_points_awarded_denominator text,
+  completion_source text,
+  review_event_id bigint,
+  review_completed boolean,
+  review_credit_numerator text,
+  review_credit_denominator text,
+  review_points_awarded_numerator text,
+  review_points_awarded_denominator text,
+  review_feedback text,
+  reviewer_role text,
+  reviewed_at timestamptz
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $function$
+declare
+  v_actor_profile_id uuid;
+  v_course_id uuid;
+  v_assignment_id uuid;
+  v_limit integer;
+begin
+  v_actor_profile_id := private.current_profile_id();
+
+  select course.id, assignment.id
+  into v_course_id, v_assignment_id
+  from public.courses as course
+  join private.assignments as assignment
+    on assignment.course_id = course.id
+   and assignment.assignment_key = p_assignment_key
+  join public.course_memberships as membership
+    on membership.course_id = course.id
+   and membership.profile_id = v_actor_profile_id
+   and membership.role = 'learner'
+   and membership.status = 'active'
+  where course.offering_key = p_offering_key;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'assignment_not_found';
+  end if;
+
+  v_limit := coalesce(p_limit, 50);
+  if v_limit < 1 or v_limit > 100 then
+    raise sqlstate 'PT400' using message = 'invalid_page_limit';
+  end if;
+
+  return query
+  select submission.submission_id,
+         submission.assignment_id,
+         submission.assignment_key::text,
+         version.assignment_version::text,
+         submission.subpart_key::text,
+         submitted_subpart.grading_mode::text,
+         submission.verdict::text,
+         submission.points_awarded_numerator::text,
+         submission.points_awarded_denominator::text,
+         submission.attempt_number::integer,
+         submission.generation_id,
+         submission.submitted_at,
+         progress.profile_id is not null,
+         coalesce((private.assignment_version_subpart_points(
+           assignment.assignment_version_id,
+           current_subpart.id,
+           coalesce(progress.credit_numerator, 0),
+           coalesce(progress.credit_denominator, 1)
+         )).numerator::text, '0'),
+         coalesce((private.assignment_version_subpart_points(
+           assignment.assignment_version_id,
+           current_subpart.id,
+           coalesce(progress.credit_numerator, 0),
+           coalesce(progress.credit_denominator, 1)
+         )).denominator::text, '1'),
+         progress.source::text,
+         review.grading_event_id,
+         review.review_completed,
+         review.credit_numerator::text,
+         review.credit_denominator::text,
+         review.points_awarded_numerator::text,
+         review.points_awarded_denominator::text,
+         review.feedback,
+         review.reviewer_role::text,
+         review.created_at
+  from private.assignment_submissions as submission
+  join private.assignment_versions as version
+    on version.id = submission.assignment_version_id
+   and version.assignment_definition_id = submission.assignment_definition_id
+   and version.assignment_key = submission.assignment_key
+  join private.assignment_version_subparts as submitted_subpart
+    on submitted_subpart.id = submission.subpart_id
+   and submitted_subpart.assignment_version_id = submission.assignment_version_id
+   and submitted_subpart.assignment_definition_id = submission.assignment_definition_id
+   and submitted_subpart.assignment_key = submission.assignment_key
+   and submitted_subpart.subpart_key = submission.subpart_key
+  join private.assignments as assignment
+    on assignment.id = submission.assignment_id
+   and assignment.course_id = submission.course_id
+  left join private.assignment_version_subparts as current_subpart
+    on current_subpart.assignment_version_id = assignment.assignment_version_id
+   and current_subpart.assignment_definition_id = assignment.assignment_definition_id
+   and current_subpart.assignment_key = assignment.assignment_key
+   and current_subpart.subpart_key = submission.subpart_key
+  left join private.assignment_subpart_progress as progress
+    on progress.profile_id = submission.profile_id
+   and progress.assignment_id = submission.assignment_id
+   and progress.course_id = submission.course_id
+   and progress.subpart_key = submission.subpart_key
+  left join lateral (
+    select event_row.*
+    from private.assignment_grading_events as event_row
+    where event_row.event_kind = 'review'
+      and event_row.source_submission_id = submission.submission_id
+    order by event_row.grading_event_id desc
+    limit 1
+  ) as review on true
+  where submission.profile_id = v_actor_profile_id
+    and submission.course_id = v_course_id
+    and submission.assignment_id = v_assignment_id
+    and (
+      p_cursor_submitted_at is null
+      or submission.submitted_at < p_cursor_submitted_at
+      or (
+        submission.submitted_at = p_cursor_submitted_at
+        and p_cursor_submission_id is not null
+        and submission.submission_id < p_cursor_submission_id
+      )
+    )
+  order by submission.submitted_at desc, submission.submission_id desc
+  limit v_limit;
+end
+$function$;
+
+create function public.get_my_assignment_submission(p_submission_id uuid)
+returns table (
+  submission_id uuid,
+  assignment_id uuid,
+  assignment_key text,
+  assignment_version text,
+  subpart_key text,
+  grading_mode text,
+  verdict text,
+  automatic_points_awarded_numerator text,
+  automatic_points_awarded_denominator text,
+  attempt_number integer,
+  generation_id uuid,
+  submitted_answer text,
+  answer_available boolean,
+  submitted_at timestamptz,
+  current_completed boolean,
+  current_points_awarded_numerator text,
+  current_points_awarded_denominator text,
+  completion_source text,
+  review_event_id bigint,
+  review_completed boolean,
+  review_credit_numerator text,
+  review_credit_denominator text,
+  review_points_awarded_numerator text,
+  review_points_awarded_denominator text,
+  review_feedback text,
+  reviewer_role text,
+  reviewed_at timestamptz
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $function$
+declare
+  v_actor_profile_id uuid;
+begin
+  v_actor_profile_id := private.current_profile_id();
+
+  return query
+  select detail.submission_id,
+         detail.assignment_id,
+         detail.assignment_key,
+         detail.assignment_version,
+         detail.subpart_key,
+         detail.grading_mode,
+         detail.verdict,
+         detail.automatic_points_awarded_numerator::text,
+         detail.automatic_points_awarded_denominator::text,
+         detail.attempt_number,
+         detail.generation_id,
+         detail.submitted_answer,
+         detail.answer_available,
+         detail.submitted_at,
+         detail.current_completed,
+         detail.current_points_awarded_numerator::text,
+         detail.current_points_awarded_denominator::text,
+         detail.completion_source,
+         detail.review_event_id,
+         detail.review_completed,
+         detail.review_credit_numerator::text,
+         detail.review_credit_denominator::text,
+         detail.review_points_awarded_numerator::text,
+         detail.review_points_awarded_denominator::text,
+         detail.review_feedback,
+         detail.reviewer_role,
+         detail.reviewed_at
+  from private.assignment_submission_detail(p_submission_id) as detail
+  join public.course_memberships as membership
+    on membership.course_id = detail.course_id
+   and membership.profile_id = detail.profile_id
+   and membership.role = 'learner'
+   and membership.status = 'active'
+  where detail.profile_id = v_actor_profile_id;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'assignment_submission_not_found';
+  end if;
+end
+$function$;
+
 comment on function public.submit_assignment_answer(uuid, text, text, text) is
-  'Learner-only current-generation submission with Vault-backed HMAC verification, durable attempts, and atomic award/progress updates.';
+  'Learner-only current-generation submission with manual-review routing or Vault-backed HMAC verification, durable attempts, and atomic automatic awards.';
 comment on function public.get_my_assignment_progress(text, text) is
-  'Return current learner subpart completion, points, bookmark state, deadline, and generation-lock summary.';
+  'Return the assignment identity, current learner subpart completion, points, bookmark state, deadline, and generation-lock summary.';
 comment on function public.get_my_course_progress(text) is
   'Return current offering totals, repricing stable completed subparts using published points without rewriting award history.';
+comment on function public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer) is
+  'List the active learner own submission outcomes and latest review metadata without returning answer payloads.';
+comment on function public.get_my_assignment_submission(uuid) is
+  'Return one active learner own retained answer payload and latest review outcome.';
 
 create function private.refresh_assignment_generation_locks()
 returns trigger

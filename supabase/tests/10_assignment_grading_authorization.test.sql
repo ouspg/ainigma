@@ -259,6 +259,8 @@ select set_config(
     current_setting('ainigma_grading_test.definition_id')::uuid,
     '1.0.0',
     'static',
+    7,
+    1,
     '{}'::private.assignment_capability[],
     '{}'::jsonb,
     null
@@ -503,7 +505,7 @@ select extensions.is(
 select pg_temp.reset_submission_window();
 select extensions.is(
   (
-    select points_awarded
+    select points_awarded_numerator || '/' || points_awarded_denominator
     from public.submit_assignment_answer(
       current_setting('ainigma_grading_test.assignment_id')::uuid,
       'wrong',
@@ -511,7 +513,7 @@ select extensions.is(
       'required'
     )
   ),
-  0,
+  '0/1',
   'incorrect answers award no points'
 );
 select pg_temp.reset_submission_window();
@@ -608,7 +610,7 @@ select extensions.is(
 select pg_temp.reset_submission_window();
 select extensions.is(
   (
-    select points_awarded
+    select points_awarded_numerator || '/' || points_awarded_denominator
     from public.submit_assignment_answer(
       current_setting('ainigma_grading_test.assignment_id')::uuid,
       '  letmein  ',
@@ -616,7 +618,7 @@ select extensions.is(
       'required'
     )
   ),
-  5,
+  '5/1',
   'a first correct learner answer awards its configured points'
 );
 select pg_temp.reset_submission_window();
@@ -666,14 +668,14 @@ select extensions.is(
 );
 select extensions.is(
   (
-    select points_earned::integer
+    select credit_numerator::text || '/' || credit_denominator::text
     from private.assignment_subpart_progress as progress
     where progress.profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
       and progress.assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid
       and progress.subpart_key = 'required'
   ),
-  5,
-  'successful verification creates the configured progress projection'
+  '1/1',
+  'successful verification creates full-credit progress'
 );
 set local role authenticated;
 
@@ -714,11 +716,11 @@ select extensions.is(
 );
 select extensions.is(
   (
-    select earned_points
+    select earned_points_numerator || '/' || earned_points_denominator
     from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
     where subpart_key = 'bookmark'
   ),
-  0,
+  '0/1',
   'bookmark completion never awards points'
 );
 
@@ -752,7 +754,7 @@ select extensions.is(
 select pg_temp.reset_submission_window();
 select extensions.is(
   (
-    select points_awarded
+    select points_awarded_numerator || '/' || points_awarded_denominator
     from public.submit_assignment_answer(
       current_setting('ainigma_grading_test.assignment_id')::uuid,
       ' optional-answer ',
@@ -760,7 +762,7 @@ select extensions.is(
       'optional'
     )
   ),
-  2,
+  '2/1',
   'optional correct answers receive their configured points'
 );
 select extensions.is(
@@ -815,7 +817,7 @@ select extensions.is(
 select pg_temp.reset_submission_window();
 select extensions.is(
   (
-    select points_awarded
+    select points_awarded_numerator || '/' || points_awarded_denominator
     from public.submit_assignment_answer(
       current_setting('ainigma_grading_test.assignment_id')::uuid,
       'zero-answer',
@@ -823,7 +825,7 @@ select extensions.is(
       'zero'
     )
   ),
-  0,
+  '0/1',
   'correct zero-point answers award zero points'
 );
 reset role;
@@ -846,7 +848,8 @@ select extensions.ok(
     where progress.profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
       and progress.assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid
       and progress.subpart_key = 'zero'
-      and progress.points_earned = 0
+      and progress.credit_numerator = 1
+      and progress.credit_denominator = 1
   ),
   'zero-point verification creates a completed progress row'
 );
@@ -891,20 +894,20 @@ select extensions.is(
 );
 select extensions.is(
   (
-    select earned_points_total
+    select earned_points_total_numerator || '/' || earned_points_total_denominator
     from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
     limit 1
   ),
-  7,
+  '7/1',
   'assignment progress derives earned totals from verification rows'
 );
 select extensions.is(
   (
-    select available_points_total
+    select available_points_total_numerator || '/' || available_points_total_denominator
     from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
     limit 1
   ),
-  7,
+  '7/1',
   'assignment progress derives available totals from immutable subparts'
 );
 select extensions.is(
@@ -944,27 +947,27 @@ select extensions.is(
 );
 select extensions.is(
   (
-    select earned_points
+    select earned_points_numerator || '/' || earned_points_denominator
     from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
     where subpart_key = 'optional'
   ),
-  2,
+  '2/1',
   'assignment progress includes optional earned points in totals'
 );
 select extensions.is(
   (
-    select earned_points
+    select earned_points_numerator || '/' || earned_points_denominator
     from public.get_my_course_progress('test-course-a-local')
   ),
-  7,
+  '7/1',
   'course progress derives earned totals from assignment progress'
 );
 select extensions.is(
   (
-    select available_points
+    select available_points_numerator || '/' || available_points_denominator
     from public.get_my_course_progress('test-course-a-local')
   ),
-  7,
+  '7/1',
   'course progress derives available totals from the current release'
 );
 select extensions.is(
@@ -995,7 +998,7 @@ select extensions.is(
 reset role;
 select extensions.throws_ok(
   $$update private.assignment_submissions
-  set points_awarded = points_awarded + 1
+  set points_awarded_numerator = points_awarded_numerator + 1
   where submission_id = current_setting('ainigma_grading_test.correct_submission_id')::uuid$$,
   '55000',
   null,

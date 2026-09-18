@@ -11,6 +11,8 @@ create function private.send_work(
   p_delay_seconds integer default 0
 )
 returns bigint language plpgsql security definer set search_path = '' as $$
+declare
+  v_message_id bigint;
 begin
   if p_delay_seconds is null or p_delay_seconds < 0 then
     raise sqlstate 'PT400' using message = 'invalid_work_delay';
@@ -19,7 +21,15 @@ begin
     perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('queue:' || p_queue, 0));
     perform pgmq.create(p_queue);
   end if;
-  return pgmq.send(p_queue, p_message, p_delay_seconds);
+  v_message_id := pgmq.send(p_queue, p_message, p_delay_seconds);
+  -- A notification is only a wake-up hint.  The committed PGMQ message and
+  -- fenced domain claim remain the source of truth, including after a missed
+  -- notification or listener reconnect.
+  perform pg_catalog.pg_notify(
+    'ainigma_assignment_work',
+    jsonb_build_object('queue', p_queue)::text
+  );
+  return v_message_id;
 end
 $$;
 
@@ -109,6 +119,15 @@ begin
       perform pgmq.set_vt(p_queue, v_message_id, 0);
     end if;
   end loop;
+  -- `release` makes a retry immediately visible.  Wake listeners after the
+  -- visibility transition is part of the enclosing transaction; PostgreSQL
+  -- emits the notification only if that transaction commits.
+  if p_action = 'release' and v_found then
+    perform pg_catalog.pg_notify(
+      'ainigma_assignment_work',
+      jsonb_build_object('queue', p_queue)::text
+    );
+  end if;
   return v_found;
 end
 $function$;

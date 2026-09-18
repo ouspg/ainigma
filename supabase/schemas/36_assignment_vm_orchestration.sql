@@ -193,6 +193,7 @@ returns boolean language sql stable security definer set search_path = '' begin 
           and subpart.assignment_definition_id = generation.assignment_definition_id
           and subpart.assignment_key = generation.assignment_key
           and subpart.subpart_type in ('learner_answer', 'shared_answer')
+          and subpart.grading_mode = 'automatic'
           and not exists (
             select 1 from private.assignment_verifiers as verifier
             where verifier.assignment_version_id = subpart.assignment_version_id
@@ -297,6 +298,9 @@ begin
   where instance.operation_id = v_operation.operation_id for update;
 
   if found then
+    if v_instance.worker_host_id <> v_worker_host_id then
+      raise sqlstate 'PT409' using message = 'vm_instance_host_conflict';
+    end if;
     if v_instance.state <> 'provisioning' then
       raise sqlstate 'PT409' using message = 'vm_instance_state_conflict';
     end if;
@@ -313,7 +317,9 @@ begin
       return;
     end if;
     if v_operation.status not in ('queued', 'claimed')
-      or (v_operation.status = 'claimed' and v_operation.lease_expires_at > clock_timestamp())
+      or (v_operation.status = 'claimed' and v_operation.lease_expires_at > clock_timestamp()
+        and (v_operation.worker_host_id is distinct from v_worker_host_id
+          or v_operation.process_generation = p_process_generation))
     then raise sqlstate 'PT409' using message = 'assignment_operation_not_claimable'; end if;
     v_lease_token := gen_random_uuid();
     update private.assignment_generation_operations as operation
@@ -336,7 +342,9 @@ begin
   end if;
 
   if v_operation.status not in ('queued', 'claimed')
-    or (v_operation.status = 'claimed' and v_operation.lease_expires_at > clock_timestamp())
+    or (v_operation.status = 'claimed' and v_operation.lease_expires_at > clock_timestamp()
+      and (v_operation.worker_host_id is distinct from v_worker_host_id
+        or v_operation.process_generation = p_process_generation))
   then raise sqlstate 'PT409' using message = 'assignment_operation_not_claimable'; end if;
   select state.* into v_state from private.assignment_learner_states as state
   where state.profile_id = v_operation.profile_id and state.assignment_id = v_operation.assignment_id

@@ -24,8 +24,8 @@ These ordered files are the declarative source of truth for the application data
 - `28_assignment_staff_api.sql` — audited offering-scoped assignment deadline extensions.
 - `29_assignment_learner_api.sql` — learner generation summaries, generation requests, and bookmark updates.
 - `31_assignment_grading.sql` — Vault-backed verifier references, immutable submissions, grading evidence, and progress projections.
-- `32_assignment_grading_api.sql` — current-generation answer submission and learner progress RPCs.
-- `33_assignment_staff_api.sql` — offering-scoped grade and submission review RPCs.
+- `32_assignment_grading_api.sql` — answer submission plus learner-owned evidence and progress RPCs.
+- `33_assignment_staff_api.sql` — offering-scoped staff grading, feedback, and submission review RPCs.
 - `34_assignment_retention.sql` — bounded raw-answer retention purge with durable evidence preservation.
 - `35_assignment_artifact_builder.sql` — session-bound artifact-builder leases, generated verifiers, provenance completion, and failure fencing.
 - `36_assignment_vm_orchestration.sql` — VM capacity reservations, instance incarnations, and fenced one-time readiness RPCs.
@@ -70,14 +70,21 @@ offering's previously observed release ID to fence competing updates and delayed
 The return value counts newly created offering assignments; an identical retry returns zero.
 
 `assignments` is a nonempty JSON array. Each item requires `assignment_key`,
-`assignment_version`, `backend`, `group_key`, and the complete `subparts` array.
+`assignment_version`, `backend`, `group_key`, exact `points` as
+`{"numerator": n, "denominator": d}`, and the complete `subparts` array.
 Optional fields are `required_capabilities`, `required_labels`, `content_digest`, and
-`submission_deadline`. Each subpart requires `subpart_key`, `subpart_type`, `points`
-(nonnegative integer), and `is_required` (boolean). Answer parts also require
-`normalizer`, `verifier_kind`, and `max_answer_bytes` (1–65536). Shared verifiers require
-`shared_answer` and `pepper_id`; generated verifiers must not include them. Bookmarks
-have zero points and no verifier fields. Unknown fields, duplicate keys, wrong JSON
-types, and incomplete contracts fail closed. Do not log payloads containing answers.
+`submission_deadline`. The point fraction must be nonnegative, reduced, and use bounded
+integer components. Each subpart requires `subpart_key`, `subpart_type`, `weight`
+(nonnegative integer), and `is_required` (boolean). A positive assignment total requires
+at least one positive weight. `grading_mode` is optional and defaults
+to `automatic`. Automatic answer parts require `normalizer`, `verifier_kind`, and
+`max_answer_bytes` (1–65536). Shared verifiers require `shared_answer` and `pepper_id`;
+generated verifiers must not include them. A `manual` part must be a `learner_answer`,
+requires `max_answer_bytes`, and must omit all verifier and normalizer fields. Bookmarks
+have zero weight, use automatic mode, and have no verifier fields. Shared-answer parts also
+have zero weight but retain their automatic verifier contract. Unknown fields,
+duplicate keys, wrong JSON types, and incomplete contracts fail closed. Do not log
+payloads containing answers.
 
 The existing lower-level registration/publication operations remain compatible for
 compiler workflows. Register all subparts before sealing a version, and publish a
@@ -88,17 +95,34 @@ Publication initializes new group deadlines but preserves existing staff-managed
 
 Completion and bookmark identity is `(assignment_id, subpart_key)` across versions;
 `subpart_id` identifies the immutable version-specific contract in historical evidence.
-Points and required status may change in a new version. Current learner/staff totals use
-current points for completed keys; submissions and awards retain their original values.
-Changing a key's subpart type, normalizer, or verifier kind requires a new key. Adding an
-unfinished required answer part unlocks generation without clearing earlier completion.
+Assignment points, subpart weights, and required status may change in a new version. A
+subpart's maximum is `assignment points × subpart weight / total weight`. Current
+learner/staff totals apply stored exact credit ratios to the current version's point and
+weight contract; submissions and grading events retain their original exact point snapshot.
+Changing a key's subpart type, grading mode, normalizer, or verifier kind requires a new
+key. Adding an unfinished required answer part unlocks generation without clearing earlier
+completion.
 
 `assignment_subpart_scores` is the private shared projection for learner task/course
 progress and required-answer completion. Staff grade pages remain evidence-oriented
 queries rather than scanning every learner's full scoring projection. All current
-scores use published points, never the historical award amount. The byte-limit domain,
+automatic scores use current published weights, never the historical award amount. Manual
+reviews persist exact credit, so release advancement and rollback reweight them by the same
+rule as automatic work. Point and credit values are reduced rational numerator/denominator
+pairs; public RPCs expose their components as decimal strings to avoid JavaScript precision
+loss. The byte-limit domain,
 typed subpart input, subpart contract predicate, and progress-status enum centralize
-validation without changing the public RPC response types.
+publication and progress validation.
+
+Manual answers are stored as immutable `submitted_for_review` submissions and do not
+complete progress until an active owner or instructor reviews them. A review may also
+override an automatically graded submission, including exact fractional points and whether the subpart
+is complete. Reviews are append-only; the newest review replaces only the mutable progress
+projection. Review writes are restricted to the caller's own non-archived offering, while
+read APIs remain available for archived offerings. Learners can list their own submissions
+and read one retained answer/review; owners and instructors use the corresponding
+offering-scoped APIs. Unreviewed manual answers are not purged, and each review extends the
+raw-answer retention window by 90 days.
 
 Only the current successful generation verifies new submissions. Failed/pending replacements
 do not displace it. Generated answers cannot reuse any previous answer for the same learner,

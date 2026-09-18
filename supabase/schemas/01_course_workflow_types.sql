@@ -98,6 +98,28 @@ check (value > 0);
 create domain private.nonnegative_integer as integer
 check (value >= 0);
 
+-- Authored score fractions stay deliberately small at the boundary. Derived
+-- fractions use arbitrary-precision numeric components so summing unrelated
+-- denominators never introduces floating-point rounding or bigint overflow.
+create domain private.exact_fraction_numerator as integer
+check (value between 0 and 1000000000);
+
+create domain private.exact_fraction_denominator as integer
+check (value between 1 and 1000000000);
+
+create domain private.assignment_weight as integer
+check (value between 0 and 1000000);
+
+create type private.exact_fraction_input as (
+  numerator private.exact_fraction_numerator,
+  denominator private.exact_fraction_denominator
+);
+
+create type private.rational_value as (
+  numerator numeric,
+  denominator numeric
+);
+
 -- The answer byte bound is shared by publication input and stored contracts.
 create domain private.assignment_answer_byte_limit as integer
 check (value between 1 and 65536);
@@ -168,6 +190,11 @@ create type private.assignment_verifier_kind as enum (
   'generated'
 );
 
+create type private.assignment_grading_mode as enum (
+  'automatic',
+  'manual'
+);
+
 create type private.assignment_normalizer as enum (
   'exact-v1',
   'trim-v1'
@@ -216,17 +243,20 @@ create type private.assignment_submission_verdict as enum (
   'correct',
   'incorrect',
   'invalid_format',
-  'verifier_error'
+  'verifier_error',
+  'submitted_for_review'
 );
 
 create type private.assignment_grading_event_kind as enum (
   'award',
   'revoke',
-  'restore'
+  'restore',
+  'review'
 );
 
 create type private.assignment_progress_source as enum (
-  'verification'
+  'verification',
+  'manual_review'
 );
 
 create type private.assignment_generation_operation_kind as enum (

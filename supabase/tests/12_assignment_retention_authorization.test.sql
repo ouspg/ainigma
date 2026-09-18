@@ -94,6 +94,8 @@ select set_config(
     current_setting('ainigma_retention_test.definition_id')::uuid,
     '1.0.0',
     'static',
+    3,
+    1,
     '{}'::private.assignment_capability[],
     '{}'::jsonb,
     null

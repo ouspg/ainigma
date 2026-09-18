@@ -124,6 +124,8 @@ select set_config(
     current_setting('ainigma_builder_test.artifact_definition_id')::uuid,
     '1.2.3+build-7',
     'artifact',
+    5,
+    1,
     array['artifact:build']::private.assignment_capability[],
     '{"os":"linux"}'::jsonb,
     null
@@ -162,6 +164,8 @@ select set_config(
     current_setting('ainigma_builder_test.vm_definition_id')::uuid,
     '1.2.3',
     'vm',
+    5,
+    1,
     array['artifact:build']::private.assignment_capability[],
     '{"os":"linux"}'::jsonb,
     null

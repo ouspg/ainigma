@@ -252,7 +252,7 @@ grant select, insert on private.assignment_submissions to ainigma_function_owner
 grant select, insert on private.assignment_submission_answers to ainigma_function_owner;
 grant delete on private.assignment_submission_answers to ainigma_function_owner;
 grant select, insert on private.assignment_grading_events to ainigma_function_owner;
-grant select, insert on private.assignment_subpart_progress to ainigma_function_owner;
+grant select, insert, update, delete on private.assignment_subpart_progress to ainigma_function_owner;
 grant usage, select on sequence private.assignment_group_deadline_events_id_seq to ainigma_function_owner;
 grant usage, select on sequence private.assignment_grading_events_grading_event_id_seq to ainigma_function_owner;
 grant usage on schema vault to ainigma_function_owner;
@@ -316,8 +316,8 @@ alter function private.valid_assignment_capabilities(private.assignment_capabili
 alter function private.valid_assignment_labels(jsonb) owner to ainigma_function_owner;
 alter function private.valid_assignment_semver_range(text) owner to ainigma_function_owner;
 alter function private.register_assignment_definition(text, text) owner to ainigma_function_owner;
-alter function private.register_assignment_version(uuid, text, private.assignment_backend, private.assignment_capability[], jsonb, text) owner to ainigma_function_owner;
-alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer) owner to ainigma_function_owner;
+alter function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) owner to ainigma_function_owner;
+alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode) owner to ainigma_function_owner;
 alter function private.publish_course_release_assignments(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.register_worker_host(uuid, name, private.worker_kind, text) owner to ainigma_function_owner;
 alter function private.register_worker_assignment_support(uuid, private.assignment_backend, text, private.assignment_capability[], jsonb) owner to ainigma_function_owner;
@@ -378,14 +378,36 @@ revoke all on private.assignment_request_limits from public, anon, authenticated
 alter function private.assignment_required_answers_complete(uuid, uuid) owner to ainigma_function_owner;
 alter function private.assignment_subpart_scores(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.jsonb_matches_object_shape(jsonb, jsonb, jsonb) owner to ainigma_function_owner;
-alter function private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer) owner to ainigma_function_owner;
+alter function private.valid_reduced_fraction(integer, integer) owner to ainigma_function_owner;
+alter function private.valid_reduced_rational(numeric, numeric) owner to ainigma_function_owner;
+alter function private.valid_credit_rational(numeric, numeric) owner to ainigma_function_owner;
+alter function private.reduce_rational(numeric, numeric) owner to ainigma_function_owner;
+alter function private.weighted_points(numeric, numeric, numeric, numeric, numeric, numeric) owner to ainigma_function_owner;
+alter function private.add_rational(private.rational_value, numeric, numeric) owner to ainigma_function_owner;
+alter aggregate private.rational_sum(numeric, numeric) owner to ainigma_function_owner;
+alter function private.parse_exact_fraction_input(jsonb) owner to ainigma_function_owner;
+alter function private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode) owner to ainigma_function_owner;
 alter function private.parse_assignment_subpart_input(jsonb) owner to ainigma_function_owner;
 alter function private.assignment_progress_status(integer, integer, boolean) owner to ainigma_function_owner;
+alter function private.validate_assignment_submission_grading_mode() owner to ainigma_function_owner;
+alter function private.validate_assignment_grading_event() owner to ainigma_function_owner;
+alter function private.assignment_version_subpart_points(uuid, uuid, numeric, numeric) owner to ainigma_function_owner;
+alter function private.assignment_submission_detail(uuid) owner to ainigma_function_owner;
 alter function private.publish_assignment_release(text, uuid, jsonb, uuid) owner to ainigma_function_owner;
 revoke all on function private.assignment_subpart_scores(uuid, uuid, uuid),
   private.jsonb_matches_object_shape(jsonb, jsonb, jsonb),
-  private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer),
+  private.valid_reduced_fraction(integer, integer),
+  private.valid_reduced_rational(numeric, numeric),
+  private.valid_credit_rational(numeric, numeric),
+  private.reduce_rational(numeric, numeric),
+  private.weighted_points(numeric, numeric, numeric, numeric, numeric, numeric),
+  private.add_rational(private.rational_value, numeric, numeric),
+  private.parse_exact_fraction_input(jsonb),
+  private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode),
   private.parse_assignment_subpart_input(jsonb), private.assignment_progress_status(integer, integer, boolean),
+  private.validate_assignment_submission_grading_mode(), private.validate_assignment_grading_event(),
+  private.assignment_version_subpart_points(uuid, uuid, numeric, numeric),
+  private.assignment_submission_detail(uuid),
   private.publish_assignment_release(text, uuid, jsonb, uuid) from public, anon, authenticated, service_role;
 grant execute on function private.publish_assignment_release(text, uuid, jsonb, uuid) to ainigma_publisher;
 revoke all on function private.assignment_required_answers_complete(uuid, uuid) from public;
@@ -414,8 +436,12 @@ alter function public.request_assignment_instance_restart(uuid, text) owner to a
 alter function public.submit_assignment_answer(uuid, text, text, text) owner to ainigma_function_owner;
 alter function public.get_my_assignment_progress(text, text) owner to ainigma_function_owner;
 alter function public.get_my_course_progress(text) owner to ainigma_function_owner;
+alter function public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer) owner to ainigma_function_owner;
+alter function public.get_my_assignment_submission(uuid) owner to ainigma_function_owner;
+alter function public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text) owner to ainigma_function_owner;
 alter function public.list_course_assignment_grades(text, text, bigint, integer) owner to ainigma_function_owner;
 alter function public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer) owner to ainigma_function_owner;
+alter function public.get_course_assignment_submission(text, uuid) owner to ainigma_function_owner;
 alter function private.purge_assignment_submission_answers(integer) owner to ainigma_function_owner;
 alter function private.claim_assignment_artifact_build(uuid, uuid, integer) owner to ainigma_function_owner;
 alter function private.renew_assignment_artifact_build(uuid, uuid, integer) owner to ainigma_function_owner;
@@ -469,8 +495,8 @@ revoke all on function
   private.valid_assignment_labels(jsonb),
   private.valid_assignment_semver_range(text),
   private.register_assignment_definition(text, text),
-  private.register_assignment_version(uuid, text, private.assignment_backend, private.assignment_capability[], jsonb, text),
-  private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer),
+  private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text),
+  private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode),
   private.publish_course_release_assignments(uuid, jsonb),
   private.register_worker_host(uuid, name, private.worker_kind, text),
   private.register_worker_assignment_support(uuid, private.assignment_backend, text, private.assignment_capability[], jsonb),
@@ -513,8 +539,12 @@ revoke all on function
   public.submit_assignment_answer(uuid, text, text, text),
   public.get_my_assignment_progress(text, text),
   public.get_my_course_progress(text),
+  public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer),
+  public.get_my_assignment_submission(uuid),
+  public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text),
   public.list_course_assignment_grades(text, text, bigint, integer),
   public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer),
+  public.get_course_assignment_submission(text, uuid),
   private.purge_assignment_submission_answers(integer),
   private.claim_assignment_artifact_build(uuid, uuid, integer),
   private.renew_assignment_artifact_build(uuid, uuid, integer),
@@ -559,8 +589,8 @@ grant execute on function private.purge_assignment_submission_answers(integer) t
 grant execute on function private.configure_assignment_vm_capacity(integer, integer, integer, integer, integer) to ainigma_maintenance;
 grant usage on schema private to ainigma_publisher;
 grant execute on function private.register_assignment_definition(text, text) to ainigma_publisher;
-grant execute on function private.register_assignment_version(uuid, text, private.assignment_backend, private.assignment_capability[], jsonb, text) to ainigma_publisher;
-grant execute on function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer) to ainigma_publisher;
+grant execute on function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) to ainigma_publisher;
+grant execute on function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode) to ainigma_publisher;
 grant execute on function private.publish_course_release_assignments(uuid, jsonb) to ainigma_publisher;
 grant execute on function private.publish_course_offering_assignments(text, jsonb) to ainigma_publisher;
 grant execute on function private.register_shared_assignment_verifier(uuid, text, text, uuid) to ainigma_publisher;
@@ -676,8 +706,12 @@ grant execute on function
   public.submit_assignment_answer(uuid, text, text, text),
   public.get_my_assignment_progress(text, text),
   public.get_my_course_progress(text),
+  public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer),
+  public.get_my_assignment_submission(uuid),
+  public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text),
   public.list_course_assignment_grades(text, text, bigint, integer),
-  public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer)
+  public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer),
+  public.get_course_assignment_submission(text, uuid)
 to authenticated;
 grant execute on function public.list_available_courses() to anon;
 grant execute on function

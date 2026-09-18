@@ -7,19 +7,19 @@ select set_config('delivery.pepper', private.register_assignment_verifier_pepper
   vault.create_secret('delivery-test-pepper', null, 'Delivery regression', null))::text, true);
 set local role ainigma_publisher;
 select set_config('delivery.vm_version', private.register_assignment_version(
-  private.register_assignment_definition('test-course-a', 'delivery-vm'), '1.0.0', 'vm')::text, true);
+  private.register_assignment_definition('test-course-a', 'delivery-vm'), '1.0.0', 'vm', 5)::text, true);
 select private.register_assignment_version_subpart(current_setting('delivery.vm_version')::uuid,
   'answer', 'learner_answer', 5, true, 'trim-v1', 'generated', 128);
 select set_config('delivery.static_version', private.register_assignment_version(
-  private.register_assignment_definition('test-course-a', 'delivery-static'), '1.0.0', 'static')::text, true);
+  private.register_assignment_definition('test-course-a', 'delivery-static'), '1.0.0', 'static', 5)::text, true);
 select private.register_assignment_version_subpart(current_setting('delivery.static_version')::uuid,
   'answer', 'learner_answer', 5, true, 'trim-v1', 'shared', 128);
 select private.register_shared_assignment_verifier(current_setting('delivery.static_version')::uuid,
   'answer', 'right', current_setting('delivery.pepper')::uuid);
 select set_config('delivery.other_version', private.register_assignment_version(
-  private.register_assignment_definition('test-course-a', 'delivery-other'), '1.0.0', 'static')::text, true);
+  private.register_assignment_definition('test-course-a', 'delivery-other'), '1.0.0', 'static', 0)::text, true);
 select private.register_assignment_version(
-  private.register_assignment_definition('test-course-a', 'delivery-other-vm'), '1.0.0', 'vm');
+  private.register_assignment_definition('test-course-a', 'delivery-other-vm'), '1.0.0', 'vm', 0);
 select private.publish_course_release_assignments('60000000-0000-0000-0000-000000000001',
   '[{"assignment_key":"delivery-vm","assignment_version":"1.0.0"},
     {"assignment_key":"delivery-static","assignment_version":"1.0.0"},
@@ -103,6 +103,7 @@ set local role ainigma_vm_worker;
 select private.start_worker_process('71000000-0000-0000-0000-000000000102');
 select set_config('delivery.vm_op', operation_id::text, true),
   set_config('delivery.vm_token', claim->>'provision_lease_token', true),
+  set_config('delivery.vm_token_old', claim->>'provision_lease_token', true),
   set_config('delivery.instance', claim->>'instance_id', true),
   set_config('delivery.incarnation', claim->>'instance_incarnation', true)
 from private.claim_next_assignment_work('71000000-0000-0000-0000-000000000102', 'provision_vm');
@@ -119,6 +120,29 @@ select private.renew_assignment_vm_provision(current_setting('delivery.vm_op')::
 reset role;
 select extensions.ok((select vt > clock_timestamp() from pgmq.q_provision_vm
   where message->>'operation_id' = current_setting('delivery.vm_op')), 'domain renewal extends PGMQ visibility');
+-- A replacement process on the same worker host fences the predecessor and
+-- recovers its still-invisible delivery immediately. It must not wait for the
+-- predecessor's five-minute PGMQ visibility timeout.
+set local role ainigma_vm_worker;
+select private.start_worker_process('71000000-0000-0000-0000-000000000103');
+select set_config('delivery.vm_token', claim->>'provision_lease_token', true)
+from private.claim_next_assignment_work(
+  '71000000-0000-0000-0000-000000000103', 'provision_vm'
+);
+select extensions.ok(
+  current_setting('delivery.vm_token') <> current_setting('delivery.vm_token_old'),
+  'a new host-local process generation immediately reclaims the fenced provision delivery'
+);
+select extensions.throws_ok(
+  $$select private.renew_assignment_vm_provision(
+    current_setting('delivery.vm_op')::uuid,
+    current_setting('delivery.vm_token_old')::uuid,
+    300
+  )$$,
+  'PT409', 'assignment_operation_lease_conflict',
+  'the predecessor lease token is fenced after recovery'
+);
+reset role;
 set local role ainigma_vm_worker;
 select private.complete_assignment_vm_provision(current_setting('delivery.vm_op')::uuid,
   current_setting('delivery.vm_token')::uuid, current_setting('delivery.instance')::uuid,
@@ -145,7 +169,7 @@ set local role ainigma_vm_worker;
 select set_config('delivery.expiry_token', lease_token::text, true)
 from private.claim_assignment_vm_cleanup(
   current_setting('delivery.expiry_control')::uuid,
-  '71000000-0000-0000-0000-000000000102'
+  '71000000-0000-0000-0000-000000000103'
 );
 reset role;
 select extensions.is((select state::text from private.assignment_vm_instances
@@ -165,7 +189,7 @@ select set_config('delivery.stop', (select control_operation_id::text from publi
 reset role;
 set local role ainigma_vm_worker;
 select set_config('delivery.cleanup_token', claim->>'lease_token', true)
-from private.claim_next_assignment_work('71000000-0000-0000-0000-000000000102', 'cleanup_vm');
+from private.claim_next_assignment_work('71000000-0000-0000-0000-000000000103', 'cleanup_vm');
 select private.complete_assignment_vm_cleanup(current_setting('delivery.stop')::uuid,
   current_setting('delivery.cleanup_token')::uuid, current_setting('delivery.instance')::uuid,
   current_setting('delivery.incarnation')::uuid);

@@ -203,7 +203,7 @@ npx supabase db push --linked --include-roles
 Do not use `--include-seed` for Cloud or production. For the NixOS self-host, apply the same
 migrations through a protected PostgreSQL connection after `supabase.service` is running. The
 self-hosted PostgREST configuration is narrowed to `PGRST_DB_SCHEMAS=public` in
-`infra/nix/supabase.env`; deploy the NixOS configuration and restart `supabase.service` after
+`infra/nix/supabase.staging.env`; deploy the NixOS configuration and restart `supabase.service` after
 changing it. Keep ports 5432/6543 restricted to an administrator CIDR or use an SSH tunnel.
 
 ## Remote deployment

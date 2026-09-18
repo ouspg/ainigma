@@ -529,7 +529,9 @@ begin
     return;
   end if;
   if v_control.status not in ('queued', 'claimed')
-    or (v_control.status = 'claimed' and v_control.lease_expires_at > clock_timestamp())
+    or (v_control.status = 'claimed' and v_control.lease_expires_at > clock_timestamp()
+      and (v_control.worker_host_id is distinct from v_worker_host_id
+        or v_control.process_generation = p_process_generation))
   then raise sqlstate 'PT409' using message = 'vm_cleanup_not_claimable'; end if;
   if v_instance.state = 'ready' and v_instance.expires_at > clock_timestamp() then
     raise sqlstate 'PT409' using message = 'vm_cleanup_not_due';

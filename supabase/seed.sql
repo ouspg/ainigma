@@ -220,7 +220,8 @@ insert into private.course_definition_external_groups (
 )
 values
   ('test-course-a', 'github', 'github', '88000001', 'ainigma-dev-course-org', 'ainigma-course-templates', 'course-submission-template'),
-  ('test-course-b', 'github', 'github', '88000001', 'ainigma-dev-course-org', 'ainigma-course-templates', 'course-submission-template');
+  ('test-course-b', 'github', 'github', '88000001', 'ainigma-dev-course-org', 'ainigma-course-templates', 'course-submission-template'),
+  ('software-hardware-security', 'github', 'github', '88000001', 'ainigma-dev-course-org', 'ainigma-course-templates', 'course-submission-template');
 
 insert into private.course_definition_releases (
   id,
@@ -243,6 +244,13 @@ values
     'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
     'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
     'ainigma-dev:test-course-b:release-1'
+  ),
+  (
+    '60000000-0000-0000-0000-000000000003',
+    'software-hardware-security',
+    'cccccccccccccccccccccccccccccccccccccccc',
+    'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+    'ainigma-dev:software-hardware-security:release-1'
   );
 
 select private.branch_course_offering(
@@ -257,17 +265,23 @@ select private.branch_course_offering(
   'TEST-B',
   (current_setting('ainigma_seed.profile_ids')::jsonb ->> 'owner')::uuid
 );
+select private.branch_course_offering(
+  'hardware-security-course-local',
+  '60000000-0000-0000-0000-000000000003',
+  'IC00AJ74',
+  (current_setting('ainigma_seed.profile_ids')::jsonb ->> 'owner')::uuid
+);
 
 update public.courses
 set status = 'published'
-where offering_key in ('test-course-a-local', 'test-course-b-local');
+where offering_key in ('test-course-a-local', 'test-course-b-local', 'hardware-security-course-local');
 
 select set_config(
   'ainigma_seed.offering_ids',
   (
     select jsonb_object_agg(replace(offering_key, '-', '_'), id::text)::text
     from public.courses
-    where offering_key in ('test-course-a-local', 'test-course-b-local')
+    where offering_key in ('test-course-a-local', 'test-course-b-local', 'hardware-security-course-local')
   ),
   false
 );
@@ -311,4 +325,5 @@ select
 from requests;
 
 reset role;
+
 revoke ainigma_maintenance from postgres;

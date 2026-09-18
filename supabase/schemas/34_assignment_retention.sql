@@ -23,8 +23,33 @@ begin
     from private.assignment_submission_answers as answer
     join private.assignment_submissions as submission
       on submission.submission_id = answer.submission_id
+    left join lateral (
+      select event_row.created_at
+      from private.assignment_grading_events as event_row
+      where event_row.event_kind = 'review'
+        and event_row.source_submission_id = submission.submission_id
+      order by event_row.grading_event_id desc
+      limit 1
+    ) as latest_review on true
     where submission.answer_retention_until <= clock_timestamp()
-    order by submission.answer_retention_until, answer.submission_id
+      and (
+        submission.verdict <> 'submitted_for_review'
+        or latest_review.created_at is not null
+      )
+      and greatest(
+        submission.answer_retention_until,
+        coalesce(
+          latest_review.created_at + interval '90 days',
+          submission.answer_retention_until
+        )
+      ) <= clock_timestamp()
+    order by greatest(
+      submission.answer_retention_until,
+      coalesce(
+        latest_review.created_at + interval '90 days',
+        submission.answer_retention_until
+      )
+    ), answer.submission_id
     limit v_limit
   )
   delete from private.assignment_submission_answers as answer
@@ -37,4 +62,4 @@ end
 $function$;
 
 comment on function private.purge_assignment_submission_answers(integer) is
-  'Bounded maintenance purge of raw/normalized answer payloads; immutable grading evidence survives.';
+  'Bounded answer purge that retains unreviewed manual work and extends retention after the latest review; immutable evidence survives.';

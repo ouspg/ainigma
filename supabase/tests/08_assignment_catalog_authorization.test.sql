@@ -92,6 +92,8 @@ select set_config(
     current_setting('ainigma_assignment_test.definition_id')::uuid,
     '1.0.0',
     'vm',
+    5,
+    1,
     array['vm:provision']::private.assignment_capability[],
     '{"executor":"ctf-tcp-v1"}'::jsonb,
     repeat('c', 64)
@@ -170,7 +172,7 @@ select extensions.is(
 select extensions.throws_ok(
   $$select private.register_assignment_version(
     current_setting('ainigma_assignment_test.definition_id')::uuid,
-    '1.0.0', 'artifact', array['vm:provision']::private.assignment_capability[],
+    '1.0.0', 'artifact', 5, 1, array['vm:provision']::private.assignment_capability[],
     '{"executor":"ctf-tcp-v1"}'::jsonb, repeat('c', 64)
   )$$,
   'PT409',

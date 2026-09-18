@@ -367,6 +367,7 @@ begin
     and subpart.assignment_key = v_generation.assignment_key
     and subpart.subpart_key = p_subpart_key
     and subpart.subpart_type in ('learner_answer', 'shared_answer')
+    and subpart.grading_mode = 'automatic'
     and subpart.verifier_kind = 'generated';
 
   if not found then
@@ -679,6 +680,7 @@ begin
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
       and subpart.assignment_key = v_generation.assignment_key
       and subpart.subpart_type in ('learner_answer', 'shared_answer')
+      and subpart.grading_mode = 'automatic'
       and not exists (
         select 1
         from private.assignment_verifiers as verifier

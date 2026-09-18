@@ -235,6 +235,7 @@ begin
     and subpart.subpart_key = p_subpart_key;
 
   if not found
+    or v_subpart.grading_mode <> 'automatic'
     or v_subpart.verifier_kind <> 'shared'
     or v_subpart.subpart_type = 'bookmark'
   then
@@ -349,7 +350,10 @@ create table private.assignment_submissions (
   verdict private.assignment_submission_verdict not null,
   verifier_id uuid,
   attempt_number private.positive_integer not null,
-  points_awarded private.nonnegative_integer not null default 0,
+  credit_awarded_numerator numeric not null default 0,
+  credit_awarded_denominator numeric not null default 1,
+  points_awarded_numerator numeric not null default 0,
+  points_awarded_denominator numeric not null default 1,
   submitted_at timestamptz not null default clock_timestamp(),
   answer_retention_until timestamptz not null,
   constraint assignment_submissions_id_tuple_unique unique (
@@ -432,12 +436,17 @@ create table private.assignment_submissions (
       and verifier_id is not null
     )
     or (
-      verdict in ('invalid_format', 'verifier_error')
+      verdict in ('invalid_format', 'verifier_error', 'submitted_for_review')
       and verifier_id is null
     )
   ),
-  constraint assignment_submissions_points_shape_check check (
-    verdict = 'correct' or points_awarded = 0
+  constraint assignment_submissions_credit_check check (
+    private.valid_credit_rational(credit_awarded_numerator, credit_awarded_denominator)
+    and (verdict = 'correct' or credit_awarded_numerator = 0)
+  ),
+  constraint assignment_submissions_points_check check (
+    private.valid_reduced_rational(points_awarded_numerator, points_awarded_denominator)
+    and (verdict = 'correct' or points_awarded_numerator = 0)
   )
 );
 
@@ -482,6 +491,45 @@ create trigger assignment_submissions_reject_mutation
 before update or delete on private.assignment_submissions
 for each row execute function private.reject_mutation();
 
+create function private.validate_assignment_submission_grading_mode()
+returns trigger
+language plpgsql
+set search_path = ''
+as $function$
+declare
+  v_grading_mode private.assignment_grading_mode;
+begin
+  select subpart.grading_mode
+  into v_grading_mode
+  from private.assignment_version_subparts as subpart
+  where subpart.id = new.subpart_id
+    and subpart.assignment_version_id = new.assignment_version_id
+    and subpart.assignment_definition_id = new.assignment_definition_id
+    and subpart.assignment_key = new.assignment_key
+    and subpart.subpart_key = new.subpart_key;
+
+  if not found then
+    return new;
+  end if;
+
+  if (
+    v_grading_mode = 'manual'
+    and new.verdict not in ('submitted_for_review', 'invalid_format')
+  ) or (
+    v_grading_mode = 'automatic'
+    and new.verdict = 'submitted_for_review'
+  ) then
+    raise check_violation using message = 'assignment_submission_grading_mode_mismatch';
+  end if;
+
+  return new;
+end
+$function$;
+
+create trigger assignment_submissions_validate_grading_mode
+before insert on private.assignment_submissions
+for each row execute function private.validate_assignment_submission_grading_mode();
+
 create table private.assignment_grading_events (
   grading_event_id bigint generated always as identity primary key,
   event_kind private.assignment_grading_event_kind not null default 'award',
@@ -498,7 +546,15 @@ create table private.assignment_grading_events (
   subpart_key private.assignment_subpart_key not null,
   source_submission_id uuid,
   attempt_number private.positive_integer not null,
-  points_awarded private.nonnegative_integer not null,
+  credit_numerator numeric not null,
+  credit_denominator numeric not null,
+  points_awarded_numerator numeric not null,
+  points_awarded_denominator numeric not null,
+  reviewer_profile_id uuid,
+  reviewer_role private.course_membership_role,
+  review_completed boolean,
+  feedback text,
+  idempotency_key private.assignment_idempotency_key,
   reason text,
   created_at timestamptz not null default clock_timestamp(),
   constraint assignment_grading_events_membership_fkey foreign key (
@@ -546,6 +602,57 @@ create table private.assignment_grading_events (
     assignment_key,
     subpart_key
   ) on delete restrict,
+  constraint assignment_grading_events_submission_fkey foreign key (
+    source_submission_id,
+    profile_id,
+    assignment_id,
+    course_id
+  ) references private.assignment_submissions (
+    submission_id,
+    profile_id,
+    assignment_id,
+    course_id
+  ) on delete restrict,
+  constraint assignment_grading_events_reviewer_membership_fkey foreign key (
+    course_id,
+    reviewer_profile_id
+  ) references public.course_memberships (course_id, profile_id) on delete restrict,
+  constraint assignment_grading_events_review_shape_check check (
+    (
+      event_kind = 'review'
+      and source_submission_id is not null
+      and reviewer_profile_id is not null
+      and reviewer_role in ('owner', 'instructor')
+      and review_completed is not null
+      and idempotency_key is not null
+      and reason is null
+    )
+    or (
+      event_kind <> 'review'
+      and reviewer_profile_id is null
+      and reviewer_role is null
+      and review_completed is null
+      and feedback is null
+      and idempotency_key is null
+    )
+  ),
+  constraint assignment_grading_events_credit_check check (
+    private.valid_credit_rational(credit_numerator, credit_denominator)
+    and (event_kind <> 'award' or (credit_numerator = 1 and credit_denominator = 1))
+    and (event_kind <> 'review' or review_completed or credit_numerator = 0)
+  ),
+  constraint assignment_grading_events_points_check check (
+    private.valid_reduced_rational(points_awarded_numerator, points_awarded_denominator)
+    and (event_kind <> 'review' or review_completed or points_awarded_numerator = 0)
+  ),
+  constraint assignment_grading_events_feedback_check check (
+    feedback is null
+    or (
+      pg_catalog.btrim(feedback) <> ''
+      and pg_catalog.char_length(feedback) <= 10000
+      and pg_catalog.octet_length(feedback) <= 65536
+    )
+  ),
   constraint assignment_grading_events_reason_check check (
     reason is null
     or (reason = btrim(reason) and char_length(reason) between 1 and 2000)
@@ -556,10 +663,152 @@ create unique index assignment_grading_events_award_uidx
   on private.assignment_grading_events (profile_id, assignment_id, subpart_key)
   where event_kind = 'award';
 
+create unique index assignment_grading_events_review_idempotency_uidx
+  on private.assignment_grading_events (reviewer_profile_id, course_id, idempotency_key)
+  where event_kind = 'review';
+
 create index assignment_grading_events_course_created_idx
   on private.assignment_grading_events (course_id, created_at desc, grading_event_id desc);
 create index assignment_grading_events_learner_assignment_idx
   on private.assignment_grading_events (profile_id, assignment_id, subpart_id, grading_event_id);
+create index assignment_grading_events_submission_review_idx
+  on private.assignment_grading_events (source_submission_id, grading_event_id desc)
+  where event_kind = 'review';
+create index assignment_grading_events_subpart_review_idx
+  on private.assignment_grading_events (
+    profile_id,
+    assignment_id,
+    subpart_key,
+    grading_event_id desc
+  ) where event_kind = 'review';
+create index assignment_grading_events_reviewer_membership_idx
+  on private.assignment_grading_events (course_id, reviewer_profile_id)
+  where reviewer_profile_id is not null;
+
+create function private.validate_assignment_grading_event()
+returns trigger
+language plpgsql
+set search_path = ''
+as $function$
+declare
+  v_submission private.assignment_submissions%rowtype;
+  v_reviewer_role private.course_membership_role;
+  v_reviewer_status private.course_membership_status;
+  v_course_status private.course_offering_status;
+  v_current_assignment_version_id uuid;
+  v_current_subpart_id uuid;
+  v_current_max_points private.rational_value;
+  v_expected_credit private.rational_value;
+begin
+  if new.event_kind <> 'review' then
+    return new;
+  end if;
+
+  select submission.*
+  into v_submission
+  from private.assignment_submissions as submission
+  where submission.submission_id = new.source_submission_id;
+
+  if not found or row(
+    new.profile_id,
+    new.assignment_id,
+    new.course_id,
+    new.course_definition_key,
+    new.course_definition_release_id,
+    new.assignment_definition_id,
+    new.assignment_version_id,
+    new.assignment_key,
+    new.generation_id,
+    new.subpart_id,
+    new.subpart_key,
+    new.attempt_number
+  ) is distinct from row(
+    v_submission.profile_id,
+    v_submission.assignment_id,
+    v_submission.course_id,
+    v_submission.course_definition_key,
+    v_submission.course_definition_release_id,
+    v_submission.assignment_definition_id,
+    v_submission.assignment_version_id,
+    v_submission.assignment_key,
+    v_submission.generation_id,
+    v_submission.subpart_id,
+    v_submission.subpart_key,
+    v_submission.attempt_number
+  ) then
+    raise check_violation using message = 'assignment_review_submission_mismatch';
+  end if;
+
+  select membership.role,
+         membership.status,
+         course.status,
+         assignment.assignment_version_id,
+         current_subpart.id
+  into v_reviewer_role,
+       v_reviewer_status,
+       v_course_status,
+       v_current_assignment_version_id,
+       v_current_subpart_id
+  from public.courses as course
+  join public.course_memberships as membership
+    on membership.course_id = course.id
+   and membership.profile_id = new.reviewer_profile_id
+  join private.assignments as assignment
+    on assignment.id = new.assignment_id
+   and assignment.course_id = course.id
+  join private.assignment_version_subparts as current_subpart
+    on current_subpart.assignment_version_id = assignment.assignment_version_id
+   and current_subpart.assignment_definition_id = assignment.assignment_definition_id
+   and current_subpart.assignment_key = assignment.assignment_key
+   and current_subpart.subpart_key = new.subpart_key
+  where course.id = new.course_id;
+
+  if not found
+    or v_reviewer_status <> 'active'
+    or v_reviewer_role not in ('owner', 'instructor')
+    or new.reviewer_role <> v_reviewer_role
+    or v_course_status = 'archived'
+  then
+    raise check_violation using message = 'assignment_review_contract_mismatch';
+  end if;
+
+  v_current_max_points := private.assignment_version_subpart_points(
+    v_current_assignment_version_id,
+    v_current_subpart_id,
+    1,
+    1
+  );
+
+  if new.points_awarded_numerator * (v_current_max_points).denominator
+    > (v_current_max_points).numerator * new.points_awarded_denominator
+  then
+    raise check_violation using message = 'assignment_review_contract_mismatch';
+  end if;
+
+  v_expected_credit := case
+    when not new.review_completed
+      then row(0::numeric, 1::numeric)::private.rational_value
+    when (v_current_max_points).numerator = 0
+      then row(1::numeric, 1::numeric)::private.rational_value
+    else private.reduce_rational(
+      new.points_awarded_numerator * (v_current_max_points).denominator,
+      new.points_awarded_denominator * (v_current_max_points).numerator
+    )
+  end;
+
+  if new.credit_numerator <> (v_expected_credit).numerator
+    or new.credit_denominator <> (v_expected_credit).denominator
+  then
+    raise check_violation using message = 'assignment_review_contract_mismatch';
+  end if;
+
+  return new;
+end
+$function$;
+
+create trigger assignment_grading_events_validate
+before insert on private.assignment_grading_events
+for each row execute function private.validate_assignment_grading_event();
 
 create trigger assignment_grading_events_reject_mutation
 before update or delete on private.assignment_grading_events
@@ -579,7 +828,8 @@ create table private.assignment_subpart_progress (
   source private.assignment_progress_source not null default 'verification',
   source_generation_id uuid not null,
   source_grading_event_id bigint not null,
-  points_earned private.nonnegative_integer not null,
+  credit_numerator numeric not null,
+  credit_denominator numeric not null,
   verified_at timestamptz not null default clock_timestamp(),
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
@@ -630,54 +880,257 @@ create table private.assignment_subpart_progress (
     subpart_key
   ) on delete restrict,
   constraint assignment_subpart_progress_grading_event_fkey foreign key (source_grading_event_id)
-    references private.assignment_grading_events (grading_event_id) on delete restrict
+    references private.assignment_grading_events (grading_event_id) on delete restrict,
+  constraint assignment_subpart_progress_credit_check check (
+    private.valid_credit_rational(credit_numerator, credit_denominator)
+    and (
+      source = 'manual_review'
+      or (credit_numerator = 1 and credit_denominator = 1)
+    )
+  )
 );
 
 create index assignment_subpart_progress_course_profile_idx
   on private.assignment_subpart_progress (course_id, profile_id, assignment_id, subpart_key);
 
--- One projection of current scoring rules onto durable completion. Historical
--- award values are deliberately not used to price the current offering.
+create function private.assignment_version_subpart_points(
+  p_assignment_version_id uuid,
+  p_subpart_id uuid,
+  p_credit_numerator numeric,
+  p_credit_denominator numeric
+)
+returns private.rational_value
+language sql stable set search_path = ''
+as $function$
+  select private.weighted_points(
+    version.points_numerator,
+    version.points_denominator,
+    subpart.weight,
+    weights.total_weight,
+    p_credit_numerator,
+    p_credit_denominator
+  )
+  from private.assignment_versions as version
+  join private.assignment_version_subparts as subpart
+    on subpart.assignment_version_id = version.id
+   and subpart.assignment_definition_id = version.assignment_definition_id
+   and subpart.assignment_key = version.assignment_key
+   and subpart.id = p_subpart_id
+  cross join lateral (
+    select sum(weight)::numeric as total_weight
+    from private.assignment_version_subparts
+    where assignment_version_id = version.id
+  ) as weights
+  where version.id = p_assignment_version_id;
+$function$;
+
+-- One projection of current scoring rules onto durable completion. Stored
+-- credit ratios are reweighted through the offering's current immutable
+-- assignment version, so release advancement and rollback are deterministic.
 create function private.assignment_subpart_scores(
   p_profile_id uuid, p_course_id uuid, p_assignment_id uuid default null
 )
 returns table (
   assignment_id uuid, subpart_id uuid, subpart_key private.assignment_subpart_key,
-  subpart_type private.assignment_subpart_type, is_required boolean,
-  available_points integer, earned_points integer, completed boolean,
+  subpart_type private.assignment_subpart_type, is_required boolean, weight integer,
+  available_points_numerator numeric, available_points_denominator numeric,
+  earned_points_numerator numeric, earned_points_denominator numeric, completed boolean,
   completion_source text, bookmarked boolean, generation_locked boolean, has_activity boolean
 )
 language sql stable set search_path = ''
 as $function$
-  select assignment.id, subpart.id, subpart.subpart_key, subpart.subpart_type,
-    subpart.is_required, subpart.points::integer,
-    case when progress.profile_id is not null then subpart.points else 0 end::integer,
-    case when subpart.subpart_type = 'bookmark' then coalesce(bookmark.completed, false)
+  with contracts as (
+    select assignment.id as assignment_id,
+           assignment.course_id,
+           assignment.assignment_definition_id,
+           assignment.assignment_key,
+           version.points_numerator,
+           version.points_denominator,
+           subpart.id as subpart_id,
+           subpart.subpart_key,
+           subpart.subpart_type,
+           subpart.is_required,
+           subpart.weight,
+           sum(subpart.weight) over (partition by assignment.id) as total_weight
+    from private.assignments as assignment
+    join private.assignment_versions as version
+      on version.id = assignment.assignment_version_id
+     and version.assignment_definition_id = assignment.assignment_definition_id
+     and version.assignment_key = assignment.assignment_key
+    join private.assignment_version_subparts as subpart
+      on subpart.assignment_version_id = assignment.assignment_version_id
+     and subpart.assignment_definition_id = assignment.assignment_definition_id
+     and subpart.assignment_key = assignment.assignment_key
+    where assignment.course_id = p_course_id
+      and (p_assignment_id is null or assignment.id = p_assignment_id)
+  )
+  select contract.assignment_id, contract.subpart_id, contract.subpart_key,
+    contract.subpart_type, contract.is_required, contract.weight::integer,
+    (available).numerator, (available).denominator,
+    (earned).numerator, (earned).denominator,
+    case when contract.subpart_type = 'bookmark' then coalesce(bookmark.completed, false)
       else progress.profile_id is not null end,
-    case when subpart.subpart_type = 'bookmark' and bookmark.completed then 'bookmark'
-      when subpart.subpart_type <> 'bookmark' and progress.profile_id is not null then 'verification' end,
+    case when contract.subpart_type = 'bookmark' and bookmark.completed then 'bookmark'
+      when contract.subpart_type <> 'bookmark' and progress.profile_id is not null
+        then progress.source::text end,
     coalesce(bookmark.completed, false), state.generation_locked_at is not null,
     state.started_at is not null or progress.profile_id is not null or bookmark.profile_id is not null
-  from private.assignments as assignment
-  join private.assignment_version_subparts as subpart
-    on subpart.assignment_version_id = assignment.assignment_version_id
-   and subpart.assignment_definition_id = assignment.assignment_definition_id
-   and subpart.assignment_key = assignment.assignment_key
+  from contracts as contract
   left join private.assignment_subpart_progress as progress
-    on progress.profile_id = p_profile_id and progress.assignment_id = assignment.id
-   and progress.subpart_key = subpart.subpart_key
-   and progress.assignment_definition_id = subpart.assignment_definition_id
-   and progress.assignment_key = subpart.assignment_key
+    on progress.profile_id = p_profile_id and progress.assignment_id = contract.assignment_id
+   and progress.subpart_key = contract.subpart_key
+   and progress.assignment_definition_id = contract.assignment_definition_id
+   and progress.assignment_key = contract.assignment_key
   left join private.assignment_bookmarks as bookmark
-    on bookmark.profile_id = p_profile_id and bookmark.assignment_id = assignment.id
-   and bookmark.subpart_key = subpart.subpart_key
-   and bookmark.assignment_definition_id = subpart.assignment_definition_id
-   and bookmark.assignment_key = subpart.assignment_key
+    on bookmark.profile_id = p_profile_id and bookmark.assignment_id = contract.assignment_id
+   and bookmark.subpart_key = contract.subpart_key
+   and bookmark.assignment_definition_id = contract.assignment_definition_id
+   and bookmark.assignment_key = contract.assignment_key
   left join private.assignment_learner_states as state
-    on state.profile_id = p_profile_id and state.assignment_id = assignment.id
-   and state.course_id = assignment.course_id
-  where assignment.course_id = p_course_id
-    and (p_assignment_id is null or assignment.id = p_assignment_id);
+    on state.profile_id = p_profile_id and state.assignment_id = contract.assignment_id
+   and state.course_id = contract.course_id
+  cross join lateral private.weighted_points(
+    contract.points_numerator,
+    contract.points_denominator,
+    contract.weight,
+    contract.total_weight,
+    1,
+    1
+  ) as available
+  cross join lateral private.weighted_points(
+    contract.points_numerator,
+    contract.points_denominator,
+    contract.weight,
+    contract.total_weight,
+    coalesce(progress.credit_numerator, 0),
+    coalesce(progress.credit_denominator, 1)
+  ) as earned;
+$function$;
+
+-- One private detail projection backs the learner and staff wrappers. Raw
+-- answer access remains behind offering-scoped SECURITY DEFINER RPCs.
+create function private.assignment_submission_detail(p_submission_id uuid)
+returns table (
+  submission_id uuid,
+  profile_id uuid,
+  assignment_id uuid,
+  course_id uuid,
+  assignment_key text,
+  assignment_version text,
+  subpart_key text,
+  grading_mode text,
+  verdict text,
+  automatic_points_awarded_numerator numeric,
+  automatic_points_awarded_denominator numeric,
+  attempt_number integer,
+  generation_id uuid,
+  submitted_answer text,
+  answer_available boolean,
+  submitted_at timestamptz,
+  current_completed boolean,
+  current_points_awarded_numerator numeric,
+  current_points_awarded_denominator numeric,
+  completion_source text,
+  review_event_id bigint,
+  review_completed boolean,
+  review_credit_numerator numeric,
+  review_credit_denominator numeric,
+  review_points_awarded_numerator numeric,
+  review_points_awarded_denominator numeric,
+  review_feedback text,
+  reviewer_profile_id uuid,
+  reviewer_role text,
+  reviewed_at timestamptz
+)
+language sql
+stable
+set search_path = ''
+as $function$
+  select submission.submission_id,
+         submission.profile_id,
+         submission.assignment_id,
+         submission.course_id,
+         submission.assignment_key::text,
+         version.assignment_version::text,
+         submission.subpart_key::text,
+         submitted_subpart.grading_mode::text,
+         submission.verdict::text,
+         submission.points_awarded_numerator::numeric,
+         submission.points_awarded_denominator::numeric,
+         submission.attempt_number::integer,
+         submission.generation_id,
+         answer.submitted_answer,
+         answer.submission_id is not null,
+         submission.submitted_at,
+         progress.profile_id is not null,
+         coalesce(current_points.numerator, 0),
+         coalesce(current_points.denominator, 1),
+         progress.source::text,
+         review.grading_event_id,
+         review.review_completed,
+         review.credit_numerator,
+         review.credit_denominator,
+         review.points_awarded_numerator,
+         review.points_awarded_denominator,
+         review.feedback,
+         review.reviewer_profile_id,
+         review.reviewer_role::text,
+         review.created_at
+  from private.assignment_submissions as submission
+  join private.assignment_versions as version
+    on version.id = submission.assignment_version_id
+   and version.assignment_definition_id = submission.assignment_definition_id
+   and version.assignment_key = submission.assignment_key
+  join private.assignment_version_subparts as submitted_subpart
+    on submitted_subpart.id = submission.subpart_id
+   and submitted_subpart.assignment_version_id = submission.assignment_version_id
+   and submitted_subpart.assignment_definition_id = submission.assignment_definition_id
+   and submitted_subpart.assignment_key = submission.assignment_key
+   and submitted_subpart.subpart_key = submission.subpart_key
+  join private.assignments as assignment
+    on assignment.id = submission.assignment_id
+   and assignment.course_id = submission.course_id
+  left join private.assignment_versions as current_version
+    on current_version.id = assignment.assignment_version_id
+   and current_version.assignment_definition_id = assignment.assignment_definition_id
+   and current_version.assignment_key = assignment.assignment_key
+  left join private.assignment_version_subparts as current_subpart
+    on current_subpart.assignment_version_id = assignment.assignment_version_id
+   and current_subpart.assignment_definition_id = assignment.assignment_definition_id
+   and current_subpart.assignment_key = assignment.assignment_key
+   and current_subpart.subpart_key = submission.subpart_key
+  left join lateral (
+    select sum(subpart.weight)::numeric as total_weight
+    from private.assignment_version_subparts as subpart
+    where subpart.assignment_version_id = assignment.assignment_version_id
+  ) as current_weights on true
+  left join private.assignment_submission_answers as answer
+    on answer.submission_id = submission.submission_id
+   and answer.profile_id = submission.profile_id
+   and answer.assignment_id = submission.assignment_id
+   and answer.course_id = submission.course_id
+  left join private.assignment_subpart_progress as progress
+    on progress.profile_id = submission.profile_id
+   and progress.assignment_id = submission.assignment_id
+   and progress.course_id = submission.course_id
+   and progress.subpart_key = submission.subpart_key
+  left join lateral private.weighted_points(
+    current_version.points_numerator,
+    current_version.points_denominator,
+    current_subpart.weight,
+    current_weights.total_weight,
+    coalesce(progress.credit_numerator, 0),
+    coalesce(progress.credit_denominator, 1)
+  ) as current_points on true
+  left join lateral (
+    select event_row.*
+    from private.assignment_grading_events as event_row
+    where event_row.event_kind = 'review'
+      and event_row.source_submission_id = submission.submission_id
+    order by event_row.grading_event_id desc
+    limit 1
+  ) as review on true
+  where submission.submission_id = p_submission_id;
 $function$;
 
 -- Shared by answer submission and publication-time lock refresh. Completion
@@ -711,10 +1164,12 @@ comment on table private.assignment_submissions is
 comment on table private.assignment_submission_answers is
   'Separately retained raw/normalized answer payloads subject to bounded cleanup.';
 comment on table private.assignment_grading_events is
-  'Append-only successful verification and point-award evidence; it contains no submitted or expected answer.';
+  'Append-only automatic award and staff review evidence; it contains no submitted or expected answer.';
 comment on table private.assignment_subpart_progress is
-  'Current projection of first successful verification for each learner assignment subpart.';
+  'Current completion and score projection; append-only grading evidence remains authoritative history.';
 comment on function private.register_assignment_verifier_pepper(uuid) is
   'Register an opaque Vault secret reference without exposing Vault access to callers.';
 comment on function private.register_shared_assignment_verifier(uuid, text, text, uuid) is
   'Publisher-only shared verifier registration with Vault-backed HMAC self-test.';
+comment on function private.assignment_submission_detail(uuid) is
+  'Internal raw-answer and latest-review projection used only by authorized learner/staff wrappers.';

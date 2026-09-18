@@ -89,7 +89,14 @@ begin
     where p_operation_kind <> 'cleanup_vm'
       and operation.operation_kind::text = p_operation_kind
       and (operation.status = 'queued' or
-        (operation.status = 'claimed' and operation.lease_expires_at <= clock_timestamp()))
+        (operation.status = 'claimed' and (
+          operation.lease_expires_at <= clock_timestamp()
+          -- A new process generation on this *same host* fences its
+          -- predecessor.  It may recover that predecessor's operation
+          -- immediately; it never steals a live lease from another host.
+          or (operation.worker_host_id = v_host.worker_host_id
+              and operation.process_generation is distinct from p_process_generation)
+        )))
       and generation.slot = 'pending' and generation.status = 'pending'
       and private.worker_supports_assignment_version(v_host.worker_host_id, generation.assignment_version_id)
     union all
@@ -100,13 +107,43 @@ begin
      and instance.instance_incarnation = control.instance_incarnation
     where p_operation_kind = 'cleanup_vm' and instance.worker_host_id = v_host.worker_host_id
       and (control.status = 'queued' or
-        (control.status = 'claimed' and control.lease_expires_at <= clock_timestamp()))
+        (control.status = 'claimed' and (
+          control.lease_expires_at <= clock_timestamp()
+          or (control.worker_host_id = v_host.worker_host_id
+              and control.process_generation is distinct from p_process_generation)
+        )))
     order by requested_at, id
     limit 100
   loop
     begin
       perform 1 from public.courses where id = v_candidate.course_id for update skip locked;
       if not found then continue; end if;
+      -- A new process generation has already fenced its predecessor in the
+      -- domain rows. Release only that predecessor's PGMQ visibility before
+      -- reading, so recovery is immediate instead of waiting for the old
+      -- visibility timeout. A lease belonging to another host is never
+      -- released here.
+      if p_operation_kind = 'cleanup_vm' then
+        if exists (
+          select 1
+          from private.assignment_vm_control_operations as control
+          where control.control_operation_id = v_candidate.id
+            and control.status = 'claimed'
+            and control.worker_host_id = v_host.worker_host_id
+            and control.process_generation is distinct from p_process_generation
+        ) then
+          perform private.assignment_queue_delivery(p_operation_kind, v_candidate.id, 'release');
+        end if;
+      elsif exists (
+        select 1
+        from private.assignment_generation_operations as operation
+        where operation.operation_id = v_candidate.id
+          and operation.status = 'claimed'
+          and operation.worker_host_id = v_host.worker_host_id
+          and operation.process_generation is distinct from p_process_generation
+      ) then
+        perform private.assignment_queue_delivery(p_operation_kind, v_candidate.id, 'release');
+      end if;
       if not private.assignment_queue_delivery(p_operation_kind, v_candidate.id, 'read', p_lease_seconds) then
         continue;
       end if;

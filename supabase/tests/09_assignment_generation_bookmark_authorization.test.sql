@@ -142,6 +142,8 @@ select set_config(
     current_setting('ainigma_generation_test.static_definition_id')::uuid,
     '1.0.0',
     'static',
+    10,
+    1,
     '{}'::private.assignment_capability[],
     '{}'::jsonb,
     null
@@ -188,6 +190,8 @@ select set_config(
     current_setting('ainigma_generation_test.artifact_definition_id')::uuid,
     '1.0.0',
     'artifact',
+    5,
+    1,
     array['artifact:build']::private.assignment_capability[],
     '{}'::jsonb,
     null
@@ -216,6 +220,8 @@ select set_config(
     current_setting('ainigma_generation_test.vm_definition_id')::uuid,
     '1.0.0',
     'vm',
+    5,
+    1,
     array['vm:provision']::private.assignment_capability[],
     '{}'::jsonb,
     null
@@ -244,6 +250,8 @@ select set_config(
     current_setting('ainigma_generation_test.expired_definition_id')::uuid,
     '1.0.0',
     'static',
+    1,
+    1,
     '{}'::private.assignment_capability[],
     '{}'::jsonb,
     null

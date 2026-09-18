@@ -15,6 +15,7 @@ declare
   v_item jsonb;
   v_part_json jsonb;
   v_part private.assignment_subpart_input;
+  v_points private.exact_fraction_input;
   v_definition_id uuid;
   v_version_id uuid;
   v_capabilities private.assignment_capability[];
@@ -31,7 +32,7 @@ begin
   end if;
   if exists (select 1 from jsonb_array_elements(p_assignments) as item(value)
     where not private.jsonb_matches_object_shape(item.value,
-      '{"assignment_key":"string","assignment_version":"string","backend":"string","group_key":"string","subparts":"array"}',
+      '{"assignment_key":"string","assignment_version":"string","backend":"string","group_key":"string","points":"object","subparts":"array"}',
       '{"required_capabilities":"array","required_labels":"object","content_digest":"string","submission_deadline":"string"}'))
     or (select count(*) <> count(distinct value->>'assignment_key') from jsonb_array_elements(p_assignments)) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_publication';
@@ -54,6 +55,7 @@ begin
   for v_item in select value from jsonb_array_elements(p_assignments) order by value->>'assignment_key'
   loop
     v_definition_id := private.register_assignment_definition(v_course.course_definition_key, v_item->>'assignment_key');
+    v_points := private.parse_exact_fraction_input(v_item->'points');
     if exists (select 1 from jsonb_array_elements(coalesce(nullif(v_item->'required_capabilities', 'null'), '[]')) as capability(value)
       where jsonb_typeof(value) <> 'string') then
       raise sqlstate 'PT400' using message = 'invalid_assignment_publication';
@@ -62,7 +64,8 @@ begin
     into v_capabilities
     from jsonb_array_elements_text(coalesce(nullif(v_item->'required_capabilities', 'null'), '[]'));
     v_version_id := private.register_assignment_version(v_definition_id, v_item->>'assignment_version',
-      (v_item->>'backend')::private.assignment_backend, v_capabilities,
+      (v_item->>'backend')::private.assignment_backend, v_points.numerator,
+      v_points.denominator, v_capabilities,
       coalesce(nullif(v_item->'required_labels', 'null'), '{}'), v_item->>'content_digest');
     if exists (select 1 from jsonb_array_elements(v_item->'subparts') as part(value)
       group by value->>'subpart_key' having count(*) > 1) then
@@ -71,13 +74,16 @@ begin
     for v_part_json in select value from jsonb_array_elements(v_item->'subparts') order by value->>'subpart_key'
     loop
       v_part := private.parse_assignment_subpart_input(v_part_json);
-      if v_item->>'backend' = 'static' and v_part.verifier_kind = 'generated' then
+      if v_item->>'backend' = 'static'
+        and v_part.grading_mode = 'automatic'
+        and v_part.verifier_kind = 'generated'
+      then
         raise sqlstate 'PT400' using message = 'static_assignment_requires_shared_verifier';
       end if;
       perform private.register_assignment_version_subpart(v_version_id, v_part.subpart_key,
-        v_part.subpart_type, v_part.points, v_part.is_required, v_part.normalizer,
-        v_part.verifier_kind, v_part.max_answer_bytes);
-      if v_part.verifier_kind = 'shared' then
+        v_part.subpart_type, v_part.weight, v_part.is_required, v_part.normalizer,
+        v_part.verifier_kind, v_part.max_answer_bytes, v_part.grading_mode);
+      if v_part.grading_mode = 'automatic' and v_part.verifier_kind = 'shared' then
         perform private.register_shared_assignment_verifier(v_version_id, v_part.subpart_key,
           v_part.shared_answer, v_part.pepper_id);
       end if;

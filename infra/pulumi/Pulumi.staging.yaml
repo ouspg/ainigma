@@ -4,3 +4,5 @@ config:
   ainigma-infrastructure:frontFlavor: standard.tiny
   ainigma-infrastructure:workerFlavor: standard.small
   ainigma-infrastructure:supabaseFlavor: standard.large
+  ainigma-infrastructure:frontBasicAuthUsername: tester
+  ainigma-infrastructure:frontBasicAuthPasswordVersion: "1"

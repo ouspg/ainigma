@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { createWorkerPassword } from "../src/worker-logins.ts";
+import { syncWorkerSecretFiles } from "../src/worker-secret-files.ts";
+import {
+  workerDatabaseUrl,
+  workerSecretPath,
+  type WorkerCredential,
+} from "../src/worker-secrets.ts";
+import { testWorkspace } from "./workspace.ts";
+
+const worker: WorkerCredential = {
+  name: "ainigma_vm_worker_staging_host01",
+  profile: "vm_worker",
+  passwordVersion: 1,
+  password: "reserved:/?#[]@!$&'()*+,;=".repeat(2),
+};
+
+void test("worker URLs use the private session pooler and isolate secret files", () => {
+  const url = new URL(
+    workerDatabaseUrl(worker, "10.0.0.3", "ainigma-v1", "postgres"),
+  );
+  assert.equal(decodeURIComponent(url.username), `${worker.name}.ainigma-v1`);
+  assert.equal(decodeURIComponent(url.password), worker.password);
+  assert.equal(url.host, "10.0.0.3:5432");
+  assert.equal(url.searchParams.get("sslmode"), "disable");
+  assert.equal(
+    workerSecretPath("/repo", "staging", worker),
+    `/repo/infra/nix/secrets/workers/staging/worker/${worker.name}.yaml`,
+  );
+  assert.equal(
+    new URL(
+      workerDatabaseUrl(
+        { ...worker, profile: "github" },
+        "10.0.0.3",
+        "tenant",
+        "postgres",
+      ),
+    ).hostname,
+    "127.0.0.1",
+  );
+});
+
+void test(
+  "generated password persists until its explicit version changes",
+  {
+    skip: process.env["PULUMI_INTEGRATION_TESTS"] !== "1",
+    timeout: 120_000,
+  },
+  async (t) => {
+    const workspace = testWorkspace(t);
+    let passwordVersion = 1;
+    const stack = await workspace.createStack("password", async () => ({
+      password: createWorkerPassword({ ...worker, passwordVersion }),
+    }));
+    const first = await stack.up();
+    const second = await stack.up();
+    assert.equal(
+      first.outputs["password"]?.value,
+      second.outputs["password"]?.value,
+    );
+    assert.equal(first.outputs["password"]?.secret, true);
+    assert.ok(
+      !workspace
+        .cli("stack", "export", "--stack", "password")
+        .includes(String(first.outputs["password"]?.value)),
+    );
+    passwordVersion = 2;
+    const rotated = await stack.up();
+    assert.notEqual(
+      rotated.outputs["password"]?.value,
+      first.outputs["password"]?.value,
+    );
+  },
+);
+
+void test(
+  "SOPS synchronization creates one idempotent encrypted file per login",
+  {
+    skip: process.env["SOPS_INTEGRATION_TESTS"] !== "1",
+  },
+  (t) => {
+    const { directory } = testWorkspace(t);
+    const infra = join(directory, "infra");
+    const key = join(directory, "age-key.txt");
+    mkdirSync(join(infra, "nix"), { recursive: true });
+    execFileSync("age-keygen", ["-o", key], { stdio: "pipe" });
+    const recipient = readFileSync(key, "utf8").match(
+      /# public key: (age\S+)/,
+    )?.[1];
+    assert.ok(recipient);
+    writeFileSync(
+      join(infra, ".sops.yaml"),
+      `creation_rules:\n  - path_regex: workers/.+\\.yaml$\n    encrypted_regex: ^(DATABASE_URL|AINIGMA_VM_WORKER_DATABASE_URL)$\n    age: ${recipient}\n`,
+    );
+    writeFileSync(
+      join(infra, "nix/supabase.staging.env"),
+      "POSTGRES_DB=postgres\nPOOLER_TENANT_ID=test-tenant\n",
+    );
+    const previousKey = process.env["SOPS_AGE_KEY_FILE"];
+    process.env["SOPS_AGE_KEY_FILE"] = key;
+    t.after(() => {
+      if (previousKey === undefined) delete process.env["SOPS_AGE_KEY_FILE"];
+      else process.env["SOPS_AGE_KEY_FILE"] = previousKey;
+    });
+    const bundle = {
+      environment: "staging",
+      databasePrivateIpv4: "10.0.0.3",
+      credentials: [
+        worker,
+        {
+          ...worker,
+          name: "ainigma_external_access_worker_staging",
+          profile: "github" as const,
+        },
+      ],
+    };
+    const paths = syncWorkerSecretFiles(bundle, directory);
+    const encrypted = paths.map((path) => readFileSync(path, "utf8"));
+    assert.ok(
+      encrypted.every(
+        (contents) =>
+          contents.includes("ENC[AES256_GCM") &&
+          !contents.includes(worker.password),
+      ),
+    );
+    syncWorkerSecretFiles(bundle, directory);
+    assert.deepEqual(
+      paths.map((path) => readFileSync(path, "utf8")),
+      encrypted,
+    );
+    for (const path of paths) {
+      const plaintext = execFileSync("sops", ["decrypt", path], {
+        encoding: "utf8",
+      });
+      assert.equal(plaintext.match(/DATABASE_URL/g)?.length, 1);
+    }
+  },
+);

@@ -1,0 +1,9 @@
+config:
+  ainigma-worker-logins:infrastructureStack: ainigma-infrastructure/staging
+  ainigma-worker-logins:workers:
+    ainigma_external_access_worker_staging:
+      profile: github
+      passwordVersion: 1
+    ainigma_vm_worker_staging_host01:
+      profile: vm_worker
+      passwordVersion: 1

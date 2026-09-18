@@ -118,14 +118,6 @@ export function createDataSecurityGroup(args: DataSecurityGroupArgs) {
     remoteIpPrefix: args.workerPrivateCidr,
     description: "Supabase session pooler from the worker host",
   });
-  addTcpIngress({
-    resourceName: "ainigma-data-supabase-transaction-ipv4",
-    securityGroupId: securityGroup.id,
-    port: 6543,
-    remoteIpPrefix: args.workerPrivateCidr,
-    description: "Supabase transaction pooler from the worker host",
-  });
-
   return securityGroup;
 }
 

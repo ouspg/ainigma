@@ -1,0 +1,7 @@
+name: ainigma-worker-logins
+runtime:
+  name: nodejs
+  options:
+    packagemanager: npm
+main: index.ts
+description: Restricted worker DB logins; independent of the OpenStack lifecycle

@@ -3,11 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "test:deployment": "node --test tests/deployment.test.ts tests/front-secrets.test.ts",
+    "typecheck": "tsc --noEmit",
+    "test:worker-logins": "node --test tests/worker-logins.test.ts tests/worker-secrets.test.ts",
+    "front-secrets:sync": "node scripts/sync-front-secrets.ts",
+    "worker-secrets:sync": "node scripts/sync-worker-secrets.ts"
   },
   "dependencies": {
+    "@pulumi/command": "1.2.1",
     "@pulumi/openstack": "^5.5.1",
-    "@pulumi/pulumi": "^3.259.0"
+    "@pulumi/postgresql": "3.18.0",
+    "@pulumi/pulumi": "^3.259.0",
+    "@pulumi/random": "4.21.1"
   },
   "devDependencies": {
     "typescript": "^7.0.2"

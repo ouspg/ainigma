@@ -1,4 +1,8 @@
+// Main program for the `ainigma-infrastructure` Pulumi project. Run it through
+// `pulumi preview`/`pulumi up` from infra/pulumi; do not execute this file with
+// Node. It provisions OpenStack resources and writes the typed Nix inventory.
 import { dirname, resolve } from "node:path";
+import { isIPv4 } from "node:net";
 import { fileURLToPath } from "node:url";
 
 import * as openstack from "@pulumi/openstack";
@@ -11,12 +15,32 @@ import {
   createWorkerSecurityGroup,
 } from "./security-groups.ts";
 import { createNixosImage } from "./image.ts";
+import {
+  createDeploymentInventory,
+  deploymentStack,
+  environmentForStack,
+} from "./deployment.ts";
+
+import {
+  configuredFlavor,
+  validateVmBudget,
+  type HostFlavors,
+} from "./flavors.ts";
+import { createFrontBasicAuth } from "./front-secrets.ts";
 
 const scope = openstack.identity.getAuthScopeOutput({
   name: "current",
   setTokenId: false,
 });
 const config = new pulumi.Config();
+// Reject unmapped stacks before reading images or declaring cloud resources.
+const stack = deploymentStack(pulumi.getStack());
+const deploymentEnvironment = environmentForStack(stack);
+const frontBasicAuth = createFrontBasicAuth(
+  deploymentEnvironment,
+  config.require("frontBasicAuthUsername"),
+  config.requireNumber("frontBasicAuthPasswordVersion"),
+);
 
 const infrastructureDirectory = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -42,10 +66,10 @@ if (!Number.isSafeInteger(dataVolumeSizeGb) || dataVolumeSizeGb < 1) {
   throw new Error("dataVolumeSizeGb must be a positive integer");
 }
 
-const flavors = {
-  front: config.get("frontFlavor") ?? "standard.small",
-  worker: config.get("workerFlavor") ?? "standard.small",
-  supabase: config.get("supabaseFlavor") ?? "standard.large",
+const flavors: HostFlavors = {
+  front: configuredFlavor(config.get("frontFlavor") ?? "standard.small"),
+  worker: configuredFlavor(config.get("workerFlavor") ?? "standard.small"),
+  supabase: configuredFlavor(config.get("supabaseFlavor") ?? "standard.large"),
 };
 const vmBudget = validateVmBudget(flavors);
 
@@ -161,6 +185,30 @@ const floatingIp = new openstack.networking.FloatingIp("ainigma-data", {
   tags: ["ainigma", "front"],
 });
 
+const inventory = createDeploymentInventory(
+  resolve(infrastructureDirectory, "nix/deployments"),
+  {
+    stack,
+    frontPublicIpv4: floatingIp.address,
+    dataPrivateIpv4: firstPrivateIpv4(dataPort),
+    workerPrivateIpv4,
+  },
+  {
+    dependsOn: [
+      frontServer,
+      workerServer,
+      dataServerInstance,
+      dataVolumeAttachment,
+    ],
+  },
+);
+export const deploymentInventoryPath = inventory.id.apply(
+  () => `infra/nix/deployments/${deploymentEnvironment}.json`,
+);
+export const databasePrivateIpv4 = firstPrivateIpv4(dataPort);
+export const frontBasicAuthPassword = frontBasicAuth.password;
+export const frontBasicAuthSecret = frontBasicAuth.secret;
+
 export const project = {
   id: scope.projectId,
   name: scope.projectName,
@@ -267,58 +315,12 @@ function createServer(args: {
 
 function firstPrivateIpv4(port: openstack.networking.Port) {
   return port.allFixedIps.apply((addresses) => {
-    const address = addresses.find((candidate) => !candidate.includes(":"));
+    const address = addresses.find(isIPv4);
     if (address === undefined) {
       throw new Error(`Port ${port.name} has no IPv4 address`);
     }
     return address;
   });
-}
-
-function validateVmBudget(flavors: Record<string, string>) {
-  const capacities: Record<string, { cores: number; memoryGiB: number }> = {
-    "standard.tiny": { cores: 1, memoryGiB: 0.9 },
-    "standard.small": { cores: 2, memoryGiB: 1.9 },
-    "standard.medium": { cores: 3, memoryGiB: 3.9 },
-    "standard.large": { cores: 4, memoryGiB: 7.8 },
-    "standard.xlarge": { cores: 6, memoryGiB: 15 },
-    "standard.xxlarge": { cores: 8, memoryGiB: 31 },
-    "standard.3xlarge": { cores: 8, memoryGiB: 62 },
-    "io.70GB": { cores: 2, memoryGiB: 9.7 },
-    "io.160GB": { cores: 4, memoryGiB: 19 },
-    "io.340GB": { cores: 8, memoryGiB: 39 },
-    "io.700GB": { cores: 16, memoryGiB: 78 },
-    "io.2.80GB": { cores: 2, memoryGiB: 12.7 },
-    "io.2.240GB": { cores: 4, memoryGiB: 26 },
-    "io.2.550GB": { cores: 8, memoryGiB: 54 },
-    "io.2.1200GB": { cores: 16, memoryGiB: 107 },
-  };
-
-  let cores = 0;
-  let memoryGiB = 0;
-  for (const [role, flavor] of Object.entries(flavors)) {
-    const capacity = capacities[flavor];
-    if (capacity === undefined) {
-      throw new Error(
-        `Cannot verify the CSC quota for ${role} flavor ${flavor}; use a documented standard/io flavor or add its capacity to validateVmBudget`,
-      );
-    }
-    cores += capacity.cores;
-    memoryGiB += capacity.memoryGiB;
-  }
-
-  if (cores > 8 || memoryGiB > 32) {
-    throw new Error(
-      `Configured VMs require ${cores} vCPUs and approximately ${memoryGiB} GiB; the default CSC quota is 8 vCPUs and 32 GiB`,
-    );
-  }
-
-  return {
-    cores,
-    memoryGiB,
-    quotaCores: 8,
-    quotaMemoryGiB: 32,
-  };
 }
 
 function sshKeyMaterial(publicKey: string): string {

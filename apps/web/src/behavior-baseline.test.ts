@@ -654,4 +654,28 @@ describe("endpoint behavior baseline", () => {
     expect(supabase.auth.getClaims).not.toHaveBeenCalled();
     expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
   });
+
+  it("signs out through a same-origin form and redirects only to a safe local path", async () => {
+    supabase.auth.signOut.mockImplementation(async () => {
+      emitSupabaseCacheHeaders();
+      return { error: null };
+    });
+    const response = await runEndpoint(
+      signOut,
+      routes.authSignOut.pattern,
+      endpointContext("/auth/sign-out", {
+        method: "POST",
+        headers: { Origin: origin },
+        body: new URLSearchParams({ returnTo: "//attacker.example" }),
+      }),
+    );
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe("/");
+    expectPrivate(response);
+    expect(response.headers.get("Expires")).toBe("0");
+    expect(response.headers.get("Pragma")).toBe("no-cache");
+    expect(supabase.auth.getClaims).not.toHaveBeenCalled();
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
+  });
 });

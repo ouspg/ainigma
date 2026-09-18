@@ -1,0 +1,117 @@
+---
+import { ChevronDown, UserRound } from "lucide-react";
+import { features } from "../../lib/features";
+import { getMessages, getOtherLocale, type Locale } from "../../lib/i18n";
+import type { AcademicTerm, StudentProfile } from "../../lib/learning/types";
+import { localizedPath, routes, type AppPath } from "../../lib/routes";
+import HeaderPopover from "./HeaderPopover.astro";
+
+interface Props {
+  currentPath: AppPath;
+  locale: Locale;
+  profile: StudentProfile;
+  term?: AcademicTerm;
+}
+
+const { currentPath, locale, profile, term } = Astro.props;
+const messages = getMessages(locale);
+const copy = messages.navigation;
+const otherLocale = getOtherLocale(locale);
+const languageOption = messages.languageSwitcher.options[otherLocale];
+const supportPath = `${localizedPath(locale, routes.desk.path())}#announcements`;
+const returnTo = localizedPath(locale, routes.home.path());
+---
+
+<HeaderPopover id="header-account-popover" label={profile.displayName} panelSize="sm">
+  <Fragment slot="trigger">
+    <UserRound size={17} aria-hidden="true" />
+    <span class="account-label">{profile.displayName}</span>
+    <ChevronDown
+      className="account-menu-chevron"
+      data-popover-chevron
+      size={14}
+      aria-hidden="true"
+    />
+  </Fragment>
+
+  <p class="account-menu-meta">
+    {term ? `${term.label} · ${copy.student}` : copy.student}
+  </p>
+  <hr data-popover-divider />
+  <a class="account-menu-action" href={supportPath}>{copy.support}</a>
+  {features.finnish ? (
+    <a
+      class="account-menu-action"
+      href={localizedPath(otherLocale, currentPath)}
+      hreflang={otherLocale}
+      lang={otherLocale}
+      rel="alternate"
+    >
+      {languageOption.switchLabel}
+    </a>
+  ) : null}
+  <form
+    action={routes.authSignOut.path()}
+    data-astro-reload
+    enctype="application/x-www-form-urlencoded"
+    method="post"
+  >
+    <input name="returnTo" type="hidden" value={returnTo} />
+    <button class="account-menu-action" type="submit">{copy.signOut}</button>
+  </form>
+</HeaderPopover>
+
+<style>
+  .account-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .account-menu-chevron {
+    flex: none;
+    transition: transform var(--motion-duration-fast) var(--motion-easing-standard);
+  }
+
+  .account-menu-meta {
+    padding: var(--spacing-2);
+    margin: 0;
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-sm);
+  }
+
+  .account-menu-action {
+    display: flex;
+    width: 100%;
+    min-height: var(--size-element-md);
+    align-items: center;
+    padding: var(--spacing-2);
+    border: 0;
+    border-radius: var(--radius-element);
+    background: transparent;
+    color: var(--color-text-primary);
+    font: inherit;
+    text-align: start;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .account-menu-action:hover {
+    background: var(--color-background-muted);
+  }
+
+  .account-menu-action:focus-visible {
+    outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+    outline-offset: calc(-1 * var(--focus-outline-width));
+  }
+
+  form {
+    margin: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .account-menu-chevron {
+      transition: none;
+    }
+  }
+</style>

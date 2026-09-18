@@ -3,19 +3,23 @@ import { localizedPath, routes, type AppPath } from "../routes";
 
 export const defaultAuthenticatedPath = routes.desk.path();
 
-export function safeNextPath(value: string | null | undefined): AppPath {
+export function safeInternalPath(value: string | null | undefined, fallback: AppPath): AppPath {
   if (!value || !value.startsWith("/") || value.startsWith("//")) {
-    return defaultAuthenticatedPath;
+    return fallback;
   }
 
   try {
     const base = new URL("https://redirect.invalid");
     const candidate = new URL(value, base);
-    if (candidate.origin !== base.origin) return defaultAuthenticatedPath;
+    if (candidate.origin !== base.origin) return fallback;
     return `${candidate.pathname}${candidate.search}${candidate.hash}` as AppPath;
   } catch {
-    return defaultAuthenticatedPath;
+    return fallback;
   }
+}
+
+export function safeNextPath(value: string | null | undefined): AppPath {
+  return safeInternalPath(value, defaultAuthenticatedPath);
 }
 
 export function signInPath(locale: Locale, requestUrl: URL): AppPath {

@@ -1,0 +1,71 @@
+---
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/Stack";
+import { getMessages, type Locale } from "../../lib/i18n";
+import type {
+  AcademicTerm,
+  CourseInfo,
+  LearnerActivity,
+  StudentProfile,
+} from "../../lib/learning/types";
+import { localizedPath, routes, type AppPath } from "../../lib/routes";
+import type { Appearance } from "../../theme/theme-stylesheets";
+import ActivityCenter from "../islands/ActivityCenter";
+import AppearanceMenu from "../theme/AppearanceMenu.astro";
+import AccountMenu from "./AccountMenu.astro";
+import LocaleSwitcher from "./LocaleSwitcher";
+import MobileNavToggle from "./MobileNavToggle";
+
+interface Props {
+  activities: LearnerActivity[];
+  appearance: Appearance;
+  courses: CourseInfo[];
+  currentPath: AppPath;
+  isWorkspace: boolean;
+  locale: Locale;
+  profile?: StudentProfile;
+  showMobileNav: boolean;
+  showSignIn: boolean;
+  term?: AcademicTerm;
+}
+
+const {
+  activities,
+  appearance,
+  courses,
+  currentPath,
+  isWorkspace,
+  locale,
+  profile,
+  showMobileNav,
+  showSignIn,
+  term,
+} = Astro.props;
+const messages = getMessages(locale);
+---
+
+<HStack gap={2} vAlign="center">
+  {isWorkspace && profile ? (
+    <ActivityCenter client:idle {activities} {courses} {locale} />
+  ) : null}
+  {profile ? (
+    <AccountMenu
+      {currentPath}
+      {locale}
+      {profile}
+      {...(term ? { term } : {})}
+    />
+  ) : showSignIn ? (
+    <Button
+      href={localizedPath(locale, routes.login.path())}
+      label={messages.publicHome.signIn}
+      size="sm"
+      variant="primary"
+    />
+  ) : null}
+  <span class="header-locale">
+    <LocaleSwitcher locale={locale} path={currentPath} />
+  </span>
+  <AppearanceMenu {appearance} {locale} />
+  {showMobileNav ? <MobileNavToggle client:load {locale} /> : null}
+</HStack>

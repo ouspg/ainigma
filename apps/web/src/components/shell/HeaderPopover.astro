@@ -1,0 +1,110 @@
+---
+type HeaderPopoverId = `header-${string}-popover`;
+type HeaderPopoverSize = "md" | "sm";
+
+interface Props {
+  iconOnly?: boolean;
+  id: HeaderPopoverId;
+  label: string;
+  panelSize?: HeaderPopoverSize;
+}
+
+const { iconOnly = false, id, label, panelSize = "md" } = Astro.props;
+const anchorName = `--${id}`;
+---
+
+<div class="header-popover" style={`--header-popover-anchor: ${anchorName}`}>
+  <button
+    aria-label={label}
+    class:list={["header-popover-trigger", { "is-icon-only": iconOnly }]}
+    popovertarget={id}
+    title={label}
+    type="button"
+  >
+    <slot name="trigger" />
+  </button>
+  <div class:list={["header-popover-panel", `is-${panelSize}`]} id={id} popover="auto">
+    <slot />
+  </div>
+</div>
+
+<style>
+  .header-popover {
+    display: inline-flex;
+  }
+
+  .header-popover-trigger {
+    anchor-name: var(--header-popover-anchor);
+    display: inline-flex;
+    min-height: var(--size-element-sm);
+    max-width: 16rem;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-2);
+    padding: 0 var(--spacing-2);
+    border: 0;
+    border-radius: var(--radius-element);
+    background: transparent;
+    color: var(--color-text-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .header-popover-trigger.is-icon-only {
+    width: var(--size-element-sm);
+    padding: 0;
+  }
+
+  .header-popover-trigger:hover,
+  .header-popover:has(.header-popover-panel:popover-open) .header-popover-trigger {
+    background: var(--color-background-muted);
+  }
+
+  .header-popover-trigger:focus-visible {
+    outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+    outline-offset: var(--focus-outline-offset);
+  }
+
+  .header-popover:has(.header-popover-panel:popover-open)
+    :global([data-popover-chevron]) {
+    transform: rotate(180deg);
+  }
+
+  .header-popover-panel {
+    position-anchor: var(--header-popover-anchor);
+    position: fixed;
+    /* The fixed fallback serves browsers with Popover but without CSS anchors. */
+    inset: auto var(--spacing-4) auto auto;
+    top: calc(var(--spacing-12) + var(--spacing-8));
+    width: min(16.5rem, calc(100vw - var(--spacing-4) * 2));
+    max-height: calc(100dvh - var(--spacing-12) * 2);
+    padding: var(--spacing-2);
+    overflow-y: auto;
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-container);
+    margin: 0;
+    background: var(--color-background-popover);
+    box-shadow: var(--shadow-high);
+    color: var(--color-text-primary);
+  }
+
+  .header-popover-panel.is-sm {
+    width: min(14rem, calc(100vw - var(--spacing-4) * 2));
+  }
+
+  .header-popover-panel :global([data-popover-divider]) {
+    height: var(--border-width);
+    margin: var(--spacing-2) 0;
+    border: 0;
+    background: var(--color-border);
+  }
+
+  @supports (anchor-name: --header-popover) and (top: anchor(bottom)) {
+    .header-popover-panel {
+      top: calc(
+        anchor(bottom, calc(var(--spacing-12) + var(--spacing-8))) + var(--spacing-2)
+      );
+      right: anchor(right, var(--spacing-4));
+    }
+  }
+</style>

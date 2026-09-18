@@ -58,6 +58,15 @@ export function readRequestAppearance(isPrerendered: boolean, cookies: CookieSou
   return isPrerendered ? DEFAULT_APPEARANCE : parseAppearance(readAppearanceCookie(cookies));
 }
 
+/** Reads the appearance already applied to the current document. */
+export function readDocumentAppearance(): Appearance {
+  if (typeof document === "undefined") return DEFAULT_APPEARANCE;
+
+  const appearanceTheme = document.documentElement.dataset.appearanceTheme ?? "";
+  const colorMode = document.documentElement.dataset.colorMode ?? "system";
+  return parseAppearance(`${appearanceTheme}.${colorMode}`);
+}
+
 /** Applies the appearance to `<html>` and points the theme stylesheet at it. */
 export function applyAppearanceToDocument({ appearanceTheme, colorMode }: Appearance): void {
   if (typeof document === "undefined") return;

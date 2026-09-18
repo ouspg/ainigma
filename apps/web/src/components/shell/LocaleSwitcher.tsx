@@ -8,6 +8,7 @@ interface Props {
   path: AppPath;
 }
 
+/** A server-rendered alternate-language link; it intentionally has no client directive. */
 export default function LocaleSwitcher({ locale, path }: Props) {
   if (!features.finnish) return null;
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { safeNextPath, signInPath } from "./redirects";
+import { safeInternalPath, safeNextPath, signInPath } from "./redirects";
 
 describe("authentication redirects", () => {
   it("accepts only same-origin relative destinations", () => {
@@ -9,6 +9,13 @@ describe("authentication redirects", () => {
     expect(safeNextPath("https://example.com")).toBe("/desk/");
     expect(safeNextPath("//example.com/path")).toBe("/desk/");
     expect(safeNextPath(undefined)).toBe("/desk/");
+  });
+
+  it("uses the caller's safe fallback for a rejected internal path", () => {
+    expect(safeInternalPath("/fi/?signed-out=true", "/")).toBe("/fi/?signed-out=true");
+    expect(safeInternalPath("//attacker.example", "/")).toBe("/");
+    expect(safeInternalPath("/\\attacker.example", "/")).toBe("/");
+    expect(safeInternalPath("https://attacker.example", "/")).toBe("/");
   });
 
   it("builds localized login redirects without allowing an external next URL", () => {

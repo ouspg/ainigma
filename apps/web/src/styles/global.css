@@ -44,11 +44,6 @@ a {
   white-space: nowrap;
 }
 
-.appearance-menu-heading {
-  display: block;
-  padding: var(--spacing-2) var(--spacing-3) var(--spacing-1);
-}
-
 @media (pointer: coarse) {
   .locale-switcher {
     min-height: var(--size-element-lg);

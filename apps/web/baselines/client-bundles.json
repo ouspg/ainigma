@@ -1,160 +1,31 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "generatedBy": "scripts/client-bundle-baseline.mjs",
   "profiles": {
     "about": {
       "route": "/about/",
-      "entries": ["HeaderControls"],
-      "initial": {
-        "chunkCount": 12,
-        "rawBytes": 536584,
-        "gzipBytes": 164881,
-        "chunks": [
-          "AstryxIntlProvider.js",
-          "book-open.js",
-          "client.js",
-          "container.stylex.js",
-          "createLucideIcon.js",
-          "Divider.js",
-          "HeaderControls.js",
-          "HStack.js",
-          "Icon.js",
-          "IconButton.js",
-          "react-dom.js",
-          "routes.js"
-        ]
-      },
-      "deferred": {
-        "chunkCount": 6,
-        "rawBytes": 72244,
-        "gzipBytes": 20328,
-        "chunks": [
-          "ActivityCenter.js",
-          "chevron-right.js",
-          "fi-FI.js",
-          "InteractiveRoleContext.js",
-          "StackItem.js",
-          "Tooltip.js"
-        ]
-      }
+      "maxInitialGzipBytes": 0,
+      "maxDeferredGzipBytes": 0
     },
     "anonymousHome": {
       "route": "/ (anonymous)",
-      "entries": ["HeaderControls"],
-      "initial": {
-        "chunkCount": 12,
-        "rawBytes": 536584,
-        "gzipBytes": 164881,
-        "chunks": [
-          "AstryxIntlProvider.js",
-          "book-open.js",
-          "client.js",
-          "container.stylex.js",
-          "createLucideIcon.js",
-          "Divider.js",
-          "HeaderControls.js",
-          "HStack.js",
-          "Icon.js",
-          "IconButton.js",
-          "react-dom.js",
-          "routes.js"
-        ]
-      },
-      "deferred": {
-        "chunkCount": 6,
-        "rawBytes": 72244,
-        "gzipBytes": 20328,
-        "chunks": [
-          "ActivityCenter.js",
-          "chevron-right.js",
-          "fi-FI.js",
-          "InteractiveRoleContext.js",
-          "StackItem.js",
-          "Tooltip.js"
-        ]
-      }
+      "maxInitialGzipBytes": 0,
+      "maxDeferredGzipBytes": 0
+    },
+    "authenticatedHome": {
+      "route": "/ (authenticated)",
+      "maxInitialGzipBytes": 0,
+      "maxDeferredGzipBytes": 0
     },
     "authenticatedDesk": {
       "route": "/desk/ (authenticated)",
-      "entries": ["HeaderControls", "LearningNavigation", "DashboardAgenda"],
-      "initial": {
-        "chunkCount": 21,
-        "rawBytes": 614260,
-        "gzipBytes": 192183,
-        "chunks": [
-          "AstryxIntlProvider.js",
-          "book-open.js",
-          "chevron-right.js",
-          "client.js",
-          "client.js",
-          "ClientRouter.astro_astro_type_script_index_0_lang.js",
-          "composeEventHandlers.js",
-          "container.stylex.js",
-          "createLucideIcon.js",
-          "DashboardAgenda.js",
-          "Divider.js",
-          "HeaderControls.js",
-          "HStack.js",
-          "Icon.js",
-          "IconButton.js",
-          "InteractiveRoleContext.js",
-          "LearningNavigation.js",
-          "react-dom.js",
-          "routes.js",
-          "StackItem.js",
-          "Tooltip.js"
-        ]
-      },
-      "deferred": {
-        "chunkCount": 2,
-        "rawBytes": 68941,
-        "gzipBytes": 18551,
-        "chunks": ["ActivityCenter.js", "fi-FI.js"]
-      }
+      "maxInitialGzipBytes": 184320,
+      "maxDeferredGzipBytes": 22528
     },
     "challengePage": {
-      "route": "/courses/test-course-a-local/week-01/packet-traces/",
-      "entries": [
-        "HeaderControls",
-        "LearningNavigation",
-        "MultipartLabIsland",
-        "FlagChallengeIsland"
-      ],
-      "initial": {
-        "chunkCount": 22,
-        "rawBytes": 711423,
-        "gzipBytes": 221827,
-        "chunks": [
-          "AssignmentIsland.js",
-          "AstryxIntlProvider.js",
-          "book-open.js",
-          "client.js",
-          "client.js",
-          "ClientRouter.astro_astro_type_script_index_0_lang.js",
-          "composeEventHandlers.js",
-          "container.stylex.js",
-          "createLucideIcon.js",
-          "Divider.js",
-          "FlagChallengeIsland.js",
-          "HeaderControls.js",
-          "HStack.js",
-          "Icon.js",
-          "IconButton.js",
-          "InteractiveRoleContext.js",
-          "LearningNavigation.js",
-          "MultipartLabIsland.js",
-          "react-dom.js",
-          "routes.js",
-          "StackItem.js",
-          "Tooltip.js"
-        ]
-      },
-      "deferred": {
-        "chunkCount": 4,
-        "rawBytes": 69337,
-        "gzipBytes": 18907,
-        "chunks": ["ActivityCenter.js", "chevron-right.js", "fi-FI.js", "ProgressBarMarkTooltip.js"]
-      }
+      "route": "/courses/test-course-a-local/week-01/packet-traces/ (authenticated)",
+      "maxInitialGzipBytes": 217088,
+      "maxDeferredGzipBytes": 24576
     }
   }
 }

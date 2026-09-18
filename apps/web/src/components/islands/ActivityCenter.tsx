@@ -12,6 +12,7 @@ import { Bell, CheckCircle2, ChevronRight, ClipboardCheck, Download, Server } fr
 import { getMessages, type Locale } from "../../lib/i18n";
 import type { CourseInfo, LearnerActivity } from "../../lib/learning/types";
 import { localizedPath, routes } from "../../lib/routes";
+import AstryxIntlProvider from "../shell/AstryxIntlProvider";
 
 interface Props {
   activities: LearnerActivity[];
@@ -41,7 +42,7 @@ function readDismissedIds(): Set<string> {
   }
 }
 
-export default function ActivityCenter({ activities, courses, locale }: Props) {
+function ActivityCenterContent({ activities, courses, locale }: Props) {
   const copy = getMessages(locale).activity;
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
   const courseByOfferingKey = useMemo(
@@ -190,5 +191,13 @@ export default function ActivityCenter({ activities, courses, locale }: Props) {
         ) : null}
       </span>
     </Popover>
+  );
+}
+
+export default function ActivityCenter(props: Props) {
+  return (
+    <AstryxIntlProvider locale={props.locale}>
+      <ActivityCenterContent {...props} />
+    </AstryxIntlProvider>
   );
 }

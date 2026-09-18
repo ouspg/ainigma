@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -6,47 +6,72 @@ import { gzipSync } from "node:zlib";
 const webRoot = fileURLToPath(new URL("../", import.meta.url));
 const clientDirectory = join(webRoot, "dist/client/_astro");
 const serverDirectory = join(webRoot, "dist/server");
-const baselineFile = join(webRoot, "baselines/client-bundles.json");
+const budgetFile = join(webRoot, "baselines/client-bundles.json");
 
 const componentEntries = {
+  ActivityCenter: "/src/components/islands/ActivityCenter.tsx",
   DashboardAgenda: "/src/components/islands/DashboardAgenda.tsx",
   FlagChallengeIsland: "/src/components/islands/FlagChallengeIsland.tsx",
-  HeaderControls: "/src/components/shell/HeaderControls.tsx",
   LearningNavigation: "/src/components/shell/LearningNavigation.tsx",
+  MobileNavToggle: "/src/components/shell/MobileNavToggle.tsx",
   MultipartLabIsland: "/src/components/islands/MultipartLabIsland.tsx",
 };
 
-// Authenticated SSR output needs a live session, so route entrypoints stay explicit and reviewable.
-// The Astro manifest supplies their hashed filenames; the import graph and byte totals are derived.
+// Authenticated SSR output needs a live session, so these route variants state
+// their client islands explicitly. `initialEntries` hydrate on load;
+// `deferredEntries` hydrate later (currently ActivityCenter via client:idle).
 const profiles = [
   {
     id: "about",
     route: "/about/",
-    entries: ["HeaderControls"],
+    initialEntries: [],
+    deferredEntries: [],
     clientRouter: false,
   },
   {
     id: "anonymousHome",
     route: "/ (anonymous)",
-    entries: ["HeaderControls"],
+    initialEntries: [],
+    deferredEntries: [],
+    clientRouter: false,
+  },
+  {
+    id: "authenticatedHome",
+    route: "/ (authenticated)",
+    initialEntries: [],
+    deferredEntries: [],
     clientRouter: false,
   },
   {
     id: "authenticatedDesk",
     route: "/desk/ (authenticated)",
-    entries: ["HeaderControls", "LearningNavigation", "DashboardAgenda"],
+    initialEntries: ["LearningNavigation", "MobileNavToggle", "DashboardAgenda"],
+    deferredEntries: ["ActivityCenter"],
     clientRouter: true,
   },
   {
     id: "challengePage",
-    route: "/courses/test-course-a-local/week-01/packet-traces/",
-    entries: ["HeaderControls", "LearningNavigation", "MultipartLabIsland", "FlagChallengeIsland"],
+    route: "/courses/test-course-a-local/week-01/packet-traces/ (authenticated)",
+    initialEntries: [
+      "LearningNavigation",
+      "MobileNavToggle",
+      "MultipartLabIsland",
+      "FlagChallengeIsland",
+    ],
+    deferredEntries: ["ActivityCenter"],
     clientRouter: true,
   },
 ];
 
+const staticPagesWithoutIslands = [
+  "404.html",
+  "500.html",
+  "about/index.html",
+  "privacy/index.html",
+];
+
 function fail(message) {
-  throw new Error(`${message}\nRun \`vp run build\` from apps/web before capturing the baseline.`);
+  throw new Error(`${message}\nRun \`vp run build\` from apps/web before checking budgets.`);
 }
 
 function filesUnder(directory) {
@@ -88,24 +113,12 @@ function toClientFile(assetPath) {
   return file;
 }
 
-function clientEntries(manifest, profile) {
-  const entries = profile.entries.map((name) => {
+function componentFiles(manifest, names) {
+  return names.map((name) => {
     const source = componentEntries[name];
     if (!source) fail(`Unknown route entrypoint ${name}.`);
     return toClientFile(findEntry(manifest.entryModules, source));
   });
-  entries.push(toClientFile(findEntry(manifest.entryModules, "@astrojs/react/client.js")));
-  if (profile.clientRouter) {
-    entries.push(
-      toClientFile(
-        findEntry(
-          manifest.entryModules,
-          "astro/components/ClientRouter.astro?astro&type=script&index=0&lang.ts",
-        ),
-      ),
-    );
-  }
-  return entries;
 }
 
 const staticImportPattern = /(?:from\s*|import\s*)["'`](\.\/[^"'`]+\.js)["'`]/g;
@@ -166,25 +179,64 @@ function sizeReport(files) {
   };
 }
 
+function routeGraph(manifest, profile) {
+  const hasReact = profile.initialEntries.length > 0 || profile.deferredEntries.length > 0;
+  const initialRoots = componentFiles(manifest, profile.initialEntries);
+  const deferredRoots = componentFiles(manifest, profile.deferredEntries);
+
+  if (hasReact) {
+    const reactClient = toClientFile(findEntry(manifest.entryModules, "@astrojs/react/client.js"));
+    (profile.initialEntries.length > 0 ? initialRoots : deferredRoots).push(reactClient);
+  }
+  if (profile.clientRouter) {
+    initialRoots.push(
+      toClientFile(
+        findEntry(
+          manifest.entryModules,
+          "astro/components/ClientRouter.astro?astro&type=script&index=0&lang.ts",
+        ),
+      ),
+    );
+  }
+
+  const initial = staticClosure(initialRoots);
+  const complete = completeGraph(initial);
+  for (const file of completeGraph(staticClosure(deferredRoots))) complete.add(file);
+  return { initial, deferred: complete.difference(initial) };
+}
+
+function assertStaticPagesHaveNoIslands() {
+  for (const relativePath of staticPagesWithoutIslands) {
+    const file = join(webRoot, "dist/client", relativePath);
+    if (!existsSync(file)) fail(`Missing prerendered page ${file}.`);
+    const html = readFileSync(file, "utf8");
+    if (html.includes("<astro-island")) {
+      fail(`Static page ${relativePath} unexpectedly contains a hydrated client island.`);
+    }
+    if (!html.includes("data-appearance-menu")) {
+      fail(`Static page ${relativePath} is missing the server-rendered appearance control.`);
+    }
+  }
+}
+
 function createReport() {
   if (!existsSync(clientDirectory) || readdirSync(clientDirectory).length === 0) {
     fail(`Missing production client assets in ${clientDirectory}.`);
   }
+  assertStaticPagesHaveNoIslands();
   const manifest = readBuildManifest();
   return {
-    schemaVersion: 1,
-    generatedBy: "scripts/client-bundle-baseline.mjs",
     profiles: Object.fromEntries(
       profiles.map((profile) => {
-        const initialFiles = staticClosure(clientEntries(manifest, profile));
-        const completeFiles = completeGraph(initialFiles);
+        const graph = routeGraph(manifest, profile);
         return [
           profile.id,
           {
             route: profile.route,
-            entries: profile.entries,
-            initial: sizeReport(initialFiles),
-            deferred: sizeReport(completeFiles.difference(initialFiles)),
+            initialEntries: profile.initialEntries,
+            deferredEntries: profile.deferredEntries,
+            initial: sizeReport(graph.initial),
+            deferred: sizeReport(graph.deferred),
           },
         ];
       }),
@@ -192,24 +244,63 @@ function createReport() {
   };
 }
 
-const serialized = `${JSON.stringify(createReport(), null, 2)}\n`;
+function budgetLimit(bytes) {
+  return bytes === 0 ? 0 : Math.ceil((bytes * 1.1 + 512) / 1024) * 1024;
+}
+
+function budgetsFrom(report) {
+  return {
+    schemaVersion: 2,
+    generatedBy: "scripts/client-bundle-baseline.mjs",
+    profiles: Object.fromEntries(
+      Object.entries(report.profiles).map(([id, profile]) => [
+        id,
+        {
+          route: profile.route,
+          maxInitialGzipBytes: budgetLimit(profile.initial.gzipBytes),
+          maxDeferredGzipBytes: budgetLimit(profile.deferred.gzipBytes),
+        },
+      ]),
+    ),
+  };
+}
+
+function checkBudgets(report, budgets) {
+  if (budgets.schemaVersion !== 2) fail("Client bundle budgets use an unsupported schema.");
+  const expectedIds = Object.keys(report.profiles);
+  if (JSON.stringify(Object.keys(budgets.profiles)) !== JSON.stringify(expectedIds)) {
+    fail("Client bundle budget profiles do not match the measured route profiles.");
+  }
+
+  for (const [id, measured] of Object.entries(report.profiles)) {
+    const budget = budgets.profiles[id];
+    for (const phase of ["Initial", "Deferred"]) {
+      const actual = measured[phase.toLowerCase()].gzipBytes;
+      const maximum = budget[`max${phase}GzipBytes`];
+      if (!Number.isInteger(maximum) || maximum < 0) {
+        fail(`Client bundle profile ${id} has an invalid ${phase.toLowerCase()} budget.`);
+      }
+      if (actual > maximum) {
+        fail(
+          `${id} ${phase.toLowerCase()} client code is ${actual} gzip bytes; budget is ${maximum}.`,
+        );
+      }
+    }
+  }
+}
+
+const report = createReport();
 const mode = process.argv[2] ?? "--print";
 
 if (mode === "--write") {
-  mkdirSync(dirname(baselineFile), { recursive: true });
-  writeFileSync(baselineFile, serialized);
-  console.log(`wrote ${baselineFile}`);
+  writeFileSync(budgetFile, `${JSON.stringify(budgetsFrom(report), null, 2)}\n`);
+  console.log(`wrote ${budgetFile}`);
 } else if (mode === "--check") {
-  if (!existsSync(baselineFile)) fail(`Missing ${baselineFile}.`);
-  const recorded = JSON.parse(readFileSync(baselineFile, "utf8"));
-  if (JSON.stringify(recorded) !== JSON.stringify(JSON.parse(serialized))) {
-    throw new Error(
-      `Client bundle baseline changed. Inspect \`node scripts/client-bundle-baseline.mjs\`, then accept it with \`node scripts/client-bundle-baseline.mjs --write\`.`,
-    );
-  }
-  console.log(`client bundle baseline matches ${baselineFile}`);
+  if (!existsSync(budgetFile)) fail(`Missing ${budgetFile}.`);
+  checkBudgets(report, JSON.parse(readFileSync(budgetFile, "utf8")));
+  console.log(`client bundle sizes are within ${budgetFile}`);
 } else if (mode === "--print") {
-  process.stdout.write(serialized);
+  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 } else {
   throw new Error("Usage: client-bundle-baseline.mjs [--print|--check|--write]");
 }

@@ -1,5 +1,5 @@
 ---
-import HeaderControls from "./HeaderControls";
+import HeaderControls from "./HeaderControls.astro";
 import LearningNavigation from "./LearningNavigation";
 import PageFrameCore from "./PageFrameCore";
 import type {
@@ -48,8 +48,6 @@ const astryxMessages = await loadAstryxMessages(locale);
 >
   <Fragment slot="header-controls">
     <HeaderControls
-      client:load
-      transition:persist="header-controls"
       {activities}
       {appearance}
       courses={courses ?? []}

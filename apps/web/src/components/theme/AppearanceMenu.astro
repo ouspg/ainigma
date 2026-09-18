@@ -1,0 +1,151 @@
+---
+import { Palette } from "lucide-react";
+import { getMessages, type Locale } from "../../lib/i18n";
+import type { Appearance } from "../../theme/theme-stylesheets";
+import { colorModes, THEME_IDS } from "../../theme/theme-stylesheets";
+import HeaderPopover from "../shell/HeaderPopover.astro";
+import AppearanceThemeIcon from "./AppearanceThemeIcon";
+import ColorModeIcon from "./ColorModeIcon";
+
+interface Props {
+  appearance: Appearance;
+  locale: Locale;
+}
+
+const { appearance, locale } = Astro.props;
+const copy = getMessages(locale).appearance;
+---
+
+<HeaderPopover id="header-appearance-popover" iconOnly label={copy.label}>
+  <Fragment slot="trigger">
+    <Palette size={17} aria-hidden="true" />
+  </Fragment>
+  <div data-appearance-menu>
+    <fieldset class="appearance-menu-group">
+      <legend>{copy.theme}</legend>
+      {THEME_IDS.map((theme) => (
+        <label class="appearance-menu-option">
+          <input
+            checked={appearance.appearanceTheme === theme}
+            data-appearance-theme-input
+            name="appearance-theme"
+            type="radio"
+            value={theme}
+          />
+          <AppearanceThemeIcon {theme} />
+          <span>{copy.themeNames[theme]}</span>
+        </label>
+      ))}
+    </fieldset>
+
+    <hr data-popover-divider />
+
+    <fieldset class="appearance-menu-group">
+      <legend>{copy.colorMode}</legend>
+      {colorModes.map((mode) => (
+        <label class="appearance-menu-option">
+          <input
+            checked={appearance.colorMode === mode}
+            data-color-mode-input
+            name="appearance-color-mode"
+            type="radio"
+            value={mode}
+          />
+          <ColorModeIcon {mode} />
+          <span>{mode === "system" ? copy.system : mode === "light" ? copy.light : copy.dark}</span>
+        </label>
+      ))}
+    </fieldset>
+  </div>
+</HeaderPopover>
+
+<script>
+  import {
+    applyAppearance,
+    applyAppearanceToDocument,
+    readDocumentAppearance,
+    subscribeToAppearance,
+  } from "../../lib/appearance";
+  import { isColorMode, isThemeId, type Appearance } from "../../theme/theme-stylesheets";
+
+  const appearanceMenuSelector = "[data-appearance-menu]";
+
+  function synchronizeControls(appearance: Appearance): void {
+    for (const menu of document.querySelectorAll<HTMLElement>(appearanceMenuSelector)) {
+      const selectedTheme = menu.querySelector<HTMLInputElement>(
+        `[data-appearance-theme-input][value="${appearance.appearanceTheme}"]`,
+      );
+      const selectedMode = menu.querySelector<HTMLInputElement>(
+        `[data-color-mode-input][value="${appearance.colorMode}"]`,
+      );
+      if (selectedTheme) selectedTheme.checked = true;
+      if (selectedMode) selectedMode.checked = true;
+    }
+  }
+
+  document.addEventListener("change", (event) => {
+    if (!(event.target instanceof HTMLInputElement)) return;
+    const menu = event.target.closest<HTMLElement>(appearanceMenuSelector);
+    if (!menu) return;
+
+    const theme = menu.querySelector<HTMLInputElement>(
+      "[data-appearance-theme-input]:checked",
+    )?.value;
+    const mode = menu.querySelector<HTMLInputElement>("[data-color-mode-input]:checked")?.value;
+    if (isThemeId(theme) && isColorMode(mode)) {
+      applyAppearance({ appearanceTheme: theme, colorMode: mode });
+    }
+  });
+
+  document.addEventListener("astro:page-load", () => {
+    synchronizeControls(readDocumentAppearance());
+  });
+
+  subscribeToAppearance((appearance) => {
+    applyAppearanceToDocument(appearance);
+    synchronizeControls(appearance);
+  });
+
+  synchronizeControls(readDocumentAppearance());
+</script>
+
+<style>
+  .appearance-menu-group {
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+
+  .appearance-menu-group legend {
+    padding: var(--spacing-1) var(--spacing-2);
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .appearance-menu-option {
+    display: flex;
+    min-height: var(--size-element-md);
+    align-items: center;
+    gap: var(--spacing-2);
+    padding: var(--spacing-2);
+    border-radius: var(--radius-element);
+    cursor: pointer;
+  }
+
+  .appearance-menu-option:hover {
+    background: var(--color-background-muted);
+  }
+
+  .appearance-menu-option:has(input:focus-visible) {
+    outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+    outline-offset: calc(-1 * var(--focus-outline-width));
+  }
+
+  .appearance-menu-option input {
+    margin: 0;
+    accent-color: var(--color-accent);
+  }
+
+</style>

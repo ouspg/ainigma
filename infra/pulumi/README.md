@@ -54,7 +54,7 @@ stores it encrypted in stack state. After a successful update, deploy only its
 bcrypt hash to the front host's SOPS file:
 
 ```sh
-npm --workspace infra/pulumi run front-secrets:sync -- staging
+vp -C infra/pulumi run front-secrets:sync staging
 pulumi -C infra/pulumi stack output frontBasicAuthPassword --stack staging --show-secrets
 ```
 
@@ -67,7 +67,7 @@ separate [worker-login stack](worker-logins/README.md), then synchronize its
 credentials into the environment- and host-specific SOPS files:
 
 ```sh
-vp -C infra/pulumi run worker-secrets:sync -- staging
+vp -C infra/pulumi run worker-secrets:sync staging
 ```
 
 Redeploy or restart the affected NixOS worker services after synchronization so
@@ -80,7 +80,7 @@ working after Nix garbage-collects the build result. To publish a rebuilt image,
 run the explicit command while the QCOW2 exists:
 
 ```sh
-npm --workspace infra/pulumi run base-image:publish -- --stack staging
+vp -C infra/pulumi run base-image:publish --stack staging
 ```
 
 The command hashes the local file, updates only the Glance image, verifies its
@@ -131,11 +131,11 @@ Dependencies are checked too (`skipLibCheck: false`). ESM imports and Node's era
 syntax are enforced. These settings apply to infrastructure code and its tests.
 
 ```sh
-npm run infra:typecheck
-npm --workspace infra/pulumi run test:deployment
+vp run infra:typecheck
+vp -C infra/pulumi run test:deployment
 PULUMI_INTEGRATION_TESTS=1 SOPS_INTEGRATION_TESTS=1 \
-  npm --workspace infra/pulumi run test:deployment
-SOPS_INTEGRATION_TESTS=1 npm --workspace infra/pulumi run test:worker-logins
+  vp -C infra/pulumi run test:deployment
+SOPS_INTEGRATION_TESTS=1 vp -C infra/pulumi run test:worker-logins
 ```
 
 The integration tests check the real inventory and Basic Auth command

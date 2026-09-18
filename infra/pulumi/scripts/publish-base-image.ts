@@ -1,5 +1,5 @@
 // Publish a rebuilt NixOS image deliberately:
-//   npm --workspace infra/pulumi run base-image:publish -- --stack staging
+//   vp -C infra/pulumi run base-image:publish --stack staging
 // Normal Pulumi updates never read the local QCOW2.
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
@@ -9,8 +9,7 @@ import { pulumiDirectory, resolveBaseImagePath } from "../src/project-paths.ts";
 import { readPulumiStackOutput } from "../src/pulumi-cli.ts";
 import { isRecord } from "../src/validation.ts";
 
-const usage =
-  "Usage: npm run base-image:publish -- --stack <staging|production> [--image <path>]";
+const usage = "Usage: vp run base-image:publish --stack <staging|production> [--image <path>]";
 const { values } = parseArgs({
   args: process.argv.slice(2),
   options: { stack: { type: "string" }, image: { type: "string" } },
@@ -59,9 +58,7 @@ try {
 
 const actualMd5 = readImageOutput().glanceChecksum;
 if (actualMd5 !== next.md5)
-  throw new Error(
-    `Glance checksum mismatch: expected ${next.md5}, received ${actualMd5}`,
-  );
+  throw new Error(`Glance checksum mismatch: expected ${next.md5}, received ${actualMd5}`);
 process.stdout.write(
   `Published ${next.sha256}. Run the full Pulumi update when ready to roll the image out to VMs.\n`,
 );
@@ -89,9 +86,7 @@ function removeConfig(key: string): void {
 }
 
 function readConfig(): Record<string, unknown> {
-  const value = JSON.parse(
-    pulumiOutput(["config", "--json", "--stack", stack]),
-  ) as unknown;
+  const value = JSON.parse(pulumiOutput(["config", "--json", "--stack", stack])) as unknown;
   if (!isRecord(value)) throw new Error("Pulumi returned invalid stack config");
   return value;
 }
@@ -109,9 +104,7 @@ function readConfiguredDigests(config: Record<string, unknown>) {
   const md5 = configValue(config, "baseImageMd5");
   if (sha256 === undefined && md5 === undefined) return undefined;
   if (sha256 === undefined || md5 === undefined)
-    throw new Error(
-      "baseImageSha256 and baseImageMd5 must either both be set or both be absent",
-    );
+    throw new Error("baseImageSha256 and baseImageMd5 must either both be set or both be absent");
   return validateImageDigests(sha256, md5);
 }
 

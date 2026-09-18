@@ -34,7 +34,7 @@ pulumi config set --path 'workers.ainigma_vm_worker_staging_host01.profile' vm_w
 pulumi config set --path 'workers.ainigma_vm_worker_staging_host01.passwordVersion' 1
 pulumi preview --refresh
 pulumi up --refresh
-npm --prefix .. run worker-secrets:sync -- staging
+vp -C .. run worker-secrets:sync staging
 ```
 
 Omitting the administrator password argument prompts without echoing. Pulumi
@@ -100,9 +100,9 @@ uses `sops set --idempotent`, so unchanged credentials do not rewrite files.
 ## Verify locally
 
 ```sh
-npm run infra:typecheck
+vp run infra:typecheck
 WORKER_LOGIN_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
-  npm --workspace infra/pulumi run test:worker-logins
+  vp -C infra/pulumi run test:worker-logins
 ```
 
 Run those commands from the repository root. The integration test uses isolated

@@ -7,11 +7,12 @@ keys:
   - &ainigma-recover age1cvmdykr34kqfupththmanydmws8fhwnl3xj3g38czfejfrvhuvzsst46lh
 
 creation_rules:
-  - path_regex: (^|/)nix/supabase\.env$
+  - path_regex: (^|/)nix/supabase\.staging\.env$
+    # SUPABASE_PUBLISHABLE_KEY and CERTBOT_EMAIL are public Nix build inputs.
     # Keep this as a multiline YAML string; the escaped line breaks are not
     # part of the regular expression.
     encrypted_regex: "^(POSTGRES_PASSWORD|JWT_SECRET|ANON_KEY|SERVICE_ROLE_KEY|\
-      SUPABASE_(PUBLISHABLE|SECRET)_KEY|JWT_(KEYS|JWKS)|\
+      SUPABASE_SECRET_KEY|JWT_(KEYS|JWKS)|\
       DASHBOARD_PASSWORD|SECRET_KEY_BASE|\
       (REALTIME_DB_ENC|VAULT_ENC|PG_META_CRYPTO)_KEY|\
       LOGFLARE_(PUBLIC|PRIVATE)_ACCESS_TOKEN|\
@@ -25,10 +26,24 @@ creation_rules:
           - *ainigma-data
           - *ainigma-recover
 
-  - path_regex: (^|/)nix/secrets/ainigma-staging-worker\.ya?ml$
+  - path_regex: (^|/)nix/secrets/workers/staging/data/[^/]+\.ya?ml$
     encrypted_regex: "^(GITHUB_APP_PRIVATE_KEY|GITHUB_TOKEN|DATABASE_URL|\
-      DATABASE_ADMIN_URL|TEST_EMAILS)$"
+      TEST_EMAILS)$"
     key_groups:
       - age:
           - *ainigma-data
+          - *ainigma-recover
+
+  - path_regex: (^|/)nix/secrets/workers/staging/worker/[^/]+\.ya?ml$
+    encrypted_regex: "^(DATABASE_URL|AINIGMA_VM_WORKER_DATABASE_URL)$"
+    key_groups:
+      - age:
+          - *ainigma-worker
+          - *ainigma-recover
+
+  - path_regex: (^|/)nix/secrets/front/staging\.ya?ml$
+    encrypted_regex: "^BASIC_AUTH_HTPASSWD$"
+    key_groups:
+      - age:
+          - *ainigma-front
           - *ainigma-recover

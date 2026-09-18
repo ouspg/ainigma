@@ -62,12 +62,41 @@ Put the displayed password in the team's password manager. Normal updates preser
 password and bcrypt hash. Increment `frontBasicAuthPasswordVersion`, apply, sync
 SOPS and redeploy NixOS only when intentionally rotating the credential.
 
-Pulumi also uploads the private base QCOW2 from `infra/nix/result`. An unchanged SHA-256 digest is not uploaded again.
+After the Supabase schemas and their capability roles are deployed, apply the
+separate [worker-login stack](worker-logins/README.md), then synchronize its
+credentials into the environment- and host-specific SOPS files:
+
+```sh
+vp -C infra/pulumi run worker-secrets:sync -- staging
+```
+
+Redeploy or restart the affected NixOS worker services after synchronization so
+they consume the updated credentials. Re-running the command is idempotent and
+does not rotate passwords.
+
+The main stack normally uses the configured immutable base-image digests and
+does not read `infra/nix/result`. This keeps ordinary previews and updates
+working after Nix garbage-collects the build result. To publish a rebuilt image,
+run the explicit command while the QCOW2 exists:
+
+```sh
+npm --workspace infra/pulumi run base-image:publish -- --stack staging
+```
+
+The command hashes the local file, updates only the Glance image, verifies its
+Glance checksum, and records the new digests in stack configuration. It restores
+the previous digest configuration if the targeted update fails before Pulumi
+records the new image. It deliberately does not update dependent VMs. Review the
+result, then use a normal full `pulumi up --stack staging` to roll out the new
+image. Use `--image <path>` only to override `baseImagePath` for that publication.
+Existing matching images outside Pulumi state must be imported explicitly.
 
 > [!WARNING]
-> Rebuilding image resets VMs without any incremenal changes added by VM specific `.nix` files.
+> Rolling out a rebuilt image replaces the VMs without preserving incremental
+> changes made outside their NixOS configuration.
 
-Existing matching images outside Pulumi state must be imported explicitly. The same base image is currently used for the front, worker, and Supabase hosts; role-specific images can be introduced later without changing the network layout.
+The same base image is currently used for the front, worker, and Supabase hosts;
+role-specific images can be introduced later without changing the network layout.
 
 `pulumi up` also writes non-secret deployment addresses directly from typed
 resource outputs to `infra/nix/deployments/<environment>.json`. Review that file after a

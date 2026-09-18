@@ -1,9 +1,7 @@
 // Main program for the `ainigma-infrastructure` Pulumi project. Run it through
 // `pulumi preview`/`pulumi up` from infra/pulumi; do not execute this file with
 // Node. It provisions OpenStack resources and writes the typed Nix inventory.
-import { dirname, resolve } from "node:path";
-import { isIPv4 } from "node:net";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 import * as openstack from "@pulumi/openstack";
 import * as pulumi from "@pulumi/pulumi";
@@ -14,12 +12,8 @@ import {
   createFrontSecurityGroup,
   createWorkerSecurityGroup,
 } from "./security-groups.ts";
-import { createNixosImage } from "./image.ts";
-import {
-  createDeploymentInventory,
-  deploymentStack,
-  environmentForStack,
-} from "./deployment.ts";
+import { createNixosImage, validateImageDigests } from "./image.ts";
+import { createDeploymentInventory, deploymentStack } from "./deployment.ts";
 
 import {
   configuredFlavor,
@@ -27,6 +21,11 @@ import {
   type HostFlavors,
 } from "./flavors.ts";
 import { createFrontBasicAuth } from "./front-secrets.ts";
+import { createHostInstance, createHostPort } from "./openstack-host.ts";
+import {
+  infrastructureDirectory,
+  resolveBaseImagePath,
+} from "./project-paths.ts";
 
 const scope = openstack.identity.getAuthScopeOutput({
   name: "current",
@@ -35,27 +34,26 @@ const scope = openstack.identity.getAuthScopeOutput({
 const config = new pulumi.Config();
 // Reject unmapped stacks before reading images or declaring cloud resources.
 const stack = deploymentStack(pulumi.getStack());
-const deploymentEnvironment = environmentForStack(stack);
 const frontBasicAuth = createFrontBasicAuth(
-  deploymentEnvironment,
+  stack,
   config.require("frontBasicAuthUsername"),
   config.requireNumber("frontBasicAuthPasswordVersion"),
 );
 
-const infrastructureDirectory = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "../..",
-);
-const imagePath = resolve(
-  infrastructureDirectory,
-  config.get("baseImagePath") ?? "nix/result/ainigma-nixos-csc-pouta.qcow2",
-);
+const imagePath = resolveBaseImagePath(config.get("baseImagePath"));
 
 const {
   image,
   sha256: imageSha256,
   sizeBytes: imageSize,
-} = await createNixosImage(imagePath);
+  glanceChecksum,
+} = createNixosImage(
+  imagePath,
+  validateImageDigests(
+    config.require("baseImageSha256"),
+    config.require("baseImageMd5"),
+  ),
+);
 
 const keyPairName = "ainigma-main";
 const publicNetworkName = config.get("publicNetworkName") ?? "public";
@@ -99,27 +97,23 @@ const verifiedKeyPairName = keyPair.publicKey.apply((publicKey) => {
 // The front host is the only public VM. The worker and Supabase hosts use
 // private addresses and receive rules only from the front/worker ports.
 const frontSecurityGroup = createFrontSecurityGroup({ sshCidr });
-const frontPort = createPort({
-  resourceName: "ainigma-front",
+const { port: frontPort, privateIpv4: frontPrivateIpv4 } = createHostPort({
   name: "ainigma-front",
   description: "Primary port for the Ainigma front host",
   networkId: privateNetwork.id,
   securityGroupId: frontSecurityGroup.id,
   tags: ["ainigma", "front"],
 });
-const frontPrivateIpv4 = firstPrivateIpv4(frontPort);
 const frontPrivateCidr = frontPrivateIpv4.apply((address) => `${address}/32`);
 
 const workerSecurityGroup = createWorkerSecurityGroup({ frontPrivateCidr });
-const workerPort = createPort({
-  resourceName: "ainigma-worker",
+const { port: workerPort, privateIpv4: workerPrivateIpv4 } = createHostPort({
   name: "ainigma-worker",
   description: "Primary port for the Ainigma worker host",
   networkId: privateNetwork.id,
   securityGroupId: workerSecurityGroup.id,
   tags: ["ainigma", "worker"],
 });
-const workerPrivateIpv4 = firstPrivateIpv4(workerPort);
 const workerPrivateCidr = workerPrivateIpv4.apply((address) => `${address}/32`);
 
 // Preserve the existing data resource identity. Its old public rules are
@@ -129,8 +123,7 @@ const dataSecurityGroup = createDataSecurityGroup({
   frontPrivateCidr,
   workerPrivateCidr,
 });
-const dataPort = createPort({
-  resourceName: "ainigma-data",
+const { port: dataPort, privateIpv4: dataPrivateIpv4 } = createHostPort({
   name: "ainigma-data",
   description: "Primary port for the Ainigma Supabase host",
   networkId: privateNetwork.id,
@@ -138,8 +131,7 @@ const dataPort = createPort({
   tags: ["ainigma", "data", "supabase"],
 });
 
-const frontServer = createServer({
-  resourceName: "ainigma-front",
+const frontServer = createHostInstance({
   name: "ainigma-front",
   flavorName: flavors.front,
   imageId: image.id,
@@ -148,8 +140,7 @@ const frontServer = createServer({
   tags: ["ainigma", "front"],
 });
 
-const workerServer = createServer({
-  resourceName: "ainigma-worker",
+const workerServer = createHostInstance({
   name: "ainigma-worker",
   flavorName: flavors.worker,
   imageId: image.id,
@@ -160,8 +151,7 @@ const workerServer = createServer({
 
 // Keep the existing data-server Pulumi identity so the boot VM and its
 // protected volume are updated in place. It no longer receives a floating IP.
-const dataServerInstance = createServer({
-  resourceName: "ainigma-data",
+const dataServerInstance = createHostInstance({
   name: "ainigma-data",
   flavorName: flavors.supabase,
   imageId: image.id,
@@ -190,7 +180,7 @@ const inventory = createDeploymentInventory(
   {
     stack,
     frontPublicIpv4: floatingIp.address,
-    dataPrivateIpv4: firstPrivateIpv4(dataPort),
+    dataPrivateIpv4,
     workerPrivateIpv4,
   },
   {
@@ -203,9 +193,9 @@ const inventory = createDeploymentInventory(
   },
 );
 export const deploymentInventoryPath = inventory.id.apply(
-  () => `infra/nix/deployments/${deploymentEnvironment}.json`,
+  () => `infra/nix/deployments/${stack}.json`,
 );
-export const databasePrivateIpv4 = firstPrivateIpv4(dataPort);
+export const databasePrivateIpv4 = dataPrivateIpv4;
 export const frontBasicAuthPassword = frontBasicAuth.password;
 export const frontBasicAuthSecret = frontBasicAuth.secret;
 
@@ -226,7 +216,7 @@ export const openstackImage = {
   name: image.name,
   path: imagePath,
   sha256: imageSha256,
-  glanceChecksum: image.checksum,
+  glanceChecksum,
   sizeBytes: imageSize,
 };
 
@@ -256,7 +246,7 @@ export const workerServerOutput = {
 const supabaseOutput = {
   id: dataServerInstance.id,
   name: dataServerInstance.name,
-  fixedIpv4: firstPrivateIpv4(dataPort),
+  fixedIpv4: dataPrivateIpv4,
   flavor: flavors.supabase,
   keyPair: keyPair.name,
   keyFingerprint: keyPair.fingerprint,
@@ -273,55 +263,6 @@ const supabaseOutput = {
 // Keep dataServer as a compatibility alias for existing deployment scripts.
 export const supabaseServer = supabaseOutput;
 export const dataServer = supabaseOutput;
-
-function createPort(args: {
-  resourceName: string;
-  name: string;
-  description: string;
-  networkId: pulumi.Input<string>;
-  securityGroupId: pulumi.Input<string>;
-  tags: string[];
-}) {
-  return new openstack.networking.Port(args.resourceName, {
-    name: args.name,
-    description: args.description,
-    networkId: args.networkId,
-    adminStateUp: true,
-    securityGroupIds: [args.securityGroupId],
-    tags: args.tags,
-  });
-}
-
-function createServer(args: {
-  resourceName: string;
-  name: string;
-  flavorName: string;
-  imageId: pulumi.Input<string>;
-  keyPair: pulumi.Input<string>;
-  portId: pulumi.Input<string>;
-  tags: string[];
-}) {
-  return new openstack.compute.Instance(args.resourceName, {
-    name: args.name,
-    flavorName: args.flavorName,
-    imageId: args.imageId,
-    keyPair: args.keyPair,
-    configDrive: true,
-    networks: [{ port: args.portId }],
-    stopBeforeDestroy: true,
-    tags: args.tags,
-  });
-}
-
-function firstPrivateIpv4(port: openstack.networking.Port) {
-  return port.allFixedIps.apply((addresses) => {
-    const address = addresses.find(isIPv4);
-    if (address === undefined) {
-      throw new Error(`Port ${port.name} has no IPv4 address`);
-    }
-    return address;
-  });
-}
 
 function sshKeyMaterial(publicKey: string): string {
   return publicKey.trim().split(/\s+/, 2).join(" ");

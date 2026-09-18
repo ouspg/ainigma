@@ -1,6 +1,13 @@
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
-import type { DeploymentEnvironment } from "./deployment.ts";
+import { deploymentStack, type DeploymentEnvironment } from "./deployment.ts";
+import {
+  isPositiveInteger,
+  isPostgresDatabase,
+  isRecord,
+  isSupavisorTenant,
+  isWorkerLogin,
+} from "./validation.ts";
 
 export const workerProfiles = {
   github: {
@@ -36,69 +43,54 @@ export interface WorkerSecretBundle {
   readonly credentials: readonly WorkerCredential[];
 }
 
-const validLogin = /^ainigma_[a-z][a-z0-9_]{0,54}$/;
 const isProfile = (value: unknown): value is WorkerProfile =>
   typeof value === "string" && Object.hasOwn(workerProfiles, value);
 
-export function workerEnvironment(value: string): WorkerEnvironment {
-  if (value === "staging" || value === "production") return value;
-  throw new Error("Worker-login stack must be staging or production");
+export const workerEnvironment = deploymentStack;
+
+function configuredWorker(name: string, value: unknown): WorkerDefinition {
+  if (!isWorkerLogin(name) || !isRecord(value))
+    throw new Error(
+      "Workers require valid ainigma_ login names and definitions",
+    );
+  const { profile, passwordVersion = 1 } = value;
+  if (!isProfile(profile))
+    throw new Error("Workers require an approved profile");
+  if (!isPositiveInteger(passwordVersion))
+    throw new Error("passwordVersion must be a positive integer");
+  return { name, profile, passwordVersion };
 }
 
 export function configuredWorkers(value: unknown): WorkerDefinition[] {
-  if (!value || typeof value !== "object" || Array.isArray(value))
+  if (!isRecord(value))
     throw new Error("workers must map login names to worker definitions");
-  return Object.entries(value).map(([name, definition]) => {
-    if (!validLogin.test(name) || !definition || typeof definition !== "object")
-      throw new Error(
-        "Workers require valid ainigma_ login names and definitions",
-      );
-    const { profile, passwordVersion = 1 } = definition as Record<
-      string,
-      unknown
-    >;
-    if (!isProfile(profile))
-      throw new Error("Workers require an approved profile");
-    if (
-      !Number.isSafeInteger(passwordVersion) ||
-      (passwordVersion as number) < 1
-    )
-      throw new Error("passwordVersion must be a positive integer");
-    return { name, profile, passwordVersion: passwordVersion as number };
-  });
+  return Object.entries(value).map(([name, definition]) =>
+    configuredWorker(name, definition),
+  );
 }
 
 export function validateCredentials(value: unknown): WorkerSecretBundle {
-  if (!value || typeof value !== "object")
-    throw new Error("Missing workerSecrets output");
-  const bundle = value as Partial<WorkerSecretBundle>;
-  const environment = workerEnvironment(String(bundle.environment));
+  if (!isRecord(value)) throw new Error("Missing workerSecrets output");
+  const environment = workerEnvironment(String(value["environment"]));
+  const databasePrivateIpv4 = value["databasePrivateIpv4"];
+  const rawCredentials = value["credentials"];
   if (
-    !isIPv4(String(bundle.databasePrivateIpv4)) ||
-    !Array.isArray(bundle.credentials)
+    typeof databasePrivateIpv4 !== "string" ||
+    !isIPv4(databasePrivateIpv4) ||
+    !Array.isArray(rawCredentials)
   )
     throw new Error("Invalid workerSecrets output");
-  const credentials = bundle.credentials.map((credential) => {
-    if (!credential || typeof credential !== "object")
+  const credentials = rawCredentials.map((credential) => {
+    if (!isRecord(credential)) throw new Error("Invalid worker credential");
+    const definition = configuredWorker(String(credential["name"]), credential);
+    const password = credential["password"];
+    if (typeof password !== "string" || password.length < 32)
       throw new Error("Invalid worker credential");
-    const candidate = credential as Partial<WorkerCredential>;
-    const [definition] = configuredWorkers({
-      [String(candidate.name)]: {
-        profile: candidate.profile,
-        passwordVersion: candidate.passwordVersion,
-      },
-    });
-    if (
-      !definition ||
-      typeof candidate.password !== "string" ||
-      candidate.password.length < 32
-    )
-      throw new Error("Invalid worker credential");
-    return { ...definition, password: candidate.password };
+    return { ...definition, password };
   });
   return {
     environment,
-    databasePrivateIpv4: String(bundle.databasePrivateIpv4),
+    databasePrivateIpv4,
     credentials,
   };
 }
@@ -125,10 +117,9 @@ export function workerDatabaseUrl(
 ) {
   if (!isIPv4(databasePrivateIpv4))
     throw new Error("Invalid database private IPv4 address");
-  if (!/^[a-zA-Z0-9_-]+$/.test(tenantId))
+  if (!isSupavisorTenant(tenantId))
     throw new Error("Invalid Supavisor tenant ID");
-  if (!/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(database))
-    throw new Error("Invalid database name");
+  if (!isPostgresDatabase(database)) throw new Error("Invalid database name");
   const url = new URL("postgresql://placeholder/postgres");
   url.username = `${worker.name}.${tenantId}`;
   url.password = worker.password;

@@ -8,7 +8,7 @@ import {
   syncFrontBasicAuthSecret,
   validateFrontBasicAuthSecret,
 } from "../src/front-secrets.ts";
-import { testWorkspace } from "./workspace.ts";
+import { createSopsTestKey, testWorkspace } from "./workspace.ts";
 
 const htpasswd =
   "tester:$2y$05$wJYp/zxOPUpuG4RWvSph.eMT/VQVnVG81GaZMWgVk9EGRBnbqYqzO";
@@ -47,6 +47,7 @@ void test(
       const auth = createFrontBasicAuth("staging", "tester", passwordVersion);
       return { password: auth.password, secret: auth.secret };
     });
+    await stack.preview();
     const first = await stack.up();
     const second = await stack.up();
     assert.deepEqual(first.outputs, second.outputs);
@@ -75,13 +76,8 @@ void test(
   (t) => {
     const { directory } = testWorkspace(t);
     const infra = join(directory, "infra");
-    const key = join(directory, "age-key.txt");
     mkdirSync(join(infra, "nix"), { recursive: true });
-    execFileSync("age-keygen", ["-o", key], { stdio: "pipe" });
-    const recipient = readFileSync(key, "utf8").match(
-      /# public key: (age\S+)/,
-    )?.[1];
-    assert.ok(recipient);
+    const { key, recipient } = createSopsTestKey(directory);
     writeFileSync(
       join(infra, ".sops.yaml"),
       `creation_rules:\n  - path_regex: secrets/front/.+\\.yaml$\n    encrypted_regex: ^BASIC_AUTH_HTPASSWD$\n    age: ${recipient}\n`,

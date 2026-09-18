@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:deployment": "node --test tests/deployment.test.ts tests/front-secrets.test.ts",
+    "base-image:publish": "node scripts/publish-base-image.ts",
+    "lint": "vp -C ../.. lint infra/pulumi --type-aware --type-check --tsconfig infra/pulumi/tsconfig.json --deny-warnings",
+    "test:deployment": "node --test tests/deployment.test.ts tests/front-secrets.test.ts tests/image.test.ts",
     "typecheck": "tsc --noEmit",
     "test:worker-logins": "node --test tests/worker-logins.test.ts tests/worker-secrets.test.ts",
     "front-secrets:sync": "node scripts/sync-front-secrets.ts",

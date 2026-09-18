@@ -5,3 +5,10 @@ runtime:
     packagemanager: npm
 main: src/index.ts
 description: Ainigma infrastructure on CSC cPouta
+config:
+  baseImageSha256:
+    type: string
+    description: SHA-256 of the explicitly published NixOS QCOW2
+  baseImageMd5:
+    type: string
+    description: Glance checksum of the explicitly published NixOS QCOW2

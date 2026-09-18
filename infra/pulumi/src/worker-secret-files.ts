@@ -13,9 +13,10 @@ function setting(path: string, name: string) {
     .split("\n")
     .filter((line) => line.startsWith(`${name}=`))
     .map((line) => line.slice(name.length + 1));
-  if (values.length !== 1 || !values[0])
+  const [value] = values;
+  if (values.length !== 1 || value === undefined || value.length === 0)
     throw new Error(`${path} must contain one plaintext ${name}`);
-  return values[0];
+  return value;
 }
 
 export function syncWorkerSecretFiles(value: unknown, root: string) {

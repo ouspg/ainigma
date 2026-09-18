@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -52,4 +52,14 @@ export function testWorkspace(t: TestContext) {
     return stack;
   };
   return { directory, defer, cli, createStack };
+}
+
+export function createSopsTestKey(directory: string) {
+  const key = join(directory, "age-key.txt");
+  execFileSync("age-keygen", ["-o", key], { stdio: "pipe" });
+  const recipient = readFileSync(key, "utf8").match(
+    /# public key: (age\S+)/,
+  )?.[1];
+  if (!recipient) throw new Error("age-keygen did not emit a public key");
+  return { key, recipient };
 }

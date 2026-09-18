@@ -1,8 +1,8 @@
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import * as pulumi from "@pulumi/pulumi";
 import { local } from "@pulumi/command";
+import { pulumiDirectory } from "./project-paths.ts";
 
 export type DeploymentStack = "staging" | "production";
 export type DeploymentEnvironment = DeploymentStack;
@@ -18,10 +18,6 @@ export function deploymentStack(stack: string): DeploymentStack {
       );
   }
 }
-
-export const environmentForStack = (
-  stack: DeploymentStack,
-): DeploymentEnvironment => stack;
 
 export interface DeploymentInventory {
   readonly stack: DeploymentStack;
@@ -40,7 +36,7 @@ export function serializeInventory(inventory: DeploymentInventory): string {
   const { stack, frontPublicIpv4, dataPrivateIpv4, workerPrivateIpv4 } =
     inventory;
   const schemaVersion = 1;
-  const environment = environmentForStack(deploymentStack(stack));
+  const environment = deploymentStack(stack);
   for (const address of [frontPublicIpv4, dataPrivateIpv4, workerPrivateIpv4]) {
     if (!isIPv4(address))
       throw new Error("Provider returned an invalid deployment IPv4 address");
@@ -55,14 +51,14 @@ export function createDeploymentInventory(
 ) {
   const resolvedInventory = pulumi.output(inventory);
   const filename = resolvedInventory.apply(({ stack }) =>
-    join(directory, `${environmentForStack(stack)}.json`),
+    join(directory, `${stack}.json`),
   );
   return new local.Command(
     "deployment-inventory",
     {
       create: "node scripts/write-deployment.ts",
       update: "node scripts/write-deployment.ts",
-      dir: fileURLToPath(new URL("..", import.meta.url)),
+      dir: pulumiDirectory,
       environment: { AINIGMA_INVENTORY_PATH: filename },
       stdin: resolvedInventory.apply(serializeInventory),
       // Recreate a missing local file even when the cloud inputs are unchanged.

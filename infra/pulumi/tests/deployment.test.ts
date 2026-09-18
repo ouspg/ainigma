@@ -12,7 +12,6 @@ import test from "node:test";
 import {
   createDeploymentInventory,
   deploymentStack,
-  environmentForStack,
   serializeInventory,
   type DeploymentInventory,
 } from "../src/deployment.ts";
@@ -30,25 +29,22 @@ const inventory: DeploymentInventory = {
 void test("reviewed stacks derive environment and version; serialization excludes unrelated fields", () => {
   for (const stack of ["staging", "production"] as const) {
     assert.equal(deploymentStack(stack), stack);
-    assert.equal(environmentForStack(stack), stack);
   }
   assert.throws(
     () => deploymentStack("prodution"),
     /Unsupported deployment stack/,
   );
-  assert.deepEqual(
-    JSON.parse(
-      serializeInventory({
-        ...inventory,
-        ...{
-          password: "not-for-nix",
-          environment: "production",
-          schemaVersion: 2,
-        },
-      }),
-    ),
-    { ...inventory, schemaVersion: 1, environment: "staging" },
-  );
+  const extendedInventory = {
+    ...inventory,
+    password: "not-for-nix",
+    environment: "production",
+    schemaVersion: 2,
+  };
+  assert.deepEqual(JSON.parse(serializeInventory(extendedInventory)), {
+    ...inventory,
+    schemaVersion: 1,
+    environment: "staging",
+  });
   for (const key of [
     "frontPublicIpv4",
     "dataPrivateIpv4",

@@ -10,7 +10,7 @@ import {
   workerSecretPath,
   type WorkerCredential,
 } from "../src/worker-secrets.ts";
-import { testWorkspace } from "./workspace.ts";
+import { createSopsTestKey, testWorkspace } from "./workspace.ts";
 
 const worker: WorkerCredential = {
   name: "ainigma_vm_worker_staging_host01",
@@ -42,6 +42,15 @@ void test("worker URLs use the private session pooler and isolate secret files",
     ).hostname,
     "127.0.0.1",
   );
+  for (const [address, tenant, database] of [
+    ["invalid", "tenant", "postgres"],
+    ["10.0.0.3", "bad tenant", "postgres"],
+    ["10.0.0.3", "tenant", "bad/database"],
+  ] as const)
+    assert.throws(
+      () => workerDatabaseUrl(worker, address, tenant, database),
+      /Invalid/,
+    );
 });
 
 void test(
@@ -85,13 +94,8 @@ void test(
   (t) => {
     const { directory } = testWorkspace(t);
     const infra = join(directory, "infra");
-    const key = join(directory, "age-key.txt");
     mkdirSync(join(infra, "nix"), { recursive: true });
-    execFileSync("age-keygen", ["-o", key], { stdio: "pipe" });
-    const recipient = readFileSync(key, "utf8").match(
-      /# public key: (age\S+)/,
-    )?.[1];
-    assert.ok(recipient);
+    const { key, recipient } = createSopsTestKey(directory);
     writeFileSync(
       join(infra, ".sops.yaml"),
       `creation_rules:\n  - path_regex: workers/.+\\.yaml$\n    encrypted_regex: ^(DATABASE_URL|AINIGMA_VM_WORKER_DATABASE_URL)$\n    age: ${recipient}\n`,

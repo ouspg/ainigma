@@ -19,12 +19,16 @@ const capacities = {
 export type Flavor = keyof typeof capacities;
 export type HostFlavors = Record<"front" | "worker" | "supabase", Flavor>;
 
+function isFlavor(value: string): value is Flavor {
+  return Object.hasOwn(capacities, value);
+}
+
 export function configuredFlavor(value: string): Flavor {
-  if (!Object.hasOwn(capacities, value))
+  if (!isFlavor(value))
     throw new Error(
       `Cannot verify the CSC quota for flavor ${value}; add its capacity first`,
     );
-  return value as Flavor;
+  return value;
 }
 
 export function validateVmBudget(flavors: HostFlavors) {

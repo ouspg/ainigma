@@ -9,6 +9,7 @@ import {
   type WorkerDefinition,
   type WorkerProfile,
 } from "./worker-secrets.ts";
+import { isWorkerLogin } from "./validation.ts";
 
 export { configuredWorkers, type WorkerDefinition, type WorkerProfile };
 export type DatabaseTransport =
@@ -47,8 +48,6 @@ type DatabaseConnection = DatabaseTransport & {
   password: pulumi.Input<string>;
 };
 export interface WorkerLogin extends WorkerDefinition {
-  name: string;
-  profile: WorkerProfile;
   password: pulumi.Input<string>;
 }
 
@@ -78,7 +77,7 @@ export function validateLogins(
   const names = new Set<string>();
   for (const worker of workers) {
     if (
-      !/^ainigma_[a-z][a-z0-9_]{0,54}$/.test(worker.name) ||
+      !isWorkerLogin(worker.name) ||
       names.has(worker.name) ||
       !Object.hasOwn(workerProfiles, worker.profile)
     ) {
@@ -115,7 +114,7 @@ export function createWorkerLogins(
     PGUSER: db.username,
     PGPASSWORD: pulumi.secret(db.password),
     PGSSLMODE: db.sslmode,
-    ...(db.sslrootcert ? { PGSSLROOTCERT: db.sslrootcert } : {}),
+    ...(db.sslrootcert === undefined ? {} : { PGSSLROOTCERT: db.sslrootcert }),
     PGCONNECT_TIMEOUT: "10",
     PGAPPNAME: "ainigma-worker-login-check",
     PGOPTIONS:

@@ -3,11 +3,10 @@ import type { CourseRouteContext } from "../middleware/request-state";
 import type { CoursePageData, OutlineSection } from "./catalog";
 import { buildOutlineSections } from "./catalog";
 import { getPublishedCourseEntry } from "./content-entry";
-import type { CourseEntry } from "./course-manifest";
+import type { CourseEntry, CourseEntryKind } from "./course-manifest";
 import { loadCoursePageData } from "./page-data";
 import type { CourseInfo } from "./types";
 
-type CourseEntryKind = CourseEntry["data"]["kind"];
 type CourseEntryOfKind<Kind extends CourseEntryKind> = Omit<CourseEntry, "data"> & {
   data: Extract<CourseEntry["data"], { kind: Kind }>;
 };

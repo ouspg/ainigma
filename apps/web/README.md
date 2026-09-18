@@ -42,10 +42,9 @@ vp check
   the learning desk's Course progress list.
 - `src/data/learning.json` is typed prototype state for enrollments, agenda items, and progress. It is
   deliberately separate from Git-authored content so a Supabase-backed repository can replace it.
-- Challenge rendering receives public definitions from `lib/challenges/repository.ts`; evaluation is
-  behind a `ChallengeEvaluator` interface. The current evaluator is a local demo adapter. Production
-  should replace it with the plan's run-scoped answer-submission RPC and must not ship answers to the
-  browser.
+- Challenge rendering receives presentation-only definitions from
+  `lib/challenges/repository.ts`. Expected answers are published separately to Postgres and are never
+  part of the web metadata or production bundle; the assignment RPC is the authoritative evaluator.
 
 ## Main routes
 
@@ -89,6 +88,18 @@ part of the production route manifest or production client bundle.
 See `../../supabase/README.md` for the GitHub OAuth App callback, local secrets, and Supabase CLI
 commands. The browser receives only the Supabase URL and publishable key from `.env.local`; GitHub
 and Auth Admin/service-role secrets must never use Astro's `PUBLIC_` prefix.
+
+## Course manifest
+
+Course entry IDs are canonical: an `index.mdx` file has its directory's ID, while every other entry
+has its extension-free path. `vp run course:generate` validates all course frontmatter and structure
+before updating the committed manifest. CI or reviewers can use `vp run course:check` to reject drift
+without rewriting the file. The manifest is derived output and must not be edited directly.
+
+The generator rejects missing or nested course/week overviews, orphaned assignments, mismatched
+course-page filenames, duplicate definition keys, week numbers, pages, and entry IDs. Catalogs use
+`catalogOrder`; weeks use `weekNumber`; page and assignment `order` fields control their local
+navigation order.
 
 ## Routes and access policy
 

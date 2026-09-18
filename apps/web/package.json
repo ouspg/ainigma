@@ -9,9 +9,11 @@
     "prebuild": "node scripts/build-theme.mjs && node scripts/build-course-manifest.ts",
     "build": "astro build",
     "postbuild": "node scripts/client-bundle-baseline.mjs --check",
+    "course:generate": "node scripts/build-course-manifest.ts",
+    "course:check": "node scripts/build-course-manifest.ts --check",
     "bundle:baseline": "node scripts/client-bundle-baseline.mjs --check",
     "bundle:baseline:update": "node scripts/client-bundle-baseline.mjs --write",
-    "check": "vp check && astro check",
+    "check": "vp check && node scripts/build-course-manifest.ts --check && astro check",
     "test": "vp test",
     "preview": "astro preview --port 4323",
     "astro": "astro"

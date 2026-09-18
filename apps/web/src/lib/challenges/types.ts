@@ -1,5 +1,6 @@
 export interface FlagChallengeData {
   type: "flag";
+  requiresAnswer: true;
   title: string;
   description: string;
   placeholder: string;

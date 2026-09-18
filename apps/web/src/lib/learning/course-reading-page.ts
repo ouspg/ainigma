@@ -2,10 +2,8 @@ import { getLocale, getMessages, type Locale } from "../i18n";
 import type { CourseRouteContext } from "../middleware/request-state";
 import { courseRouteTargetPath, type AppPath, type CoursePageName } from "../routes";
 import { loadCourseContentPageData, type CourseContentPageData } from "./course-content";
-import type { CourseEntry } from "./course-manifest";
+import type { CourseEntryKind } from "./course-manifest";
 import type { CourseInfo, WeekInfo } from "./types";
-
-type CourseEntryKind = CourseEntry["data"]["kind"];
 
 export interface ReadingPageLink {
   href: AppPath;

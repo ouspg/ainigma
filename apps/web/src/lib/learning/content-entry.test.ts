@@ -1,21 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import { courseEntryIdCandidates } from "./content-entry-id";
+import { canonicalCourseEntryId } from "./content-entry-id";
 
 describe("course content entry ids", () => {
-  it("falls back from route directory ids to index entries", () => {
-    expect(courseEntryIdCandidates("test-course-a")).toEqual([
-      "test-course-a",
-      "test-course-a/index",
-    ]);
-    expect(courseEntryIdCandidates("test-course-a/week-01")).toEqual([
-      "test-course-a/week-01",
-      "test-course-a/week-01/index",
-    ]);
+  it("gives directory index files their directory identity", () => {
+    expect(canonicalCourseEntryId("test-course-a/index.mdx")).toBe("test-course-a");
+    expect(canonicalCourseEntryId("test-course-a/week-01/index.md")).toBe("test-course-a/week-01");
   });
 
-  it("keeps concrete page and assignment ids as the first lookup candidate", () => {
-    expect(courseEntryIdCandidates("test-course-a/materials")[0]).toBe("test-course-a/materials");
-    expect(courseEntryIdCandidates("test-course-a/week-01/packet-traces")[0]).toBe(
+  it("keeps concrete page, assignment, and route ids canonical", () => {
+    expect(canonicalCourseEntryId("/test-course-a/materials.mdx/")).toBe("test-course-a/materials");
+    expect(canonicalCourseEntryId("test-course-a/week-01/packet-traces")).toBe(
       "test-course-a/week-01/packet-traces",
     );
   });

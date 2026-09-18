@@ -4,32 +4,32 @@ import type { CourseDefinitionKey } from "../learning/identifiers";
 import { courseDefinitionKeySchema } from "../learning/identifier-schemas";
 import type { FlagChallengeData, MultipartChallengeData, MultipartStepData } from "./types";
 
-const flagSchema = z.object({
+const flagSchema = z.strictObject({
   courseDefinitionKey: courseDefinitionKeySchema,
   type: z.literal("flag"),
+  requiresAnswer: z.literal(true),
   title: z.string().min(1),
   description: z.string().min(1),
   placeholder: z.string(),
   expectedFormat: z.string(),
-  answer: z.string().min(1),
   successMessage: z.string().min(1),
   errorMessage: z.string().min(1),
 });
 
-const multipartStepSchema = z.object({
+const multipartStepSchema = z.strictObject({
   id: z.string().min(1),
+  requiresAnswer: z.boolean(),
   title: z.string().min(1),
   description: z.string().min(1),
   actionLabel: z.string().optional(),
   completedLabel: z.string().optional(),
   inputLabel: z.string().optional(),
   placeholder: z.string().optional(),
-  answer: z.string().optional(),
   errorMessage: z.string().optional(),
   successMessage: z.string().optional(),
 });
 
-const multipartSchema = z.object({
+const multipartSchema = z.strictObject({
   courseDefinitionKey: courseDefinitionKeySchema,
   type: z.literal("multipart"),
   title: z.string().min(1),
@@ -71,6 +71,7 @@ export function getFlagChallenge(
   }
   return {
     type: challenge.type,
+    requiresAnswer: challenge.requiresAnswer,
     title: challenge.title,
     description: challenge.description,
     placeholder: challenge.placeholder,
@@ -94,7 +95,7 @@ export function getMultipartChallenge(
       id: step.id,
       title: step.title,
       description: step.description,
-      requiresAnswer: step.answer != null,
+      requiresAnswer: step.requiresAnswer,
       ...(step.actionLabel ? { actionLabel: step.actionLabel } : {}),
       ...(step.completedLabel ? { completedLabel: step.completedLabel } : {}),
       ...(step.inputLabel ? { inputLabel: step.inputLabel } : {}),

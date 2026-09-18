@@ -47,7 +47,7 @@ interface WeekDefinition {
   number: number;
   title: string;
   summary: string;
-  assignments: AssignmentDefinition[];
+  assignments: readonly AssignmentDefinition[];
 }
 
 interface PageDefinition {
@@ -63,14 +63,14 @@ export interface CourseDefinition extends CourseOverviewFields {
   catalogUrl: ExternalUrl | null;
   catalogOrder: number;
   draft: boolean;
-  weeks: WeekDefinition[];
-  pages: PageDefinition[];
+  weeks: readonly WeekDefinition[];
+  pages: readonly PageDefinition[];
   assignmentCount: number;
 }
 
 export interface WeekInfo extends Omit<WeekDefinition, "assignments"> {
   href: AppPath;
-  assignments: AssignmentInfo[];
+  assignments: readonly AssignmentInfo[];
 }
 
 export interface CoursePageInfo extends PageDefinition {
@@ -110,8 +110,8 @@ export interface CourseInfo extends CourseOverviewFields {
   navMark: string;
   href: AppPath;
   catalogUrl?: ExternalUrl;
-  weeks: WeekInfo[];
-  pages: CoursePageInfo[];
+  weeks: readonly WeekInfo[];
+  pages: readonly CoursePageInfo[];
   assignmentCount: number;
   learner?: CourseLearnerState;
 }

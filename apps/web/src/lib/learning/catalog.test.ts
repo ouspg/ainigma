@@ -14,8 +14,20 @@ import {
 import { getLearningSnapshot } from "./repository";
 
 describe("buildCourseCatalog", () => {
-  it("exposes the generated public catalog without learner progress", () => {
+  it("orders the public catalog by authored order with stable title ties", () => {
     const catalog = buildCourseCatalog([
+      {
+        offeringKey: parseCourseOfferingKey("test-course-b-local"),
+        courseDefinitionKey: parseCourseDefinitionKey("test-course-b"),
+        courseDefinitionReleaseId: parseCourseDefinitionReleaseId(
+          "60000000-0000-0000-0000-000000000003",
+        ),
+        code: "IC00BBBB",
+        enrollmentMode: "approval_required",
+        startsAt: null,
+        endsAt: null,
+        externalUrl: null,
+      },
       {
         offeringKey: parseCourseOfferingKey("test-course-a-local"),
         courseDefinitionKey: parseCourseDefinitionKey("test-course-a"),
@@ -28,11 +40,29 @@ describe("buildCourseCatalog", () => {
         endsAt: null,
         externalUrl: null,
       },
+      {
+        offeringKey: parseCourseOfferingKey("software-hardware-security-local"),
+        courseDefinitionKey: parseCourseDefinitionKey("software-hardware-security"),
+        courseDefinitionReleaseId: parseCourseDefinitionReleaseId(
+          "60000000-0000-0000-0000-000000000004",
+        ),
+        code: "IC00AJ74",
+        enrollmentMode: "approval_required",
+        startsAt: null,
+        endsAt: null,
+        externalUrl: null,
+      },
     ]);
 
-    expect(catalog.length).toBeGreaterThan(0);
+    expect(catalog.map((course) => course.courseDefinitionKey)).toEqual([
+      "software-hardware-security",
+      "test-course-a",
+      "test-course-b",
+    ]);
     expect(catalog.every((course) => course.learner === undefined)).toBe(true);
-    expect(catalog[0]?.href).toBe("/courses/test-course-a-local/");
+    expect(catalog.find((course) => course.courseDefinitionKey === "test-course-a")?.href).toBe(
+      "/courses/test-course-a-local/",
+    );
   });
 });
 

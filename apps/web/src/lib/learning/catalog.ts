@@ -1,3 +1,4 @@
+import type { MarkdownHeading } from "astro";
 import { courseRouteTargetPath, routes } from "../routes";
 import type { ActivityOutlineEntry } from "../markdown/satteri-activity-outline";
 import type {
@@ -125,6 +126,19 @@ function buildCourse(
   };
 }
 
+function compareCourses(left: CourseInfo, right: CourseInfo): number {
+  const leftOrder = COURSE_DEFINITION_BY_KEY.get(left.courseDefinitionKey)?.catalogOrder;
+  const rightOrder = COURSE_DEFINITION_BY_KEY.get(right.courseDefinitionKey)?.catalogOrder;
+  if (leftOrder === undefined || rightOrder === undefined) {
+    throw new Error("Cannot order a course without a published definition");
+  }
+  return (
+    leftOrder - rightOrder ||
+    left.title.localeCompare(right.title) ||
+    left.offeringKey.localeCompare(right.offeringKey)
+  );
+}
+
 export async function getCoursePageData({
   accessState,
   availableOfferings,
@@ -173,9 +187,7 @@ export async function getCoursePageData({
  * the signed-out front page.
  */
 export function buildCourseCatalog(offerings: readonly AvailableCourseOffering[]): CourseInfo[] {
-  return offerings
-    .map((offering) => buildCourse(offering))
-    .sort((a, b) => a.title.localeCompare(b.title) || a.offeringKey.localeCompare(b.offeringKey));
+  return offerings.map((offering) => buildCourse(offering)).sort(compareCourses);
 }
 
 export interface LearningShellContext {
@@ -241,7 +253,7 @@ function buildCourses(
       };
       return buildCourse(offering, snapshot);
     })
-    .sort((a, b) => a.title.localeCompare(b.title) || a.offeringKey.localeCompare(b.offeringKey));
+    .sort(compareCourses);
 }
 
 function buildWorkspace(
@@ -283,26 +295,23 @@ function buildWorkspace(
   };
 }
 
-export interface HeadingInfo {
-  depth: number;
-  slug: string;
-  text: string;
-}
-
-export interface OutlineSection extends HeadingInfo {
-  activityIds: string[];
+export interface OutlineSection extends MarkdownHeading {
+  activityIds: readonly string[];
 }
 
 export function buildOutlineSections(
-  headings: HeadingInfo[],
-  activityOutline: ActivityOutlineEntry[] | undefined,
+  headings: readonly MarkdownHeading[],
+  activityOutline: readonly ActivityOutlineEntry[] | undefined,
 ): OutlineSection[] {
+  const activityIdsByHeading = new Map(
+    activityOutline?.map(({ activityIds, headingIndex }) => [headingIndex, activityIds] as const),
+  );
+
   return headings
     .map((heading, index) => ({ heading, index }))
     .filter(({ heading }) => heading.depth === 2 || heading.depth === 3)
     .map(({ heading, index }) => ({
       ...heading,
-      activityIds:
-        activityOutline?.find((candidate) => candidate.headingIndex === index)?.activityIds ?? [],
+      activityIds: activityIdsByHeading.get(index) ?? [],
     }));
 }

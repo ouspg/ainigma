@@ -1,6 +1,6 @@
 import { z } from "astro/zod";
 import rawLearning from "../../data/learning.json";
-import { coursePageNameSchema, courseStatusSchema } from "./course-frontmatter";
+import { coursePageNameSchema, courseStatusSchema } from "./course-grammar";
 import { type CourseOfferingKey } from "./identifiers";
 import {
   courseDefinitionKeySchema,

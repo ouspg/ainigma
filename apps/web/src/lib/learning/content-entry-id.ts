@@ -1,5 +1,13 @@
-export function courseEntryIdCandidates(id: string): string[] {
-  const normalizedId = id.replace(/^\/+|\/+$/g, "");
-  if (!normalizedId || normalizedId.endsWith("/index")) return [normalizedId];
-  return [normalizedId, `${normalizedId}/index`];
+/**
+ * Give an authored course file one canonical identity everywhere it is used.
+ * Directory index files identify their directory; other files identify their
+ * extension-free path.
+ */
+export function canonicalCourseEntryId(value: string): string {
+  return value
+    .replaceAll("\\", "/")
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/\.(?:md|mdx)$/, "")
+    .replace(/(?:^|\/)index$/, "")
+    .replace(/\/$/, "");
 }

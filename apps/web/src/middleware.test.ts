@@ -14,6 +14,7 @@ vi.mock("./lib/supabase/server", () => ({
 vi.mock("astro:middleware", async () => import("astro/virtual-modules/middleware.js"));
 
 import { PRIVATE_NO_STORE_CACHE_CONTROL } from "./lib/http/response-cache";
+import { requestPipelineState } from "./lib/middleware/request-state";
 import { routes } from "./lib/routes";
 import { onRequest } from "./middleware";
 
@@ -83,9 +84,8 @@ beforeEach(() => {
 describe("ordered request middleware", () => {
   it("leaves public caching unchanged and applies private endpoint caching", async () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
-    const publicResponse = await run(
-      createContext({ path: "/about/", pattern: routes.about.pattern }),
-    );
+    const publicContext = createContext({ path: "/about/", pattern: routes.about.pattern });
+    const publicResponse = await run(publicContext);
     const endpointResponse = await run(
       createContext({
         path: `/api/courses/${offeringKey}/challenge`,
@@ -95,6 +95,7 @@ describe("ordered request middleware", () => {
     );
 
     expect(publicResponse.headers.get("Cache-Control")).toBeNull();
+    expect(publicContext.locals.routeContext).toEqual({ kind: "public" });
     expect(endpointResponse.headers.get("Cache-Control")).toBe(PRIVATE_NO_STORE_CACHE_CONTROL);
     expect(dependencies.createServerSupabaseClient).not.toHaveBeenCalled();
   });
@@ -113,6 +114,34 @@ describe("ordered request middleware", () => {
     expect(dependencies.createServerSupabaseClient).toHaveBeenCalledOnce();
     expect(dependencies.getClaims).toHaveBeenCalledOnce();
     expect(next).not.toHaveBeenCalled();
+  });
+
+  it("merges Supabase refresh headers into an authenticated page response", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    dependencies.createServerSupabaseClient.mockImplementation((context: APIContext) => ({
+      auth: {
+        getClaims: async () => {
+          const pending = requestPipelineState(context).supabaseResponseHeaders;
+          pending.set("Cache-Control", "private, no-cache, no-store, must-revalidate, max-age=0");
+          pending.set("Expires", "0");
+          pending.set("Pragma", "no-cache");
+          return { data: { claims: { sub: "user-1" } }, error: null };
+        },
+      },
+    }));
+
+    const response = await run(
+      createContext({
+        path: "/login/?next=%2Fdesk%2F",
+        pattern: routes.login.pattern,
+      }),
+    );
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe("/desk/");
+    expect(response.headers.get("Cache-Control")).toBe(PRIVATE_NO_STORE_CACHE_CONTROL);
+    expect(response.headers.get("Expires")).toBe("0");
+    expect(response.headers.get("Pragma")).toBe("no-cache");
   });
 
   it("rejects unsupported endpoint methods before entering the endpoint", async () => {
@@ -198,6 +227,7 @@ describe("ordered request middleware", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
     const locals: App.Locals = {};
     const rewrite: APIContext["rewrite"] = async (destination) => {
+      requestPipelineState({ locals }).supabaseResponseHeaders.set("Pragma", "no-cache");
       const rewrittenUrl =
         destination instanceof Request ? new URL(destination.url) : new URL(destination, origin);
       return run(
@@ -222,6 +252,8 @@ describe("ordered request middleware", () => {
 
     expect(response.status).toBe(404);
     expect(response.headers.get("X-Request-ID")).toBe(traceId);
+    expect(response.headers.get("Pragma")).toBe("no-cache");
+    expect(locals.routeContext).toEqual({ kind: "public" });
     expect(traceEvents(info)).toEqual([
       expect.objectContaining({ event: "request.start", route: "course" }),
       expect.objectContaining({ event: "request.complete", route: "course" }),

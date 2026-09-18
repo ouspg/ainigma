@@ -64,6 +64,7 @@ async function loadHomeContext(
   _route: AppPageRouteMatch,
   viewer: LoadedViewer,
 ): Promise<Response | null> {
+  const routeViewer = viewer.viewer;
   const userId = viewerUserId(viewer);
   const catalog = await loadOrServiceUnavailable(
     context,
@@ -71,16 +72,27 @@ async function loadHomeContext(
     () => loadCourseCatalogForRequest(viewer.supabase, context.request, userId),
   );
   if ("response" in catalog) return catalog.response;
-  context.locals.availableCourseOfferings = catalog.value;
 
-  if (!userId) return null;
+  if (routeViewer.kind === "anonymous") {
+    context.locals.routeContext = {
+      kind: "home",
+      viewer: routeViewer,
+      offerings: catalog.value,
+    };
+    return null;
+  }
   const profile = await loadOrServiceUnavailable(
     context,
     "supabase.rpc.get_my_profile.public_home.error",
     () => loadStudentProfile(viewer.supabase),
   );
   if ("response" in profile) return profile.response;
-  context.locals.profile = profile.value;
+  context.locals.routeContext = {
+    kind: "home",
+    viewer: routeViewer,
+    profile: profile.value,
+    offerings: catalog.value,
+  };
   return null;
 }
 
@@ -90,9 +102,11 @@ function loadGuestContext(
   viewerState: LoadedViewer,
 ): Response | null {
   const viewer = viewerState.viewer;
-  return viewer.kind === "authenticated"
-    ? context.redirect(safeNextPath(new URL(context.request.url).searchParams.get("next")))
-    : null;
+  if (viewer.kind === "authenticated") {
+    return context.redirect(safeNextPath(new URL(context.request.url).searchParams.get("next")));
+  }
+  context.locals.routeContext = { kind: "public" };
+  return null;
 }
 
 async function loadLearnerContext(
@@ -119,9 +133,13 @@ async function loadLearnerContext(
   );
   if ("response" in accountData) return accountData.response;
   const [profile, memberships, availableOfferings] = accountData.value;
-  context.locals.profile = profile;
-  context.locals.courseMemberships = memberships;
-  context.locals.availableCourseOfferings = availableOfferings;
+  context.locals.routeContext = {
+    kind: "learner",
+    viewer: viewer.viewer,
+    profile,
+    memberships,
+    offerings: availableOfferings,
+  };
   return null;
 }
 
@@ -144,11 +162,15 @@ async function loadPublicCourseContext(
   const availableOffering =
     catalog.value.find((offering) => offering.offeringKey === route.params.offeringKey) ?? null;
   if (!availableOffering) return rewriteToStatus(context, 404);
-  context.locals.availableCourseOffering = availableOffering;
-  context.locals.availableCourseOfferings = catalog.value;
 
   if (viewer.viewer.kind === "anonymous") {
-    context.locals.courseAccessState = "anonymous";
+    context.locals.routeContext = {
+      kind: "course",
+      viewer: viewer.viewer,
+      accessState: "anonymous",
+      offering: availableOffering,
+      offerings: catalog.value,
+    };
     return null;
   }
 
@@ -164,26 +186,31 @@ async function loadPublicCourseContext(
   );
   if ("response" in courseAccess) return courseAccess.response;
   const [profile, memberships, accessRequests] = courseAccess.value;
-  context.locals.profile = profile;
-  context.locals.courseMemberships = memberships;
-  context.locals.courseAccessState = getCourseAccessState(
+  context.locals.routeContext = {
+    kind: "course",
+    viewer: viewer.viewer,
+    accessState: getCourseAccessState(memberships, accessRequests, route.params.offeringKey),
+    profile,
     memberships,
-    accessRequests,
-    route.params.offeringKey,
-  );
+    offering: availableOffering,
+    offerings: catalog.value,
+  };
   return null;
 }
 
-const noRouteContext: PublicRouteContextLoader = () => null;
+const loadPublicContext: PublicRouteContextLoader = (context) => {
+  context.locals.routeContext = { kind: "public" };
+  return null;
+};
 
 /** One exhaustive policy-to-controller map; route pathnames do not appear in access logic. */
 const routeContextControllers = {
-  staticPublic: { needsViewer: false, load: noRouteContext },
+  staticPublic: { needsViewer: false, load: loadPublicContext },
   accountAwareHome: { needsViewer: true, load: loadHomeContext },
   guestOnly: { needsViewer: true, load: loadGuestContext },
   authenticatedLearner: { needsViewer: true, load: loadLearnerContext },
   publicCourse: { needsViewer: true, load: loadPublicCourseContext },
-  errorPage: { needsViewer: false, load: noRouteContext },
+  errorPage: { needsViewer: false, load: loadPublicContext },
 } as const satisfies Record<AppPageRouteMatch["profile"], RouteContextController>;
 
 function matchedPage(context: APIContext): AppPageRouteMatch | null {
@@ -199,10 +226,7 @@ export const loadViewer = defineMiddleware(async (context, next) => {
     return next();
   }
 
-  const supabase = createServerSupabaseClient({
-    request: context.request,
-    cookies: context.cookies,
-  });
+  const supabase = createServerSupabaseClient(context);
   const { data, error } = await supabase.auth.getClaims();
   const userId = error ? undefined : data?.claims?.sub;
 
@@ -219,7 +243,6 @@ export const loadViewer = defineMiddleware(async (context, next) => {
     supabase,
     viewer: userId ? { kind: "authenticated", userId } : { kind: "anonymous" },
   };
-  if (userId) context.locals.userId = userId;
   return next();
 });
 
@@ -232,5 +255,8 @@ export const loadRouteContext = defineMiddleware(async (context, next) => {
   const response = controller.needsViewer
     ? await controller.load(context, route, loadedViewer(state.viewer))
     : await controller.load(context, route);
+  if (!response && !context.locals.routeContext) {
+    throw new Error(`Route context controller ${route.profile} returned no context`);
+  }
   return response ?? next();
 });

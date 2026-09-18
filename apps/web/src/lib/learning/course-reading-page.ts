@@ -1,4 +1,5 @@
 import { getLocale, getMessages, type Locale } from "../i18n";
+import type { CourseRouteContext } from "../middleware/request-state";
 import { courseRouteTargetPath, type AppPath, type CoursePageName } from "../routes";
 import { loadCourseContentPageData, type CourseContentPageData } from "./course-content";
 import type { CourseEntry } from "./course-manifest";
@@ -41,11 +42,11 @@ export function courseReadingPageProps<Kind extends CourseEntryKind>(
 }
 
 export async function loadCourseOverviewContent(
-  locals: App.Locals,
+  context: CourseRouteContext,
   currentLocale: string | undefined,
 ) {
   const content = await loadCourseContentPageData(
-    locals,
+    context,
     (course) => course.courseDefinitionSlug,
     "course",
   );
@@ -61,12 +62,12 @@ export async function loadCourseOverviewContent(
 }
 
 export async function loadWeekReadingContent(
-  locals: App.Locals,
+  context: CourseRouteContext,
   weekSlug: string,
   currentLocale: string | undefined,
 ) {
   const content = await loadCourseContentPageData(
-    locals,
+    context,
     (course) => `${course.courseDefinitionSlug}/${weekSlug}`,
     "week",
   );
@@ -91,13 +92,13 @@ export async function loadWeekReadingContent(
 }
 
 export async function loadTaskReadingContent(
-  locals: App.Locals,
+  context: CourseRouteContext,
   weekSlug: string,
   taskSlug: string,
   currentLocale: string | undefined,
 ) {
   const content = await loadCourseContentPageData(
-    locals,
+    context,
     (course) => `${course.courseDefinitionSlug}/${weekSlug}/${taskSlug}`,
     "task",
   );
@@ -126,12 +127,12 @@ export async function loadTaskReadingContent(
 }
 
 export async function loadCoursePageReadingContent(
-  locals: App.Locals,
+  context: CourseRouteContext,
   pageName: CoursePageName,
   currentLocale: string | undefined,
 ) {
   const content = await loadCourseContentPageData(
-    locals,
+    context,
     (course) => `${course.courseDefinitionSlug}/${pageName}`,
     "course-page",
   );

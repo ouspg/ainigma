@@ -20,7 +20,6 @@ import type {
   LearnerActivity,
   StudentProfile,
 } from "../../lib/learning/types";
-import { createBrowserSupabaseClient } from "../../lib/supabase/browser";
 import { localizedPath, routes, type AppPath } from "../../lib/routes";
 import AppearanceMenu from "../islands/AppearanceMenu";
 import LocaleSwitcher from "../islands/LocaleSwitcher";
@@ -100,9 +99,21 @@ function HeaderControlsContent({
   };
 
   const signOut = async () => {
-    const supabase = createBrowserSupabaseClient();
-    const { error } = await supabase.auth.signOut();
-    if (!error) goTo(localizedPath(locale, routes.home.path()));
+    try {
+      const response = await fetch(routes.authSignOut.path(), {
+        body: "{}",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      if (response.ok) {
+        goTo(localizedPath(locale, routes.home.path()));
+        return;
+      }
+      console.error("[ainigma auth]", { event: "auth.sign_out.error", status: response.status });
+    } catch (error) {
+      console.error("[ainigma auth]", { event: "auth.sign_out.error", error });
+    }
   };
 
   return (

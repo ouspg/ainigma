@@ -8,6 +8,24 @@ let
   cfg = config.ainigma.front;
   repoRoot = ../../..;
 
+  # These invariants belong at the public edge so they cover proxied pages,
+  # API responses, errors, and static assets alike. Hide upstream copies so a
+  # browser never receives conflicting policies. HSTS intentionally applies
+  # only to each configured host; do not add includeSubDomains until every
+  # sibling hostname has a reviewed HTTPS-only contract.
+  edgeSecurityHeaders = ''
+    proxy_hide_header Strict-Transport-Security;
+    proxy_hide_header X-Content-Type-Options;
+    proxy_hide_header Referrer-Policy;
+    proxy_hide_header Permissions-Policy;
+    proxy_hide_header X-Frame-Options;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), geolocation=(), microphone=(), payment=(), usb=()" always;
+    add_header X-Frame-Options "DENY" always;
+  '';
+
   isWithin = prefix: path: path == prefix || lib.hasPrefix "${prefix}/" path;
 
   webSource = lib.cleanSourceWith {
@@ -249,8 +267,7 @@ in
             limit_conn ainigma_web_connections 256;
             limit_req_status 429;
             limit_conn_status 429;
-            add_header X-Content-Type-Options "nosniff" always;
-            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+            ${edgeSecurityHeaders}
           '';
           locations."/" = {
             proxyPass = "http://127.0.0.1:${toString cfg.webPort}";
@@ -271,6 +288,7 @@ in
             limit_conn ainigma_api_connections 256;
             limit_req_status 429;
             limit_conn_status 429;
+            ${edgeSecurityHeaders}
           '';
           locations."/" = {
             proxyPass = "http://${cfg.supabaseUpstream}";

@@ -47,6 +47,10 @@ export default defineConfig({
       fallbackType: "rewrite",
     },
   },
+  security: {
+    // Astro does not cover JSON requests; those are checked by the endpoint guard.
+    checkOrigin: true,
+  },
   vite: {
     resolve: {
       alias: {

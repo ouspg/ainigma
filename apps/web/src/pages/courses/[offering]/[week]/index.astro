@@ -1,11 +1,13 @@
 ---
 import CourseReadingPage from "../../../../components/layout/CourseReadingPage.astro";
 import { loadWeekReadingContent } from "../../../../lib/learning/course-reading-page";
+import { requireRouteContext } from "../../../../lib/middleware/request-state";
 
 export const prerender = false;
 
+const routeContext = requireRouteContext(Astro.locals.routeContext, "course");
 const content = await loadWeekReadingContent(
-  Astro.locals,
+  routeContext,
   Astro.params.week ?? "",
   Astro.currentLocale,
 );

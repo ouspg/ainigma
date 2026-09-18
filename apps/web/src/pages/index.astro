@@ -3,11 +3,13 @@ import PublicLayout from "../components/layout/PublicLayout.astro";
 import PublicHomePage from "../components/pages/PublicHomePage.astro";
 import { buildCourseCatalog } from "../lib/learning/catalog";
 import { getLocale, getMessages } from "../lib/i18n";
+import { requireRouteContext } from "../lib/middleware/request-state";
 import { routes } from "../lib/routes";
 
 export const prerender = false;
 
-const courses = buildCourseCatalog(Astro.locals.availableCourseOfferings ?? []);
+const routeContext = requireRouteContext(Astro.locals.routeContext, "home");
+const courses = buildCourseCatalog(routeContext.offerings);
 const locale = getLocale(Astro.currentLocale);
 const metadata = getMessages(locale).metadata;
 ---
@@ -17,7 +19,7 @@ const metadata = getMessages(locale).metadata;
   description={metadata.homeDescription}
   currentPath={routes.home.path()}
   {locale}
-  {...(Astro.locals.profile ? { profile: Astro.locals.profile } : {})}
+  {...("profile" in routeContext ? { profile: routeContext.profile } : {})}
 >
   <PublicHomePage {courses} {locale} />
 </PublicLayout>

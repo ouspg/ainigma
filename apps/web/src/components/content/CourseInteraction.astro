@@ -2,12 +2,13 @@
 import CourseAccessGate from "./CourseAccessGate.astro";
 import { getLocale } from "../../lib/i18n";
 import type { CourseOfferingKey } from "../../lib/learning/identifiers";
+import { requireRouteContext } from "../../lib/middleware/request-state";
 
 interface Props {
   offeringKey: CourseOfferingKey;
 }
 
-const accessState = Astro.locals.courseAccessState ?? "anonymous";
+const { accessState } = requireRouteContext(Astro.locals.routeContext, "course");
 const locale = getLocale(Astro.currentLocale);
 const { offeringKey } = Astro.props;
 ---

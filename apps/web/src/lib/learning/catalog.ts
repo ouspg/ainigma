@@ -65,10 +65,10 @@ function buildCourse(
     href: routes.courseWeek.path({ offeringKey: offering.offeringKey, week: week.slug }),
     tasks: week.tasks.map((task) => ({
       ...task,
-      href: routes.courseTask.path({
+      href: routes.courseAssignment.path({
+        assignment: task.slug,
         offeringKey: offering.offeringKey,
         week: week.slug,
-        task: task.slug,
       }),
     })),
   }));

@@ -7,8 +7,8 @@
       "entries": ["HeaderControls"],
       "initial": {
         "chunkCount": 12,
-        "rawBytes": 766345,
-        "gzipBytes": 224164,
+        "rawBytes": 536578,
+        "gzipBytes": 164880,
         "chunks": [
           "AstryxIntlProvider.js",
           "book-open.js",
@@ -27,7 +27,7 @@
       "deferred": {
         "chunkCount": 6,
         "rawBytes": 72244,
-        "gzipBytes": 20330,
+        "gzipBytes": 20331,
         "chunks": [
           "ActivityCenter.js",
           "chevron-right.js",
@@ -43,8 +43,8 @@
       "entries": ["HeaderControls"],
       "initial": {
         "chunkCount": 12,
-        "rawBytes": 766345,
-        "gzipBytes": 224164,
+        "rawBytes": 536578,
+        "gzipBytes": 164880,
         "chunks": [
           "AstryxIntlProvider.js",
           "book-open.js",
@@ -63,7 +63,7 @@
       "deferred": {
         "chunkCount": 6,
         "rawBytes": 72244,
-        "gzipBytes": 20330,
+        "gzipBytes": 20331,
         "chunks": [
           "ActivityCenter.js",
           "chevron-right.js",
@@ -79,8 +79,8 @@
       "entries": ["HeaderControls", "LearningNavigation", "DashboardAgenda"],
       "initial": {
         "chunkCount": 21,
-        "rawBytes": 844003,
-        "gzipBytes": 251462,
+        "rawBytes": 614236,
+        "gzipBytes": 192179,
         "chunks": [
           "AstryxIntlProvider.js",
           "book-open.js",
@@ -122,8 +122,8 @@
       ],
       "initial": {
         "chunkCount": 22,
-        "rawBytes": 947370,
-        "gzipBytes": 282690,
+        "rawBytes": 717603,
+        "gzipBytes": 223395,
         "chunks": [
           "AstryxIntlProvider.js",
           "book-open.js",

@@ -1,7 +1,6 @@
 import type { APIContext } from "astro";
 import { defineMiddleware } from "astro:middleware";
-import { applyRouteResponseCachePolicy } from "../auth/private-response";
-import { markPrivateNoStore } from "../http/response-cache";
+import { applyRouteResponseCachePolicy, markPrivateNoStore } from "../http/response-cache";
 import {
   addTraceHeaders,
   logRequestComplete,
@@ -15,6 +14,7 @@ import {
   requestPipelineState,
   type RequestPipelineState,
 } from "./request-state";
+import { applySupabaseResponseHeaders } from "../supabase/response-headers";
 
 function routeTraceName(resolution: AppRouteResolution): string {
   switch (resolution.status) {
@@ -38,14 +38,18 @@ function finalizeResponse(state: RequestPipelineState, response: Response): Resp
   const { route } = state;
   const cacheControlled =
     route.status === "matched" || route.status === "invalidParams"
-      ? applyRouteResponseCachePolicy(route.route, response)
+      ? applyRouteResponseCachePolicy(route.route.cache, response)
       : route.status === "methodNotAllowed" || route.status === "unregistered"
         ? markPrivateNoStore(response)
         : response;
+  const withSupabaseHeaders = applySupabaseResponseHeaders(
+    cacheControlled,
+    state.supabaseResponseHeaders,
+  );
 
   return state.trace.kind === "owner"
-    ? addTraceHeaders(cacheControlled, state.trace.value)
-    : cacheControlled;
+    ? addTraceHeaders(withSupabaseHeaders, state.trace.value)
+    : withSupabaseHeaders;
 }
 
 export const resolveRoute = defineMiddleware((context, next) => {

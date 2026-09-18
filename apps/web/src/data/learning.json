@@ -26,10 +26,10 @@
         "title": "Packet traces and protocol clues",
         "description": "Isolate the unusual exchange and document the evidence behind your conclusion.",
         "target": {
-          "route": "courseTask",
+          "route": "courseAssignment",
+          "assignment": "packet-traces",
           "offeringKey": "test-course-a-local",
-          "week": "week-01",
-          "task": "packet-traces"
+          "week": "week-01"
         },
         "estimatedMinutes": 35,
         "completedSteps": 2,
@@ -68,10 +68,10 @@
       "supporting": "35 min · 6 points",
       "dueLabel": "Today · 23:59",
       "target": {
-        "route": "courseTask",
+        "route": "courseAssignment",
+        "assignment": "packet-traces",
         "offeringKey": "test-course-a-local",
-        "week": "week-01",
-        "task": "packet-traces"
+        "week": "week-01"
       },
       "status": "in-progress"
     },
@@ -120,10 +120,10 @@
       "timeLabel": "18 minutes ago",
       "occurredAt": "2026-08-24T14:42:00+03:00",
       "target": {
-        "route": "courseTask",
+        "route": "courseAssignment",
+        "assignment": "packet-traces",
         "offeringKey": "test-course-a-local",
-        "week": "week-01",
-        "task": "packet-traces"
+        "week": "week-01"
       },
       "isUnread": true,
       "isRecent": true
@@ -137,10 +137,10 @@
       "timeLabel": "47 minutes ago",
       "occurredAt": "2026-08-24T14:13:00+03:00",
       "target": {
-        "route": "courseTask",
+        "route": "courseAssignment",
+        "assignment": "packet-traces",
         "offeringKey": "test-course-a-local",
-        "week": "week-01",
-        "task": "packet-traces"
+        "week": "week-01"
       },
       "isUnread": true,
       "isRecent": true
@@ -154,10 +154,10 @@
       "timeLabel": "2 hours ago",
       "occurredAt": "2026-08-24T13:00:00+03:00",
       "target": {
-        "route": "courseTask",
+        "route": "courseAssignment",
+        "assignment": "packet-traces",
         "offeringKey": "test-course-a-local",
-        "week": "week-01",
-        "task": "packet-traces"
+        "week": "week-01"
       },
       "isUnread": true,
       "isRecent": true

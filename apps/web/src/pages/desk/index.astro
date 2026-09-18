@@ -2,12 +2,14 @@
 import LearningLayout from "../../components/layout/LearningLayout.astro";
 import Dashboard from "../../components/pages/Dashboard.astro";
 import { loadLearningPageContext } from "../../lib/learning/page-data";
+import { requireRouteContext } from "../../lib/middleware/request-state";
 import { routes } from "../../lib/routes";
 
 export const prerender = false;
 
+const routeContext = requireRouteContext(Astro.locals.routeContext, "learner");
 const { copy, locale, shell, workspace } = await loadLearningPageContext(
-  Astro.locals,
+  routeContext,
   Astro.currentLocale,
 );
 const { metadata } = copy;

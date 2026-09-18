@@ -1,13 +1,15 @@
 ---
 import CourseReadingPage from "../../../../components/layout/CourseReadingPage.astro";
 import { loadTaskReadingContent } from "../../../../lib/learning/course-reading-page";
+import { requireRouteContext } from "../../../../lib/middleware/request-state";
 
 export const prerender = false;
 
+const routeContext = requireRouteContext(Astro.locals.routeContext, "course");
 const content = await loadTaskReadingContent(
-  Astro.locals,
+  routeContext,
   Astro.params.week ?? "",
-  Astro.params.slug ?? "",
+  Astro.params.assignment ?? "",
   Astro.currentLocale,
 );
 if (!content) return new Response("Not found", { status: 404 });

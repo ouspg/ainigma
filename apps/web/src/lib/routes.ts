@@ -123,14 +123,14 @@ function courseWeekParams(
   return offering && week ? { ...offering, week } : null;
 }
 
-function courseTaskParams(params: AstroRouteParams): {
+function courseAssignmentParams(params: AstroRouteParams): {
+  readonly assignment: string;
   readonly offeringKey: CourseOfferingKey;
-  readonly task: string;
   readonly week: string;
 } | null {
   const week = courseWeekParams(params);
-  const task = requiredParam(params, "slug");
-  return week && task ? { ...week, task } : null;
+  const assignment = requiredParam(params, "assignment");
+  return week && assignment ? { ...week, assignment } : null;
 }
 
 /**
@@ -192,6 +192,13 @@ export const routes = {
     pattern: "/auth/callback",
     methods: { GET: routePolicy("authProtocol") },
     path: () => asAppPath("/auth/callback"),
+    parseParams: noParams,
+  }),
+  authSignOut: defineRoute({
+    kind: "endpoint",
+    pattern: "/auth/sign-out",
+    methods: { POST: routePolicy("authProtocol") },
+    path: () => asAppPath("/auth/sign-out"),
     parseParams: noParams,
   }),
   authLocal: defineRoute({
@@ -264,23 +271,23 @@ export const routes = {
       asAppPath(`/courses/${encodeSegment(offeringKey)}/${encodeSegment(week)}/`),
     parseParams: courseWeekParams,
   }),
-  courseTask: defineRoute({
+  courseAssignment: defineRoute({
     kind: "page",
-    pattern: "/courses/[offering]/[week]/[...slug]",
+    pattern: "/courses/[offering]/[week]/[...assignment]",
     ...routePolicy("publicCourse"),
     path: ({
       offeringKey,
-      task,
+      assignment,
       week,
     }: {
+      assignment: string;
       offeringKey: CourseOfferingKey;
-      task: string;
       week: string;
     }) =>
       asAppPath(
-        `/courses/${encodeSegment(offeringKey)}/${encodeSegment(week)}/${encodeSubpath(task)}/`,
+        `/courses/${encodeSegment(offeringKey)}/${encodeSegment(week)}/${encodeSubpath(assignment)}/`,
       ),
-    parseParams: courseTaskParams,
+    parseParams: courseAssignmentParams,
   }),
   courseAccessRequest: defineRoute({
     kind: "endpoint",
@@ -475,7 +482,12 @@ export type CourseRouteTarget =
   | { route: "course"; offeringKey: CourseOfferingKey }
   | { route: "coursePage"; offeringKey: CourseOfferingKey; page: CoursePageName }
   | { route: "courseWeek"; offeringKey: CourseOfferingKey; week: string }
-  | { route: "courseTask"; offeringKey: CourseOfferingKey; task: string; week: string };
+  | {
+      route: "courseAssignment";
+      assignment: string;
+      offeringKey: CourseOfferingKey;
+      week: string;
+    };
 
 export function courseRouteTargetPath(target: CourseRouteTarget): AppPath {
   switch (target.route) {
@@ -487,7 +499,7 @@ export function courseRouteTargetPath(target: CourseRouteTarget): AppPath {
         : routes.courseMaterials.path(target);
     case "courseWeek":
       return routes.courseWeek.path(target);
-    case "courseTask":
-      return routes.courseTask.path(target);
+    case "courseAssignment":
+      return routes.courseAssignment.path(target);
   }
 }

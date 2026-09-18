@@ -1,4 +1,5 @@
 import { render, type RenderResult } from "astro:content";
+import type { CourseRouteContext } from "../middleware/request-state";
 import type { CoursePageData, OutlineSection } from "./catalog";
 import { buildOutlineSections } from "./catalog";
 import { getPublishedCourseEntry } from "./content-entry";
@@ -27,12 +28,11 @@ export interface CourseContentPageData<Kind extends CourseEntryKind> {
 
 /** Load an authorized course page together with its published MDX content. */
 export async function loadCourseContentPageData<Kind extends CourseEntryKind>(
-  locals: App.Locals,
+  context: CourseRouteContext,
   getEntryId: (course: CourseInfo) => string,
   kind: Kind,
 ): Promise<CourseContentPageData<Kind> | null> {
-  const page = await loadCoursePageData(locals);
-  if (!page) return null;
+  const page = await loadCoursePageData(context);
 
   const entry = await getPublishedCourseEntry(getEntryId(page.course));
   if (!entry || !isCourseEntryOfKind(entry, kind)) return null;

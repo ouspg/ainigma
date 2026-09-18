@@ -2,14 +2,14 @@
 import MultipartLabIsland from "../islands/MultipartLabIsland";
 import CourseInteraction from "./CourseInteraction.astro";
 import { getMultipartChallenge } from "../../lib/challenges/repository";
+import { requireRouteContext } from "../../lib/middleware/request-state";
 
 interface Props {
   taskId: string;
 }
 
 const { taskId } = Astro.props;
-const offering = Astro.locals.availableCourseOffering;
-if (!offering) throw new Error("Course challenges require an available course offering.");
+const { offering } = requireRouteContext(Astro.locals.routeContext, "course");
 const challenge = getMultipartChallenge(offering.courseDefinitionKey, taskId);
 ---
 

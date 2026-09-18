@@ -55,7 +55,7 @@ vp check
 - `/activity/` — persistent learner history for announcements, generated artifacts, and lab events
 - `/courses/[offering-key]/` — one offering's progress and course map
 - `/courses/[offering-key]/[week]/` — week overview for that offering
-- `/courses/[offering-key]/[week]/[task]/` — reading and interactive activity workspace
+- `/courses/[offering-key]/[week]/[assignment]/` — reading and interactive assignment workspace
 - `/courses/[offering-key]/announcements/` and `/materials/` — offering resources
 - `/login/` — Supabase GitHub OAuth entry point
 
@@ -109,6 +109,15 @@ response policy, viewer loading, and route-context loading. Page behavior is sel
 exhaustive profile-to-controller map in `lib/auth/route-access.ts`; route path strings are not
 duplicated in access logic. This is a rendering boundary, not the database authorization boundary:
 every read or mutation must still be constrained by Postgres grants, RLS, or a narrowly granted RPC.
+Rendered pages receive one discriminated `routeContext` value, so anonymous, authenticated learner,
+and course data cannot be assembled from unrelated optional fields.
+
+Explicit Astro endpoints share the small guards in `lib/http/endpoint.ts` for authentication,
+offering validation, course membership, same-origin JSON requests, and JSON error responses.
+Resource-specific authorization remains visible beside the operation and remains enforced by its
+RPC/RLS contract. Sign-out is a same-origin server endpoint and revokes only the current session.
+The request-scoped Supabase SSR adapter carries its cookie cache-safety headers through middleware
+to redirects, endpoint responses, and rendered pages without weakening a route's `no-store` policy.
 
 Course pages use the `publicCourse` profile: authored material is public, but learner workspace,
 progress, identity, and enrollment state are loaded only for an authenticated viewer. Interactive

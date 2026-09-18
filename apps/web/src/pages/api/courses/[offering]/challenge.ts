@@ -1,122 +1,49 @@
-import type { APIRoute, AstroCookies } from "astro";
+import type { APIRoute } from "astro";
 import {
-  findCourseMembership,
-  listCourseMemberships,
-  type CourseMembership,
-} from "../../../../lib/auth/course-access";
-import {
-  AssignmentRpcError,
   loadAssignmentProgress,
   setAssignmentBookmark,
   submitAssignmentAnswer,
 } from "../../../../lib/progress/assignment-progress";
 import { getChallengeFeedback } from "../../../../lib/challenges/repository";
 import { challengeSubmissionSchema } from "../../../../lib/challenges/submission";
-import { markPrivateNoStore } from "../../../../lib/http/response-cache";
 import {
-  parseCourseOfferingKey,
-  type CourseOfferingKey,
-} from "../../../../lib/learning/identifiers";
-import { createServerSupabaseClient } from "../../../../lib/supabase/server";
+  jsonResponse,
+  mapAssignmentError,
+  parseOfferingParam,
+  requireCourseMembership,
+  requireSameOriginJson,
+} from "../../../../lib/http/endpoint";
 
 export const prerender = false;
 
-interface AuthorizedChallengeRequest {
-  offeringKey: CourseOfferingKey;
-  membership: CourseMembership;
-  supabase: ReturnType<typeof createServerSupabaseClient>;
-}
+export const GET: APIRoute = async (context) => {
+  const { params, request } = context;
+  const offeringKey = parseOfferingParam(params);
+  if (!offeringKey) return jsonResponse({ error: "course_not_found" }, 404);
 
-function jsonResponse(body: object, status = 200): Response {
-  return markPrivateNoStore(
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "Content-Type": "application/json" },
-    }),
-  );
-}
-
-function assignmentErrorResponse(error: unknown): Response {
-  if (error instanceof AssignmentRpcError) {
-    const status =
-      error.rpcCode === "PT400"
-        ? 400
-        : error.rpcCode === "PT401"
-          ? 401
-          : error.rpcCode === "PT403"
-            ? 403
-            : error.rpcCode === "PT404"
-              ? 404
-              : error.rpcCode === "PT409"
-                ? 409
-                : 503;
-    return jsonResponse(
-      { error: status === 503 ? "activity_unavailable" : error.rpcMessage },
-      status,
-    );
-  }
-  console.error("[ainigma assignment]", error);
-  return jsonResponse({ error: "activity_unavailable" }, 503);
-}
-
-async function authorizeChallengeRequest(
-  cookies: AstroCookies,
-  params: Record<string, string | undefined>,
-  request: Request,
-): Promise<AuthorizedChallengeRequest | Response> {
-  const offeringValue = params.offering;
-  if (!offeringValue) return jsonResponse({ error: "course_not_found" }, 404);
-
-  let offeringKey: CourseOfferingKey;
-  try {
-    offeringKey = parseCourseOfferingKey(offeringValue);
-  } catch {
-    return jsonResponse({ error: "course_not_found" }, 404);
-  }
-
-  const supabase = createServerSupabaseClient({ request, cookies });
-  const { data: claims, error: claimsError } = await supabase.auth.getClaims();
-  if (claimsError || !claims?.claims?.sub) {
-    return jsonResponse({ error: "sign_in_required" }, 401);
-  }
-
-  let memberships;
-  try {
-    memberships = await listCourseMemberships(supabase);
-  } catch (error) {
-    return assignmentErrorResponse(error);
-  }
-  const membership = findCourseMembership(memberships, offeringKey);
-  if (!membership) return jsonResponse({ error: "course_access_required" }, 403);
-
-  return { offeringKey, membership, supabase };
-}
-
-export const GET: APIRoute = async ({ cookies, params, request }) => {
-  const authorized = await authorizeChallengeRequest(cookies, params, request);
+  const authorized = await requireCourseMembership(context, offeringKey);
   if (authorized instanceof Response) return authorized;
 
   const taskId = new URL(request.url).searchParams.get("taskId");
   if (!taskId) return jsonResponse({ error: "invalid_challenge_request" }, 400);
 
   try {
-    const progress = await loadAssignmentProgress(
-      authorized.supabase,
-      authorized.offeringKey,
-      taskId,
-    );
+    const progress = await loadAssignmentProgress(authorized.supabase, offeringKey, taskId);
     return jsonResponse({ progress });
   } catch (error) {
-    return assignmentErrorResponse(error);
+    return mapAssignmentError(error);
   }
 };
 
-export const POST: APIRoute = async ({ cookies, params, request }) => {
-  if (request.headers.get("Origin") !== new URL(request.url).origin) {
-    return jsonResponse({ error: "invalid_course_request" }, 403);
-  }
+export const POST: APIRoute = async (context) => {
+  const { params, request } = context;
+  const originError = requireSameOriginJson(request);
+  if (originError) return originError;
 
-  const authorized = await authorizeChallengeRequest(cookies, params, request);
+  const offeringKey = parseOfferingParam(params);
+  if (!offeringKey) return jsonResponse({ error: "course_not_found" }, 404);
+
+  const authorized = await requireCourseMembership(context, offeringKey);
   if (authorized instanceof Response) return authorized;
 
   let payload: unknown;
@@ -141,14 +68,14 @@ export const POST: APIRoute = async ({ cookies, params, request }) => {
   try {
     const progress = await loadAssignmentProgress(
       authorized.supabase,
-      authorized.offeringKey,
+      offeringKey,
       submission.data.taskId,
     );
 
     let isCorrect: boolean;
     if (submission.data.type === "bookmark") {
       const bookmark = await setAssignmentBookmark(authorized.supabase, {
-        offeringKey: authorized.offeringKey,
+        offeringKey,
         assignmentKey: submission.data.taskId,
         assignmentVersion: progress.assignmentVersion,
         subpartKey: submission.data.stepId,
@@ -167,7 +94,7 @@ export const POST: APIRoute = async ({ cookies, params, request }) => {
 
     const nextProgress = await loadAssignmentProgress(
       authorized.supabase,
-      authorized.offeringKey,
+      offeringKey,
       submission.data.taskId,
     );
     return jsonResponse({
@@ -176,6 +103,6 @@ export const POST: APIRoute = async ({ cookies, params, request }) => {
       progress: nextProgress,
     });
   } catch (error) {
-    return assignmentErrorResponse(error);
+    return mapAssignmentError(error);
   }
 };

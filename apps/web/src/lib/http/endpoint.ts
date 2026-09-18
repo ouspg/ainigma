@@ -1,0 +1,118 @@
+import type { APIContext } from "astro";
+import {
+  findCourseMembership,
+  listCourseMemberships,
+  type CourseMembership,
+} from "../auth/course-access";
+import { parseCourseOfferingKey, type CourseOfferingKey } from "../learning/identifiers";
+import { AssignmentRpcError } from "../progress/assignment-progress";
+import { createServerSupabaseClient } from "../supabase/server";
+
+type EndpointContext = Pick<APIContext, "cookies" | "locals" | "params" | "request">;
+type ServerSupabaseClient = ReturnType<typeof createServerSupabaseClient>;
+
+export interface AuthenticatedEndpointRequest {
+  readonly supabase: ServerSupabaseClient;
+  readonly userId: string;
+}
+
+export interface CourseMemberEndpointRequest extends AuthenticatedEndpointRequest {
+  readonly membership: CourseMembership;
+}
+
+export function jsonResponse(body: Readonly<Record<string, unknown>>, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
+function sameOriginError(request: Request): Response | null {
+  return request.headers.get("Origin") === new URL(request.url).origin
+    ? null
+    : jsonResponse({ error: "invalid_request_origin" }, 403);
+}
+
+/** Defense in depth for state-changing form endpoints covered by Astro's origin check. */
+export function requireSameOriginRequest(request: Request): Response | null {
+  return sameOriginError(request);
+}
+
+/** Astro does not apply its built-in origin check to application/json requests. */
+export function requireSameOriginJson(request: Request): Response | null {
+  const originError = sameOriginError(request);
+  if (originError) return originError;
+
+  const mediaType = request.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase();
+  return mediaType === "application/json"
+    ? null
+    : jsonResponse({ error: "json_content_type_required" }, 415);
+}
+
+export function parseOfferingParam(params: APIContext["params"]): CourseOfferingKey | null {
+  const value = params.offering;
+  if (!value) return null;
+  try {
+    return parseCourseOfferingKey(value);
+  } catch {
+    return null;
+  }
+}
+
+export async function requireAuthenticatedViewer(
+  context: EndpointContext,
+): Promise<AuthenticatedEndpointRequest | Response> {
+  const supabase = createServerSupabaseClient(context);
+  const { data, error } = await supabase.auth.getClaims();
+  const userId = error ? undefined : data?.claims?.sub;
+  return userId ? { supabase, userId } : jsonResponse({ error: "sign_in_required" }, 401);
+}
+
+export async function requireCourseMembership(
+  context: EndpointContext,
+  offeringKey: CourseOfferingKey,
+): Promise<CourseMemberEndpointRequest | Response> {
+  const authenticated = await requireAuthenticatedViewer(context);
+  if (authenticated instanceof Response) return authenticated;
+
+  try {
+    const memberships = await listCourseMemberships(authenticated.supabase);
+    const membership = findCourseMembership(memberships, offeringKey);
+    return membership
+      ? { ...authenticated, membership }
+      : jsonResponse({ error: "course_access_required" }, 403);
+  } catch (error) {
+    return mapAssignmentError(error);
+  }
+}
+
+type AssignmentErrorStatus = 400 | 401 | 403 | 404 | 409 | 503;
+
+function assignmentErrorStatus(code: string): AssignmentErrorStatus {
+  switch (code) {
+    case "PT400":
+      return 400;
+    case "PT401":
+      return 401;
+    case "PT403":
+      return 403;
+    case "PT404":
+      return 404;
+    case "PT409":
+      return 409;
+    default:
+      return 503;
+  }
+}
+
+export function mapAssignmentError(error: unknown): Response {
+  if (error instanceof AssignmentRpcError) {
+    const status = assignmentErrorStatus(error.rpcCode);
+    return jsonResponse(
+      { error: status === 503 ? "activity_unavailable" : error.rpcMessage },
+      status,
+    );
+  }
+  console.error("[ainigma assignment]", error);
+  return jsonResponse({ error: "activity_unavailable" }, 503);
+}

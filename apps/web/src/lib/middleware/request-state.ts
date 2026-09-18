@@ -1,13 +1,78 @@
 import type { APIContext } from "astro";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type {
+  AvailableCourseOffering,
+  CourseAccessState,
+  CourseMembership,
+} from "../auth/course-access";
+import type { StudentProfile } from "../learning/types";
 import type { RequestTrace } from "../observability/request-tracing";
 import type { AppRouteResolution } from "../routes";
-import type { createServerSupabaseClient } from "../supabase/server";
+import type { Database } from "../supabase/database.types";
 
-type ServerSupabaseClient = ReturnType<typeof createServerSupabaseClient>;
+type ServerSupabaseClient = SupabaseClient<Database>;
 
 export type Viewer =
   | { readonly kind: "anonymous" }
   | { readonly kind: "authenticated"; readonly userId: string };
+
+export type AnonymousViewer = Extract<Viewer, { kind: "anonymous" }>;
+export type AuthenticatedViewer = Extract<Viewer, { kind: "authenticated" }>;
+
+export type HomeRouteContext =
+  | {
+      readonly kind: "home";
+      readonly viewer: AnonymousViewer;
+      readonly offerings: readonly AvailableCourseOffering[];
+    }
+  | {
+      readonly kind: "home";
+      readonly viewer: AuthenticatedViewer;
+      readonly profile: StudentProfile;
+      readonly offerings: readonly AvailableCourseOffering[];
+    };
+
+export interface LearnerRouteContext {
+  readonly kind: "learner";
+  readonly viewer: AuthenticatedViewer;
+  readonly profile: StudentProfile;
+  readonly memberships: readonly CourseMembership[];
+  readonly offerings: readonly AvailableCourseOffering[];
+}
+
+export type CourseRouteContext =
+  | {
+      readonly kind: "course";
+      readonly viewer: AnonymousViewer;
+      readonly accessState: "anonymous";
+      readonly offering: AvailableCourseOffering;
+      readonly offerings: readonly AvailableCourseOffering[];
+    }
+  | {
+      readonly kind: "course";
+      readonly viewer: AuthenticatedViewer;
+      readonly accessState: Exclude<CourseAccessState, "anonymous">;
+      readonly profile: StudentProfile;
+      readonly memberships: readonly CourseMembership[];
+      readonly offering: AvailableCourseOffering;
+      readonly offerings: readonly AvailableCourseOffering[];
+    };
+
+export type RouteContext =
+  | { readonly kind: "public" }
+  | HomeRouteContext
+  | LearnerRouteContext
+  | CourseRouteContext;
+
+export function requireRouteContext<Kind extends RouteContext["kind"]>(
+  context: RouteContext | undefined,
+  kind: Kind,
+): Extract<RouteContext, { kind: Kind }> {
+  if (context?.kind !== kind) {
+    throw new Error(`Expected ${kind} route context, received ${context?.kind ?? "none"}`);
+  }
+  return context as Extract<RouteContext, { kind: Kind }>;
+}
 
 export type ViewerLoadState =
   | { readonly kind: "pending" }
@@ -24,6 +89,8 @@ type PipelineTrace =
   | { readonly kind: "inherited"; readonly value: RequestTrace };
 
 export interface RequestPipelineState {
+  /** Cache-safety headers emitted by the request-scoped Supabase SSR client. */
+  readonly supabaseResponseHeaders: Headers;
   readonly route: AppRouteResolution;
   trace: PipelineTrace;
   viewer: ViewerLoadState;
@@ -34,13 +101,17 @@ export function initializeRequestPipeline(
   context: APIContext,
   route: AppRouteResolution,
 ): RequestPipelineState {
-  const previousTrace = context.locals.requestPipeline?.trace;
+  const previousState = context.locals.requestPipeline;
+  const previousTrace = previousState?.trace;
   const trace =
     previousTrace?.kind === "owner" || previousTrace?.kind === "inherited"
       ? ({ kind: "inherited", value: previousTrace.value } as const)
       : ({ kind: "none" } as const);
   const state: RequestPipelineState = {
     route,
+    // A rewrite is another pipeline pass for the same response. Keep pending
+    // auth headers until the outermost pass returns the final response.
+    supabaseResponseHeaders: previousState?.supabaseResponseHeaders ?? new Headers(),
     trace,
     viewer: { kind: "pending" },
   };
@@ -48,7 +119,7 @@ export function initializeRequestPipeline(
   return state;
 }
 
-export function requestPipelineState(context: APIContext): RequestPipelineState {
+export function requestPipelineState(context: Pick<APIContext, "locals">): RequestPipelineState {
   const state = context.locals.requestPipeline;
   if (!state) throw new Error("Request pipeline state was read before route resolution");
   return state;

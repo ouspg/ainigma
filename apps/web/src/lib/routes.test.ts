@@ -57,10 +57,10 @@ describe("application route contract", () => {
     );
     expect(
       courseRouteTargetPath({
-        route: "courseTask",
+        route: "courseAssignment",
+        assignment: "lab/part 1",
         offeringKey,
         week: "week-04",
-        task: "lab/part 1",
       }),
     ).toBe("/courses/security-fundamentals-2026-spring/week-04/lab/part%201/");
     expect(localizedPath("fi", routes.course.path({ offeringKey }))).toBe(
@@ -89,15 +89,15 @@ describe("application route contract", () => {
     expect(
       matchedRoute(
         resolveAppRoute(
-          routes.courseTask.pattern,
-          { offering: offeringKey, week: "week-04", slug: "task/part-1" },
+          routes.courseAssignment.pattern,
+          { offering: offeringKey, week: "week-04", assignment: "task/part-1" },
           "GET",
         ),
       ),
     ).toMatchObject({
-      id: "courseTask",
+      id: "courseAssignment",
       profile: "publicCourse",
-      params: { offeringKey, task: "task/part-1", week: "week-04" },
+      params: { assignment: "task/part-1", offeringKey, week: "week-04" },
     });
   });
 
@@ -112,6 +112,10 @@ describe("application route contract", () => {
         resolveAppRoute(routes.courseChallenge.pattern, { offering: offeringKey }, "POST"),
       ),
     ).toMatchObject({ method: "POST", profile: "authenticatedCourseMutation" });
+    expect(matchedRoute(resolveAppRoute(routes.authSignOut.pattern, {}, "POST"))).toMatchObject({
+      method: "POST",
+      profile: "authProtocol",
+    });
 
     expect(
       resolveAppRoute(routes.courseChallenge.pattern, { offering: offeringKey }, "DELETE"),

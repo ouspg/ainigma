@@ -1,6 +1,7 @@
 import type { CoursePageData, LearningShellData } from "./catalog";
 import { getCoursePageData, getLearningShellData } from "./catalog";
 import { getLocale, getMessages, type AppMessages, type Locale } from "../i18n";
+import type { CourseRouteContext, LearnerRouteContext } from "../middleware/request-state";
 
 export interface LearningPageContext {
   copy: AppMessages;
@@ -9,36 +10,35 @@ export interface LearningPageContext {
   workspace: LearningShellData["workspace"];
 }
 
-export async function loadCoursePageData(locals: App.Locals): Promise<CoursePageData | null> {
-  const offering = locals.availableCourseOffering;
-  if (!offering) return null;
+export async function loadCoursePageData(context: CourseRouteContext): Promise<CoursePageData> {
+  if (!("profile" in context)) {
+    return getCoursePageData({
+      accessState: context.accessState,
+      availableOfferings: context.offerings,
+      offering: context.offering,
+    });
+  }
 
   return getCoursePageData({
-    accessState: locals.courseAccessState ?? "anonymous",
-    availableOfferings: locals.availableCourseOfferings ?? [offering],
-    memberships: locals.courseMemberships ?? [],
-    offering,
-    ...(locals.profile ? { profile: locals.profile } : {}),
+    accessState: context.accessState,
+    availableOfferings: context.offerings,
+    memberships: context.memberships,
+    offering: context.offering,
+    profile: context.profile,
   });
 }
 
-export async function loadLearningShellData(locals: App.Locals): Promise<LearningShellData> {
-  if (!locals.profile) {
-    throw new Error("Authenticated learner pages require a profile in Astro.locals.");
-  }
-
-  return getLearningShellData(
-    locals.profile,
-    locals.courseMemberships ?? [],
-    locals.availableCourseOfferings ?? [],
-  );
+export async function loadLearningShellData(
+  context: LearnerRouteContext,
+): Promise<LearningShellData> {
+  return getLearningShellData(context.profile, context.memberships, context.offerings);
 }
 
 export async function loadLearningPageContext(
-  locals: App.Locals,
+  context: LearnerRouteContext,
   currentLocale: string | undefined,
 ): Promise<LearningPageContext> {
-  const shell = await loadLearningShellData(locals);
+  const shell = await loadLearningShellData(context);
   const locale = getLocale(currentLocale);
   return {
     copy: getMessages(locale),

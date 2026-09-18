@@ -21,10 +21,10 @@ const courseRouteTargetSchema = z.discriminatedUnion("route", [
     week: z.string().min(1),
   }),
   z.object({
-    route: z.literal("courseTask"),
+    route: z.literal("courseAssignment"),
+    assignment: z.string().min(1),
     offeringKey: courseOfferingKeySchema,
     week: z.string().min(1),
-    task: z.string().min(1),
   }),
 ]);
 

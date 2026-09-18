@@ -15,7 +15,7 @@ select extensions.throws_ok(
   $$select private.confirm_external_course_access(
     (select id from public.courses where offering_key = 'test-course-a-local'),
     (select profile_id from private.auth_user_links
-     where auth_user_id = pg_temp.test_auth_user_id('empty_learner')),
+     where auth_user_id = pg_temp.test_auth_user_id('emptyLearner')),
     '88000001',
     'ainigma-dev-course-org',
     null,
@@ -30,7 +30,7 @@ select extensions.is(
   (select count(*)::bigint
    from public.course_memberships membership
    join private.auth_user_links link on link.profile_id = membership.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('empty_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('emptyLearner')
      and membership.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   0::bigint,
   'a member without an access request has no local course membership'
@@ -39,7 +39,7 @@ select extensions.is(
   (select count(*)::bigint
    from private.list_external_course_access_to_reconcile() access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('empty_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('emptyLearner')
      and access_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   0::bigint,
   'a member without an access request is not returned for reconciliation'
@@ -48,13 +48,13 @@ reset role;
 
 -- A pending request creates neither external access nor local membership.
 set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('pending_learner')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('pendingLearner')::text, true);
 reset role;
 select extensions.throws_ok(
   $$select private.record_external_course_access_invitation(
     (select id from public.courses where offering_key = 'test-course-a-local'),
     (select profile_id from private.auth_user_links
-     where auth_user_id = pg_temp.test_auth_user_id('pending_learner')),
+     where auth_user_id = pg_temp.test_auth_user_id('pendingLearner')),
     'external_user_id',
     '90000004',
     '99000004'
@@ -67,7 +67,7 @@ select extensions.is(
   (select count(*)::bigint
    from private.external_course_access access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and access_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   0::bigint,
   'a pending request has no external access record'
@@ -76,7 +76,7 @@ select extensions.is(
   (select count(*)::bigint
    from public.course_memberships membership
    join private.auth_user_links link on link.profile_id = membership.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and membership.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   0::bigint,
   'a pending request has no local membership'
@@ -86,7 +86,7 @@ reset role;
 -- Approval for a non-member starts invitation provisioning, but does not
 -- activate local access yet. The empty learner is the non-member fixture.
 set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('empty_learner')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('emptyLearner')::text, true);
 select public.request_course_access('test-course-a-local', 'external platform test');
 reset role;
 set local role authenticated;
@@ -101,7 +101,7 @@ select extensions.is(
   (select count(*)::bigint
    from private.list_external_course_access_to_reconcile() access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and access_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')
      and access_row.state = 'not_started'),
   1::bigint,
@@ -110,7 +110,7 @@ select extensions.is(
 select private.record_external_course_access_invitation(
   (select id from public.courses where offering_key = 'test-course-a-local'),
   (select profile_id from private.auth_user_links
-   where auth_user_id = pg_temp.test_auth_user_id('empty_learner')),
+   where auth_user_id = pg_temp.test_auth_user_id('emptyLearner')),
   'external_user_id',
   '90000003',
   '99000003'
@@ -118,7 +118,7 @@ select private.record_external_course_access_invitation(
 select extensions.is(
   (select state::text from private.external_course_access access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('empty_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('emptyLearner')
      and access_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   'invitation_pending',
   'the non-member invitation workflow starts after approval'
@@ -127,7 +127,7 @@ select extensions.throws_ok(
   $$select private.confirm_external_course_access(
     (select id from public.courses where offering_key = 'test-course-a-local'),
     (select profile_id from private.auth_user_links
-     where auth_user_id = pg_temp.test_auth_user_id('empty_learner')),
+     where auth_user_id = pg_temp.test_auth_user_id('emptyLearner')),
     '88000001',
     'ainigma-dev-course-org',
     null,
@@ -146,7 +146,7 @@ select set_config(
     select request_row.id::text
     from private.course_access_requests request_row
     join private.auth_user_links link on link.profile_id = request_row.requester_profile_id
-    where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+    where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
       and request_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')
   ),
   true
@@ -169,7 +169,7 @@ reset role;
 select private.confirm_external_course_access(
   (select id from public.courses where offering_key = 'test-course-a-local'),
   (select profile_id from private.auth_user_links
-   where auth_user_id = pg_temp.test_auth_user_id('pending_learner')),
+   where auth_user_id = pg_temp.test_auth_user_id('pendingLearner')),
   '88000001',
   'ainigma-dev-course-org',
   null,
@@ -179,7 +179,7 @@ select private.confirm_external_course_access(
 select extensions.is(
   (select state::text from private.external_course_access access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and access_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   'active',
   'an existing organization member can be confirmed after approval'
@@ -188,7 +188,7 @@ select extensions.throws_ok(
   $$select private.confirm_external_course_access(
     (select id from public.courses where offering_key = 'test-course-a-local'),
     (select profile_id from private.auth_user_links
-     where auth_user_id = pg_temp.test_auth_user_id('pending_learner')),
+     where auth_user_id = pg_temp.test_auth_user_id('pendingLearner')),
     '88000001',
     'ainigma-dev-course-org',
     '99000004',
@@ -202,14 +202,14 @@ select extensions.throws_ok(
 select extensions.ok(
   (select external_invitation_id is null from private.external_course_access access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and access_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   'an existing organization member has no invitation identifier'
 );
 select extensions.is(
   (select membership.status::text from public.course_memberships membership
    join private.auth_user_links link on link.profile_id = membership.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and membership.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   'active',
   'existing organization membership creates local course membership'
@@ -218,12 +218,12 @@ select extensions.is(
   (select membership.created_from_access_request_id
    from public.course_memberships membership
    join private.auth_user_links link on link.profile_id = membership.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and membership.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   (select access_row.access_request_id
    from private.external_course_access access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and access_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   'the local membership records its approved access request'
 );
@@ -246,7 +246,7 @@ select extensions.is(
 select private.confirm_external_course_access(
   (select id from public.courses where offering_key = 'test-course-a-local'),
   (select profile_id from private.auth_user_links
-   where auth_user_id = pg_temp.test_auth_user_id('pending_learner')),
+   where auth_user_id = pg_temp.test_auth_user_id('pendingLearner')),
   '88000001',
   'ainigma-dev-course-org',
   null,
@@ -256,7 +256,7 @@ select private.confirm_external_course_access(
 select extensions.is(
   (select count(*)::bigint from public.course_memberships membership
    join private.auth_user_links link on link.profile_id = membership.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and membership.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   1::bigint,
   'repeated confirmation does not create a duplicate membership'
@@ -264,7 +264,7 @@ select extensions.is(
 select extensions.is(
   (select count(*)::bigint from private.course_membership_events event_row
    join private.auth_user_links link on link.profile_id = event_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and event_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')
      and event_row.event_kind = 'created'
      and event_row.new_role = 'learner'
@@ -276,7 +276,7 @@ reset role;
 
 -- A rejected request never creates external access or local membership.
 set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_b')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseB')::text, true);
 select extensions.is(
   (public.request_course_access('test-course-a-local', 'rejection test') ->> 'state'),
   'pending',
@@ -294,7 +294,7 @@ reset role;
 select extensions.is(
   (select status::text from private.course_access_requests request_row
    join private.auth_user_links link on link.profile_id = request_row.requester_profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('member_course_b')
+   where link.auth_user_id = pg_temp.test_auth_user_id('memberCourseB')
      and request_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   'rejected',
   'the request remains rejected'
@@ -302,7 +302,7 @@ select extensions.is(
 select extensions.is(
   (select count(*)::bigint from private.external_course_access access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('member_course_b')
+   where link.auth_user_id = pg_temp.test_auth_user_id('memberCourseB')
      and access_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   0::bigint,
   'a rejected request has no external access'
@@ -310,7 +310,7 @@ select extensions.is(
 select extensions.is(
   (select count(*)::bigint from public.course_memberships membership
    join private.auth_user_links link on link.profile_id = membership.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('member_course_b')
+   where link.auth_user_id = pg_temp.test_auth_user_id('memberCourseB')
      and membership.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   0::bigint,
   'a rejected request has no local membership'
@@ -322,7 +322,7 @@ select extensions.is(
   private.record_external_course_access_membership_absence(
     (select id from public.courses where offering_key = 'test-course-a-local'),
     (select profile_id from private.auth_user_links
-     where auth_user_id = pg_temp.test_auth_user_id('pending_learner'))
+     where auth_user_id = pg_temp.test_auth_user_id('pendingLearner'))
   ),
   false,
   'one missing organization snapshot does not revoke access'
@@ -330,7 +330,7 @@ select extensions.is(
 select private.confirm_external_course_access(
   (select id from public.courses where offering_key = 'test-course-a-local'),
   (select profile_id from private.auth_user_links
-   where auth_user_id = pg_temp.test_auth_user_id('pending_learner')),
+   where auth_user_id = pg_temp.test_auth_user_id('pendingLearner')),
   '88000001',
   'ainigma-dev-course-org',
   null,
@@ -341,7 +341,7 @@ select extensions.is(
   (select consecutive_membership_absences::integer
    from private.external_course_access access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and access_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   0,
   'a confirmed member reappearing resets the absence counter'
@@ -350,7 +350,7 @@ select extensions.is(
   private.record_external_course_access_membership_absence(
     (select id from public.courses where offering_key = 'test-course-a-local'),
     (select profile_id from private.auth_user_links
-     where auth_user_id = pg_temp.test_auth_user_id('pending_learner'))
+     where auth_user_id = pg_temp.test_auth_user_id('pendingLearner'))
   ),
   false,
   'one missing snapshot after reappearance does not revoke access'
@@ -359,7 +359,7 @@ select extensions.is(
   private.record_external_course_access_membership_absence(
     (select id from public.courses where offering_key = 'test-course-a-local'),
     (select profile_id from private.auth_user_links
-     where auth_user_id = pg_temp.test_auth_user_id('pending_learner'))
+     where auth_user_id = pg_temp.test_auth_user_id('pendingLearner'))
   ),
   false,
   'two missing snapshots after reappearance do not revoke access'
@@ -368,7 +368,7 @@ select extensions.is(
   private.record_external_course_access_membership_absence(
     (select id from public.courses where offering_key = 'test-course-a-local'),
     (select profile_id from private.auth_user_links
-     where auth_user_id = pg_temp.test_auth_user_id('pending_learner'))
+     where auth_user_id = pg_temp.test_auth_user_id('pendingLearner'))
   ),
   true,
   'the configured third absence after reappearance revokes access'
@@ -376,7 +376,7 @@ select extensions.is(
 select extensions.is(
   (select state::text from private.external_course_access access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and access_row.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   'revoked',
   'external access is revoked after the absence threshold'
@@ -384,7 +384,7 @@ select extensions.is(
 select extensions.is(
   (select status::text from public.course_memberships membership
    join private.auth_user_links link on link.profile_id = membership.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and membership.course_id = (select id from public.courses where offering_key = 'test-course-a-local')),
   'revoked',
   'local course membership is revoked with external access'
@@ -398,7 +398,7 @@ set membership_verification = 'approval_only'
 where offering_key = 'test-course-b-local';
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('empty_learner')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('emptyLearner')::text, true);
 select extensions.is(
   (public.request_course_access('test-course-b-local', 'direct SSO request')->>'state'),
   'pending',
@@ -409,7 +409,7 @@ select extensions.is(
   (select count(*)::bigint
    from private.external_course_access access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('empty_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('emptyLearner')
      and access_row.course_id = (select id from public.courses where offering_key = 'test-course-b-local')),
   0::bigint,
   'approval-only requests do not create external access records'
@@ -426,7 +426,7 @@ select extensions.is(
   (select status::text
    from public.course_memberships membership
    join private.auth_user_links link on link.profile_id = membership.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('empty_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('emptyLearner')
      and membership.course_id = (select id from public.courses where offering_key = 'test-course-b-local')),
   'active',
   'approval-only access creates local course membership'
@@ -435,12 +435,12 @@ select extensions.is(
   (select membership.created_from_access_request_id
    from public.course_memberships membership
    join private.auth_user_links link on link.profile_id = membership.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('empty_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('emptyLearner')
      and membership.course_id = (select id from public.courses where offering_key = 'test-course-b-local')),
   (select request_row.id
    from private.course_access_requests request_row
    join private.auth_user_links link on link.profile_id = request_row.requester_profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('empty_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('emptyLearner')
      and request_row.course_id = (select id from public.courses where offering_key = 'test-course-b-local')),
   'approval-only membership records its approved request'
 );
@@ -448,7 +448,7 @@ select extensions.throws_ok(
   $$select private.record_external_course_access_invitation(
     (select id from public.courses where offering_key = 'test-course-b-local'),
     (select profile_id from private.auth_user_links
-     where auth_user_id = pg_temp.test_auth_user_id('empty_learner')),
+     where auth_user_id = pg_temp.test_auth_user_id('emptyLearner')),
     'external_user_id',
     '90000003',
     '99100003'
@@ -459,7 +459,7 @@ select extensions.throws_ok(
 );
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('empty_learner')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('emptyLearner')::text, true);
 select extensions.is(
   (public.request_my_course_repository('test-course-b-local')->>'state'),
   'queued',
@@ -499,7 +499,7 @@ where course.offering_key = 'test-course-b-local'
   and request_row.requester_profile_id = (
     select profile_id
     from private.auth_user_links
-    where auth_user_id = pg_temp.test_auth_user_id('empty_learner')
+    where auth_user_id = pg_temp.test_auth_user_id('emptyLearner')
   )
   and request_row.status = 'approved';
 select extensions.is(
@@ -516,7 +516,7 @@ select extensions.is(
       1,
       (select id from public.courses where offering_key = 'test-course-b-local'),
       (select profile_id from private.auth_user_links
-       where auth_user_id = pg_temp.test_auth_user_id('empty_learner')),
+       where auth_user_id = pg_temp.test_auth_user_id('emptyLearner')),
       'forgejo'
     )
   ),
@@ -529,7 +529,7 @@ select extensions.is(
      1,
      (select id from public.courses where offering_key = 'test-course-b-local'),
      (select profile_id from private.auth_user_links
-      where auth_user_id = pg_temp.test_auth_user_id('empty_learner')))),
+      where auth_user_id = pg_temp.test_auth_user_id('emptyLearner')))),
   'ainigma-local-emptylearner:90000003',
   'approval-only repository provisioning ignores a stale external access identity'
 );
@@ -537,7 +537,7 @@ select extensions.is(
   (select repository_name
    from private.course_repository_provisioning repository
    join private.auth_user_links link on link.profile_id = repository.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('empty_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('emptyLearner')
      and repository.course_id = (select id from public.courses where offering_key = 'test-course-b-local')),
   'submissions-test-course-b-local-ainigma-local-emptylearner',
   'approval-only repository claims keep deterministic repository naming'
@@ -568,11 +568,11 @@ select
    where auth_user_id = pg_temp.test_auth_user_id('owner'))
 from private.profile_identifiers identifier
 join private.auth_user_links link on link.profile_id = identifier.profile_id
-where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
   and identifier.kind = 'email'
   and identifier.revoked_at is null;
 set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('pending_learner')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('pendingLearner')::text, true);
 select extensions.is(
   (public.request_course_access('test-course-b-local', 'allowlist direct SSO request')->>'state'),
   'active',
@@ -583,7 +583,7 @@ select extensions.is(
   (select count(*)::bigint
    from private.external_course_access access_row
    join private.auth_user_links link on link.profile_id = access_row.profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and access_row.course_id = (select id from public.courses where offering_key = 'test-course-b-local')),
   0::bigint,
   'allowlisted approval-only access has no external access record'
@@ -592,7 +592,7 @@ select extensions.is(
   (select request_row.decision_source
    from private.course_access_requests request_row
    join private.auth_user_links link on link.profile_id = request_row.requester_profile_id
-   where link.auth_user_id = pg_temp.test_auth_user_id('pending_learner')
+   where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
      and request_row.course_id = (select id from public.courses where offering_key = 'test-course-b-local')
    order by request_row.requested_at desc
    limit 1),

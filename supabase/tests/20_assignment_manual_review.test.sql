@@ -82,7 +82,7 @@ set local role ainigma_publisher;
 select extensions.is(
   private.publish_assignment_release(
     'test-course-a-local',
-    pg_temp.test_course_release_id('test_course_a_release_1'),
+    pg_temp.test_course_release_id('test-course-a-local'),
     jsonb_build_array(
       jsonb_build_object(
         'assignment_key', 'manual-review-task',
@@ -120,7 +120,7 @@ select extensions.is(
         ))
       )
     ),
-    pg_temp.test_course_release_id('test_course_a_release_1')
+    pg_temp.test_course_release_id('test-course-a-local')
   ),
   2,
   'one publication transaction accepts manual and automatic assignments'
@@ -184,7 +184,7 @@ select extensions.is(
 );
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
 select public.request_assignment_generation(
   current_setting('ainigma_manual_review.manual_assignment_id')::uuid,
   '1.0.0',
@@ -362,7 +362,7 @@ select extensions.is(
 reset role;
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
 select extensions.is(
   (
     select current_points_awarded_numerator || '/' || current_points_awarded_denominator
@@ -430,7 +430,7 @@ select extensions.is(
 reset role;
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
 select extensions.is(
   (
     select earned_points_numerator || '/' || earned_points_denominator
@@ -522,7 +522,7 @@ select extensions.ok(
     )::uuid
       and profile_id = (
         select profile_id from private.auth_user_links
-        where auth_user_id = pg_temp.test_auth_user_id('member_course_a')
+        where auth_user_id = pg_temp.test_auth_user_id('memberCourseA')
       )
   ),
   'an incomplete review unlocks generation for revision'
@@ -530,7 +530,7 @@ select extensions.ok(
 -- A second learner supplies an unreviewed manual answer for retention and
 -- archived-offering checks without disturbing the first learner's review trail.
 set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_both_courses')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberBothCourses')::text, true);
 select public.request_assignment_generation(
   current_setting('ainigma_manual_review.manual_assignment_id')::uuid,
   '1.0.0',

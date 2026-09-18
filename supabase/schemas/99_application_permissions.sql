@@ -7,67 +7,129 @@
 -- Internal tables are never directly exposed. These policies let trusted
 -- database functions access them without granting browser roles any access.
 
--- Enable RLS on every private application table.
-alter table private.course_access_requests enable row level security;
-alter table private.course_roster_allowlist enable row level security;
-alter table private.external_course_access enable row level security;
-alter table private.course_repository_provisioning enable row level security;
-alter table private.external_platform_webhook_events enable row level security;
-alter table private.assignment_definitions enable row level security;
-alter table private.assignment_versions enable row level security;
-alter table private.assignment_version_subparts enable row level security;
-alter table private.course_release_assignments enable row level security;
-alter table private.assignment_groups enable row level security;
-alter table private.assignment_group_learner_extensions enable row level security;
-alter table private.assignment_group_deadline_events enable row level security;
-alter table private.assignments enable row level security;
-alter table private.worker_hosts enable row level security;
-alter table private.worker_assignment_support enable row level security;
-alter table private.assignment_learner_states enable row level security;
-alter table private.assignment_generations enable row level security;
-alter table private.assignment_generation_operations enable row level security;
-alter table private.assignment_generation_artifacts enable row level security;
-alter table private.assignment_vm_capacity enable row level security;
-alter table private.assignment_vm_instances enable row level security;
-alter table private.assignment_vm_control_operations enable row level security;
-alter table private.assignment_bookmarks enable row level security;
-alter table private.assignment_verifier_peppers enable row level security;
-alter table private.assignment_verifiers enable row level security;
-alter table private.assignment_submissions enable row level security;
-alter table private.assignment_submission_answers enable row level security;
-alter table private.assignment_grading_events enable row level security;
-alter table private.assignment_subpart_progress enable row level security;
+-- pg-delta requires explicit declarations for deterministic migrations. The
+-- catalog-driven security-invariant test fails if a future table is omitted.
+alter table public.profiles enable row level security;
+alter table public.profiles force row level security;
+alter table public.courses enable row level security;
+alter table public.courses force row level security;
+alter table public.course_memberships enable row level security;
+alter table public.course_memberships force row level security;
 
--- Force RLS so even table owners cannot bypass these policies accidentally.
+alter table private.auth_user_links enable row level security;
+alter table private.auth_user_links force row level security;
+alter table private.profile_identifiers enable row level security;
+alter table private.profile_identifiers force row level security;
+alter table private.course_definition_releases enable row level security;
+alter table private.course_definition_releases force row level security;
+alter table private.course_definition_external_groups enable row level security;
+alter table private.course_definition_external_groups force row level security;
+alter table private.course_definition_external_email_domains enable row level security;
+alter table private.course_definition_external_email_domains force row level security;
+alter table private.course_membership_events enable row level security;
+alter table private.course_membership_events force row level security;
+alter table private.course_access_requests enable row level security;
 alter table private.course_access_requests force row level security;
+alter table private.course_roster_allowlist enable row level security;
 alter table private.course_roster_allowlist force row level security;
+alter table private.external_course_access enable row level security;
 alter table private.external_course_access force row level security;
+alter table private.course_repository_provisioning enable row level security;
 alter table private.course_repository_provisioning force row level security;
+alter table private.external_platform_webhook_events enable row level security;
 alter table private.external_platform_webhook_events force row level security;
+alter table private.assignment_definitions enable row level security;
 alter table private.assignment_definitions force row level security;
+alter table private.assignment_versions enable row level security;
 alter table private.assignment_versions force row level security;
+alter table private.assignment_version_subparts enable row level security;
 alter table private.assignment_version_subparts force row level security;
+alter table private.course_release_assignments enable row level security;
 alter table private.course_release_assignments force row level security;
+alter table private.assignment_groups enable row level security;
 alter table private.assignment_groups force row level security;
+alter table private.assignment_group_learner_extensions enable row level security;
 alter table private.assignment_group_learner_extensions force row level security;
+alter table private.assignment_group_deadline_events enable row level security;
 alter table private.assignment_group_deadline_events force row level security;
+alter table private.assignments enable row level security;
 alter table private.assignments force row level security;
+alter table private.worker_hosts enable row level security;
 alter table private.worker_hosts force row level security;
+alter table private.worker_assignment_support enable row level security;
 alter table private.worker_assignment_support force row level security;
+alter table private.assignment_learner_states enable row level security;
 alter table private.assignment_learner_states force row level security;
+alter table private.assignment_generations enable row level security;
 alter table private.assignment_generations force row level security;
+alter table private.assignment_generation_operations enable row level security;
 alter table private.assignment_generation_operations force row level security;
+alter table private.assignment_generation_artifacts enable row level security;
 alter table private.assignment_generation_artifacts force row level security;
+alter table private.assignment_generation_outputs enable row level security;
+alter table private.assignment_generation_outputs force row level security;
+alter table private.assignment_request_limits enable row level security;
+alter table private.assignment_request_limits force row level security;
+alter table private.assignment_vm_capacity enable row level security;
 alter table private.assignment_vm_capacity force row level security;
+alter table private.assignment_vm_instances enable row level security;
 alter table private.assignment_vm_instances force row level security;
+alter table private.assignment_vm_control_operations enable row level security;
 alter table private.assignment_vm_control_operations force row level security;
+alter table private.assignment_bookmarks enable row level security;
 alter table private.assignment_bookmarks force row level security;
+alter table private.assignment_verifier_peppers enable row level security;
 alter table private.assignment_verifier_peppers force row level security;
+alter table private.assignment_verifiers enable row level security;
 alter table private.assignment_verifiers force row level security;
+alter table private.assignment_submissions enable row level security;
 alter table private.assignment_submissions force row level security;
+alter table private.assignment_submission_answers enable row level security;
 alter table private.assignment_submission_answers force row level security;
+alter table private.assignment_grading_events enable row level security;
 alter table private.assignment_grading_events force row level security;
+alter table private.assignment_subpart_progress enable row level security;
 alter table private.assignment_subpart_progress force row level security;
+
+create policy auth_user_links_function_access
+on private.auth_user_links
+for all to ainigma_function_owner
+using (true) with check (true);
+
+create policy profile_identifiers_function_access
+on private.profile_identifiers
+for all to ainigma_function_owner
+using (true) with check (true);
+
+create policy course_definition_releases_function_access
+on private.course_definition_releases
+for all to ainigma_function_owner
+using (true) with check (true);
+
+create policy course_definition_external_groups_function_access
+on private.course_definition_external_groups
+for all to ainigma_function_owner
+using (true) with check (true);
+
+create policy course_definition_external_email_domains_function_access
+on private.course_definition_external_email_domains
+for all to ainigma_function_owner
+using (true) with check (true);
+
+create policy course_definition_external_groups_worker_read
+on private.course_definition_external_groups
+for select to ainigma_external_provisioning_worker
+using (true);
+
+create policy course_definition_external_email_domains_worker_read
+on private.course_definition_external_email_domains
+for select to ainigma_external_provisioning_worker
+using (true);
+
+create policy course_membership_events_function_access
+on private.course_membership_events
+for all to ainigma_function_owner
+using (true) with check (true);
 
 create policy course_access_requests_function_access
 on private.course_access_requests
@@ -216,6 +278,10 @@ using (true) with check (true);
 -- ============================================================================
 -- FUNCTION OWNER RELATION ACCESS
 -- This NOLOGIN role receives only the relation privileges required by the SECURITY DEFINER functions it owns.
+grant select on private.auth_users, private.auth_identities to ainigma_function_owner;
+grant select, insert, update on public.profiles to ainigma_function_owner;
+grant select, insert on private.auth_user_links to ainigma_function_owner;
+grant select, insert, update on private.profile_identifiers to ainigma_function_owner;
 grant select, insert on private.course_definition_releases to ainigma_function_owner;
 grant select on private.course_definition_external_groups to ainigma_function_owner;
 grant select on private.course_definition_external_email_domains to ainigma_function_owner;
@@ -262,6 +328,18 @@ grant execute on function vault._crypto_aead_det_decrypt(bytea, bytea, bigint, b
 
 -- ============================================================================
 -- SECURITY DEFINER FUNCTION OWNERSHIP
+alter function private.ensure_auth_user_profile(uuid) owner to ainigma_function_owner;
+alter function private.handle_auth_user_created() owner to ainigma_function_owner;
+alter function private.handle_auth_identity_changed() owner to ainigma_function_owner;
+alter function private.upsert_verified_identifier(uuid, private.profile_identifier_kind, text, integer, text, timestamptz, uuid, text) owner to ainigma_function_owner;
+alter function private.unique_active_profile_identifier(uuid, private.profile_identifier_kind, text) owner to ainigma_function_owner;
+alter function private.sync_auth_identity(uuid) owner to ainigma_function_owner;
+alter function private.reconcile_auth_users() owner to ainigma_function_owner;
+alter function private.reconcile_auth_identities() owner to ainigma_function_owner;
+alter function private.report_identity_anomalies() owner to ainigma_function_owner;
+alter function private.current_profile_id() owner to ainigma_function_owner;
+alter function public.get_my_profile() owner to ainigma_function_owner;
+alter function public.update_my_profile(text) owner to ainigma_function_owner;
 alter function private.start_external_course_access(uuid) owner to ainigma_function_owner;
 alter function private.schedule_course_repository() owner to ainigma_function_owner;
 revoke all on function private.schedule_course_repository() from public, anon, authenticated, service_role, ainigma_maintenance;
@@ -317,6 +395,7 @@ alter function private.valid_assignment_labels(jsonb) owner to ainigma_function_
 alter function private.valid_assignment_semver_range(text) owner to ainigma_function_owner;
 alter function private.valid_assignment_semver(text) owner to ainigma_function_owner;
 alter function private.valid_sha256_hex(text) owner to ainigma_function_owner;
+alter function private.valid_worker_lease_seconds(integer) owner to ainigma_function_owner;
 alter function private.register_assignment_definition(text, text) owner to ainigma_function_owner;
 alter function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) owner to ainigma_function_owner;
 alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode) owner to ainigma_function_owner;
@@ -363,16 +442,12 @@ grant execute on function private.claim_next_assignment_work(uuid, text, integer
 grant execute on function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, bigint, jsonb)
   to ainigma_artifact_builder;
 grant execute on function public.get_my_assignment_outputs(uuid) to authenticated;
-alter table private.assignment_generation_outputs enable row level security;
-alter table private.assignment_generation_outputs force row level security;
 create policy assignment_generation_outputs_function_access on private.assignment_generation_outputs
 for all to ainigma_function_owner using (true) with check (true);
 grant select, insert on private.assignment_generation_outputs to ainigma_function_owner;
 revoke all on private.assignment_generation_outputs from public, anon, authenticated, service_role;
 alter function private.consume_assignment_request_limit(uuid, uuid) owner to ainigma_function_owner;
 revoke all on function private.consume_assignment_request_limit(uuid, uuid) from public;
-alter table private.assignment_request_limits enable row level security;
-alter table private.assignment_request_limits force row level security;
 create policy assignment_request_limits_function_access on private.assignment_request_limits
 for all to ainigma_function_owner using (true) with check (true);
 grant select, insert, update on private.assignment_request_limits to ainigma_function_owner;
@@ -408,6 +483,7 @@ revoke all on function private.assignment_subpart_scores(uuid, uuid, uuid),
   private.reduce_rational(numeric, numeric),
   private.weighted_points(numeric, numeric, numeric, numeric, numeric, numeric),
   private.add_rational(private.rational_value, numeric, numeric),
+  private.rational_sum(numeric, numeric),
   private.parse_exact_fraction_input(jsonb),
   private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode),
   private.parse_assignment_subpart_input(jsonb), private.assignment_progress_status(integer, integer, boolean),
@@ -460,6 +536,18 @@ alter function private.fail_assignment_artifact_build(uuid, uuid, text) owner to
 -- Remove PostgreSQL's default PUBLIC EXECUTE privilege before adding explicit
 -- grants below. This keeps every function's caller set auditable.
 revoke all on function
+  private.set_updated_at(),
+  private.request_auth_user_id(),
+  private.ensure_auth_user_profile(uuid),
+  private.handle_auth_user_created(),
+  private.handle_auth_identity_changed(),
+  private.upsert_verified_identifier(uuid, private.profile_identifier_kind, text, integer, text, timestamptz, uuid, text),
+  private.unique_active_profile_identifier(uuid, private.profile_identifier_kind, text),
+  private.sync_auth_identity(uuid),
+  private.reconcile_auth_users(),
+  private.reconcile_auth_identities(),
+  private.report_identity_anomalies(),
+  private.current_profile_id(),
   private.reject_mutation(),
   private.has_course_role(uuid, private.course_membership_role[]),
   private.can_view_profile(uuid),
@@ -500,6 +588,7 @@ revoke all on function
   private.valid_assignment_capabilities(private.assignment_capability[]),
   private.valid_assignment_labels(jsonb),
   private.valid_assignment_semver_range(text),
+  private.valid_worker_lease_seconds(integer),
   private.register_assignment_definition(text, text),
   private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text),
   private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode),
@@ -562,12 +651,14 @@ from public, anon, authenticated, service_role, ainigma_maintenance,
 
 -- ============================================================================
 -- AUTHENTICATED BROWSER API
+grant execute on function private.request_auth_user_id() to ainigma_function_owner;
 grant execute on function private.current_profile_id() to authenticated;
 grant execute on function private.has_course_role(uuid, private.course_membership_role[]) to authenticated;
 grant execute on function private.can_view_profile(uuid) to authenticated;
 grant execute on function public.add_course_roster_allowlist_entry(text, text, text) to authenticated;
 -- ============================================================================
 -- GENERAL MAINTENANCE API
+grant usage on schema private to ainigma_maintenance;
 grant execute on function private.ensure_auth_user_profile(uuid) to ainigma_maintenance;
 grant execute on function private.sync_auth_identity(uuid) to ainigma_maintenance;
 grant execute on function private.reconcile_auth_users() to ainigma_maintenance;
@@ -728,15 +819,8 @@ to authenticated;
 
 -- ============================================================================
 -- PUBLIC TABLE RLS
--- Enable RLS before defining the public relation policies.
-alter table public.profiles enable row level security;
-alter table public.courses enable row level security;
-alter table public.course_memberships enable row level security;
-
--- Force RLS so relation owners cannot bypass the public access model.
-alter table public.profiles force row level security;
-alter table public.courses force row level security;
-alter table public.course_memberships force row level security;
+-- RLS is already enabled and forced for every public table by the catalog
+-- guard above; the following policies define the reviewed browser access.
 
 -- Function-owner policies allow trusted functions to access public relations
 -- without recursive browser policies or BYPASSRLS.

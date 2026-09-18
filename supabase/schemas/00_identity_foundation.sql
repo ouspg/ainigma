@@ -28,36 +28,6 @@ alter default privileges for role postgres in schema private
 alter default privileges for role postgres in schema private
   revoke execute on functions from public, anon, authenticated, service_role;
 
-do $roles$
-declare
-  v_role record;
-begin
-  if not exists (select 1 from pg_roles where rolname = 'ainigma_function_owner') then
-    create role ainigma_function_owner nologin noinherit;
-  end if;
-
-  if not exists (select 1 from pg_roles where rolname = 'ainigma_maintenance') then
-    create role ainigma_maintenance nologin noinherit;
-  end if;
-
-  for v_role in
-    select role_row.*
-    from pg_roles as role_row
-    where role_row.rolname in ('ainigma_function_owner', 'ainigma_maintenance')
-  loop
-    if v_role.rolcanlogin
-      or v_role.rolsuper
-      or v_role.rolcreatedb
-      or v_role.rolcreaterole
-      or v_role.rolreplication
-      or v_role.rolbypassrls
-    then
-      raise exception 'role % has unsafe attributes', v_role.rolname;
-    end if;
-  end loop;
-end
-$roles$;
-
 -- This durable privilege is bootstrapped in roles.sql before migrations run.
 -- The role cannot log in; postgres remains the owner of both schemas.
 grant usage, create on schema public, private to ainigma_function_owner;
@@ -82,9 +52,6 @@ select
   identity_row.created_at,
   identity_row.updated_at
 from auth.identities as identity_row;
-
-revoke all on private.auth_users, private.auth_identities
-  from public, anon, authenticated, service_role, ainigma_maintenance;
 
 create table public.profiles (
   id uuid primary key default gen_random_uuid(),
@@ -675,52 +642,3 @@ $function$;
 create trigger on_auth_identity_changed
   after insert or update of provider_id, identity_data, provider on auth.identities
   for each row execute function private.handle_auth_identity_changed();
-
--- The function owner's table access is constrained by explicit grants;
--- browser access is granted by the authorization schema.
-grant select on private.auth_users, private.auth_identities to ainigma_function_owner;
-grant select, insert, update on public.profiles to ainigma_function_owner;
-grant select, insert on private.auth_user_links to ainigma_function_owner;
-grant select, insert, update on private.profile_identifiers to ainigma_function_owner;
-
-alter function private.ensure_auth_user_profile(uuid) owner to ainigma_function_owner;
-alter function private.handle_auth_user_created() owner to ainigma_function_owner;
-alter function private.handle_auth_identity_changed() owner to ainigma_function_owner;
-alter function private.upsert_verified_identifier(uuid, private.profile_identifier_kind, text, integer, text, timestamptz, uuid, text) owner to ainigma_function_owner;
-alter function private.unique_active_profile_identifier(uuid, private.profile_identifier_kind, text) owner to ainigma_function_owner;
-alter function private.sync_auth_identity(uuid) owner to ainigma_function_owner;
-alter function private.reconcile_auth_users() owner to ainigma_function_owner;
-alter function private.reconcile_auth_identities() owner to ainigma_function_owner;
-alter function private.report_identity_anomalies() owner to ainigma_function_owner;
-alter function private.current_profile_id() owner to ainigma_function_owner;
-alter function public.get_my_profile() owner to ainigma_function_owner;
-alter function public.update_my_profile(text) owner to ainigma_function_owner;
-
--- Maintenance is a NOLOGIN capability role used explicitly by trusted operators
--- or the future control plane.
-grant usage on schema private to ainigma_maintenance;
-
-revoke all on function
-  private.set_updated_at(),
-  private.request_auth_user_id()
-from public, anon, authenticated, service_role, ainigma_maintenance;
-grant execute on function private.request_auth_user_id() to ainigma_function_owner;
-
-revoke all on function
-  private.ensure_auth_user_profile(uuid),
-  private.handle_auth_user_created(),
-  private.handle_auth_identity_changed(),
-  private.upsert_verified_identifier(uuid, private.profile_identifier_kind, text, integer, text, timestamptz, uuid, text),
-  private.unique_active_profile_identifier(uuid, private.profile_identifier_kind, text),
-  private.sync_auth_identity(uuid),
-  private.reconcile_auth_users(),
-  private.reconcile_auth_identities(),
-  private.report_identity_anomalies(),
-  private.current_profile_id()
-from public, anon, authenticated, service_role, ainigma_maintenance;
-
-grant execute on function private.ensure_auth_user_profile(uuid) to ainigma_maintenance;
-grant execute on function private.sync_auth_identity(uuid) to ainigma_maintenance;
-grant execute on function private.reconcile_auth_users() to ainigma_maintenance;
-grant execute on function private.reconcile_auth_identities() to ainigma_maintenance;
-grant execute on function private.report_identity_anomalies() to ainigma_maintenance;

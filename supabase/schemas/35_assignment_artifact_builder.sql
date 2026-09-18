@@ -35,7 +35,7 @@ begin
   where target.operation_id = p_operation_id;
 
   if p_operation_id is null or p_process_generation is null
-    or p_lease_seconds is null or p_lease_seconds not between 30 and 3600
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
   then
     raise sqlstate 'PT400' using message = 'invalid_artifact_build_claim';
   end if;
@@ -192,7 +192,7 @@ begin
   where target.operation_id = p_operation_id;
 
   if p_operation_id is null or p_lease_token is null
-    or p_lease_seconds is null or p_lease_seconds not between 30 and 3600
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
   then
     raise sqlstate 'PT400' using message = 'invalid_artifact_build_renewal';
   end if;

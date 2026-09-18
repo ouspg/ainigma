@@ -223,10 +223,12 @@ Do not pass `--include-seed` for production. `seed.sql` is for local/test data.
 
 ## Access and RLS audit
 
-The read-only [audit_access.sql](./audit_access.sql) query reports effective schema, table/view,
-sequence, and function privileges for `anon`, `authenticated`, `service_role`, and the two
-application roles. It also reports RLS status, policies, role attributes, role memberships, and
-default privileges. Effective privileges include access inherited through `PUBLIC`.
+The read-only [audit_access.sql](./audit_access.sql) query discovers every non-system schema and
+every `ainigma_*` capability role from PostgreSQL's catalogs. It reports effective schema,
+relation, column, sequence, and function privileges for those roles and the Supabase API
+roles. It also reports RLS status, policies, role attributes, role memberships, and default
+privileges. Effective privileges include access inherited through `PUBLIC`; column-only grants are
+reported even when there is no table-level grant.
 
 ```sh
 # Local database
@@ -243,6 +245,11 @@ vp exec supabase db advisors --linked --type security --level info
 vp exec supabase db dump --local --role-only
 rg -n '^\[api\]|^schemas\s*=' supabase/config.toml
 ```
+
+The inventory is intentionally comprehensive and does not decide whether a grant is expected.
+`tests/21_database_security_invariants.test.sql` is the enforcing counterpart: it discovers
+application tables and roles from the catalogs and fails `vp run supabase:test:db` when the
+deny-by-default, RLS, role-attribute, function-hardening, or capability-role invariants drift.
 
 The current API exposure is configured in `config.toml`: `public` and `graphql_public` are
 exposed; `private` is not. Public functions with effective `EXECUTE` access are candidates for

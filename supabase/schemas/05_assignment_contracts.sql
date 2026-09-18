@@ -29,6 +29,15 @@ as $function$
   );
 $function$;
 
+-- Worker leases share one bounded retry/recovery contract across artifact and
+-- VM operations. Keep the bound here instead of copying it into each RPC.
+create function private.valid_worker_lease_seconds(p_lease_seconds integer)
+returns boolean
+language sql immutable set search_path = ''
+as $function$
+  select coalesce(p_lease_seconds between 30 and 3600, false);
+$function$;
+
 create function private.valid_reduced_fraction(
   p_numerator integer,
   p_denominator integer

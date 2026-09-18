@@ -8,36 +8,26 @@ stable
 security definer
 set search_path = ''
 as $function$
-  select auth_user.id
-  from (
-    values
-      ('empty_learner', 'empty-learner@local.ainigma'),
-      ('pending_learner', 'pending-learner@local.ainigma'),
-      ('member_course_a', 'learner-a@local.ainigma'),
-      ('member_course_b', 'learner-b@local.ainigma'),
-      ('member_both_courses', 'learner-both@local.ainigma'),
-      ('instructor', 'instructor@local.ainigma'),
-      ('owner', 'owner@local.ainigma')
-  ) as persona(persona_key, email)
-  join auth.users as auth_user on auth_user.email = persona.email
-  where persona.persona_key = p_persona_key;
+  select identity_row.user_id
+  from auth.identities as identity_row
+  where identity_row.provider = 'github'
+    and identity_row.identity_data ->> 'user_name' = 'ainigma-local-' || p_persona_key;
 $function$;
 
-create or replace function pg_temp.test_course_release_id(p_release_key text)
+-- Snapshot seeded offering releases before a test mutates an offering. The
+-- lookup stays tied to seed semantics without copying release UUIDs or refs.
+create temporary table test_seed_course_releases on commit drop as
+select course.offering_key, course.course_definition_release_id
+from public.courses as course;
+
+create or replace function pg_temp.test_course_release_id(p_offering_key text)
 returns uuid
 language sql
 stable
 security definer
 set search_path = ''
 as $function$
-  select release.id
-  from (
-    values
-      ('test_course_a_release_1', 'ainigma-dev:test-course-a:release-1'),
-      ('test_course_b_release_1', 'ainigma-dev:test-course-b:release-1'),
-      ('hardware_security_release_1', 'ainigma-dev:software-hardware-security:release-1')
-  ) as fixture(release_key, artifact_ref)
-  join private.course_definition_releases as release
-    on release.artifact_ref = fixture.artifact_ref
-  where fixture.release_key = p_release_key;
+  select fixture.course_definition_release_id
+  from pg_temp.test_seed_course_releases as fixture
+  where fixture.offering_key = p_offering_key;
 $function$;

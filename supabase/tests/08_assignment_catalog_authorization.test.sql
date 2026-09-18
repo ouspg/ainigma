@@ -149,7 +149,7 @@ select extensions.throws_ok(
 
 select extensions.is(
   private.publish_course_release_assignments(
-    pg_temp.test_course_release_id('test_course_a_release_1'),
+    pg_temp.test_course_release_id('test-course-a-local'),
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one',
       'assignment_version', '1.0.0'
@@ -160,7 +160,7 @@ select extensions.is(
 );
 select extensions.is(
   private.publish_course_release_assignments(
-    pg_temp.test_course_release_id('test_course_a_release_1'),
+    pg_temp.test_course_release_id('test-course-a-local'),
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one',
       'assignment_version', '1.0.0'
@@ -214,18 +214,18 @@ select set_config(
 );
 select set_config(
   'ainigma_assignment_test.member_a_profile_id',
-  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('member_course_a')),
+  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('memberCourseA')),
   true
 );
 select set_config(
   'ainigma_assignment_test.member_b_profile_id',
-  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('member_course_b')),
+  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('memberCourseB')),
   true
 );
 set role ainigma_maintenance;
 select private.branch_course_offering(
   'test-course-a-second-local',
-  pg_temp.test_course_release_id('test_course_a_release_1'),
+  pg_temp.test_course_release_id('test-course-a-local'),
   'TEST-A2',
   current_setting('ainigma_assignment_test.owner_profile_id')::uuid
 );
@@ -337,7 +337,7 @@ select extensions.throws_ok(
 
 reset role;
 set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
 select extensions.throws_ok(
   $$select * from public.extend_assignment_group_deadline(
     'test-course-a-local', 'week-1', '2099-01-05T00:00:00Z',

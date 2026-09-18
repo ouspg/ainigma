@@ -130,7 +130,7 @@ select extensions.ok(
 );
 select extensions.is(
   private.publish_course_release_assignments(
-    pg_temp.test_course_release_id('test_course_a_release_1'),
+    pg_temp.test_course_release_id('test-course-a-local'),
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'staff-review-one',
       'assignment_version', '1.0.0'
@@ -178,7 +178,7 @@ select set_config(
   (
     select link.profile_id::text
     from private.auth_user_links as link
-    where link.auth_user_id = pg_temp.test_auth_user_id('member_course_a')
+    where link.auth_user_id = pg_temp.test_auth_user_id('memberCourseA')
   ),
   true
 );
@@ -202,7 +202,7 @@ select set_config(
 );
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
 select public.request_assignment_generation(
   current_setting('ainigma_staff_test.assignment_id')::uuid,
   '1.0.0',
@@ -428,7 +428,7 @@ select extensions.is(
   'an instructor can review submissions in the same offering'
 );
 
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_grades(
     'test-course-a-local', 'staff-review-one', null, 10
@@ -445,7 +445,7 @@ select extensions.throws_ok(
   'course_not_found',
   'learners cannot use the staff submission review boundary'
 );
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_b')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseB')::text, true);
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_grades(
     'test-course-a-local', 'staff-review-one', null, 10

@@ -4,39 +4,49 @@
 alter role postgres set plpgsql.extra_errors = 'all';
 
 do $roles$
+declare
+  v_role_name name;
+  v_role pg_catalog.pg_roles%rowtype;
 begin
-  if not exists (select 1 from pg_roles where rolname = 'ainigma_function_owner') then
-    create role ainigma_function_owner nologin noinherit;
-  end if;
+  for v_role_name in
+    select role_name
+    from (values
+      ('ainigma_function_owner'::name),
+      ('ainigma_maintenance'::name),
+      ('ainigma_external_provisioning_worker'::name),
+      ('ainigma_publisher'::name),
+      ('ainigma_artifact_builder'::name),
+      ('ainigma_vm_worker'::name)
+    ) as application_roles(role_name)
+  loop
+    if not exists (select 1 from pg_roles where rolname = v_role_name) then
+      execute format('create role %I nologin noinherit', v_role_name);
+    end if;
 
-  if not exists (select 1 from pg_roles where rolname = 'ainigma_maintenance') then
-    create role ainigma_maintenance nologin noinherit;
-  end if;
+    select role_row.*
+    into strict v_role
+    from pg_catalog.pg_roles as role_row
+    where role_row.rolname = v_role_name;
 
-  if not exists (select 1 from pg_roles where rolname = 'ainigma_external_provisioning_worker') then
-    create role ainigma_external_provisioning_worker nologin noinherit;
-  end if;
+    -- The Supabase migration role cannot safely rewrite privileged role
+    -- attributes. Fail closed if an operator changed this contract out of
+    -- band; deployment must not continue with an over-privileged role.
+    if v_role.rolsuper
+      or v_role.rolinherit
+      or v_role.rolcreaterole
+      or v_role.rolcreatedb
+      or v_role.rolcanlogin
+      or v_role.rolreplication
+      or v_role.rolbypassrls
+    then
+      raise check_violation using
+        message = format('role_%s_has_unsafe_attributes', v_role_name);
+    end if;
 
-  if not exists (select 1 from pg_roles where rolname = 'ainigma_publisher') then
-    create role ainigma_publisher nologin noinherit;
-  end if;
-
-  if not exists (select 1 from pg_roles where rolname = 'ainigma_artifact_builder') then
-    create role ainigma_artifact_builder nologin noinherit;
-  end if;
-
-  if not exists (select 1 from pg_roles where rolname = 'ainigma_vm_worker') then
-    create role ainigma_vm_worker nologin noinherit;
-  end if;
+    execute format('grant %I to postgres', v_role_name);
+  end loop;
 end
 $roles$;
-
-grant ainigma_function_owner to postgres;
-grant ainigma_maintenance to postgres;
-grant ainigma_external_provisioning_worker to postgres;
-grant ainigma_publisher to postgres;
-grant ainigma_artifact_builder to postgres;
-grant ainigma_vm_worker to postgres;
 grant usage on schema extensions to ainigma_function_owner;
 grant usage on schema extensions to ainigma_maintenance;
 

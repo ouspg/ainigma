@@ -476,7 +476,7 @@ begin
   perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
   from private.assignment_vm_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null
-    or p_lease_seconds is null or p_lease_seconds not between 30 and 3600
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_vm_cleanup_renewal'; end if;
   v_worker_host_id := private.current_worker_host_id();
   select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
@@ -513,7 +513,7 @@ begin
   perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
   from private.assignment_vm_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_process_generation is null
-    or p_lease_seconds is null or p_lease_seconds not between 30 and 3600
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_vm_cleanup_claim'; end if;
   v_worker_host_id := private.current_worker_host_id();
   select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;

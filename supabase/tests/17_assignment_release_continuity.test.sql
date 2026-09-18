@@ -23,7 +23,7 @@ select private.register_assignment_version_subpart(
   current_setting('release_test.v1')::uuid, 'bookmark', 'bookmark', 0, false);
 select private.register_shared_assignment_verifier(
   current_setting('release_test.v1')::uuid, 'answer', 'answer-v1', current_setting('release_test.pepper')::uuid);
-select private.publish_course_release_assignments(pg_temp.test_course_release_id('test_course_a_release_1'),
+select private.publish_course_release_assignments(pg_temp.test_course_release_id('test-course-a-local'),
   '[{"assignment_key":"release-continuity","assignment_version":"1.0.0"}]');
 select private.publish_course_offering_assignments('test-course-a-local',
   '[{"assignment_key":"release-continuity","group_key":"release-week","submission_deadline":"2099-01-01T00:00:00Z"}]');
@@ -36,7 +36,7 @@ select extensions.lives_ok($$select private.register_assignment_version_subpart(
 reset role;
 select set_config('release_test.assignment', (select id::text from private.assignments
   where assignment_key = 'release-continuity'), true);
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
 set local role authenticated;
 select set_config('release_test.g1', (select generation_id::text from public.request_assignment_generation(
   current_setting('release_test.assignment')::uuid, '1.0.0', 'release-generation-one')), true);
@@ -54,7 +54,7 @@ set local role authenticated;
 select public.extend_assignment_group_deadline('test-course-a-local', 'release-week',
   '2100-01-01T00:00:00Z', 'publication continuity test', 'release-deadline-extension');
 reset role;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
 
 set local role ainigma_publisher;
 select set_config('release_test.v2', private.register_assignment_version(
@@ -177,7 +177,7 @@ set local role ainigma_publisher;
 set local role ainigma_maintenance;
 select private.advance_open_course_offerings_to_release(current_setting('release_test.r4')::uuid);
 reset role;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
 set local role authenticated;
 select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator

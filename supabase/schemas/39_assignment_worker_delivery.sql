@@ -68,7 +68,7 @@ declare
 begin
   if p_process_generation is null or p_operation_kind is null
     or p_operation_kind not in ('build_assignment_artifact', 'provision_vm', 'cleanup_vm')
-    or p_lease_seconds is null or p_lease_seconds not between 30 and 3600 then
+    or not private.valid_worker_lease_seconds(p_lease_seconds) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_delivery_request';
   end if;
   select * into v_host from private.worker_hosts

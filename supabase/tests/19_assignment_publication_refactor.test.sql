@@ -106,16 +106,16 @@ select extensions.ok(not has_function_privilege('authenticated', 'private.assign
 
 set local role ainigma_publisher;
 select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
-  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test_course_a_release_1')),
+  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a-local')),
   1, 'one publisher call registers, seals, advances and exposes an assignment');
 select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
-  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test_course_a_release_1')),
+  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a-local')),
   0, 'complete publication replay is idempotent');
 reset role;
 select set_config('publication.assignment', (select id::text from private.assignments where assignment_key='publication-task'), true);
 select extensions.is((select count(*)::integer from private.assignment_version_subparts
   where assignment_key='publication-task'), 2, 'retries do not duplicate subparts');
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
 set local role authenticated;
 select set_config('publication.generation', (select generation_id::text from public.request_assignment_generation(
   current_setting('publication.assignment')::uuid, '1.0.0', 'publication-generation-one')), true);
@@ -130,7 +130,7 @@ select extensions.is(private.publish_assignment_release('test-course-a-local', c
   pg_temp.publication_manifest('1.1.0', 8, true), current_setting('publication.r1')::uuid),
   0, 'point edits and added parts preserve the offering assignment identity');
 select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
-  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test_course_a_release_1'))$$,
+  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a-local'))$$,
   'PT409', 'course_release_changed', 'delayed publication retry cannot roll back a newer offering');
 reset role;
 select extensions.is((select course_definition_release_id from private.assignment_generations

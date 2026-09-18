@@ -227,7 +227,7 @@ begin
   perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null
-    or p_lease_seconds is null or p_lease_seconds not between 30 and 3600
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_vm_provision_renewal'; end if;
   v_worker_host_id := private.current_worker_host_id();
   select host.* into v_host from private.worker_hosts as host
@@ -278,7 +278,7 @@ begin
   perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_process_generation is null
-    or p_lease_seconds is null or p_lease_seconds not between 30 and 3600
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_vm_provision_claim'; end if;
   v_worker_host_id := private.current_worker_host_id();
   select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;

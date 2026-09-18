@@ -1,20 +1,18 @@
-//! The provision-vm worker: the production entry (Phase 5).
+//! The provision-vm worker production entry.
 //!
-//! Service mode (the default): boot → `VmSupervisor` (loads the manifest)
-//! → `recover()` → the main loop (Phase 5: no queue — the control loop
-//! only; Phase 6: the pgmq long-poll is the wait, PostgREST the sink)
-//! → graceful shutdown on SIGINT/SIGTERM/SIGHUP (`shutdown_all()` →
-//! bounded drain → manifest flush).
+//! Service mode (the default): boot → direct PostgreSQL coordinator → one
+//! synchronous `VmSupervisor` thread.  PostgreSQL notifications wake the
+//! coordinator, while fenced RPCs and PGMQ remain the durable authority.
 //!
 //! Read-only subcommands: `list`, `info <instance-id>` (the production
-//! mutation path is the command source; the CLI never mutates).
+//! mutation path is the database coordinator; the CLI never mutates).
 //!
 //! The first check in `main` is the `_boot-vm` re-exec delegation — the
 //! boot subprocess is a re-exec of this binary; without it every VM boot
 //! breaks.
 
 use ainigma_provision_vm_worker::{
-    Result, VmSupervisor, WorkerConfig, drain_shutdown, run_worker,
+    DatabaseWorkerConfig, Result, VmSupervisor, WorkerConfig, WorkerError, run_database_worker,
 };
 use clap::Parser;
 use std::path::PathBuf;
@@ -44,6 +42,10 @@ struct Arguments {
 }
 
 fn main() {
+    // This must run before creating Tokio's multithreaded runtime. The
+    // SmolVM `_boot-vm` child is the dedicated VMM process; constructing a
+    // runtime first can leave extra threads in that process before libkrun
+    // enters the hypervisor.
     if is_boot_subprocess() {
         init_logging();
         if let Err(error) = run_boot_subprocess() {
@@ -53,42 +55,35 @@ fn main() {
         return;
     }
 
-    if let Err(error) = run() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("create Tokio runtime for the VM worker service");
+    if let Err(error) = runtime.block_on(run()) {
         eprintln!("error: {error}");
         std::process::exit(1);
     }
 }
 
-fn run() -> Result<()> {
+async fn run() -> Result<()> {
     smolvm::process::apply_system_data_root(false);
     init_logging();
     let arguments = Arguments::parse();
     match arguments.command {
         Some(Command::List) => list(),
         Some(Command::Info { instance_id }) => info(&instance_id),
-        None => service(),
+        None => service().await,
     }
 }
 
 /// Service mode: the worker's main loop.
-fn service() -> Result<()> {
+async fn service() -> Result<()> {
     let config = WorkerConfig::from_env();
-    let mut supervisor = VmSupervisor::production_with_config(config.supervisor.clone())?;
-
-    // Reconcile with the host: re-adopt running VMs, resolve the
-    // in-flight states a previous worker death left behind.
-    let report = supervisor.recover()?;
-    if !report.readopted.is_empty()
-        || !report.quarantined.is_empty()
-        || !report.confirmed_gone.is_empty()
-    {
-        println!(
-            "recover: re-adopted {}, quarantined {}, confirmed gone {}",
-            report.readopted.len(),
-            report.quarantined.len(),
-            report.confirmed_gone.len()
-        );
-    }
+    let database = DatabaseWorkerConfig::from_env(config.supervisor.clone()).map_err(|error| {
+        WorkerError::DatabaseWorker {
+            detail: error.to_string(),
+        }
+    })?;
 
     let shutdown = Arc::new(AtomicBool::new(false));
     let shutdown_for_handler = Arc::clone(&shutdown);
@@ -96,23 +91,16 @@ fn service() -> Result<()> {
         shutdown_for_handler.store(true, Ordering::SeqCst);
     })
     .map_err(|error| ainigma_provision_vm_worker::WorkerError::SignalHandler(error.to_string()))?;
-    println!("worker {id} up (tick {tick}s); SIGINT/SIGTERM for a graceful shutdown",
+    println!(
+        "worker {id} up; PostgreSQL LISTEN is the primary wake-up, with a durable fallback claim pass; SIGINT/SIGTERM preserves running VMs for recovery",
         id = config.host_id,
-        tick = config.tick_interval.as_secs()
     );
-
-    // Phase 5: no command source (the control loop only) and no state
-    // sink (the local manifest is the durable state). Phase 6: the pgmq
-    // `CommandSource` and the PostgREST `StateSink` drop in here.
-    let mut source = ainigma_provision_vm_worker::NoCommandSource;
-    let mut sink = ainigma_provision_vm_worker::NoopStateSink;
-    run_worker(&mut supervisor, &mut source, &mut sink, &config, &shutdown);
-
-    // Graceful shutdown: stop everything, drain the in-flight stop ops
-    // (bounded), the manifest is flushed by the last poll_completions.
-    println!("shutting down (drain bounded to {}s)", config.shutdown_drain_timeout.as_secs());
-    drain_shutdown(&mut supervisor, config.shutdown_drain_timeout);
-    println!("worker stopped");
+    run_database_worker(database, shutdown)
+        .await
+        .map_err(|error| WorkerError::DatabaseWorker {
+            detail: error.to_string(),
+        })?;
+    println!("worker stopped; detached VMs remain recoverable by the next worker process");
     Ok(())
 }
 
@@ -189,8 +177,8 @@ fn init_logging() {
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser;
     use super::*;
+    use clap::Parser;
 
     #[test]
     fn no_arguments_is_service_mode() {
@@ -206,8 +194,7 @@ mod tests {
 
     #[test]
     fn info_subcommand_parses() {
-        let arguments =
-            Arguments::try_parse_from(["worker", "info", "vm-1"]).expect("parse");
+        let arguments = Arguments::try_parse_from(["worker", "info", "vm-1"]).expect("parse");
         assert!(matches!(
             arguments.command,
             Some(Command::Info { instance_id }) if instance_id == "vm-1"
@@ -217,6 +204,9 @@ mod tests {
     #[test]
     fn an_unknown_subcommand_fails() {
         let arguments = Arguments::try_parse_from(["worker", "stop", "vm-1"]);
-        assert!(arguments.is_err(), "the CLI is read-only: no mutation subcommands");
+        assert!(
+            arguments.is_err(),
+            "the CLI is read-only: no mutation subcommands"
+        );
     }
 }

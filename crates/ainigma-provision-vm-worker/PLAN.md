@@ -461,98 +461,51 @@ teardown.
     re-adopts both; `drain_shutdown()` confirms both stops + guards
     written; no leftover VMs/ports).
 
-**Phase 6 — Supabase bridge (the final phase)**
+**Phase 6 — Supabase bridge (done)**
 
-- **Pre-Phase-6 fixes — done (verified).** Two safety/design fixes landed
-  before the bridge, so the bridge builds on a sound base:
-  - **`start_pending()` ordering fix:** the `Starting` record is now flushed
-    to the manifest *before* the boot child is spawned; a failed flush rolls
-    back (no VM booted, port released, record removed, dirty flag restored)
-    and fails the op with `WorkerError::ManifestSaveFailed` (mapped to
-    `Transient` — redelivery retries). A running VM with no durable record
-    can no longer be orphaned (quarantined) on a crash. Regression test:
-    `a_start_is_refused_when_the_manifest_cannot_be_saved`; the tick-flush
-    retry test now uses a `FlakyManifestStore`.
-  - **No ack-on-accept:** `CommandSource` has **no `ack()`** —
-    `wait_for_command` is an in-flight, non-destructive read and the command
-    stays in the queue until the DB side archives it on the terminal commit
-    (by message id). `CommandOutcome::should_ack()` is replaced by
-    `is_terminal()`; the worker loop no longer deletes the message. A
-    command is never deleted unless its terminal outcome is durably committed
-    (no "queue deleted but DB outcome missing").
+- The production path is hybrid: Tokio/SQLx owns direct PostgreSQL RPCs,
+  timers, and a persistent `PgListener`; one dedicated synchronous supervisor
+  thread owns every VM and communicates through channels. No database
+  connection or transaction is retained while a VM boots or stops.
+- The direct worker LOGIN is resolved through `session_user`, not a
+  service-role HTTP credential. Startup installs a fresh `process_generation`;
+  a replacement on the same host fences and immediately recovers only that
+  host's invisible delivery, never another host's live lease.
+- `LISTEN`/`NOTIFY` is a wake-up optimization. Startup and bounded fallback
+  passes call `claim_next_assignment_work`, so PGMQ visibility and fenced
+  domain leases remain durable authority. Completion/failure transactions
+  archive messages; workers never acknowledge a message independently.
+- The worker fetches the committed artifact only after a provision claim,
+  persists local DB binding before launch, uses the instance identity for
+  idempotent recovery, verifies readiness once, and commits only a public
+  ingress descriptor. Active operation leases renew independently of VM
+  health. An unconfirmed cleanup stops renewing and redelivers instead of
+  holding a lease forever.
+- Expiry is one delayed `cleanup_vm` event. Stop, restart, and membership
+  revocation release cleanup immediately. There is no continuous VM-health
+  reporting, cron reconciliation, or client-side PGMQ acknowledgement.
+- Verification: worker unit suite, strict Clippy, declarative schema sync,
+  event-schema pgTAP, delivery/fencing pgTAP against a migrated clone, and a
+  real-VM E2E run all pass. The E2E run proves notification → provision →
+  readiness descriptor + echo → cleanup event → stopped/archive.
 
-- **6.0 Architecture (revised): hybrid async/sync, claim-based, direct
-  Postgres.** The worker is a **hybrid**: async **Tokio/SQLx** for DB
-  polling, RPCs, timers, and concurrency; the existing **synchronous
-  supervisor/provider core** runs behind `spawn_blocking` (or
-  `tokio::process` where applicable). It connects through a **dedicated
-  direct Postgres worker role** (not the Supabase service-role HTTP APIs);
-  the database maps `session_user` to the worker host and enforces the
-  claims. **No continuous VM-health reporting:** the DB does not need
-  continuous VM state — the worker claims work, does it, and reports
-  completion/terminal-failure (see 6.2).
-  - **Do not hold a DB transaction or connection while creating/checking a
-    VM** (VM creation is slow — minutes; holding a connection would
-    exhaust the pool). The supervisor runs behind `spawn_blocking`; DB
-    RPCs are short and on the async side.
-  - **Bound concurrent provisions with a semaphore matching DB capacity**
-    (the host's VM capacity / the DB's expected concurrency).
-- 6.1 Worker startup + main loop (async). On startup: **register
-  `process_generation`** (a process-level generation/lease — if the worker
-  dies, the generation stops renewing and the DB can reassign its in-flight
-  work). Then the main loop **repeatedly calls `claim_next_assignment_work`**
-  for `provision_vm` and `cleanup_vm` (an atomic DB claim — no
-  read-then-process race). Local PGMQ lacks long polling, so when no claim
-  exists the loop uses **bounded async backoff** (a bounded sleep between
-  claim attempts), not a long-poll. The synchronous supervisor tick/recover/
-  manifest still run (behind `spawn_blocking`), so inactivity/lifetime
-  enforcement and the local manifest stay intact; a DB outage never gates the
-  control loop (the claim fails → backoff + retry; the supervisor keeps
-  ticking).
-- 6.2 Provisioning (idempotent) + completion/terminal-failure policy. After a
-  `provision_vm` claim: **fetch the committed artifact input**, then
-  **create/recover the VM using `operation_id`/`instance_id` as the provider
-  idempotency key** (a redelivered claim recovers the existing VM instead of
-  double-creating), then perform **one bounded readiness check**.
-  - **Completion** is called **only after the readiness check succeeds**.
-  - **Terminal failure** is called **only for deterministic failures**
-    (invalid spec, image not found — retry cannot help).
-  - **Uncertain/transient failures are NOT acknowledged** — the claim is left
-    for the queue to **redeliver** (retry). This preserves the invariant: a
-    work item is never completed/failed unless the outcome is deterministic
-    and committed.
-  - **Lease renewal only while a provisioning or cleanup op is actively
-    running** (an **operation lease**, renewed on a timer; if the worker dies
-    mid-op, the lease expires and the DB reassigns the op). It is not
-    continuous VM-health reporting.
-  - `cleanup_vm` claims: stop/destroy the VM (the strong-stop path), then
-    completion.
-- 6.3 DB side (schema per the Supabase declarative-schema workflow): the
-  **dedicated worker role** (minimal grants: claim, fetch artifact input,
-  completion/terminal-failure, lease renewal, `process_generation` — no other
-  tables), the `session_user → host` mapping + claim enforcement,
-  `claim_next_assignment_work` (atomic claim for `provision_vm`/
-  `cleanup_vm`), the **command producer** (student action → resolve
-  `assignment_id → image` → enqueue), the **artifact input** (committed,
-  fetched on claim), and the **operation lease** + `process_generation`
-  (renewal + expiry → reassignment). Ingress lookup reads the routing table
-  the DB maintains from completion.
-  - Verify: unit tests against a **mock Postgres** (claim, artifact fetch,
-    idempotent create/recover, completion/terminal-failure, lease renewal,
-    backoff) since a live Supabase is reserved; a live end-to-end pass
-    (claim in, completion out, DB outage → the worker stays autonomous) is
-    deferred until the DB user is provisioned.
+**Phase 7 — Re-evaluation (done)**
 
-**Phase 7 — Re-evaluation (per AGENTS.md)**
-- 7.1 Review maintainability, dead code, reuse, idempotency, and performance;
-  confirm no duplicate logic and that the dropped shell left no dead code.
+- The legacy command-source types remain test/demo seams; production uses the
+  database coordinator. README and plan now describe the active path.
+- The deleted VM reconciliation suites were intentionally obsolete. The
+  event-schema test retains the valuable forced-RLS, direct-table denial,
+  public-RPC privilege, secret-projection, and security-definer checks.
+- A future small shared durable-Postgres-worker layer is reasonable only after
+  the VM and external-access workers have a second truly shared lifecycle
+  shape; the current VM coordinator stays explicit rather than prematurely
+  abstracting its supervisor/ingress semantics.
 
-## Out of scope for this pass (next phase)
+## Out of scope for this pass
 
-- The Supabase bridge (pgmq in, snapshot out) and the Supabase schema/RPCs —
-  Phase 6, after the worker (Phase 5) and the manifest (Phase 4) are verified.
-- OCI image building orchestration (the `ainigma` crate building/publishing the
-  artifact, possibly on a different host VM).
+- OCI image building/publishing and its final artifact service contract. The
+  current MVP accepts a digest-checked local `file://` tar below the worker's
+  artifact root.
 
 ## TODO — image size / dedup (deferred; not urgent while images are small)
 

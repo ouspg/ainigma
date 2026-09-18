@@ -16,7 +16,7 @@ use tracing_subscriber::EnvFilter;
 #[derive(Debug, Parser)]
 #[command(
     name = "ainigma-provision-vm-worker",
-    about = "Start a named SmolVM from a local OCI image and manage its lifecycle"
+    about = "Start a named SmolVM from a digest-pinned OCI image or local tar/rootfs"
 )]
 struct Arguments {
     #[arg(long, default_value = "ainigma-vm-demo")]
@@ -25,7 +25,10 @@ struct Arguments {
     #[arg(long, default_value = "demo-assignment")]
     assignment_id: String,
 
-    #[arg(long, help = "Local OCI image: a docker-save tar archive or an unpacked rootfs directory (registry pull is disabled; the image must be materialized on the host first)")]
+    #[arg(
+        long,
+        help = "registry/repo@sha256:DIGEST (native Linux Podman), or a local docker-save tar/rootfs directory"
+    )]
     image: String,
 
     #[arg(long, default_value_t = DEFAULT_CPUS)]
@@ -43,7 +46,10 @@ struct Arguments {
     #[arg(long, help = "Give the Alpine workload outbound network access")]
     net: bool,
 
-    #[arg(long, help = "Guest service mapping as GUEST_PORT:HOST_PORT (host port in the reserved 40000-40099 range), e.g. 31337:40000")]
+    #[arg(
+        long,
+        help = "Guest service mapping as GUEST_PORT:HOST_PORT (host port in the reserved 40000-40099 range), e.g. 31337:40000"
+    )]
     service: Option<String>,
 
     #[arg(long, default_value_t = DEFAULT_LIFETIME.as_secs())]
@@ -153,10 +159,11 @@ fn init_logging() {
         .try_init();
 }
 
-/// Classify the `--image` argument as a local source: an unpacked rootfs
-/// directory (used as-is) or a `docker save` tar archive. Registry references
-/// are no longer accepted — every image is materialized on the host first.
+/// OCI images are prepared on the host; local sources remain a fallback.
 fn parse_image_ref(image: &str) -> ImageRef {
+    if image.contains("@sha256:") {
+        return ImageRef::Oci(image.strip_prefix("docker://").unwrap_or(image).to_owned());
+    }
     let path = std::path::Path::new(image);
     if path.is_dir() {
         ImageRef::RootfsDir(path.to_path_buf())

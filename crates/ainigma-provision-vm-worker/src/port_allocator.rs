@@ -20,7 +20,10 @@ impl Default for PortAllocator {
 impl PortAllocator {
     /// The allocator over the reserved range `40000`–`40099` (100 ports).
     pub fn new() -> Self {
-        Self::with_range(crate::config::PORT_RANGE_START, crate::config::PORT_RANGE_SIZE)
+        Self::with_range(
+            crate::config::PORT_RANGE_START,
+            crate::config::PORT_RANGE_SIZE,
+        )
     }
 
     /// An allocator over an explicit range (tests).
@@ -34,9 +37,8 @@ impl PortAllocator {
 
     /// Allocate the lowest free port, or `None` when the range is exhausted.
     pub fn allocate(&mut self) -> Option<u16> {
-        let port = (self.start..self.start.saturating_add(self.size)).find(|port| {
-            !self.allocated.contains(port)
-        });
+        let port = (self.start..self.start.saturating_add(self.size))
+            .find(|port| !self.allocated.contains(port));
         if let Some(port) = port {
             self.allocated.insert(port);
         }
@@ -122,8 +124,7 @@ mod tests {
         }
         assert_eq!(
             seen.len(),
-            seen
-                .clone()
+            seen.clone()
                 .into_iter()
                 .collect::<std::collections::HashSet<u16>>()
                 .len()

@@ -1,7 +1,9 @@
 use crate::config::{ResolvedImage, VmSpec};
 use crate::error::{Result, WorkerError};
 use crate::stop_guard::{StopGuard, StopGuardReason, StopGuardStore};
-use smolvm::agent::{AgentManager, LaunchFeatures, PortMapping, PullOptions, RunConfig, VmResources};
+use smolvm::agent::{
+    AgentManager, LaunchFeatures, PortMapping, PullOptions, RunConfig, VmResources,
+};
 use smolvm_protocol::OverlayInfo;
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -43,6 +45,15 @@ pub trait VmBackend: Send + Sync {
 /// A named VM's lifecycle handle. `Send + Sync` so it can be shared through an
 /// `Arc` across operations.
 pub trait VmInstance: Send + Sync {
+    /// Blocking image work, called only from this VM's provisioning thread.
+    fn prepare_image(&self, source: &crate::ImageRef) -> Result<ResolvedImage> {
+        source.resolve()
+    }
+    /// Release retained host image resources, only after confirmed VM death.
+    /// Must be idempotent and survive attaching a new handle after recovery.
+    fn release_image(&self) -> Result<()> {
+        Ok(())
+    }
     /// True if a VM with this name is already running and we reconnected to it.
     fn try_connect_existing(&self) -> bool;
     fn resources_match(&self, resources: &VmResources) -> bool;
@@ -80,7 +91,12 @@ pub trait VmClient {
     /// later reconnect can rejoin it (the VM's instance identity — typed so it
     /// cannot be confused with the image reference); an empty command runs the
     /// image's own ENTRYPOINT+CMD.
-    fn run(&mut self, reference: &str, overlay_id: &crate::config::InstanceId) -> Result<()>;
+    fn run(
+        &mut self,
+        reference: &str,
+        overlay_id: &crate::config::InstanceId,
+        launch: Option<&crate::ImageLaunch>,
+    ) -> Result<()>;
     /// Prepare a per-workload overlay over the shared base image (the caching
     /// shortcut; idempotent — reuses if mounted, remounts if the upper exists).
     fn prepare_overlay(
@@ -171,6 +187,8 @@ impl VmBackend for SmolVmBackend {
         )?;
         Ok(Arc::new(SmolVmInstance {
             manager: Arc::new(manager),
+            instance_id: spec.instance_id.clone(),
+            image: spec.image.clone(),
         }))
     }
 
@@ -226,9 +244,33 @@ impl VmBackend for SmolVmBackend {
 
 struct SmolVmInstance {
     manager: Arc<AgentManager>,
+    instance_id: crate::InstanceId,
+    image: crate::ImageRef,
 }
 
 impl VmInstance for SmolVmInstance {
+    fn prepare_image(&self, source: &crate::ImageRef) -> Result<ResolvedImage> {
+        match source {
+            crate::ImageRef::Oci(reference) => crate::image::prepare(&self.instance_id, reference),
+            local => local.resolve(),
+        }
+    }
+    fn release_image(&self) -> Result<()> {
+        if let crate::ImageRef::Oci(reference) = &self.image {
+            let pid_file = smolvm::agent::vm_data_dir(self.instance_id.as_str()).join("agent.pid");
+            match SmolVmBackend.process_alive(&self.instance_id) {
+                Some(false) => {}
+                None if !pid_file.exists() => {}
+                _ => {
+                    return Err(WorkerError::Image(
+                        "VM process is not confirmed absent; retaining Podman mount".into(),
+                    ));
+                }
+            }
+            crate::image::release(&self.instance_id, reference)?;
+        }
+        Ok(())
+    }
     fn try_connect_existing(&self) -> bool {
         self.manager.try_connect_existing().is_some()
     }
@@ -301,6 +343,22 @@ struct SmolVmClient {
     client: smolvm::agent::AgentClient,
 }
 
+fn workload_config(
+    reference: &str,
+    overlay_id: &crate::InstanceId,
+    launch: Option<&crate::ImageLaunch>,
+) -> RunConfig {
+    let mut config =
+        RunConfig::new(reference, Vec::new()).with_persistent_overlay(Some(overlay_id.to_string()));
+    if let Some(launch) = launch {
+        config.command = launch.command.clone();
+        config.env = launch.env.clone();
+        config.workdir = launch.workdir.clone();
+        config.user = launch.user.clone();
+    }
+    config
+}
+
 impl VmClient for SmolVmClient {
     fn ping(&mut self) -> Result<()> {
         self.client.ping().map(|_| ()).map_err(WorkerError::from)
@@ -311,12 +369,14 @@ impl VmClient for SmolVmClient {
             .map(|_| ())
             .map_err(WorkerError::from)
     }
-    fn run(&mut self, reference: &str, overlay_id: &crate::config::InstanceId) -> Result<()> {
+    fn run(
+        &mut self,
+        reference: &str,
+        overlay_id: &crate::config::InstanceId,
+        launch: Option<&crate::ImageLaunch>,
+    ) -> Result<()> {
         self.client
-            .run_container_detached(
-                RunConfig::new(reference, Vec::new())
-                    .with_persistent_overlay(Some(overlay_id.to_string())),
-            )
+            .run_container_detached(workload_config(reference, overlay_id, launch))
             .map(|_| ())
             .map_err(WorkerError::from)
     }
@@ -368,7 +428,12 @@ impl ProvisionedVm {
     /// Start (or reconnect to) a named VM using the production SmolVM backend
     /// and the default stop-guard store.
     pub fn start(spec: VmSpec) -> Result<Self> {
-        Self::start_with_backend(spec, Arc::new(SmolVmBackend), StopGuardStore::default(), None)
+        Self::start_with_backend(
+            spec,
+            Arc::new(SmolVmBackend),
+            StopGuardStore::default(),
+            None,
+        )
     }
 
     /// Start (or reconnect to) a named VM using the given backend and stop-
@@ -398,22 +463,18 @@ impl ProvisionedVm {
                 return Err(WorkerError::StopGuardActive {
                     instance_id: spec.instance_id.clone(),
                     stopped_at: guard.stopped_at,
-                })
+                });
             }
             Err(error) => {
                 return Err(WorkerError::StopGuardUnreadable {
                     instance_id: spec.instance_id.clone(),
                     detail: error.to_string(),
-                })
+                });
             }
         }
 
         let resources = spec.resources.to_smolvm();
         resources.validate()?;
-        // Host-side image preparation (no VM): stage the tar / canonicalize the
-        // dir. This is the step that makes "all images need a separate step
-        // first" true — nothing is pulled over the network.
-        let image = spec.image.resolve()?;
         let ports = spec
             .port_mapping()
             .map(|mapping| vec![mapping])
@@ -421,48 +482,58 @@ impl ProvisionedVm {
 
         let instance = backend.attach(&spec)?;
         let reused_existing_vm = instance.try_connect_existing();
+        let mut preparation_started = false;
+        let result = (|| {
+            if reused_existing_vm {
+                if !instance.resources_match(&resources) {
+                    return Err(WorkerError::InvalidSpec(format!(
+                        "running VM {} has different resources; stop it before changing cpus, memory, network, or disk sizes",
+                        spec.instance_id
+                    )));
+                }
+                if !instance.mounts_match() {
+                    return Err(WorkerError::InvalidSpec(format!(
+                        "running VM {} has host mounts that this worker does not own; stop it before reusing the VM",
+                        spec.instance_id
+                    )));
+                }
+                if !instance.ports_match(&ports) {
+                    return Err(WorkerError::InvalidSpec(format!(
+                        "running VM {} has different port mappings; stop it before changing the service mapping",
+                        spec.instance_id
+                    )));
+                }
+            } else {
+                // Fail fast if the reserved host port is already bound by another
+                // process (e.g. a leftover VM), so a collision is a clear up-front
+                // error instead of a late boot failure deep in the virtio-net runtime.
+                if let Some(mapping) = spec.port_mapping() {
+                    check_host_port_free(mapping.host)?;
+                }
+            }
+            // This entire function runs on the per-VM start thread. A slow pull
+            // never occupies the supervisor or async DB coordinator.
+            preparation_started = true;
+            let image = instance.prepare_image(&spec.image)?;
+            if !reused_existing_vm {
+                let boot_pid = instance.start(&resources, &ports, &image)?;
+                if let Some(on_boot) = on_boot {
+                    on_boot(boot_pid);
+                }
+            }
 
-        if reused_existing_vm {
-            if !instance.resources_match(&resources) {
-                return Err(WorkerError::InvalidSpec(format!(
-                    "running VM {} has different resources; stop it before changing cpus, memory, network, or disk sizes",
-                    spec.instance_id
-                )));
+            finish_start(
+                instance.as_ref(),
+                &image,
+                &spec.instance_id,
+                reused_existing_vm,
+            )
+        })();
+        if let Err(error) = result {
+            if preparation_started {
+                cleanup_failed_start(instance.as_ref(), &spec, reused_existing_vm);
             }
-            if !instance.mounts_match() {
-                return Err(WorkerError::InvalidSpec(format!(
-                    "running VM {} has host mounts that this worker does not own; stop it before reusing the VM",
-                    spec.instance_id
-                )));
-            }
-            if !instance.ports_match(&ports) {
-                return Err(WorkerError::InvalidSpec(format!(
-                    "running VM {} has different port mappings; stop it before changing the service mapping",
-                    spec.instance_id
-                )));
-            }
-        } else {
-            // Fail fast if the reserved host port is already bound by another
-            // process (e.g. a leftover VM), so a collision is a clear up-front
-            // error instead of a late boot failure deep in the virtio-net runtime.
-            if let Some(mapping) = spec.port_mapping() {
-                check_host_port_free(mapping.host)?;
-            }
-            let boot_pid = instance.start(&resources, &ports, &image).inspect_err(|_| {
-                cleanup_failed_start(instance.as_ref(), false);
-            })?;
-            if let Some(on_boot) = on_boot {
-                on_boot(boot_pid);
-            }
-        }
-
-        if let Err(error) = finish_start(
-            instance.as_ref(),
-            &image,
-            &spec.instance_id,
-            reused_existing_vm,
-        ) {
-            cleanup_failed_start(instance.as_ref(), reused_existing_vm);
+            instance.detach();
             return Err(error);
         }
 
@@ -563,10 +634,12 @@ pub fn confirm_stop(
         stopped_at: SystemTime::now(),
         reason,
     };
-    guards.write(&guard).map_err(|error| WorkerError::StopGuardWriteFailed {
-        instance_id: instance_id.clone(),
-        detail: error.to_string(),
-    })?;
+    guards
+        .write(&guard)
+        .map_err(|error| WorkerError::StopGuardWriteFailed {
+            instance_id: instance_id.clone(),
+            detail: error.to_string(),
+        })?;
     Ok(())
 }
 
@@ -590,14 +663,21 @@ pub fn confirm_termination(
             detail: format!("stop failed: {error}"),
         });
     }
+    // The guest agent and the host-side port forward do not necessarily
+    // disappear in the same scheduler turn.  Treat the policy as one overall
+    // confirmation budget, rather than accepting a dead agent and checking
+    // the forward exactly once (which races a real VMM teardown).
+    let deadline = Instant::now() + policy.confirm_timeout;
+
     // 2. Wait for the VM to be gone (agent unreachable / process dead).
-    wait_for_vm_gone(instance, instance_id, policy)?;
+    wait_for_vm_gone(instance, instance_id, deadline, policy.poll_interval)?;
     // 3. Verify the loopback service port is closed (when a service is
     //    declared). A still-open port means the VM's process is not fully
     //    gone.
     if let Some(host_port) = host_port {
-        check_host_port_closed(instance_id, host_port)?;
+        check_host_port_closed(instance_id, host_port, deadline, policy.poll_interval)?;
     }
+    instance.release_image()?;
     Ok(())
 }
 
@@ -631,7 +711,7 @@ fn finish_start(
     // for the VM's lifetime. A fresh start has no running container yet; a
     // reconnect reuses the already-running one, so skip the run there.
     if !reused_existing_vm {
-        client.run(&image.reference, instance_id)?;
+        client.run(&image.reference, instance_id, image.launch.as_ref())?;
     }
     Ok(())
 }
@@ -645,19 +725,23 @@ fn finish_start(
 fn check_host_port_free(host_port: u16) -> Result<()> {
     match std::net::TcpListener::bind(("127.0.0.1", host_port)) {
         Ok(_probe) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => Err(WorkerError::InvalidSpec(
-            format!(
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            Err(WorkerError::InvalidSpec(format!(
                 "host port {host_port} is already in use; pick another port in the reserved range (40000-40099) or stop the VM using it"
-            ),
-        )),
+            )))
+        }
         Err(error) => Err(WorkerError::Io(error)),
     }
 }
 
 /// Wait until the VM is gone (agent unreachable / process dead), bounded by
-/// the policy's `confirm_timeout`.
-fn wait_for_vm_gone(instance: &dyn VmInstance, instance_id: &crate::config::InstanceId, policy: StopPolicy) -> Result<()> {
-    let deadline = Instant::now() + policy.confirm_timeout;
+/// the overall stop-confirmation deadline.
+fn wait_for_vm_gone(
+    instance: &dyn VmInstance,
+    instance_id: &crate::config::InstanceId,
+    deadline: Instant,
+    poll_interval: Duration,
+) -> Result<()> {
     loop {
         if !instance.try_connect_existing() {
             return Ok(());
@@ -665,35 +749,62 @@ fn wait_for_vm_gone(instance: &dyn VmInstance, instance_id: &crate::config::Inst
         if Instant::now() >= deadline {
             return Err(WorkerError::StopNotConfirmed {
                 instance_id: instance_id.clone(),
-                detail: format!("VM still reachable after {:?}", policy.confirm_timeout),
+                detail: "VM is still reachable when its confirmation deadline elapsed".to_string(),
             });
         }
-        std::thread::sleep(policy.poll_interval);
+        sleep_until_next_probe(deadline, poll_interval);
     }
 }
 
 /// Verify the loopback service port is closed: a connection attempt must be
-/// refused. Any other outcome (still listening, or a probe error) is
-/// fail-closed: the VM is not confirmed gone.
-fn check_host_port_closed(instance_id: &crate::config::InstanceId, host_port: u16) -> Result<()> {
-    match TcpStream::connect(("127.0.0.1", host_port)) {
-        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => Ok(()),
-        Ok(_still_listening) => Err(WorkerError::StopNotConfirmed {
-            instance_id: instance_id.clone(),
-            detail: format!("host port {host_port} is still open"),
-        }),
-        Err(error) => Err(WorkerError::StopNotConfirmed {
-            instance_id: instance_id.clone(),
-            detail: format!("host port {host_port} probe failed: {error}"),
-        }),
+/// refused. The VMM may release the agent socket before releasing its host
+/// forward, so retry within the same overall confirmation budget.  It remains
+/// fail-closed if the forward never closes or if probes keep failing.
+fn check_host_port_closed(
+    instance_id: &crate::config::InstanceId,
+    host_port: u16,
+    deadline: Instant,
+    poll_interval: Duration,
+) -> Result<()> {
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], host_port));
+    let detail = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let probe_timeout = remaining.min(poll_interval).max(Duration::from_millis(1));
+        let detail = match TcpStream::connect_timeout(&address, probe_timeout) {
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(()),
+            Ok(_still_listening) => format!("host port {host_port} is still open"),
+            Err(error) => format!("host port {host_port} probe failed: {error}"),
+        };
+        if Instant::now() >= deadline {
+            break detail;
+        }
+        sleep_until_next_probe(deadline, poll_interval);
+    };
+    Err(WorkerError::StopNotConfirmed {
+        instance_id: instance_id.clone(),
+        detail,
+    })
+}
+
+fn sleep_until_next_probe(deadline: Instant, poll_interval: Duration) {
+    let sleep_for = deadline
+        .saturating_duration_since(Instant::now())
+        .min(poll_interval);
+    if !sleep_for.is_zero() {
+        std::thread::sleep(sleep_for);
     }
 }
 
-fn cleanup_failed_start(instance: &dyn VmInstance, reused_existing_vm: bool) {
+fn cleanup_failed_start(instance: &dyn VmInstance, spec: &VmSpec, reused_existing_vm: bool) {
     if reused_existing_vm {
         return;
     }
-    if let Err(error) = instance.stop() {
+    if let Err(error) = confirm_termination(
+        instance,
+        &spec.instance_id,
+        spec.service.as_ref().and_then(|s| s.host_port),
+        StopPolicy::default(),
+    ) {
         tracing::warn!(%error, "failed to clean up VM after startup failure");
     }
 }
@@ -705,11 +816,30 @@ fn cleanup_failed_start(instance: &dyn VmInstance, reused_existing_vm: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{
-        DEFAULT_LIFETIME, ResourceSpec, ServiceSpec, VmSpec,
-    };
+    use crate::config::{DEFAULT_LIFETIME, ResourceSpec, ServiceSpec, VmSpec};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn oci_launch_metadata_is_forwarded_to_smolvm_without_registry_access() {
+        let launch = crate::ImageLaunch {
+            command: vec!["/app/server".into(), "--port=31337".into()],
+            env: vec![("CONFIG".into(), "a=b".into())],
+            workdir: Some("/app".into()),
+            user: Some("1000:1000".into()),
+        };
+        let config = workload_config("local-dir:prepared", &"vm-one".into(), Some(&launch));
+        assert_eq!(config.command, launch.command);
+        assert_eq!(config.env, launch.env);
+        assert_eq!(config.workdir, launch.workdir);
+        assert_eq!(config.user, launch.user);
+        // Legacy tar images still obtain process defaults from the guest's
+        // imported image config instead of overriding them with host metadata.
+        let legacy = workload_config("local:archive", &"vm-two".into(), None);
+        assert!(legacy.command.is_empty());
+        assert!(legacy.env.is_empty());
+        assert!(legacy.user.is_none());
+    }
 
     /// A backend that records calls and returns canned results, so the full
     /// `ProvisionedVm::start` orchestration runs without a real microVM.
@@ -873,7 +1003,12 @@ mod tests {
             record.pull_ref = Some(reference.to_string());
             Ok(())
         }
-        fn run(&mut self, reference: &str, overlay_id: &crate::config::InstanceId) -> Result<()> {
+        fn run(
+            &mut self,
+            reference: &str,
+            overlay_id: &crate::config::InstanceId,
+            _launch: Option<&crate::ImageLaunch>,
+        ) -> Result<()> {
             let mut record = self.record.lock().unwrap();
             record.calls.push("run".to_string());
             record.run_ref = Some(reference.to_string());
@@ -898,13 +1033,15 @@ mod tests {
         }
     }
 
-    static TEMP_COUNTER: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(0);
+    static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // The worker owns a deliberately small fixed port range.  Tests that
+    // bind a real loopback listener serialize access to it; fake supervisors
+    // otherwise run in parallel without opening sockets.
+    static TEST_SOCKET_PORT_LOCK: Mutex<()> = Mutex::new(());
 
     fn temp_counter() -> u64 {
         TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
-
 
     fn unique_name() -> String {
         format!("test-{}-{}", std::process::id(), temp_counter())
@@ -938,11 +1075,14 @@ mod tests {
     }
 
     fn start_with_fake(spec: VmSpec, running: bool) -> FakeEnv {
-        start_with_fake_state(spec, FakeVmState {
-            running,
-            stop_fails: false,
-            stop_blocks: false,
-        })
+        start_with_fake_state(
+            spec,
+            FakeVmState {
+                running,
+                stop_fails: false,
+                stop_blocks: false,
+            },
+        )
     }
 
     fn start_with_fake_state(spec: VmSpec, state: FakeVmState) -> FakeEnv {
@@ -966,8 +1106,12 @@ mod tests {
 
     /// A free port in the worker-owned reserved range, for real-socket tests.
     fn free_reserved_port() -> u16 {
-        for port in crate::config::PORT_RANGE_START
-            ..crate::config::PORT_RANGE_START + crate::config::PORT_RANGE_SIZE
+        // Supervisor-only fake tests allocate from the low end of the range.
+        // Socket tests use the high end so parallel unit tests do not make a
+        // fake supervisor observe a real listener on its allocated port.
+        for port in (crate::config::PORT_RANGE_START
+            ..crate::config::PORT_RANGE_START + crate::config::PORT_RANGE_SIZE)
+            .rev()
         {
             if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
                 return port;
@@ -980,16 +1124,28 @@ mod tests {
     fn start_new_vm_stages_image_and_pulls_resolved_reference() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake(spec, false);
 
         let record = env.record.lock().unwrap();
-        assert!(record.calls.iter().any(|c| c.starts_with("attach:")), "attach");
-        assert!(record.calls.contains(&"start".to_string()), "start a new VM");
+        assert!(
+            record.calls.iter().any(|c| c.starts_with("attach:")),
+            "attach"
+        );
+        assert!(
+            record.calls.contains(&"start".to_string()),
+            "start a new VM"
+        );
         assert!(record.calls.contains(&"ping".to_string()), "ping");
         assert!(record.calls.contains(&"pull".to_string()), "pull");
         // No reconnect path for a fresh VM.
-        assert!(!record.calls.contains(&"resources_match".to_string()), "no resources_match");
+        assert!(
+            !record.calls.contains(&"resources_match".to_string()),
+            "no resources_match"
+        );
         // The pull uses the resolved local reference, not the raw dir path.
         let pull_ref = record.pull_ref.clone().unwrap();
         assert!(pull_ref.starts_with("local-dir:"), "pull ref: {pull_ref}");
@@ -1009,18 +1165,33 @@ mod tests {
     fn start_existing_vm_reconnects_without_starting() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake(spec, true);
 
         assert!(env.vm.reused_existing_vm(), "should report a reused VM");
         let record = env.record.lock().unwrap();
         assert!(record.calls.contains(&"try_connect_existing".to_string()));
-        assert!(record.calls.contains(&"resources_match".to_string()), "verify resources");
-        assert!(record.calls.contains(&"mounts_match".to_string()), "verify mounts");
-        assert!(record.calls.contains(&"ports_match".to_string()), "verify ports");
+        assert!(
+            record.calls.contains(&"resources_match".to_string()),
+            "verify resources"
+        );
+        assert!(
+            record.calls.contains(&"mounts_match".to_string()),
+            "verify mounts"
+        );
+        assert!(
+            record.calls.contains(&"ports_match".to_string()),
+            "verify ports"
+        );
         assert!(record.calls.contains(&"ping".to_string()));
         assert!(record.calls.contains(&"pull".to_string()));
-        assert!(!record.calls.contains(&"start".to_string()), "must not start an existing VM");
+        assert!(
+            !record.calls.contains(&"start".to_string()),
+            "must not start an existing VM"
+        );
         drop(record);
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(env.guards.dir()).ok();
@@ -1030,7 +1201,10 @@ mod tests {
     fn start_passes_port_mapping_for_declared_service() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let mut spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let mut spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         spec.service = Some(ServiceSpec {
             guest_port: 31337,
             host_port: Some(40000),
@@ -1051,7 +1225,10 @@ mod tests {
     fn host_port_accessor_returns_service_host_port() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let mut spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let mut spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         spec.service = Some(ServiceSpec {
             guest_port: 31337,
             host_port: Some(40001),
@@ -1064,12 +1241,13 @@ mod tests {
 
     #[test]
     fn check_host_port_free_detects_a_bound_port() {
+        let _socket_port_guard = TEST_SOCKET_PORT_LOCK.lock().expect("socket port lock");
         // Bind a port (the OS assigns a free one), verify the check flags it as
         // in use, then release it and verify the check passes (retries — on a
         // shared host the port can be taken by another process, or held
         // briefly, right after the drop).
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind a free port");
-        let port = listener.local_addr().unwrap().port();
+        let port = free_reserved_port();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", port)).expect("bind a free port");
         let err = check_host_port_free(port).expect_err("a bound port must be detected as in use");
         assert!(err.to_string().contains("already in use"));
         drop(listener);
@@ -1083,10 +1261,34 @@ mod tests {
     }
 
     #[test]
+    fn check_host_port_closed_tolerates_a_short_vmm_forward_teardown_race() {
+        let _socket_port_guard = TEST_SOCKET_PORT_LOCK.lock().expect("socket port lock");
+        let instance_id = crate::config::InstanceId::from(unique_name());
+        let port = free_reserved_port();
+        let listener =
+            std::net::TcpListener::bind(("127.0.0.1", port)).expect("bind a temporary forward");
+
+        // A real VMM can make its guest agent unreachable shortly before its
+        // TCP forward is released.  Closing this listener after the first
+        // probe exercises exactly that bounded confirmation window.
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(listener);
+        });
+        let deadline = Instant::now() + Duration::from_millis(250);
+        check_host_port_closed(&instance_id, port, deadline, Duration::from_millis(10))
+            .expect("a shortly delayed forward teardown is confirmed");
+        closer.join().expect("forward closer joins");
+    }
+
+    #[test]
     fn start_runs_the_image_entrypoint_on_a_fresh_start() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake(spec, false);
         let record = env.record.lock().unwrap();
         assert!(
@@ -1107,7 +1309,10 @@ mod tests {
     fn start_does_not_rerun_the_entrypoint_on_reconnect() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake(spec, true);
         let record = env.record.lock().unwrap();
         assert!(
@@ -1142,13 +1347,19 @@ mod tests {
     fn destroy_stops_wipes_storage_and_writes_guard() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake(spec, false);
 
         env.vm.destroy().expect("destroy should succeed");
         let record = env.record.lock().unwrap();
         assert!(record.calls.contains(&"stop".to_string()), "stop");
-        assert!(record.calls.contains(&"cleanup_storage".to_string()), "wipe storage");
+        assert!(
+            record.calls.contains(&"cleanup_storage".to_string()),
+            "wipe storage"
+        );
         // The wipe happens only after the confirmed stop.
         let stop_idx = record.calls.iter().position(|c| c == "stop").unwrap();
         let wipe_idx = record
@@ -1172,9 +1383,15 @@ mod tests {
     fn stop_confirms_gone_and_writes_guard() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake(spec, false);
-        assert!(env.state.lock().unwrap().running, "VM is running before stop");
+        assert!(
+            env.state.lock().unwrap().running,
+            "VM is running before stop"
+        );
 
         env.vm.stop().expect("stop should succeed");
 
@@ -1194,7 +1411,10 @@ mod tests {
     fn stop_is_idempotent() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake(spec, false);
 
         env.vm.stop().expect("first stop should succeed");
@@ -1213,7 +1433,10 @@ mod tests {
         // running/booting VM.
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake(spec, true);
         assert!(env.state.lock().unwrap().running, "VM running before drop");
 
@@ -1231,7 +1454,10 @@ mod tests {
             record.calls
         );
         drop(record);
-        assert!(env.state.lock().unwrap().running, "the VM survives the drop");
+        assert!(
+            env.state.lock().unwrap().running,
+            "the VM survives the drop"
+        );
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(env.guards.dir()).ok();
     }
@@ -1240,7 +1466,10 @@ mod tests {
     fn stop_fails_when_the_stop_call_fails() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake_state(
             spec,
             FakeVmState {
@@ -1254,9 +1483,15 @@ mod tests {
             .vm
             .stop_with_policy(short_stop_policy())
             .expect_err("an unconfirmed stop must fail");
-        assert!(matches!(error, WorkerError::StopNotConfirmed { .. }), "error: {error}");
+        assert!(
+            matches!(error, WorkerError::StopNotConfirmed { .. }),
+            "error: {error}"
+        );
         assert!(env.state.lock().unwrap().running, "the VM stays reserved");
-        assert!(env.guards.load(&name).unwrap().is_none(), "no guard written");
+        assert!(
+            env.guards.load(&name).unwrap().is_none(),
+            "no guard written"
+        );
         let record = env.record.lock().unwrap();
         assert!(
             !record.calls.contains(&"cleanup_storage".to_string()),
@@ -1271,7 +1506,10 @@ mod tests {
     fn stop_fails_when_the_vm_stays_reachable() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake_state(
             spec,
             FakeVmState {
@@ -1285,18 +1523,28 @@ mod tests {
             .vm
             .stop_with_policy(short_stop_policy())
             .expect_err("a stuck stop must fail at the timeout");
-        assert!(matches!(error, WorkerError::StopNotConfirmed { .. }), "error: {error}");
-        assert!(env.guards.load(&name).unwrap().is_none(), "no guard written");
+        assert!(
+            matches!(error, WorkerError::StopNotConfirmed { .. }),
+            "error: {error}"
+        );
+        assert!(
+            env.guards.load(&name).unwrap().is_none(),
+            "no guard written"
+        );
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(env.guards.dir()).ok();
     }
 
     #[test]
     fn stop_fails_while_the_service_port_is_still_open() {
+        let _socket_port_guard = TEST_SOCKET_PORT_LOCK.lock().expect("socket port lock");
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
         let host_port = free_reserved_port();
-        let mut spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let mut spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         spec.service = Some(ServiceSpec {
             guest_port: 31337,
             host_port: Some(host_port),
@@ -1304,16 +1552,27 @@ mod tests {
         let env = start_with_fake(spec, false);
 
         // Simulate the VM's publisher still holding the loopback port.
-        let listener = std::net::TcpListener::bind(("127.0.0.1", host_port))
-            .expect("bind the host port");
+        let listener =
+            std::net::TcpListener::bind(("127.0.0.1", host_port)).expect("bind the host port");
 
-        let error = env.vm.stop().expect_err("a still-open port must fail the stop");
-        assert!(matches!(error, WorkerError::StopNotConfirmed { .. }), "error: {error}");
-        assert!(env.guards.load(&name).unwrap().is_none(), "no guard written");
+        let error = env
+            .vm
+            .stop()
+            .expect_err("a still-open port must fail the stop");
+        assert!(
+            matches!(error, WorkerError::StopNotConfirmed { .. }),
+            "error: {error}"
+        );
+        assert!(
+            env.guards.load(&name).unwrap().is_none(),
+            "no guard written"
+        );
 
         // The publisher dies: the port is released, the stop confirms.
         drop(listener);
-        env.vm.stop().expect("stop should succeed once the port is closed");
+        env.vm
+            .stop()
+            .expect("stop should succeed once the port is closed");
         assert!(env.guards.load(&name).unwrap().is_some(), "guard written");
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(env.guards.dir()).ok();
@@ -1323,7 +1582,10 @@ mod tests {
     fn destroy_keeps_storage_when_the_stop_is_unconfirmed() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake_state(
             spec,
             FakeVmState {
@@ -1342,7 +1604,10 @@ mod tests {
             "storage stays intact when the stop is unconfirmed"
         );
         drop(record);
-        assert!(env.guards.load(&name).unwrap().is_none(), "no guard written");
+        assert!(
+            env.guards.load(&name).unwrap().is_none(),
+            "no guard written"
+        );
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(env.guards.dir()).ok();
     }
@@ -1351,7 +1616,10 @@ mod tests {
     fn start_is_blocked_by_a_guard_until_it_is_cleared() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake(spec.clone(), false);
         env.vm.stop().expect("stop writes the guard");
 
@@ -1365,12 +1633,20 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("a guarded start must be blocked"),
         };
-        assert!(matches!(error, WorkerError::StopGuardActive { .. }), "error: {error}");
+        assert!(
+            matches!(error, WorkerError::StopGuardActive { .. }),
+            "error: {error}"
+        );
 
         // An explicit clear unblocks it.
         env.guards.clear(&name).expect("clear the guard");
-        ProvisionedVm::start_with_backend(spec, fresh_fake_backend(false), env.guards.clone(), None)
-            .expect("start succeeds after the guard is cleared");
+        ProvisionedVm::start_with_backend(
+            spec,
+            fresh_fake_backend(false),
+            env.guards.clone(),
+            None,
+        )
+        .expect("start succeeds after the guard is cleared");
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(env.guards.dir()).ok();
     }
@@ -1379,7 +1655,10 @@ mod tests {
     fn start_is_blocked_by_a_guard_even_when_the_vm_is_running() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake(spec.clone(), false);
         env.vm.stop().expect("stop writes the guard");
         // Simulate an out-of-band restart: the VM is running again, but the
@@ -1395,7 +1674,10 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("a stale guard must block even a running VM (fail-closed)"),
         };
-        assert!(matches!(error, WorkerError::StopGuardActive { .. }), "error: {error}");
+        assert!(
+            matches!(error, WorkerError::StopGuardActive { .. }),
+            "error: {error}"
+        );
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(env.guards.dir()).ok();
     }
@@ -1404,11 +1686,13 @@ mod tests {
     fn start_is_blocked_by_an_unreadable_guard() {
         let name = crate::config::InstanceId::from(unique_name());
         let dir = make_temp_dir();
-        let spec = spec_with(crate::config::ImageRef::RootfsDir(dir.clone()), name.as_str());
+        let spec = spec_with(
+            crate::config::ImageRef::RootfsDir(dir.clone()),
+            name.as_str(),
+        );
         let env = start_with_fake(spec.clone(), false);
         // Corrupt the guard file.
-        std::fs::write(env.guards.path(&name).unwrap(), b"not json")
-            .expect("corrupt the guard");
+        std::fs::write(env.guards.path(&name).unwrap(), b"not json").expect("corrupt the guard");
 
         let error = match ProvisionedVm::start_with_backend(
             spec,
@@ -1419,7 +1703,10 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("an unreadable guard must block (fail-closed)"),
         };
-        assert!(matches!(error, WorkerError::StopGuardUnreadable { .. }), "error: {error}");
+        assert!(
+            matches!(error, WorkerError::StopGuardUnreadable { .. }),
+            "error: {error}"
+        );
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(env.guards.dir()).ok();
     }
@@ -1453,7 +1740,11 @@ mod tests {
             "the zombie is still visible before the reap"
         );
 
-        let dir = std::env::temp_dir().join(format!("ainigma-reap-{}-{}", std::process::id(), temp_counter()));
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-reap-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         std::fs::create_dir_all(&dir).expect("create dir");
         let pid_file = dir.join("agent.pid");
         std::fs::write(&pid_file, format!("{dead_pid}\n12345\n")).expect("write pid file");

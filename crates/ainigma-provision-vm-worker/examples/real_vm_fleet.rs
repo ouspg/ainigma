@@ -112,9 +112,7 @@ fn wait_until_resolved(
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // SmolVM launches the VM in a re-exec of this binary (`_boot-vm
     // <config>`); delegate exactly like the CLI (main.rs) does.
-    if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("_boot-vm"))
-    {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("_boot-vm")) {
         let config = std::env::args_os()
             .nth(2)
             .ok_or("missing boot configuration path")?;
@@ -136,7 +134,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Arc::new(SmolVmBackend),
             guards.clone(),
             SupervisorConfig::default(),
-            Box::new(JsonFileManifestStore::new(JsonFileManifestStore::default_path())),
+            Box::new(JsonFileManifestStore::new(
+                JsonFileManifestStore::default_path(),
+            )),
         )
     };
     let mut supervisor = make_supervisor()?;
@@ -164,8 +164,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     wait_until_resolved(&mut supervisor, &["fleet-a", "fleet-b"])?;
     let id = |s: &str| InstanceId::from(s);
-    assert!(supervisor.info(&id("fleet-a")).expect("A exists").alive, "A alive");
-    assert!(supervisor.info(&id("fleet-b")).expect("B exists").alive, "B alive");
+    assert!(
+        supervisor.info(&id("fleet-a")).expect("A exists").alive,
+        "A alive"
+    );
+    assert!(
+        supervisor.info(&id("fleet-b")).expect("B exists").alive,
+        "B alive"
+    );
     println!("   both alive (ports 40000/40001)");
 
     // 2. Healthy tick.
@@ -181,15 +187,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut supervisor = make_supervisor()?;
     let report = supervisor.recover()?;
     assert!(
-        report
-            .readopted
-            .iter()
-            .any(|id| id.as_str() == "fleet-a")
+        report.readopted.iter().any(|id| id.as_str() == "fleet-a")
             && report.readopted.iter().any(|id| id.as_str() == "fleet-b"),
         "both VMs re-adopted: {report:?}"
     );
-    assert!(supervisor.info(&id("fleet-a")).expect("A exists").alive, "A alive after the restart");
-    assert!(supervisor.info(&id("fleet-b")).expect("B exists").alive, "B alive after the restart");
+    assert!(
+        supervisor.info(&id("fleet-a")).expect("A exists").alive,
+        "A alive after the restart"
+    );
+    assert!(
+        supervisor.info(&id("fleet-b")).expect("B exists").alive,
+        "B alive after the restart"
+    );
     println!("   recover(): both re-adopted, alive");
 
     // 4. Kill B out-of-band; tick detects it.
@@ -198,13 +207,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::thread::sleep(Duration::from_millis(500));
     let events = supervisor.tick();
     assert!(
-        events
-            .iter()
-            .any(|event| matches!(
-                event,
-                ainigma_provision_vm_worker::VmEvent::Died { instance_id }
-                    if instance_id.as_str() == "fleet-b"
-            )),
+        events.iter().any(|event| matches!(
+            event,
+            ainigma_provision_vm_worker::VmEvent::Died { instance_id }
+                if instance_id.as_str() == "fleet-b"
+        )),
         "tick reports B dead: {events:?}"
     );
     let record = supervisor
@@ -240,25 +247,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .incarnation;
     supervisor.restart(&InstanceId::from("fleet-a"))?;
     wait_until_resolved(&mut supervisor, &["fleet-a"])?;
-    let info = supervisor.info(&InstanceId::from("fleet-a")).expect("A exists");
+    let info = supervisor
+        .info(&InstanceId::from("fleet-a"))
+        .expect("A exists");
     assert!(info.alive, "restarted A alive");
     assert_eq!(
         info.record.incarnation,
         incarnation_before + 1,
         "fresh incarnation"
     );
-    println!("   A restarted (incarnation {}), alive", info.record.incarnation);
+    println!(
+        "   A restarted (incarnation {}), alive",
+        info.record.incarnation
+    );
 
     // 7. Stop A: non-blocking; wait for the confirmed stop (guard
     //    written); a plain start is blocked.
     supervisor.stop(&InstanceId::from("fleet-a"))?;
     wait_until_resolved(&mut supervisor, &["fleet-a"])?;
-    assert!(guards.load(&InstanceId::from("fleet-a"))?.is_some(), "guard written");
+    assert!(
+        guards.load(&InstanceId::from("fleet-a"))?.is_some(),
+        "guard written"
+    );
     let error = supervisor
         .start(spec("fleet-a", &image, 40000))
         .expect_err("a stopped VM refuses a plain start");
     assert!(
-        matches!(error, ainigma_provision_vm_worker::WorkerError::VmUnavailable { .. }),
+        matches!(
+            error,
+            ainigma_provision_vm_worker::WorkerError::VmUnavailable { .. }
+        ),
         "{error}"
     );
     println!("7. stop(A): guard written, plain start blocked ({error})");
@@ -272,10 +290,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .incarnation;
     supervisor.restart(&InstanceId::from("fleet-a"))?;
     wait_until_resolved(&mut supervisor, &["fleet-a"])?;
-    let info = supervisor.info(&InstanceId::from("fleet-a")).expect("A exists");
+    let info = supervisor
+        .info(&InstanceId::from("fleet-a"))
+        .expect("A exists");
     assert!(info.alive, "restarted A alive");
-    assert_eq!(info.record.incarnation, incarnation_before + 1, "fresh incarnation");
-    println!("8. restart(A): guard cleared, incarnation {}, alive", info.record.incarnation);
+    assert_eq!(
+        info.record.incarnation,
+        incarnation_before + 1,
+        "fresh incarnation"
+    );
+    println!(
+        "8. restart(A): guard cleared, incarnation {}, alive",
+        info.record.incarnation
+    );
 
     // 9. Recover: re-adopts the running A.
     let report = supervisor.recover()?;
@@ -298,7 +325,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )),
         "shutdown_all stops A: {events:?}"
     );
-    assert!(guards.load(&InstanceId::from("fleet-a"))?.is_some(), "guard written by shutdown_all");
+    assert!(
+        guards.load(&InstanceId::from("fleet-a"))?.is_some(),
+        "guard written by shutdown_all"
+    );
     println!("10. shutdown_all(): A confirmed stopped, guard written");
 
     // 11. Clean up the guard (explicit clear).

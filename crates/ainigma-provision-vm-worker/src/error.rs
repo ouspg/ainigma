@@ -36,8 +36,14 @@ pub enum WorkerError {
     #[error("I/O operation failed: {0}")]
     Io(#[from] std::io::Error),
 
+    #[error("image preparation/cleanup failed: {0}")]
+    Image(String),
+
     #[error("failed to install Ctrl-C handler: {0}")]
     SignalHandler(String),
+
+    #[error("database worker failure: {detail}")]
+    DatabaseWorker { detail: String },
 
     /// A `stop`/`destroy` could not be confirmed (the stop call failed, the VM
     /// is still reachable, or the loopback port is still open). The resource
@@ -50,7 +56,10 @@ pub enum WorkerError {
 
     /// `start` was blocked by an existing stop guard (tombstone) for the same
     /// `instance_id`.
-    #[error("start of VM {instance_id} is blocked by a stop guard written at {}", format_system_time(stopped_at))]
+    #[error(
+        "start of VM {instance_id} is blocked by a stop guard written at {}",
+        format_system_time(stopped_at)
+    )]
     StopGuardActive {
         instance_id: crate::config::InstanceId,
         stopped_at: SystemTime,
@@ -67,7 +76,9 @@ pub enum WorkerError {
     /// The stop was confirmed, but the tombstone could not be written; the
     /// delayed-start protection is missing and the outcome must not be treated
     /// as a clean stop.
-    #[error("stop of VM {instance_id} was confirmed but its stop guard could not be written: {detail}")]
+    #[error(
+        "stop of VM {instance_id} was confirmed but its stop guard could not be written: {detail}"
+    )]
     StopGuardWriteFailed {
         instance_id: crate::config::InstanceId,
         detail: String,
@@ -107,19 +118,14 @@ pub enum WorkerError {
     /// supervisor starts with an empty registry and `recover()` reconciles
     /// (the host is the source of truth for what is running).
     #[error("manifest at {path} could not be loaded: {detail}")]
-    Manifest {
-        path: String,
-        detail: String,
-    },
+    Manifest { path: String, detail: String },
 
     /// The `Starting` record could not be durably saved to the manifest
     /// *before* the VM was started. The start is refused (rolled back: no
     /// VM booted, port released) so a crash cannot orphan a running VM
     /// with no durable record. Transient: redelivery retries.
     #[error("the manifest could not be saved before the VM was started: {detail}")]
-    ManifestSaveFailed {
-        detail: String,
-    },
+    ManifestSaveFailed { detail: String },
 }
 
 pub type Result<T> = std::result::Result<T, WorkerError>;

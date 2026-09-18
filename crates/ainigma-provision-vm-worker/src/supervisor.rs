@@ -62,6 +62,7 @@ use crate::manifest::{JsonFileManifestStore, ManifestStore};
 use crate::port_allocator::PortAllocator;
 use crate::stop_guard::{StopGuard, StopGuardReason, StopGuardStore};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -144,7 +145,8 @@ impl Default for SupervisorConfig {
     fn default() -> Self {
         Self {
             inactivity_timeout: Duration::from_secs(30 * 60),
-            provisioning_timeout: Duration::from_secs(120),
+            // Include a cold Podman pull and a same-image preparation wait.
+            provisioning_timeout: Duration::from_secs(15 * 60),
             stop_policy: StopPolicy::default(),
             capacity: CapacityBudget::default(),
             max_lifetime: DEFAULT_MAX_LIFETIME,
@@ -279,7 +281,9 @@ impl VmSupervisor {
             Arc::new(SmolVmBackend),
             StopGuardStore::default(),
             SupervisorConfig::default(),
-            Box::new(JsonFileManifestStore::new(JsonFileManifestStore::default_path())),
+            Box::new(JsonFileManifestStore::new(
+                JsonFileManifestStore::default_path(),
+            )),
         )
     }
 
@@ -289,7 +293,28 @@ impl VmSupervisor {
             Arc::new(SmolVmBackend),
             StopGuardStore::default(),
             config,
-            Box::new(JsonFileManifestStore::new(JsonFileManifestStore::default_path())),
+            Box::new(JsonFileManifestStore::new(
+                JsonFileManifestStore::default_path(),
+            )),
+        )
+    }
+
+    /// The production supervisor with explicit worker-local durable state.
+    ///
+    /// VM data itself remains managed by SmolVM, but the Ainigma manifest and
+    /// stop tombstones belong to one worker installation. Keeping them under
+    /// the database bridge's local-state directory prevents a second worker
+    /// (or a disposable integration test) from recovering unrelated VMs.
+    pub fn production_with_config_and_local_state(
+        config: SupervisorConfig,
+        state_dir: impl AsRef<Path>,
+    ) -> Result<Self> {
+        let state_dir = state_dir.as_ref();
+        Self::new(
+            Arc::new(SmolVmBackend),
+            StopGuardStore::new(state_dir.join("stop-guards")),
+            config,
+            Box::new(JsonFileManifestStore::new(state_dir.join("manifest.json"))),
         )
     }
 
@@ -446,13 +471,13 @@ impl VmSupervisor {
                 return Err(WorkerError::VmUnavailable {
                     instance_id: instance_id.clone(),
                     detail: "starting; retry".to_string(),
-                })
+                });
             }
             VmState::Stopping => {
                 return Err(WorkerError::VmUnavailable {
                     instance_id: instance_id.clone(),
                     detail: "stopping; retry".to_string(),
-                })
+                });
             }
             // Running / Died / Stopped / Failed: accepted. The stop phase
             // kills + confirms for Running/Died; a known-gone VM
@@ -465,10 +490,14 @@ impl VmSupervisor {
         self.stop_op(instance_id, StopReason::Stopped, true, true)?;
         // The record is `Stopping`; the fresh incarnation arrives via
         // `poll_completions`. Report the in-flight state.
-        Ok(self.registry.get(instance_id).map(|record| VmInfo {
-            alive: false,
-            record: record.clone(),
-        }).expect("record exists"))
+        Ok(self
+            .registry
+            .get(instance_id)
+            .map(|record| VmInfo {
+                alive: false,
+                record: record.clone(),
+            })
+            .expect("record exists"))
     }
 
     /// A non-blocking stop: the record goes `Stopping` (counts toward
@@ -512,26 +541,32 @@ impl VmSupervisor {
             VmState::Running | VmState::Died => record.state,
             // A `restart` from a known-gone record skips the stop phase's
             // kill/confirm (the record already proves the absence).
-            VmState::Stopped | VmState::Failed if restart => record.state,
+            VmState::Stopped | VmState::Failed if restart || wipe => record.state,
             VmState::Starting => {
                 return Err(WorkerError::VmUnavailable {
                     instance_id: instance_id.clone(),
                     detail: "starting; retry".to_string(),
-                })
+                });
             }
             VmState::Stopping => {
                 return Err(WorkerError::VmUnavailable {
                     instance_id: instance_id.clone(),
                     detail: "stopping; retry".to_string(),
-                })
+                });
             }
             other => {
                 return Err(WorkerError::VmUnavailable {
                     instance_id: instance_id.clone(),
                     detail: format!("state: {other:?}; use restart"),
-                })
+                });
             }
         };
+        if self.start_backstops.contains_key(instance_id) {
+            return Err(WorkerError::VmUnavailable {
+                instance_id: instance_id.clone(),
+                detail: "a timed-out start is still settling; retry".into(),
+            });
+        }
         let spec = record.spec.clone();
         let incarnation = record.incarnation;
         let host_port = record.host_port();
@@ -563,7 +598,7 @@ impl VmSupervisor {
                             confirm_termination(instance.as_ref(), &instance_id, host_port, policy)
                                 .err()
                         }
-                        _ => None,
+                        _ => instance.release_image().err(),
                     };
                     (Some(instance), error)
                 }
@@ -601,19 +636,22 @@ impl VmSupervisor {
     /// `LifetimeExtensionRefused`, and restart is the only path forward
     /// (the worker does not auto-restart; the DB decides). Accepted on
     /// `Running`/`Died` (reserved states); refused otherwise.
-    pub fn extend(&mut self, instance_id: &crate::config::InstanceId, duration: Duration) -> Result<()> {
-        let record = self.registry.get(instance_id).cloned().ok_or_else(|| {
-            WorkerError::VmNotFound {
-                instance_id: instance_id.clone(),
-            }
-        })?;
+    pub fn extend(
+        &mut self,
+        instance_id: &crate::config::InstanceId,
+        duration: Duration,
+    ) -> Result<()> {
+        let record =
+            self.registry
+                .get(instance_id)
+                .cloned()
+                .ok_or_else(|| WorkerError::VmNotFound {
+                    instance_id: instance_id.clone(),
+                })?;
         if !matches!(record.state, VmState::Running | VmState::Died) {
             return Err(WorkerError::VmUnavailable {
                 instance_id: instance_id.clone(),
-                detail: format!(
-                    "state: {:?}; extend only on reserved states",
-                    record.state
-                ),
+                detail: format!("state: {:?}; extend only on reserved states", record.state),
             });
         }
         let effective = record.effective_deadline();
@@ -740,17 +778,14 @@ impl VmSupervisor {
         let to_release: Vec<crate::config::InstanceId> = self
             .start_backstops
             .iter()
-            .filter(|(_, failed_at)| {
-                now > **failed_at + self.config.provisioning_timeout
-            })
+            .filter(|(_, failed_at)| now > **failed_at + self.config.provisioning_timeout)
             .map(|(id, _)| id.clone())
             .collect();
         for id in to_release {
             self.release_start_port(&id);
         }
-        self.start_backstops.retain(|_, failed_at| {
-            now <= *failed_at + self.config.provisioning_timeout
-        });
+        self.start_backstops
+            .retain(|_, failed_at| now <= *failed_at + self.config.provisioning_timeout);
         // 0c. In-flight stop backstop (a lost thread): the stop thread is
         // self-bounded (kill + the confirmation timeout), so this fires
         // only for a dead thread — twice the confirmation timeout after
@@ -878,14 +913,18 @@ impl VmSupervisor {
                 VmState::Running => {
                     if in_enumeration {
                         report.readopted.push(id.clone());
-                        self.events.push(VmEvent::Readopted { instance_id: id.clone() });
+                        self.events.push(VmEvent::Readopted {
+                            instance_id: id.clone(),
+                        });
                     } else {
                         // Confirm the absence with a per-VM probe (the
                         // enumeration may miss a VM transiently).
                         match self.probe_alive(&record.spec) {
                             Some(true) => {
                                 report.readopted.push(id.clone());
-                                self.events.push(VmEvent::Readopted { instance_id: id.clone() });
+                                self.events.push(VmEvent::Readopted {
+                                    instance_id: id.clone(),
+                                });
                             }
                             _ => {
                                 let event = self.mark_died(&id);
@@ -924,7 +963,9 @@ impl VmSupervisor {
                             let _ = self.stop_op(&id, StopReason::Failed, false, false);
                         } else {
                             report.readopted.push(id.clone());
-                            self.events.push(VmEvent::Readopted { instance_id: id.clone() });
+                            self.events.push(VmEvent::Readopted {
+                                instance_id: id.clone(),
+                            });
                         }
                     }
                 }
@@ -953,7 +994,11 @@ impl VmSupervisor {
     /// running VM is adopted with full fidelity; a dead one has its boot
     /// killed (a late boot must not start an untracked VM on a released
     /// port) and the record is `Failed`.
-    fn resolve_orphaned_starting(&mut self, instance_id: &crate::config::InstanceId, report: &mut RecoveryReport) {
+    fn resolve_orphaned_starting(
+        &mut self,
+        instance_id: &crate::config::InstanceId,
+        report: &mut RecoveryReport,
+    ) {
         let record = match self.registry.get(instance_id).cloned() {
             Some(record) => record,
             None => return,
@@ -1009,7 +1054,11 @@ impl VmSupervisor {
     /// was confirmed (complete it, doing the wipe the apply never got to);
     /// an absent one means the stop was not confirmed (probe: alive →
     /// revert to `Running`; dead → write the guard now + complete).
-    fn resolve_orphaned_stopping(&mut self, instance_id: &crate::config::InstanceId, report: &mut RecoveryReport) {
+    fn resolve_orphaned_stopping(
+        &mut self,
+        instance_id: &crate::config::InstanceId,
+        report: &mut RecoveryReport,
+    ) {
         let record = match self.registry.get(instance_id).cloned() {
             Some(record) => record,
             None => return,
@@ -1023,6 +1072,27 @@ impl VmSupervisor {
             Err(_) => true,
         };
         let complete = |supervisor: &mut Self, report: &mut RecoveryReport| {
+            // A previous process may have died after VM termination but before
+            // releasing its Podman mounts. Do not report cleanup complete on
+            // failure; reverting lets the durable cleanup operation retry.
+            if matches!(record.spec.image, crate::ImageRef::Oci(_)) {
+                let release = supervisor
+                    .backend
+                    .attach(&record.spec)
+                    .and_then(|instance| {
+                        let result = instance.release_image();
+                        instance.detach();
+                        result
+                    });
+                if let Err(error) = release {
+                    supervisor.revert_stopping(instance_id);
+                    supervisor.events.push(VmEvent::StopFailed {
+                        instance_id: instance_id.clone(),
+                        error: error.to_string(),
+                    });
+                    return;
+                }
+            }
             // The wipe, if any, did not happen (the apply died before
             // it) — do it now, after the confirmed absence.
             if stopping.wipe
@@ -1237,7 +1307,9 @@ impl VmSupervisor {
                     incarnation,
                     result,
                 } => {
-                    if let Some(event) = self.apply_start_resolution(instance_id, incarnation, result) {
+                    if let Some(event) =
+                        self.apply_start_resolution(instance_id, incarnation, result)
+                    {
                         events.push(event);
                     }
                 }
@@ -1263,7 +1335,12 @@ impl VmSupervisor {
 
     /// Apply a boot-pid report to the in-flight start's record (the
     /// single-writer point for the `boot_pid` field).
-    fn apply_boot_pid(&mut self, instance_id: crate::config::InstanceId, incarnation: u64, pid: u32) {
+    fn apply_boot_pid(
+        &mut self,
+        instance_id: crate::config::InstanceId,
+        incarnation: u64,
+        pid: u32,
+    ) {
         let applicable = self.registry.get(&instance_id).is_some_and(|record| {
             record.state == VmState::Starting && record.incarnation == incarnation
         });
@@ -1613,25 +1690,21 @@ impl VmSupervisor {
         if spec.resources.storage_gib > budget.max_storage_gib {
             return refuse("per-VM storage cap exceeded");
         }
-        let memory: u64 = reserved
-            .iter()
-            .fold(0, |sum, record| {
-                sum.saturating_add(record.spec.resources.memory_mib as u64)
-            });
+        let memory: u64 = reserved.iter().fold(0, |sum, record| {
+            sum.saturating_add(record.spec.resources.memory_mib as u64)
+        });
         if memory + spec.resources.memory_mib as u64 > budget.total_memory_mib as u64 {
             return refuse("aggregate host memory budget exceeded");
         }
-        let cpus: u64 = reserved
-            .iter()
-            .fold(0, |sum, record| {
-                sum.saturating_add(record.spec.resources.cpus as u64)
-            });
+        let cpus: u64 = reserved.iter().fold(0, |sum, record| {
+            sum.saturating_add(record.spec.resources.cpus as u64)
+        });
         if cpus + spec.resources.cpus as u64 > budget.total_cpus as u64 {
             return refuse("aggregate host CPU budget exceeded");
         }
-        let storage: u64 = reserved
-            .iter()
-            .fold(0, |sum, record| sum.saturating_add(record.spec.resources.storage_gib));
+        let storage: u64 = reserved.iter().fold(0, |sum, record| {
+            sum.saturating_add(record.spec.resources.storage_gib)
+        });
         if storage + spec.resources.storage_gib > budget.total_storage_gib {
             return refuse("aggregate host storage budget exceeded");
         }
@@ -1656,6 +1729,8 @@ mod tests {
     #[derive(Default)]
     struct WorldVm {
         running: bool,
+        preparation_gate: Option<Arc<(Mutex<bool>, std::sync::Condvar)>>,
+        image_release_fails: bool,
         stop_fails: bool,
         stop_blocks: bool,
         /// `start()` sleeps this long (a hung boot/pull).
@@ -1755,6 +1830,46 @@ mod tests {
     use smolvm::agent::{PortMapping, VmResources};
 
     impl VmInstance for WorldFakeInstance {
+        fn release_image(&self) -> Result<()> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("release_image:{}", self.name));
+            let world = self.world.lock().unwrap();
+            let vm = &world[&self.name];
+            assert!(
+                !vm.running,
+                "image release must follow confirmed VM termination"
+            );
+            if vm.image_release_fails {
+                return Err(WorkerError::Image("test mount is still busy".into()));
+            }
+            Ok(())
+        }
+        fn prepare_image(&self, source: &ImageRef) -> Result<ResolvedImage> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("prepare:{}", self.name));
+            let gate = self
+                .world
+                .lock()
+                .unwrap()
+                .get(&self.name)
+                .and_then(|vm| vm.preparation_gate.clone());
+            if let Some(gate) = gate {
+                let (lock, wake) = &*gate;
+                let (released, timeout) = wake
+                    .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(5), |released| {
+                        !*released
+                    })
+                    .unwrap();
+                if timeout.timed_out() && !*released {
+                    return Err(WorkerError::Image("test preparation gate timed out".into()));
+                }
+            }
+            source.resolve()
+        }
         fn try_connect_existing(&self) -> bool {
             self.calls
                 .lock()
@@ -1873,7 +1988,12 @@ mod tests {
                 .push(format!("pull:{}", self.name));
             Ok(())
         }
-        fn run(&mut self, _reference: &str, _overlay_id: &crate::config::InstanceId) -> Result<()> {
+        fn run(
+            &mut self,
+            _reference: &str,
+            _overlay_id: &crate::config::InstanceId,
+            _launch: Option<&crate::ImageLaunch>,
+        ) -> Result<()> {
             self.calls
                 .lock()
                 .unwrap()
@@ -1897,16 +2017,18 @@ mod tests {
     // Helpers
     // ------------------------------------------------------------------
 
-    static TEMP_COUNTER: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(0);
+    static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     fn temp_counter() -> u64 {
         TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
-
     fn make_spec(id: &str, assignment: &str) -> (VmSpec, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("ainigma-sup-rootfs-{}-{}", std::process::id(), temp_counter()));
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-sup-rootfs-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         std::fs::create_dir_all(&dir).expect("create rootfs dir");
         let spec = VmSpec {
             instance_id: crate::config::InstanceId::from(id),
@@ -1965,7 +2087,11 @@ mod tests {
         backend: Arc<WorldFakeBackend>,
         config: Option<SupervisorConfig>,
     ) -> (VmSupervisor, StopGuardStore) {
-        let dir = std::env::temp_dir().join(format!("ainigma-sup-guards-{}-{}", std::process::id(), temp_counter()));
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-sup-guards-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         let guards = StopGuardStore::new(dir);
         make_supervisor_with_guards_config(backend, guards, config)
     }
@@ -1982,7 +2108,11 @@ mod tests {
         guards: StopGuardStore,
         config: Option<SupervisorConfig>,
     ) -> (VmSupervisor, StopGuardStore) {
-        let dir = std::env::temp_dir().join(format!("ainigma-sup-manifest-{}-{}", std::process::id(), temp_counter()));
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-sup-manifest-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         let store = crate::manifest::JsonFileManifestStore::new(dir.join("manifest.json"));
         let config = config.unwrap_or(SupervisorConfig {
             inactivity_timeout: Duration::from_secs(3600),
@@ -2033,7 +2163,10 @@ mod tests {
         wait_until_resolved(supervisor, &id);
     }
 
-    fn wait_until_resolved(supervisor: &mut VmSupervisor, instance_id: &crate::config::InstanceId) -> VmInfo {
+    fn wait_until_resolved(
+        supervisor: &mut VmSupervisor,
+        instance_id: &crate::config::InstanceId,
+    ) -> VmInfo {
         for _ in 0..1000 {
             supervisor.poll_completions();
             let state = supervisor
@@ -2053,6 +2186,59 @@ mod tests {
     // ------------------------------------------------------------------
     // 3.3 — control
     // ------------------------------------------------------------------
+
+    #[test]
+    fn blocked_image_preparation_does_not_block_other_starts_or_stops() {
+        let (backend, world, calls) = WorldFakeBackend::new();
+        let (mut supervisor, _guards) = make_supervisor(backend, None);
+        let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        world.lock().unwrap().insert(
+            "slow-image".into(),
+            WorldVm {
+                preparation_gate: Some(Arc::clone(&gate)),
+                ..WorldVm::default()
+            },
+        );
+        let (slow, slow_dir) = make_spec("slow-image", "assignment");
+        let (fast, fast_dir) = make_spec("cached-image", "assignment");
+        supervisor.start(slow).unwrap();
+        for _ in 0..200 {
+            if calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c == "prepare:slow-image")
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c == "prepare:slow-image")
+        );
+        let fast_state = start_and_wait(&mut supervisor, fast).record.state;
+        stop_and_wait(&mut supervisor, "cached-image");
+        let stopped_state = supervisor
+            .info(&"cached-image".into())
+            .unwrap()
+            .record
+            .state;
+        let slow_state = supervisor.info(&"slow-image".into()).unwrap().record.state;
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        let completed = wait_until_resolved(&mut supervisor, &"slow-image".into());
+        assert_eq!(fast_state, VmState::Running);
+        assert_eq!(stopped_state, VmState::Stopped);
+        assert_eq!(slow_state, VmState::Starting);
+        assert_eq!(completed.record.state, VmState::Running);
+        destroy_and_wait(&mut supervisor, "slow-image");
+        std::fs::remove_dir_all(slow_dir).unwrap();
+        std::fs::remove_dir_all(fast_dir).unwrap();
+    }
 
     #[test]
     fn start_registers_running_and_allocates_port() {
@@ -2124,8 +2310,14 @@ mod tests {
         );
         let world = world.lock().unwrap();
         assert!(
-            world.get(&crate::config::InstanceId::from("vm-nb")).map(|vm| vm.running).unwrap_or(false)
-                && world.get(&crate::config::InstanceId::from("vm-nb2")).map(|vm| vm.running).unwrap_or(false)
+            world
+                .get(&crate::config::InstanceId::from("vm-nb"))
+                .map(|vm| vm.running)
+                .unwrap_or(false)
+                && world
+                    .get(&crate::config::InstanceId::from("vm-nb2"))
+                    .map(|vm| vm.running)
+                    .unwrap_or(false)
         );
         drop(world);
         std::fs::remove_dir_all(&dir).ok();
@@ -2176,7 +2368,13 @@ mod tests {
 
         start_and_wait(&mut supervisor, spec.clone());
         stop_and_wait(&mut supervisor, "vm-guard");
-        assert!(guards.load(&crate::config::InstanceId::from("vm-guard")).unwrap().is_some(), "guard written");
+        assert!(
+            guards
+                .load(&crate::config::InstanceId::from("vm-guard"))
+                .unwrap()
+                .is_some(),
+            "guard written"
+        );
         // In-process, the registry check blocks first with the more
         // actionable "use restart".
         let error = supervisor
@@ -2200,7 +2398,10 @@ mod tests {
         );
         assert_eq!(info.record.incarnation, 1, "a fresh incarnation");
         assert!(
-            guards.load(&crate::config::InstanceId::from("vm-guard")).unwrap().is_none(),
+            guards
+                .load(&crate::config::InstanceId::from("vm-guard"))
+                .unwrap()
+                .is_none(),
             "the orphaned guard is cleared"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -2239,7 +2440,10 @@ mod tests {
         assert_eq!(info.record.state, VmState::Starting);
 
         // Before the timeout: still Starting.
-        assert!(supervisor.tick().is_empty(), "no backstop before the timeout");
+        assert!(
+            supervisor.tick().is_empty(),
+            "no backstop before the timeout"
+        );
 
         // Past the provisioning timeout: the tick backstop fails the start
         // (the port stays allocated — a late completion may still arrive).
@@ -2264,7 +2468,12 @@ mod tests {
         std::thread::sleep(Duration::from_millis(2500));
         supervisor.poll_completions();
         assert!(
-            !world.lock().unwrap().get(&crate::config::InstanceId::from("vm-hang")).unwrap().running,
+            !world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("vm-hang"))
+                .unwrap()
+                .running,
             "the late start's VM is stopped"
         );
 
@@ -2318,7 +2527,7 @@ mod tests {
         let (backend, _world, _calls) = WorldFakeBackend::new();
         let config = SupervisorConfig {
             capacity: CapacityBudget {
-                max_memory_mib: 512, // one 512 MiB VM fits the per-VM cap
+                max_memory_mib: 512,   // one 512 MiB VM fits the per-VM cap
                 total_memory_mib: 600, // ...but two do not fit the host total
                 ..CapacityBudget::default()
             },
@@ -2351,10 +2560,21 @@ mod tests {
         stop_and_wait(&mut supervisor, "vm-stop");
 
         assert!(
-            !world.lock().unwrap().get(&crate::config::InstanceId::from("vm-stop")).unwrap().running,
+            !world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("vm-stop"))
+                .unwrap()
+                .running,
             "VM is gone"
         );
-        assert!(guards.load(&crate::config::InstanceId::from("vm-stop")).unwrap().is_some(), "guard written");
+        assert!(
+            guards
+                .load(&crate::config::InstanceId::from("vm-stop"))
+                .unwrap()
+                .is_some(),
+            "guard written"
+        );
         let record = supervisor
             .list()
             .into_iter()
@@ -2386,11 +2606,18 @@ mod tests {
         let (spec, dir) = make_spec("vm-uc", "assign-a");
 
         start_and_wait(&mut supervisor, spec);
-        world.lock().unwrap().get_mut(&crate::config::InstanceId::from("vm-uc")).unwrap().stop_blocks = true;
+        world
+            .lock()
+            .unwrap()
+            .get_mut(&crate::config::InstanceId::from("vm-uc"))
+            .unwrap()
+            .stop_blocks = true;
 
         // Non-blocking: the stop is accepted; the thread's confirmation
         // times out and the record reverts to `Running` (`StopFailed`).
-        supervisor.stop(&crate::config::InstanceId::from("vm-uc")).expect("stop accepted");
+        supervisor
+            .stop(&crate::config::InstanceId::from("vm-uc"))
+            .expect("stop accepted");
         wait_until_resolved(&mut supervisor, &crate::config::InstanceId::from("vm-uc"));
         let events = supervisor.drain_events();
         assert!(
@@ -2420,7 +2647,9 @@ mod tests {
         let (spec, dir) = make_spec("vm-stop-busy", "assign-a");
 
         start_and_wait(&mut supervisor, spec.clone());
-        supervisor.stop(&crate::config::InstanceId::from("vm-stop-busy")).expect("stop accepted");
+        supervisor
+            .stop(&crate::config::InstanceId::from("vm-stop-busy"))
+            .expect("stop accepted");
         // While the stop is in flight (`Stopping`): a second stop, a
         // plain start, and a restart are all refused.
         let error = supervisor
@@ -2445,7 +2674,10 @@ mod tests {
             "{error}"
         );
         // Wait for the in-flight stop to resolve (no re-issue).
-        wait_until_resolved(&mut supervisor, &crate::config::InstanceId::from("vm-stop-busy"));
+        wait_until_resolved(
+            &mut supervisor,
+            &crate::config::InstanceId::from("vm-stop-busy"),
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2491,7 +2723,10 @@ mod tests {
             .find(|record| record.instance_id().as_str() == "vm-died-stop")
             .unwrap();
         assert_eq!(record.state, VmState::Stopped);
-        assert!(!record.counts_toward_capacity(), "the reservation is released");
+        assert!(
+            !record.counts_toward_capacity(),
+            "the reservation is released"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2511,7 +2746,9 @@ mod tests {
             .unwrap()
             .stop_hang_secs = 2;
 
-        supervisor.stop(&crate::config::InstanceId::from("vm-stop-lost")).expect("stop accepted");
+        supervisor
+            .stop(&crate::config::InstanceId::from("vm-stop-lost"))
+            .expect("stop accepted");
         // Before the deadline: still Stopping.
         assert!(
             supervisor.tick().is_empty(),
@@ -2531,7 +2768,11 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-stop-lost")
             .unwrap();
-        assert_eq!(record.state, VmState::Running, "reverted to the pre-stop state");
+        assert_eq!(
+            record.state,
+            VmState::Running,
+            "reverted to the pre-stop state"
+        );
         assert!(record.counts_toward_capacity(), "still reserved");
 
         // The (slow) stop thread eventually completes: a confirmed stop
@@ -2546,7 +2787,10 @@ mod tests {
             .unwrap();
         assert_eq!(record.state, VmState::Stopped, "the late stop completes");
         assert!(
-            guards.load(&crate::config::InstanceId::from("vm-stop-lost")).unwrap().is_some(),
+            guards
+                .load(&crate::config::InstanceId::from("vm-stop-lost"))
+                .unwrap()
+                .is_some(),
             "guard written by the late stop"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -2571,10 +2815,63 @@ mod tests {
         assert_eq!(record.state, VmState::Running);
         assert_eq!(record.incarnation, 2, "a fresh incarnation");
         assert!(
-            world.lock().unwrap().get(&crate::config::InstanceId::from("vm-restart-stopped")).unwrap().running,
+            world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("vm-restart-stopped"))
+                .unwrap()
+                .running,
             "the new VM is running"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn image_cleanup_failure_retains_storage_and_destroy_is_retryable() {
+        let (backend, world, calls) = WorldFakeBackend::new();
+        let (mut supervisor, _guards) = make_supervisor(backend, None);
+        let (spec, dir) = make_spec("busy-image", "assignment");
+        start_and_wait(&mut supervisor, spec);
+        let id = crate::InstanceId::from("busy-image");
+        world
+            .lock()
+            .unwrap()
+            .get_mut(&id)
+            .unwrap()
+            .image_release_fails = true;
+        destroy_and_wait(&mut supervisor, id.as_str());
+        let record = supervisor.info(&id).unwrap().record;
+        assert_eq!(record.cleanup, CleanupState::Intact);
+        assert!(record.counts_toward_capacity());
+        assert!(
+            !calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c == "cleanup_storage:busy-image")
+        );
+        world
+            .lock()
+            .unwrap()
+            .get_mut(&id)
+            .unwrap()
+            .image_release_fails = false;
+        destroy_and_wait(&mut supervisor, id.as_str());
+        assert_eq!(
+            supervisor.info(&id).unwrap().record.cleanup,
+            CleanupState::Removed
+        );
+        let calls = calls.lock().unwrap();
+        let released = calls
+            .iter()
+            .rposition(|c| c == "release_image:busy-image")
+            .unwrap();
+        let wiped = calls
+            .iter()
+            .position(|c| c == "cleanup_storage:busy-image")
+            .unwrap();
+        assert!(released < wiped);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -2600,7 +2897,10 @@ mod tests {
                 .contains(&"cleanup_storage:vm-destroy".to_string()),
             "the storage wipe happened"
         );
-        let guard = guards.load(&crate::config::InstanceId::from("vm-destroy")).unwrap().unwrap();
+        let guard = guards
+            .load(&crate::config::InstanceId::from("vm-destroy"))
+            .unwrap()
+            .unwrap();
         assert_eq!(guard.reason, StopGuardReason::Destroyed);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -2614,7 +2914,10 @@ mod tests {
         start_and_wait(&mut supervisor, spec.clone());
         stop_and_wait(&mut supervisor, "vm-restart");
         assert!(
-            guards.load(&crate::config::InstanceId::from("vm-restart")).unwrap().is_some(),
+            guards
+                .load(&crate::config::InstanceId::from("vm-restart"))
+                .unwrap()
+                .is_some(),
             "guard present"
         );
 
@@ -2628,11 +2931,19 @@ mod tests {
         assert_eq!(record.state, VmState::Running);
         assert_eq!(record.incarnation, 2, "a fresh incarnation");
         assert!(
-            guards.load(&crate::config::InstanceId::from("vm-restart")).unwrap().is_none(),
+            guards
+                .load(&crate::config::InstanceId::from("vm-restart"))
+                .unwrap()
+                .is_none(),
             "the restart cleared the guard"
         );
         assert!(
-            world.lock().unwrap().get(&crate::config::InstanceId::from("vm-restart")).unwrap().running,
+            world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("vm-restart"))
+                .unwrap()
+                .running,
             "the new VM is running"
         );
         let starts = calls
@@ -2661,7 +2972,14 @@ mod tests {
             .unwrap();
         assert_eq!(record.state, VmState::Running);
         assert_eq!(record.incarnation, 2);
-        assert!(world.lock().unwrap().get(&crate::config::InstanceId::from("vm-restart-run")).unwrap().running);
+        assert!(
+            world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("vm-restart-run"))
+                .unwrap()
+                .running
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2724,7 +3042,12 @@ mod tests {
 
         start_and_wait(&mut supervisor, spec);
         // Simulate a VMM crash.
-        world.lock().unwrap().get_mut(&crate::config::InstanceId::from("vm-died")).unwrap().running = false;
+        world
+            .lock()
+            .unwrap()
+            .get_mut(&crate::config::InstanceId::from("vm-died"))
+            .unwrap()
+            .running = false;
 
         let events = supervisor.tick();
         assert!(
@@ -2769,10 +3092,16 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-busy")
             .unwrap();
-        assert_eq!(record.state, VmState::Running, "a busy agent is not a dead VM");
+        assert_eq!(
+            record.state,
+            VmState::Running,
+            "a busy agent is not a dead VM"
+        );
         // An idempotent provision reconnects — it does not restart (kill)
         // the running VM.
-        let info = supervisor.start(spec).expect("an idempotent start reconnects");
+        let info = supervisor
+            .start(spec)
+            .expect("an idempotent start reconnects");
         assert_eq!(info.record.state, VmState::Running, "no false restart");
         assert_eq!(info.record.incarnation, 1, "the same incarnation");
         std::fs::remove_dir_all(&dir).ok();
@@ -2790,7 +3119,10 @@ mod tests {
 
         // Tick issues the destroy as a background stop op.
         supervisor.tick();
-        wait_until_resolved(&mut supervisor, &crate::config::InstanceId::from("vm-lifetime"));
+        wait_until_resolved(
+            &mut supervisor,
+            &crate::config::InstanceId::from("vm-lifetime"),
+        );
         let events = supervisor.drain_events();
         assert!(
             events.iter().any(|event| matches!(
@@ -2831,7 +3163,10 @@ mod tests {
 
         // Tick issues the destroy as a background stop op.
         supervisor.tick();
-        wait_until_resolved(&mut supervisor, &crate::config::InstanceId::from("vm-inactive"));
+        wait_until_resolved(
+            &mut supervisor,
+            &crate::config::InstanceId::from("vm-inactive"),
+        );
         let events = supervisor.drain_events();
         assert!(
             events.iter().any(|event| matches!(
@@ -2894,20 +3229,31 @@ mod tests {
 
         let report = supervisor.recover().expect("recover");
         assert!(
-            report.readopted.contains(&crate::config::InstanceId::from("vm-recover-a")),
+            report
+                .readopted
+                .contains(&crate::config::InstanceId::from("vm-recover-a")),
             "A re-adopted"
         );
         assert!(
-            report.confirmed_gone.contains(&crate::config::InstanceId::from("vm-recover-b")),
+            report
+                .confirmed_gone
+                .contains(&crate::config::InstanceId::from("vm-recover-b")),
             "B confirmed gone"
         );
         assert!(
-            report.quarantined.contains(&crate::config::InstanceId::from("orphan-vm")),
+            report
+                .quarantined
+                .contains(&crate::config::InstanceId::from("orphan-vm")),
             "the orphan is quarantined"
         );
         // The orphan is left untouched.
         assert!(
-            world.lock().unwrap().get(&crate::config::InstanceId::from("orphan-vm")).unwrap().running,
+            world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("orphan-vm"))
+                .unwrap()
+                .running,
             "the orphan is left running"
         );
         let record_b = supervisor
@@ -2953,7 +3299,10 @@ mod tests {
 
         let report = supervisor.recover().expect("recover");
         assert!(
-            report.confirmed_gone.iter().any(|id| id.as_str() == "vm-recover-starting"),
+            report
+                .confirmed_gone
+                .iter()
+                .any(|id| id.as_str() == "vm-recover-starting"),
             "the orphaned start is resolved: {report:?}"
         );
         let record = supervisor
@@ -2962,7 +3311,10 @@ mod tests {
             .find(|record| record.instance_id().as_str() == "vm-recover-starting")
             .unwrap();
         assert_eq!(record.state, VmState::Failed, "orphaned start is Failed");
-        assert!(!record.counts_toward_capacity(), "the reservation is released");
+        assert!(
+            !record.counts_toward_capacity(),
+            "the reservation is released"
+        );
         // The orphaned boot was killed (a late boot must not start an
         // untracked VM on a released port). Reap it first — a zombie
         // still passes `kill(pid, 0)`.
@@ -2989,7 +3341,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(
-            !world.lock().unwrap().get(&crate::config::InstanceId::from("vm-recover-starting")).unwrap().running,
+            !world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("vm-recover-starting"))
+                .unwrap()
+                .running,
             "the late completion's drop stopped the VM (fail-closed)"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -2998,7 +3355,11 @@ mod tests {
     #[test]
     fn recover_adopts_a_running_vm_with_full_fidelity() {
         let (backend, _world, _calls) = WorldFakeBackend::new();
-        let dir = std::env::temp_dir().join(format!("ainigma-sup-manifest-fidelity-{}-{}", std::process::id(), temp_counter()));
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-sup-manifest-fidelity-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         let config = || SupervisorConfig {
             inactivity_timeout: Duration::from_secs(3600),
             provisioning_timeout: Duration::from_millis(500),
@@ -3015,13 +3376,22 @@ mod tests {
             backend.clone(),
             StopGuardStore::new(dir.join("stop-guards")),
             config(),
-            Box::new(crate::manifest::JsonFileManifestStore::new(dir.join("manifest.json"))),
+            Box::new(crate::manifest::JsonFileManifestStore::new(
+                dir.join("manifest.json"),
+            )),
         )
         .expect("previous worker");
         let (spec, vm_dir) = make_spec("vm-fidelity", "assign-a");
         start_and_wait(&mut previous, spec);
-        previous.extend(&crate::config::InstanceId::from("vm-fidelity"), Duration::from_secs(600)).expect("extend");
-        previous.note_activity(&crate::config::InstanceId::from("vm-fidelity")).expect("note activity");
+        previous
+            .extend(
+                &crate::config::InstanceId::from("vm-fidelity"),
+                Duration::from_secs(600),
+            )
+            .expect("extend");
+        previous
+            .note_activity(&crate::config::InstanceId::from("vm-fidelity"))
+            .expect("note activity");
         previous.poll_completions();
         // The "worker crash": the supervisor (and its threads) die; the
         // manifest + the running VM survive.
@@ -3032,12 +3402,17 @@ mod tests {
             backend.clone(),
             StopGuardStore::new(dir.join("stop-guards")),
             config(),
-            Box::new(crate::manifest::JsonFileManifestStore::new(dir.join("manifest.json"))),
+            Box::new(crate::manifest::JsonFileManifestStore::new(
+                dir.join("manifest.json"),
+            )),
         )
         .expect("restarted worker");
         let report = restarted.recover().expect("recover");
         assert!(
-            report.readopted.iter().any(|id| id.as_str() == "vm-fidelity"),
+            report
+                .readopted
+                .iter()
+                .any(|id| id.as_str() == "vm-fidelity"),
             "re-adopted with full fidelity: {report:?}"
         );
         let record = restarted
@@ -3047,10 +3422,7 @@ mod tests {
             .unwrap();
         assert_eq!(record.state, VmState::Running);
         assert!(record.extended_deadline.is_some(), "the extension survived");
-        assert!(
-            record.counts_toward_capacity(),
-            "the reservation survived"
-        );
+        assert!(record.counts_toward_capacity(), "the reservation survived");
         std::fs::remove_dir_all(&vm_dir).ok();
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3065,14 +3437,20 @@ mod tests {
         // Within the cap: accepted, the deadline moves, the warning
         // re-arms for the new window.
         supervisor
-            .extend(&crate::config::InstanceId::from("vm-extend"), Duration::from_secs(600))
+            .extend(
+                &crate::config::InstanceId::from("vm-extend"),
+                Duration::from_secs(600),
+            )
             .expect("within the cap");
         let record = supervisor
             .list()
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-extend")
             .unwrap();
-        assert!(record.extended_deadline.is_some(), "the extension is recorded");
+        assert!(
+            record.extended_deadline.is_some(),
+            "the extension is recorded"
+        );
         assert!(
             supervisor
                 .drain_events()
@@ -3083,7 +3461,10 @@ mod tests {
         // Past the cap (3 h test cap; 1 h lifetime + 9 h push): refused,
         // no clamping, the event signals restart is the only path.
         let error = supervisor
-            .extend(&crate::config::InstanceId::from("vm-extend"), Duration::from_secs(9 * 3600))
+            .extend(
+                &crate::config::InstanceId::from("vm-extend"),
+                Duration::from_secs(9 * 3600),
+            )
             .expect_err("past the cap is refused");
         assert!(
             matches!(error, WorkerError::LifetimeCapExceeded { .. }),
@@ -3093,10 +3474,7 @@ mod tests {
             supervisor
                 .drain_events()
                 .iter()
-                .any(|event| matches!(
-                    event,
-                    VmEvent::LifetimeExtensionRefused { .. }
-                )),
+                .any(|event| matches!(event, VmEvent::LifetimeExtensionRefused { .. })),
             "LifetimeExtensionRefused event"
         );
         // The refused extension did not move the deadline.
@@ -3107,11 +3485,18 @@ mod tests {
             .unwrap()
             .extended_deadline
             .unwrap();
-        assert_eq!(before, record.extended_deadline.unwrap(), "deadline unchanged");
+        assert_eq!(
+            before,
+            record.extended_deadline.unwrap(),
+            "deadline unchanged"
+        );
         // A non-reserved state refuses an extension.
         stop_and_wait(&mut supervisor, "vm-extend");
         let error = supervisor
-            .extend(&crate::config::InstanceId::from("vm-extend"), Duration::from_secs(60))
+            .extend(
+                &crate::config::InstanceId::from("vm-extend"),
+                Duration::from_secs(60),
+            )
             .expect_err("a stopped VM refuses an extension");
         assert!(
             matches!(error, WorkerError::VmUnavailable { .. }),
@@ -3148,14 +3533,16 @@ mod tests {
         // An extension moves the deadline: the warning re-arms (a 50 s
         // push keeps the new deadline inside the 60 s warn window).
         supervisor
-            .extend(&crate::config::InstanceId::from("vm-warn"), Duration::from_secs(50))
+            .extend(
+                &crate::config::InstanceId::from("vm-warn"),
+                Duration::from_secs(50),
+            )
             .expect("extend");
         let events = supervisor.tick();
         assert!(
-            events.iter().any(|event| matches!(
-                event,
-                VmEvent::LifetimeWarning { .. }
-            )),
+            events
+                .iter()
+                .any(|event| matches!(event, VmEvent::LifetimeWarning { .. })),
             "re-armed after the extension: {events:?}"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -3172,7 +3559,10 @@ mod tests {
         start_and_wait(&mut supervisor, spec);
         // The extension moves the deadline past now: no destroy yet.
         supervisor
-            .extend(&crate::config::InstanceId::from("vm-extend-deadline"), Duration::from_secs(3600))
+            .extend(
+                &crate::config::InstanceId::from("vm-extend-deadline"),
+                Duration::from_secs(3600),
+            )
             .expect("extend");
         let events = supervisor.tick();
         assert!(
@@ -3203,10 +3593,7 @@ mod tests {
         let error = supervisor
             .start(spec)
             .expect_err("above the worker cap is refused");
-        assert!(
-            matches!(error, WorkerError::InvalidSpec(_)),
-            "{error}"
-        );
+        assert!(matches!(error, WorkerError::InvalidSpec(_)), "{error}");
         assert!(supervisor.list().is_empty(), "nothing was admitted");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3214,7 +3601,11 @@ mod tests {
     #[test]
     fn a_corrupt_manifest_fails_open_with_an_event() {
         let (backend, _world, _calls) = WorldFakeBackend::new();
-        let dir = std::env::temp_dir().join(format!("ainigma-sup-manifest-corrupt-{}-{}", std::process::id(), temp_counter()));
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-sup-manifest-corrupt-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(dir.join("manifest.json"), "{ not json").expect("write");
         let store = crate::manifest::JsonFileManifestStore::new(dir.join("manifest.json"));
@@ -3249,7 +3640,11 @@ mod tests {
     #[test]
     fn a_manifest_save_failure_keeps_the_dirty_flag_and_reports() {
         let (backend, _world, _calls) = WorldFakeBackend::new();
-        let dir = std::env::temp_dir().join(format!("ainigma-sup-manifest-savefail-{}-{}", std::process::id(), temp_counter()));
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-sup-manifest-savefail-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         std::fs::create_dir_all(&dir).expect("dir");
         // Succeeds for the first two saves (the start-flush gate + the
         // `poll_completions` flush), then fails — so the start succeeds and
@@ -3304,7 +3699,11 @@ mod tests {
         // VM booted, port released, record removed) — a running VM with no
         // durable record would be orphaned (quarantined) on a crash.
         let (backend, world, _calls) = WorldFakeBackend::new();
-        let dir = std::env::temp_dir().join(format!("ainigma-sup-manifest-gate-{}-{}", std::process::id(), temp_counter()));
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-sup-manifest-gate-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         std::fs::create_dir_all(&dir).expect("dir");
         let supervisor = VmSupervisor::new(
             backend,
@@ -3324,7 +3723,9 @@ mod tests {
         .expect("construction");
         let mut supervisor = supervisor;
         let (spec, vm_dir) = make_spec("vm-gate", "assign-a");
-        let error = supervisor.start(spec).expect_err("the start must be refused");
+        let error = supervisor
+            .start(spec)
+            .expect_err("the start must be refused");
         assert!(
             matches!(error, WorkerError::ManifestSaveFailed { .. }),
             "the error is a manifest save failure: {error}"
@@ -3342,7 +3743,11 @@ mod tests {
     #[test]
     fn recover_completes_an_orphaned_stopping_with_a_guard() {
         let (backend, _world, _calls) = WorldFakeBackend::new();
-        let dir = std::env::temp_dir().join(format!("ainigma-sup-manifest-stop-{}-{}", std::process::id(), temp_counter()));
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-sup-manifest-stop-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         let store = crate::manifest::JsonFileManifestStore::new(dir.join("manifest.json"));
         let guards = StopGuardStore::new(dir.join("stop-guards"));
         let config = || SupervisorConfig {
@@ -3363,12 +3768,16 @@ mod tests {
             backend.clone(),
             guards.clone(),
             config(),
-            Box::new(crate::manifest::JsonFileManifestStore::new(dir.join("manifest.json"))),
+            Box::new(crate::manifest::JsonFileManifestStore::new(
+                dir.join("manifest.json"),
+            )),
         )
         .expect("previous worker");
         let (spec, vm_dir) = make_spec("vm-orphan-stop", "assign-a");
         start_and_wait(&mut previous, spec);
-        previous.stop(&crate::config::InstanceId::from("vm-orphan-stop")).expect("stop accepted");
+        previous
+            .stop(&crate::config::InstanceId::from("vm-orphan-stop"))
+            .expect("stop accepted");
         // "Die" while the stop is in flight: the guard is written by the
         // apply — to simulate a death *before* the apply, clear the
         // guard, then write it back manually (the stop thread's confirm
@@ -3395,13 +3804,9 @@ mod tests {
 
         // The "restarted worker": the guard is the tiebreaker — the stop
         // was confirmed; complete it.
-        let mut restarted = VmSupervisor::new(
-            backend.clone(),
-            guards.clone(),
-            config(),
-            Box::new(store),
-        )
-        .expect("restarted worker");
+        let mut restarted =
+            VmSupervisor::new(backend.clone(), guards.clone(), config(), Box::new(store))
+                .expect("restarted worker");
         restarted.recover().expect("recover");
         let record = restarted
             .list()
@@ -3409,8 +3814,17 @@ mod tests {
             .find(|record| record.instance_id().as_str() == "vm-orphan-stop")
             .unwrap();
         assert_eq!(record.state, VmState::Stopped, "the stop is completed");
-        assert!(!record.counts_toward_capacity(), "the reservation is released");
-        assert!(guards.load(&crate::config::InstanceId::from("vm-orphan-stop")).unwrap().is_some(), "guard intact");
+        assert!(
+            !record.counts_toward_capacity(),
+            "the reservation is released"
+        );
+        assert!(
+            guards
+                .load(&crate::config::InstanceId::from("vm-orphan-stop"))
+                .unwrap()
+                .is_some(),
+            "guard intact"
+        );
         std::fs::remove_dir_all(&vm_dir).ok();
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3426,8 +3840,14 @@ mod tests {
         start_and_wait(&mut supervisor, spec_b);
 
         supervisor.shutdown_all();
-        wait_until_resolved(&mut supervisor, &crate::config::InstanceId::from("vm-shutdown-a"));
-        wait_until_resolved(&mut supervisor, &crate::config::InstanceId::from("vm-shutdown-b"));
+        wait_until_resolved(
+            &mut supervisor,
+            &crate::config::InstanceId::from("vm-shutdown-a"),
+        );
+        wait_until_resolved(
+            &mut supervisor,
+            &crate::config::InstanceId::from("vm-shutdown-b"),
+        );
         let events = supervisor.drain_events();
         assert_eq!(
             events
@@ -3438,15 +3858,28 @@ mod tests {
             "one Stopped event per VM: {events:?}"
         );
         assert!(
-            !world.lock().unwrap().get(&crate::config::InstanceId::from("vm-shutdown-a")).unwrap().running,
+            !world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("vm-shutdown-a"))
+                .unwrap()
+                .running,
             "A is stopped"
         );
         assert!(
-            !world.lock().unwrap().get(&crate::config::InstanceId::from("vm-shutdown-b")).unwrap().running,
+            !world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("vm-shutdown-b"))
+                .unwrap()
+                .running,
             "B is stopped"
         );
         assert!(
-            guards.load(&crate::config::InstanceId::from("vm-shutdown-a")).unwrap().is_some(),
+            guards
+                .load(&crate::config::InstanceId::from("vm-shutdown-a"))
+                .unwrap()
+                .is_some(),
             "A's guard written"
         );
         let record = supervisor
@@ -3476,8 +3909,14 @@ mod tests {
         start_and_wait(&mut supervisor, spec_b);
 
         supervisor.terminate_assignment(&crate::config::AssignmentId::from("assign-a"));
-        wait_until_resolved(&mut supervisor, &crate::config::InstanceId::from("vm-term-a1"));
-        wait_until_resolved(&mut supervisor, &crate::config::InstanceId::from("vm-term-a2"));
+        wait_until_resolved(
+            &mut supervisor,
+            &crate::config::InstanceId::from("vm-term-a1"),
+        );
+        wait_until_resolved(
+            &mut supervisor,
+            &crate::config::InstanceId::from("vm-term-a2"),
+        );
         let events = supervisor.drain_events();
         assert_eq!(
             events
@@ -3487,10 +3926,29 @@ mod tests {
             2,
             "only assign-a's VMs: {events:?}"
         );
-        assert!(!world.lock().unwrap().get(&crate::config::InstanceId::from("vm-term-a1")).unwrap().running);
-        assert!(!world.lock().unwrap().get(&crate::config::InstanceId::from("vm-term-a2")).unwrap().running);
         assert!(
-            world.lock().unwrap().get(&crate::config::InstanceId::from("vm-term-b")).unwrap().running,
+            !world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("vm-term-a1"))
+                .unwrap()
+                .running
+        );
+        assert!(
+            !world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("vm-term-a2"))
+                .unwrap()
+                .running
+        );
+        assert!(
+            world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("vm-term-b"))
+                .unwrap()
+                .running,
             "assign-b is untouched"
         );
         let record_b = supervisor
@@ -3516,16 +3974,29 @@ mod tests {
 
         start_and_wait(&mut supervisor, spec);
         assert!(
-            supervisor.info(&crate::config::InstanceId::from("vm-info")).unwrap().alive,
+            supervisor
+                .info(&crate::config::InstanceId::from("vm-info"))
+                .unwrap()
+                .alive,
             "alive while running"
         );
-        world.lock().unwrap().get_mut(&crate::config::InstanceId::from("vm-info")).unwrap().running = false;
+        world
+            .lock()
+            .unwrap()
+            .get_mut(&crate::config::InstanceId::from("vm-info"))
+            .unwrap()
+            .running = false;
         assert!(
-            !supervisor.info(&crate::config::InstanceId::from("vm-info")).unwrap().alive,
+            !supervisor
+                .info(&crate::config::InstanceId::from("vm-info"))
+                .unwrap()
+                .alive,
             "not alive after a crash"
         );
         assert!(
-            supervisor.info(&crate::config::InstanceId::from("vm-missing")).is_none(),
+            supervisor
+                .info(&crate::config::InstanceId::from("vm-missing"))
+                .is_none(),
             "unknown id -> None"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -3545,7 +4016,11 @@ mod tests {
         let list_a = supervisor.list_by_assignment(&crate::config::AssignmentId::from("assign-a"));
         assert_eq!(list_a.len(), 1);
         assert_eq!(list_a[0].instance_id().as_str(), "vm-list-a1");
-        assert!(supervisor.list_by_assignment(&crate::config::AssignmentId::from("assign-missing")).is_empty());
+        assert!(
+            supervisor
+                .list_by_assignment(&crate::config::AssignmentId::from("assign-missing"))
+                .is_empty()
+        );
         std::fs::remove_dir_all(&dir_a1).ok();
         std::fs::remove_dir_all(&dir_b).ok();
     }
@@ -3553,9 +4028,17 @@ mod tests {
     #[test]
     fn capacity_budget_rejects_a_cap_above_the_total() {
         let (backend, _world, _calls) = WorldFakeBackend::new();
-        let dir = std::env::temp_dir().join(format!("ainigma-sup-guards-bad-{}-{}", std::process::id(), temp_counter()));
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-sup-guards-bad-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         let guards = StopGuardStore::new(dir);
-        let store_dir = std::env::temp_dir().join(format!("ainigma-sup-manifest-bad-{}-{}", std::process::id(), temp_counter()));
+        let store_dir = std::env::temp_dir().join(format!(
+            "ainigma-sup-manifest-bad-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         let store = crate::manifest::JsonFileManifestStore::new(store_dir.join("manifest.json"));
         let config = SupervisorConfig {
             capacity: CapacityBudget {
@@ -3567,10 +4050,7 @@ mod tests {
         };
         match VmSupervisor::new(backend, guards, config, Box::new(store)) {
             Err(error) => {
-                assert!(
-                    matches!(error, WorkerError::InvalidSpec(_)),
-                    "{error}"
-                );
+                assert!(matches!(error, WorkerError::InvalidSpec(_)), "{error}");
             }
             Ok(_) => panic!("an invalid budget must be rejected at construction"),
         }
@@ -3607,7 +4087,10 @@ mod tests {
             .unwrap();
         assert_eq!(record.state, VmState::Stopped);
         assert_eq!(record.cleanup, CleanupState::Removed);
-        assert!(!record.counts_toward_capacity(), "the reservation is released");
+        assert!(
+            !record.counts_toward_capacity(),
+            "the reservation is released"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3626,14 +4109,20 @@ mod tests {
             .running = false;
         supervisor.tick();
         supervisor.shutdown_all();
-        wait_until_resolved(&mut supervisor, &crate::config::InstanceId::from("vm-died-shutdown"));
+        wait_until_resolved(
+            &mut supervisor,
+            &crate::config::InstanceId::from("vm-died-shutdown"),
+        );
         let record = supervisor
             .list()
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-died-shutdown")
             .unwrap();
         assert_eq!(record.state, VmState::Stopped);
-        assert!(!record.counts_toward_capacity(), "the reservation is released");
+        assert!(
+            !record.counts_toward_capacity(),
+            "the reservation is released"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3665,7 +4154,10 @@ mod tests {
         let error = supervisor
             .start(spec_c)
             .expect_err("the re-claimed port is not allocatable");
-        assert!(matches!(error, WorkerError::CapacityExceeded { .. }), "{error}");
+        assert!(
+            matches!(error, WorkerError::CapacityExceeded { .. }),
+            "{error}"
+        );
         std::fs::remove_dir_all(&dir_a).ok();
         std::fs::remove_dir_all(&dir_b).ok();
         std::fs::remove_dir_all(&dir_c).ok();
@@ -3693,7 +4185,10 @@ mod tests {
 
         supervisor.recover().expect("recover");
         // The intruder's stop is a background op: wait for it.
-        wait_until_resolved(&mut supervisor, &crate::config::InstanceId::from("vm-conflict-a"));
+        wait_until_resolved(
+            &mut supervisor,
+            &crate::config::InstanceId::from("vm-conflict-a"),
+        );
         let record_a = supervisor
             .list()
             .into_iter()
@@ -3705,11 +4200,19 @@ mod tests {
             "the conflicting out-of-band VM is stopped"
         );
         assert!(
-            guards.load(&crate::config::InstanceId::from("vm-conflict-a")).unwrap().is_some(),
+            guards
+                .load(&crate::config::InstanceId::from("vm-conflict-a"))
+                .unwrap()
+                .is_some(),
             "the stop guard is written"
         );
         assert!(
-            !world.lock().unwrap().get(&crate::config::InstanceId::from("vm-conflict-a")).unwrap().running,
+            !world
+                .lock()
+                .unwrap()
+                .get(&crate::config::InstanceId::from("vm-conflict-a"))
+                .unwrap()
+                .running,
             "the intruder is actually stopped"
         );
         let record_b = supervisor

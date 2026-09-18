@@ -106,12 +106,13 @@ pub struct ServiceSpec {
     pub host_port: Option<u16>,
 }
 
-/// How the VM's image is provided. Registry pull is intentionally absent:
-/// every image (including the Alpine demo) is materialized on the host first,
-/// then staged into the VM. Both variants resolve to a local source that the
-/// guest reads via a virtiofs mount — no network pull ever happens.
+/// Image inputs. OCI images are pulled and mounted by host Podman on the
+/// per-VM start thread. The guest never receives registry credentials.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ImageRef {
+    /// Fully qualified, immutable registry reference: registry/repo@sha256:….
+    /// Podman retains shared layers; each VM owns a never-started container.
+    Oci(String),
     /// A `docker save` / `podman save` tar archive (optionally gzipped).
     Tar(PathBuf),
     /// An already-unpacked root filesystem directory (used as-is, no extraction).
@@ -120,7 +121,8 @@ pub enum ImageRef {
 
 /// A resolved, launchable local image. Produced host-side (no VM required):
 /// a tar is content-hashed and staged into SmolVM's shared archive cache, an
-/// unpacked directory is canonicalized and used in place. The guest reads the
+/// unpacked directory is canonicalized and used in place; OCI uses an owned,
+/// read-only Podman mount. The guest reads the
 /// `packed_layers_dir` through a virtiofs mount and skips any network pull.
 #[derive(Debug, Clone)]
 pub struct ResolvedImage {
@@ -128,13 +130,17 @@ pub struct ResolvedImage {
     pub reference: String,
     /// Host directory mounted into the guest via virtiofs (packed layers).
     pub packed_layers_dir: PathBuf,
+    /// Image defaults from Podman inspect. Local archives retain SmolVM's
+    /// existing metadata resolution when this is absent.
+    pub launch: Option<crate::image::ImageLaunch>,
 }
 
 impl ImageRef {
-    /// Validate the reference (non-empty path). Existence is checked by
-    /// [`Self::resolve`], which also performs the staging.
+    /// Validate a pinned OCI reference or a non-empty local path. Local
+    /// existence and OCI availability are checked during image preparation.
     pub fn validate(&self) -> Result<()> {
         match self {
+            ImageRef::Oci(reference) => crate::image::validate_oci_reference(reference),
             ImageRef::Tar(path) | ImageRef::RootfsDir(path) => {
                 if path.as_os_str().is_empty() {
                     return Err(WorkerError::InvalidSpec(
@@ -149,24 +155,33 @@ impl ImageRef {
     /// Resolve to a launchable local image. For a tar this stages the archive
     /// into SmolVM's content-addressed cache (identical inputs dedupe and
     /// re-runs skip staging); for a directory it canonicalizes and uses it in
-    /// place. No VM is started here — this is pure host-side preparation.
+    /// place. OCI needs instance-owned preparation via the VM backend and
+    /// cannot be resolved with this local-source helper.
     pub fn resolve(&self) -> Result<ResolvedImage> {
         use smolvm::data::image_source::{
-            resolve as smol_resolve, ArchiveInput, ImageSource,
-            ResolvedImage as SmolResolved,
+            ArchiveInput, ImageSource, ResolvedImage as SmolResolved, resolve as smol_resolve,
         };
         let source = match self {
+            ImageRef::Oci(_) => {
+                return Err(WorkerError::Image(
+                    "OCI sources require an instance-owned Podman mount; use VM start".into(),
+                ));
+            }
             ImageRef::Tar(path) => ImageSource::Archive(ArchiveInput::File(path.clone())),
             ImageRef::RootfsDir(path) => ImageSource::Directory(path.clone()),
         };
         match smol_resolve(source)? {
-            SmolResolved::Local { reference, packed_layers_dir } => Ok(ResolvedImage {
+            SmolResolved::Local {
                 reference,
                 packed_layers_dir,
+            } => Ok(ResolvedImage {
+                reference,
+                packed_layers_dir,
+                launch: None,
             }),
             // Unreachable from our two variants; guard against a smolvm change.
             SmolResolved::Registry(_) => Err(WorkerError::InvalidSpec(
-                "image resolved to a registry reference, but registry pull is disabled".to_string(),
+                "local image resolution unexpectedly returned a registry reference".to_string(),
             )),
         }
     }
@@ -229,7 +244,10 @@ impl VmSpec {
     pub fn port_mapping(&self) -> Option<smolvm::agent::PortMapping> {
         let service = self.service.as_ref()?;
         let host = service.host_port?;
-        Some(smolvm::agent::PortMapping { host, guest: service.guest_port })
+        Some(smolvm::agent::PortMapping {
+            host,
+            guest: service.guest_port,
+        })
     }
 
     fn validate_service(&self) -> Result<()> {
@@ -313,14 +331,18 @@ mod tests {
         // (virtio-net), not by `network`.
         let mut value = spec();
         value.resources.network = false;
-        value.validate().expect("a local image must not require network");
+        value
+            .validate()
+            .expect("a local image must not require network");
     }
 
     #[test]
     fn mandatory_assignment_id_is_required() {
         let mut value = spec();
         value.assignment_id = AssignmentId::from("   ");
-        let error = value.validate().expect_err("empty assignment_id must be rejected");
+        let error = value
+            .validate()
+            .expect_err("empty assignment_id must be rejected");
         assert!(error.to_string().contains("assignment_id"));
     }
 
@@ -328,7 +350,9 @@ mod tests {
     fn mandatory_instance_id_is_required() {
         let mut value = spec();
         value.instance_id = InstanceId::from("");
-        let error = value.validate().expect_err("empty instance_id must be rejected");
+        let error = value
+            .validate()
+            .expect_err("empty instance_id must be rejected");
         assert!(error.to_string().contains("instance_id"));
     }
 
@@ -339,7 +363,9 @@ mod tests {
             guest_port: 0,
             host_port: None,
         });
-        let error = value.validate().expect_err("zero guest port must be rejected");
+        let error = value
+            .validate()
+            .expect_err("zero guest port must be rejected");
         assert!(error.to_string().contains("guest_port"));
     }
 
@@ -350,7 +376,9 @@ mod tests {
             guest_port: 31337,
             host_port: Some(9999),
         });
-        let error = value.validate().expect_err("out-of-range host port must be rejected");
+        let error = value
+            .validate()
+            .expect_err("out-of-range host port must be rejected");
         assert!(error.to_string().contains("reserved range"));
     }
 
@@ -361,7 +389,9 @@ mod tests {
             guest_port: 31337,
             host_port: Some(PORT_RANGE_START),
         });
-        value.validate().expect("in-range host port should be accepted");
+        value
+            .validate()
+            .expect("in-range host port should be accepted");
     }
 
     #[test]
@@ -391,8 +421,7 @@ mod tests {
         assert!(error.to_string().contains("image path"));
     }
 
-    static TEMP_COUNTER: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(0);
+    static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     fn temp_counter() -> u64 {
         TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -400,7 +429,11 @@ mod tests {
 
     #[test]
     fn image_ref_rootfs_dir_resolves_to_local_reference() {
-        let dir = std::env::temp_dir().join(format!("ainigma-rootfs-test-{}-{}", std::process::id(), temp_counter()));
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-rootfs-test-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         std::fs::create_dir_all(&dir).expect("create temp rootfs dir");
         let image = ImageRef::RootfsDir(dir.clone());
         let resolved = image.resolve().expect("dir should resolve");
@@ -416,7 +449,9 @@ mod tests {
     #[test]
     fn image_ref_tar_missing_file_fails_resolve() {
         let image = ImageRef::Tar(PathBuf::from("/nonexistent-ainigma-image.tar"));
-        image.resolve().expect_err("missing tar must fail to resolve");
+        image
+            .resolve()
+            .expect_err("missing tar must fail to resolve");
     }
 
     #[test]
@@ -428,7 +463,9 @@ mod tests {
             guest_port: 31337,
             host_port: None,
         });
-        value.validate().expect("a missing host port is allocated by the supervisor");
+        value
+            .validate()
+            .expect("a missing host port is allocated by the supervisor");
     }
 
     #[test]

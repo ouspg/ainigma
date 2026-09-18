@@ -1,23 +1,11 @@
 //! The worker: the main loop around the supervisor.
 //!
-//! The worker owns the process lifecycle, I/O, and command mapping; the
-//! supervisor owns state, guarantees, and the tick/op threads. The worker
-//! is DB-free in Phase 5: `NoCommandSource` (no queue yet) +
-//! `NoopStateSink` (no snapshot yet). Phase 6 drops in a pgmq
-//! `CommandSource` (in-flight long-poll in) and a pgmq **event** `StateSink`
-//! (events out) — the loop shape does not change.
-//!
-//! Command lifecycle (no ack-on-accept): `wait_for_command` is a `pgmq.read`
-//! — it makes the command **in-flight** (invisible, non-destructive) and the
-//! message **stays in the queue** until a **terminal** domain transition
-//! commits, at which point the **DB side** archives it (by message id). A
-//! command is therefore never deleted unless its terminal outcome is durably
-//! committed (no "queue deleted but DB outcome missing"). The worker does
-//! **not** delete/ack the message — there is no `ack()` on `CommandSource`.
-//! A transient (non-terminal) outcome is simply not archived (redelivery
-//! retries); the ops are idempotent/state-guarded, so redelivery is safe.
+//! This is the legacy synchronous command adapter used by local tests and
+//! standalone demonstrations. Production service mode is implemented in
+//! `database_worker`: it uses direct PostgreSQL fenced RPCs and a dedicated
+//! supervisor thread, not this self-contained command payload model.
 
-use crate::config::{duration_seconds, VmSpec};
+use crate::config::{VmSpec, duration_seconds};
 use crate::error::{Result, WorkerError};
 use crate::fleet::{VmRecord, VmState};
 use crate::supervisor::{SupervisorConfig, VmSupervisor};
@@ -28,39 +16,40 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-/// The loop's pacing: the maximum wait for a command (Phase 6: the pgmq
-/// long-poll window).
+/// The legacy loop's maximum command wait.
 pub const DEFAULT_TICK_INTERVAL: Duration = Duration::from_secs(5);
 /// The bounded wait for the graceful-shutdown drain.
 pub const DEFAULT_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 string_newtype!(
     CommandId,
-    r"An opaque command identity (Phase 6: the pgmq message id). A newtype so a
+    r"An opaque local command identity. A newtype so a
 command id can never be confused with an instance/assignment id."
 );
 
 string_newtype!(
     HostId,
-    r"The worker's host identity (the snapshot key; Phase 6: the PostgREST
-upsert key). A newtype so it can never be confused with an
+    r"The local worker host label. A newtype so it can never be confused with an
 instance/assignment id."
 );
 
-/// A self-contained worker command — the Phase 6 pgmq payload shape.
+/// A self-contained local worker command.
 ///
-/// Everything the worker needs is in the command (ids, image, resources,
-/// service, lifetime, warn-ahead, extension duration): the worker never
-/// queries the DB to provision.
+/// Everything the legacy adapter needs is in the command. The production
+/// database bridge deliberately does not use this shape.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum WorkerCommand {
     /// Provision (or re-provision) an instance.
     Provision { spec: VmSpec },
     /// Stop the instance (strong stop: confirmed termination + guard).
-    Stop { instance_id: crate::config::InstanceId },
+    Stop {
+        instance_id: crate::config::InstanceId,
+    },
     /// Restart the instance (fresh incarnation; the CTF restart semantics).
-    Restart { instance_id: crate::config::InstanceId },
+    Restart {
+        instance_id: crate::config::InstanceId,
+    },
     /// A DB-authoritative lifetime extension (the duration is in the
     /// command; the worker caps it at the per-incarnation `max_lifetime`).
     Extend {
@@ -69,7 +58,9 @@ pub enum WorkerCommand {
         duration: Duration,
     },
     /// Assignment-wide teardown.
-    TerminateAssignment { assignment_id: crate::config::AssignmentId },
+    TerminateAssignment {
+        assignment_id: crate::config::AssignmentId,
+    },
 }
 
 /// A received command: identity + payload.
@@ -81,37 +72,19 @@ pub struct ReceivedCommand {
 
 /// A source of worker commands.
 ///
-/// Phase 5: `NoCommandSource` (the control loop only). Phase 6: a pgmq
-/// consumer — `wait_for_command` is the long-poll (`sleep_seconds`), an
-/// in-flight, non-destructive read. The worker does **not** delete/ack
-/// the message; the DB side archives it on the terminal commit (by
-/// message id), so a command is never deleted unless its terminal
-/// outcome is durably committed.
+/// This trait is a local/test seam. Production service mode owns delivery
+/// through database RPCs, not this adapter.
 pub trait CommandSource: Send {
-    /// Wait for the next command, up to `timeout` (the loop's pacing).
-    ///
-    /// Phase 6: a `pgmq.read` long-poll — it makes the command **in-flight**
-    /// (invisible, non-destructive). The message **stays in the queue**; the
-    /// worker does not delete/ack it. The DB side archives it on the
-    /// terminal commit (by message id), so a command is never deleted unless
-    /// its terminal outcome is durably committed.
-    fn wait_for_command(
-        &mut self,
-        timeout: Duration,
-    ) -> Result<Option<ReceivedCommand>>;
+    /// Wait for the next local command, up to `timeout`.
+    fn wait_for_command(&mut self, timeout: Duration) -> Result<Option<ReceivedCommand>>;
 }
 
-/// No command source (Phase 5): the worker runs the control loop only
-/// (tick, manifest, graceful shutdown). The production mutation path is
-/// the Phase 6 queue; the CLI is read-only.
+/// No local command source.
 #[derive(Default)]
 pub struct NoCommandSource;
 
 impl CommandSource for NoCommandSource {
-    fn wait_for_command(
-        &mut self,
-        timeout: Duration,
-    ) -> Result<Option<ReceivedCommand>> {
+    fn wait_for_command(&mut self, timeout: Duration) -> Result<Option<ReceivedCommand>> {
         std::thread::sleep(timeout);
         Ok(None)
     }
@@ -148,10 +121,7 @@ impl Default for InMemoryCommandSource {
 }
 
 impl CommandSource for InMemoryCommandSource {
-    fn wait_for_command(
-        &mut self,
-        timeout: Duration,
-    ) -> Result<Option<ReceivedCommand>> {
+    fn wait_for_command(&mut self, timeout: Duration) -> Result<Option<ReceivedCommand>> {
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(command) = self.queue.lock().unwrap().pop_front() {
@@ -178,18 +148,12 @@ impl WorkerCommand {
     }
 }
 
-/// A sink for the fleet's outbound messages (best-effort; a DB outage
-/// never gates the control loop).
-///
-/// Phase 5: `NoopStateSink`. Phase 6: a pgmq **event** queue — the
-/// drained `VmEvent`s (with the ingress meta + the command message id)
-/// are sent to the event queue. This is repurposed from a full-state
-/// `vm_instances` upsert to an event stream (see the plan, 6.0).
+/// A sink for legacy local snapshots.
 pub trait StateSink: Send {
     fn publish(&mut self, host_id: &HostId, records: &[VmRecord]) -> Result<()>;
 }
 
-/// No state sink (Phase 5): the local manifest is the only durable state.
+/// No local state sink.
 #[derive(Default)]
 pub struct NoopStateSink;
 
@@ -199,15 +163,13 @@ impl StateSink for NoopStateSink {
     }
 }
 
-/// The worker's configuration (env + defaults; the Phase 6 Supabase
-/// connection fields — the pooler host/port, the DB user/password, and
-/// the command + event queue names — are added with the bridge).
+/// The local supervisor configuration shared by the legacy adapter and the
+/// production database bridge.
 #[derive(Debug, Clone)]
 pub struct WorkerConfig {
-    /// The host identity that keys the events (Phase 6).
+    /// A human-readable local host label for logs.
     pub host_id: HostId,
-    /// The loop's pacing: the maximum wait for a command (Phase 6: the
-    /// pgmq long-poll window).
+    /// The legacy loop's maximum command wait.
     pub tick_interval: Duration,
     /// The bounded wait for the graceful-shutdown drain.
     pub shutdown_drain_timeout: Duration,
@@ -217,12 +179,9 @@ pub struct WorkerConfig {
 
 impl WorkerConfig {
     /// Env + defaults: `AINIGMA_HOST_ID` (or `HOSTNAME`, or
-    /// `ainigma-host`), `AINIGMA_WORKER_TICK_SECS`,
-    /// `AINIGMA_WORKER_DRAIN_SECS`. A missing or malformed value
-    /// falls back to the default (the knobs are low-risk: loop pacing
-    /// and the drain bound); the Phase 6 connection fields (pooler
-    /// host/port, DB user/password, queue names) will fail startup when
-    /// missing/malformed instead.
+    /// `ainigma-host`), `AINIGMA_WORKER_TICK_SECS`, and
+    /// `AINIGMA_WORKER_DRAIN_SECS`. Database bridge configuration is strict
+    /// and lives in `DatabaseWorkerConfig`.
     pub fn from_env() -> Self {
         Self {
             host_id: HostId::new(
@@ -282,8 +241,9 @@ impl CommandOutcome {
     }
 }
 
-/// Map a self-contained command to a supervisor call (the Phase 6
-/// mapping, per the plan).
+/// Map a self-contained legacy/test command to a supervisor call. Production
+/// database work uses the same supervisor state machine through its dedicated
+/// coordinator.
 ///
 /// State-based, not error-string-based: the record's state decides the
 /// outcome. An op that arrives while another op is in flight
@@ -292,15 +252,11 @@ impl CommandOutcome {
 /// (unknown instance, already in the target state, an invalid spec, a
 /// cap refusal) is **terminal** (the DB side archives the command now;
 /// redelivery cannot help).
-pub fn handle_command(
-    supervisor: &mut VmSupervisor,
-    command: &WorkerCommand,
-) -> CommandOutcome {
+pub fn handle_command(supervisor: &mut VmSupervisor, command: &WorkerCommand) -> CommandOutcome {
     // The record's state, when a record exists (the state decides the
     // outcome; the supervisor's state guards remain the backstop).
-    let state_of = |id: &crate::config::InstanceId| {
-        supervisor.info(id).map(|info| info.record.state)
-    };
+    let state_of =
+        |id: &crate::config::InstanceId| supervisor.info(id).map(|info| info.record.state);
 
     match command {
         WorkerCommand::Provision { spec } => {
@@ -319,15 +275,23 @@ pub fn handle_command(
                     Ok(_) => CommandOutcome::Accepted,
                     Err(error) => CommandOutcome::Transient(error.to_string()),
                 },
-                // A recorded non-running VM is a fresh run (the CTF
-                // restart semantics).
-                Some(
-                    VmState::Stopped
-                    | VmState::Failed
-                    | VmState::Died,
-                ) => match supervisor.restart(&spec.instance_id) {
-                    Ok(_) => CommandOutcome::Accepted,
-                    Err(error) => CommandOutcome::Transient(error.to_string()),
+                // `restart()` retains the recorded spec. Never silently
+                // ignore a new image/resources/lifetime when a redelivery
+                // names a stopped local VM.
+                Some(VmState::Stopped | VmState::Failed | VmState::Died) => match supervisor
+                    .info(&spec.instance_id)
+                {
+                    Some(existing) if existing.record.spec == *spec => {
+                        match supervisor.restart(&spec.instance_id) {
+                            Ok(_) => CommandOutcome::Accepted,
+                            Err(error) => CommandOutcome::Transient(error.to_string()),
+                        }
+                    }
+                    Some(_) => CommandOutcome::Noop(format!(
+                        "{}: existing stopped VM has a different immutable spec",
+                        spec.instance_id
+                    )),
+                    None => CommandOutcome::Transient("VM record disappeared; retry".to_string()),
                 },
                 // An op is in flight: redelivery applies the provision
                 // after it resolves (a start/restart now would race the
@@ -405,13 +369,8 @@ pub fn handle_command(
     }
 }
 
-/// The worker's main loop (Phase 5: no queue; Phase 6: the pgmq
-/// long-poll is the wait).
-///
-/// The loop is fault-tolerant by design: a failed command wait (a DB
-/// outage) logs and retries on the next tick — it never kills the
-/// worker (the worker stays autonomous under a DB outage); a failed
-/// snapshot is best-effort (the next event / full-state upsert covers it).
+/// The legacy synchronous worker loop, retained for supervisor-only tests.
+/// Production service mode uses `run_database_worker` instead.
 pub fn run_worker(
     supervisor: &mut VmSupervisor,
     source: &mut dyn CommandSource,
@@ -435,26 +394,16 @@ pub fn run_worker(
         for event in supervisor.drain_events() {
             log_event(&event);
         }
-        // 2. Wait for a command (bounded — the loop's pacing; Phase 6:
-        //    the pgmq long-poll). A failure is transient (a DB outage):
-        //    log and retry on the next tick — never kill the worker.
+        // 2. Wait for a local command. A source failure is transient.
         let command = match source.wait_for_command(config.tick_interval) {
             Ok(command) => command,
             Err(error) => {
-                tracing::warn!(
-                    "command wait failed: {error}; retrying on the next tick"
-                );
+                tracing::warn!("command wait failed: {error}; retrying on the next tick");
                 None
             }
         };
         if let Some(command) = command {
             let outcome = handle_command(supervisor, &command.command);
-            // No ack: the command stays in-flight (in the queue) until the
-            // DB side archives it on the terminal commit. `Accepted`
-            // resolves to a terminal event later; a `Noop` is terminal in
-            // itself; a `Transient` is not terminal (redelivery retries).
-            // The outcome is logged; the terminal event (carrying the
-            // message id) is what the DB side archives on.
             log_command_outcome(&command.id, &outcome);
         }
         // 3. Liveness, deadlines, warnings, backstops (the manifest
@@ -462,11 +411,9 @@ pub fn run_worker(
         for event in supervisor.tick() {
             log_event(&event);
         }
-        // 4. Best-effort state snapshot (Phase 6: the PostgREST upsert).
+        // 4. Best-effort local snapshot.
         if let Err(error) = sink.publish(&config.host_id, &supervisor.list()) {
-            tracing::warn!(
-                "state snapshot failed: {error}; the next full-state upsert covers it"
-            );
+            tracing::warn!("state snapshot failed: {error}; the next snapshot retries");
         }
     }
     // The loop exited on shutdown: apply any completion that arrived
@@ -490,18 +437,17 @@ fn log_event(event: &crate::fleet::VmEvent) {
     }
 }
 
-/// Log a command's handling outcome. A `Transient` (not terminal —
-/// redelivery retries) is a warning; `Accepted`/`Noop` are info.
+/// Log a legacy command's handling outcome.
 fn log_command_outcome(id: &CommandId, outcome: &CommandOutcome) {
     match outcome {
         CommandOutcome::Transient(detail) => {
-            tracing::warn!(%id, %detail, "command not terminal (redelivery retries)")
+            tracing::warn!(%id, %detail, "command is transient")
         }
         CommandOutcome::Noop(detail) => {
-            tracing::info!(%id, %detail, "command no-op (terminal)")
+            tracing::info!(%id, %detail, "command no-op")
         }
         CommandOutcome::Accepted => {
-            tracing::info!(%id, "command accepted (terminal event follows)")
+            tracing::info!(%id, "command accepted")
         }
     }
 }
@@ -538,8 +484,8 @@ mod tests {
     use crate::stop_guard::StopGuardStore;
     use crate::supervisor::{SupervisorConfig, VmSupervisor};
     use std::collections::HashMap;
-    use std::sync::{Arc, Mutex};
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
 
     // ------------------------------------------------------------------
     // Minimal world-based fake (name-keyed, like the supervisor tests).
@@ -568,7 +514,11 @@ mod tests {
 
     impl VmBackend for FakeBackend {
         fn attach(&self, spec: &VmSpec) -> Result<Arc<dyn VmInstance>> {
-            self.world.lock().unwrap().entry(spec.instance_id.clone()).or_insert(false);
+            self.world
+                .lock()
+                .unwrap()
+                .entry(spec.instance_id.clone())
+                .or_insert(false);
             Ok(Arc::new(FakeInstance {
                 name: spec.instance_id.clone(),
                 world: Arc::clone(&self.world),
@@ -588,11 +538,7 @@ mod tests {
             None
         }
         fn process_alive(&self, instance_id: &crate::config::InstanceId) -> Option<bool> {
-            self.world
-                .lock()
-                .unwrap()
-                .get(instance_id)
-                .copied()
+            self.world.lock().unwrap().get(instance_id).copied()
         }
     }
 
@@ -615,14 +561,24 @@ mod tests {
             _ports: &[smolvm::agent::PortMapping],
             _image: &crate::config::ResolvedImage,
         ) -> Result<Option<u32>> {
-            *self.world.lock().unwrap().entry(self.name.clone()).or_insert(false) = true;
+            *self
+                .world
+                .lock()
+                .unwrap()
+                .entry(self.name.clone())
+                .or_insert(false) = true;
             Ok(None)
         }
         fn connect(&self) -> Result<Box<dyn VmClient>> {
             Ok(Box::new(FakeClient))
         }
         fn stop(&self) -> Result<()> {
-            *self.world.lock().unwrap().entry(self.name.clone()).or_insert(false) = false;
+            *self
+                .world
+                .lock()
+                .unwrap()
+                .entry(self.name.clone())
+                .or_insert(false) = false;
             Ok(())
         }
         fn cleanup_storage(&self) {}
@@ -639,7 +595,12 @@ mod tests {
         fn pull(&mut self, _reference: &str) -> Result<()> {
             Ok(())
         }
-        fn run(&mut self, _reference: &str, _overlay_id: &crate::config::InstanceId) -> Result<()> {
+        fn run(
+            &mut self,
+            _reference: &str,
+            _overlay_id: &crate::config::InstanceId,
+            _launch: Option<&crate::ImageLaunch>,
+        ) -> Result<()> {
             Ok(())
         }
         fn prepare_overlay(
@@ -659,8 +620,7 @@ mod tests {
     // Helpers
     // ------------------------------------------------------------------
 
-    static TEMP_COUNTER: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(0);
+    static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     fn temp_dir() -> std::path::PathBuf {
         let n = TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -733,7 +693,10 @@ mod tests {
     #[test]
     fn provision_command_starts_a_fresh_vm() {
         let mut supervisor = supervisor();
-        let outcome = handle_command(&mut supervisor, &WorkerCommand::Provision { spec: spec("vm-1") });
+        let outcome = handle_command(
+            &mut supervisor,
+            &WorkerCommand::Provision { spec: spec("vm-1") },
+        );
         assert!(matches!(outcome, CommandOutcome::Accepted), "{outcome:?}");
         wait_resolved(&mut supervisor, Duration::from_secs(5));
         let record = supervisor
@@ -747,12 +710,18 @@ mod tests {
     #[test]
     fn provision_command_restarts_a_stopped_record() {
         let mut supervisor = supervisor();
-        handle_command(&mut supervisor, &WorkerCommand::Provision { spec: spec("vm-1") });
+        let spec = spec("vm-1");
+        handle_command(
+            &mut supervisor,
+            &WorkerCommand::Provision { spec: spec.clone() },
+        );
         wait_resolved(&mut supervisor, Duration::from_secs(5));
-        supervisor.stop(&crate::config::InstanceId::from("vm-1")).expect("stop");
+        supervisor
+            .stop(&crate::config::InstanceId::from("vm-1"))
+            .expect("stop");
         wait_resolved(&mut supervisor, Duration::from_secs(5));
         // A provision for a stopped record is a fresh run (restart).
-        let outcome = handle_command(&mut supervisor, &WorkerCommand::Provision { spec: spec("vm-1") });
+        let outcome = handle_command(&mut supervisor, &WorkerCommand::Provision { spec });
         assert!(matches!(outcome, CommandOutcome::Accepted), "{outcome:?}");
         wait_resolved(&mut supervisor, Duration::from_secs(5));
         let record = supervisor
@@ -764,11 +733,39 @@ mod tests {
     }
 
     #[test]
+    fn provision_does_not_restart_a_stopped_vm_with_a_different_spec() {
+        let mut supervisor = supervisor();
+        handle_command(
+            &mut supervisor,
+            &WorkerCommand::Provision { spec: spec("vm-1") },
+        );
+        wait_resolved(&mut supervisor, Duration::from_secs(5));
+        supervisor
+            .stop(&crate::config::InstanceId::from("vm-1"))
+            .expect("stop");
+        wait_resolved(&mut supervisor, Duration::from_secs(5));
+
+        let mut changed = spec("vm-1");
+        changed.resources.memory_mib += 64;
+        let outcome = handle_command(&mut supervisor, &WorkerCommand::Provision { spec: changed });
+        assert!(matches!(outcome, CommandOutcome::Noop(_)), "{outcome:?}");
+        let record = supervisor
+            .list()
+            .into_iter()
+            .find(|record| record.instance_id().as_str() == "vm-1")
+            .expect("record");
+        assert_eq!(record.state, VmState::Stopped);
+        assert_eq!(record.incarnation, 1, "no mismatched restart occurred");
+    }
+
+    #[test]
     fn stop_of_unknown_instance_is_a_noop() {
         let mut supervisor = supervisor();
         let outcome = handle_command(
             &mut supervisor,
-            &WorkerCommand::Stop { instance_id: crate::config::InstanceId::from("ghost") },
+            &WorkerCommand::Stop {
+                instance_id: crate::config::InstanceId::from("ghost"),
+            },
         );
         assert!(matches!(outcome, CommandOutcome::Noop(_)), "{outcome:?}");
         assert!(outcome.is_terminal(), "a no-op is terminal (archived now)");
@@ -792,7 +789,9 @@ mod tests {
         let mut supervisor = supervisor();
         let outcome = handle_command(
             &mut supervisor,
-            &WorkerCommand::TerminateAssignment { assignment_id: crate::config::AssignmentId::from("ghost") },
+            &WorkerCommand::TerminateAssignment {
+                assignment_id: crate::config::AssignmentId::from("ghost"),
+            },
         );
         assert!(matches!(outcome, CommandOutcome::Noop(_)), "{outcome:?}");
     }
@@ -812,7 +811,13 @@ mod tests {
             let mut supervisor = supervisor;
             let mut source = source;
             let mut sink = NoopStateSink;
-            run_worker(&mut supervisor, &mut source, &mut sink, &config, &shutdown_for_thread)
+            run_worker(
+                &mut supervisor,
+                &mut source,
+                &mut sink,
+                &config,
+                &shutdown_for_thread,
+            )
         });
         // Give the loop a pass (it processes the provision), then shut it
         // down. The loop must exit cleanly (no panic) on the signal.
@@ -831,10 +836,18 @@ mod tests {
         supervisor.start(spec.clone()).expect("start accepted");
         let outcome = handle_command(
             &mut supervisor,
-            &WorkerCommand::Stop { instance_id: crate::config::InstanceId::from("vm-1") },
+            &WorkerCommand::Stop {
+                instance_id: crate::config::InstanceId::from("vm-1"),
+            },
         );
-        assert!(matches!(outcome, CommandOutcome::Transient(_)), "{outcome:?}");
-        assert!(!outcome.is_terminal(), "a transient is not terminal (redelivery retries)");
+        assert!(
+            matches!(outcome, CommandOutcome::Transient(_)),
+            "{outcome:?}"
+        );
+        assert!(
+            !outcome.is_terminal(),
+            "a transient is not terminal (redelivery retries)"
+        );
         wait_resolved(&mut supervisor, Duration::from_secs(5));
     }
 
@@ -847,8 +860,7 @@ mod tests {
         let mut supervisor = supervisor();
         let mut spec = spec("vm-1");
         spec.lifetime = crate::config::DEFAULT_MAX_LIFETIME + Duration::from_secs(1);
-        let outcome =
-            handle_command(&mut supervisor, &WorkerCommand::Provision { spec });
+        let outcome = handle_command(&mut supervisor, &WorkerCommand::Provision { spec });
         assert!(matches!(outcome, CommandOutcome::Noop(_)), "{outcome:?}");
         assert!(outcome.is_terminal(), "a no-op is terminal (archived now)");
     }
@@ -856,13 +868,20 @@ mod tests {
     #[test]
     fn stop_of_a_stopped_record_is_a_noop() {
         let mut supervisor = supervisor();
-        handle_command(&mut supervisor, &WorkerCommand::Provision { spec: spec("vm-1") });
+        handle_command(
+            &mut supervisor,
+            &WorkerCommand::Provision { spec: spec("vm-1") },
+        );
         wait_resolved(&mut supervisor, Duration::from_secs(5));
-        supervisor.stop(&crate::config::InstanceId::from("vm-1")).expect("stop");
+        supervisor
+            .stop(&crate::config::InstanceId::from("vm-1"))
+            .expect("stop");
         wait_resolved(&mut supervisor, Duration::from_secs(5));
         let outcome = handle_command(
             &mut supervisor,
-            &WorkerCommand::Stop { instance_id: crate::config::InstanceId::from("vm-1") },
+            &WorkerCommand::Stop {
+                instance_id: crate::config::InstanceId::from("vm-1"),
+            },
         );
         assert!(matches!(outcome, CommandOutcome::Noop(_)), "{outcome:?}");
     }
@@ -870,9 +889,14 @@ mod tests {
     #[test]
     fn extend_of_a_stopped_record_is_a_noop() {
         let mut supervisor = supervisor();
-        handle_command(&mut supervisor, &WorkerCommand::Provision { spec: spec("vm-1") });
+        handle_command(
+            &mut supervisor,
+            &WorkerCommand::Provision { spec: spec("vm-1") },
+        );
         wait_resolved(&mut supervisor, Duration::from_secs(5));
-        supervisor.stop(&crate::config::InstanceId::from("vm-1")).expect("stop");
+        supervisor
+            .stop(&crate::config::InstanceId::from("vm-1"))
+            .expect("stop");
         wait_resolved(&mut supervisor, Duration::from_secs(5));
         let outcome = handle_command(
             &mut supervisor,
@@ -887,14 +911,24 @@ mod tests {
     #[test]
     fn provision_while_stopping_is_transient() {
         let mut supervisor = supervisor();
-        handle_command(&mut supervisor, &WorkerCommand::Provision { spec: spec("vm-1") });
+        handle_command(
+            &mut supervisor,
+            &WorkerCommand::Provision { spec: spec("vm-1") },
+        );
         wait_resolved(&mut supervisor, Duration::from_secs(5));
-        supervisor.stop(&crate::config::InstanceId::from("vm-1")).expect("stop");
+        supervisor
+            .stop(&crate::config::InstanceId::from("vm-1"))
+            .expect("stop");
         // While the stop is in flight, a provision is transient
         // (redelivery applies it after the stop resolves).
-        let outcome =
-            handle_command(&mut supervisor, &WorkerCommand::Provision { spec: spec("vm-1") });
-        assert!(matches!(outcome, CommandOutcome::Transient(_)), "{outcome:?}");
+        let outcome = handle_command(
+            &mut supervisor,
+            &WorkerCommand::Provision { spec: spec("vm-1") },
+        );
+        assert!(
+            matches!(outcome, CommandOutcome::Transient(_)),
+            "{outcome:?}"
+        );
         wait_resolved(&mut supervisor, Duration::from_secs(5));
     }
 
@@ -909,7 +943,11 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-1")
             .expect("record");
-        assert_eq!(record.state, VmState::Stopped, "drained to a confirmed stop");
+        assert_eq!(
+            record.state,
+            VmState::Stopped,
+            "drained to a confirmed stop"
+        );
     }
 
     #[test]
@@ -917,6 +955,9 @@ mod tests {
         let config = WorkerConfig::default();
         assert_eq!(config.host_id.as_str(), "ainigma-host");
         assert_eq!(config.tick_interval, DEFAULT_TICK_INTERVAL);
-        assert_eq!(config.shutdown_drain_timeout, DEFAULT_SHUTDOWN_DRAIN_TIMEOUT);
+        assert_eq!(
+            config.shutdown_drain_timeout,
+            DEFAULT_SHUTDOWN_DRAIN_TIMEOUT
+        );
     }
 }

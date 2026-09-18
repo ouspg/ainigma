@@ -47,8 +47,10 @@ macro_rules! string_newtype {
 }
 
 mod config;
+mod database_worker;
 mod error;
 mod fleet;
+mod image;
 mod lifecycle;
 mod manifest;
 mod port_allocator;
@@ -57,18 +59,23 @@ mod supervisor;
 mod worker;
 
 pub use config::{
-    DEFAULT_CPUS, DEFAULT_LIFETIME, DEFAULT_MAX_LIFETIME, DEFAULT_MEMORY_MIB, DEFAULT_OVERLAY_GIB,
-    DEFAULT_STORAGE_GIB, DEFAULT_WARN_AHEAD, AssignmentId, ImageRef, InstanceId, ResolvedImage,
-    ResourceSpec, ServiceSpec, VmSpec, is_in_port_range, PORT_RANGE_SIZE, PORT_RANGE_START,
+    AssignmentId, DEFAULT_CPUS, DEFAULT_LIFETIME, DEFAULT_MAX_LIFETIME, DEFAULT_MEMORY_MIB,
+    DEFAULT_OVERLAY_GIB, DEFAULT_STORAGE_GIB, DEFAULT_WARN_AHEAD, ImageRef, InstanceId,
+    PORT_RANGE_SIZE, PORT_RANGE_START, ResolvedImage, ResourceSpec, ServiceSpec, VmSpec,
+    is_in_port_range,
+};
+pub use database_worker::{
+    ASSIGNMENT_WORK_NOTIFICATION_CHANNEL, DatabaseWorkerConfig, DatabaseWorkerError,
+    run_database_worker,
 };
 pub use error::{Result, WorkerError};
 pub use fleet::{
-    CleanupState, RecoveryReport, StopReason, StoppingInfo, VmEvent, VmInfo, VmRecord,
-    VmState,
+    CleanupState, RecoveryReport, StopReason, StoppingInfo, VmEvent, VmInfo, VmRecord, VmState,
 };
+pub use image::ImageLaunch;
 pub use lifecycle::{
-    confirm_stop, confirm_termination, is_pid_alive, kill_pid, ProvisionedVm, SmolVmBackend,
-    StopPolicy, VmBackend, VmClient, VmInstance,
+    ProvisionedVm, SmolVmBackend, StopPolicy, VmBackend, VmClient, VmInstance, confirm_stop,
+    confirm_termination, is_pid_alive, kill_pid,
 };
 pub use manifest::{JsonFileManifestStore, ManifestStore};
 pub use port_allocator::PortAllocator;
@@ -76,6 +83,6 @@ pub use stop_guard::{StopGuard, StopGuardReason, StopGuardStore};
 pub use supervisor::{CapacityBudget, SupervisorConfig, VmSupervisor};
 pub use worker::{
     CommandId, CommandOutcome, CommandSource, HostId, InMemoryCommandSource, NoCommandSource,
-    NoopStateSink, ReceivedCommand, StateSink, WorkerConfig, WorkerCommand, drain_shutdown,
+    NoopStateSink, ReceivedCommand, StateSink, WorkerCommand, WorkerConfig, drain_shutdown,
     run_worker,
 };

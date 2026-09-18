@@ -18,8 +18,8 @@
 //!     real_vm_worker <image.tar> recover-drain
 
 use ainigma_provision_vm_worker::{
-    InMemoryCommandSource, NoopStateSink, SupervisorConfig, VmSupervisor, VmBackend,
-    WorkerCommand, drain_shutdown, run_worker,
+    InMemoryCommandSource, NoopStateSink, SupervisorConfig, VmBackend, VmSupervisor, WorkerCommand,
+    drain_shutdown, run_worker,
 };
 use std::sync::{
     Arc,
@@ -30,9 +30,7 @@ use std::time::{Duration, Instant};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // SmolVM launches the VM in a re-exec of this binary (`_boot-vm
     // <config>`); delegate exactly like the worker (main.rs) does.
-    if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("_boot-vm"))
-    {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("_boot-vm")) {
         let config = std::env::args_os()
             .nth(2)
             .ok_or("missing boot configuration path")?;
@@ -47,23 +45,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .cloned()
             .unwrap_or_else(|| "crates/ainigma-provision-vm-worker/demo-image.tar".to_string()),
     );
-    let phase = args.get(2).cloned().unwrap_or_else(|| "provision".to_string());
+    let phase = args
+        .get(2)
+        .cloned()
+        .unwrap_or_else(|| "provision".to_string());
     assert!(image.exists(), "image not found: {}", image.display());
 
-    let spec = |id: &str, port: Option<u16>| {
-        ainigma_provision_vm_worker::VmSpec {
-            instance_id: ainigma_provision_vm_worker::InstanceId::from(id),
-            assignment_id: ainigma_provision_vm_worker::AssignmentId::from("worker-pass"),
-            image: ainigma_provision_vm_worker::ImageRef::Tar(image.clone()),
-            resources: Default::default(),
-            service: port
-                .map(|host_port| ainigma_provision_vm_worker::ServiceSpec {
-                    guest_port: 31337,
-                    host_port: Some(host_port),
-                }),
-            lifetime: Duration::from_secs(1800),
-            warn_ahead: Duration::from_secs(300),
-        }
+    let spec = |id: &str, port: Option<u16>| ainigma_provision_vm_worker::VmSpec {
+        instance_id: ainigma_provision_vm_worker::InstanceId::from(id),
+        assignment_id: ainigma_provision_vm_worker::AssignmentId::from("worker-pass"),
+        image: ainigma_provision_vm_worker::ImageRef::Tar(image.clone()),
+        resources: Default::default(),
+        service: port.map(|host_port| ainigma_provision_vm_worker::ServiceSpec {
+            guest_port: 31337,
+            host_port: Some(host_port),
+        }),
+        lifetime: Duration::from_secs(1800),
+        warn_ahead: Duration::from_secs(300),
     };
 
     match phase.as_str() {
@@ -80,11 +78,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     provisioning_timeout: Duration::from_secs(300),
                     ..SupervisorConfig::default()
                 },
-                Box::new(
-                    ainigma_provision_vm_worker::JsonFileManifestStore::new(
-                        ainigma_provision_vm_worker::JsonFileManifestStore::default_path(),
-                    ),
-                ),
+                Box::new(ainigma_provision_vm_worker::JsonFileManifestStore::new(
+                    ainigma_provision_vm_worker::JsonFileManifestStore::default_path(),
+                )),
             )
             .expect("supervisor");
             let mut supervisor = supervisor;
@@ -107,7 +103,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut supervisor = supervisor;
                 let mut source = source;
                 let mut sink = NoopStateSink;
-                run_worker(&mut supervisor, &mut source, &mut sink, &config, &shutdown_for_thread)
+                run_worker(
+                    &mut supervisor,
+                    &mut source,
+                    &mut sink,
+                    &config,
+                    &shutdown_for_thread,
+                )
             });
 
             // Wait for both to be Running (probe the host directly —
@@ -142,11 +144,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     provisioning_timeout: Duration::from_secs(300),
                     ..SupervisorConfig::default()
                 },
-                Box::new(
-                    ainigma_provision_vm_worker::JsonFileManifestStore::new(
-                        ainigma_provision_vm_worker::JsonFileManifestStore::default_path(),
-                    ),
-                ),
+                Box::new(ainigma_provision_vm_worker::JsonFileManifestStore::new(
+                    ainigma_provision_vm_worker::JsonFileManifestStore::default_path(),
+                )),
             )
             .expect("supervisor");
             let report = supervisor.recover().expect("recover");
@@ -184,7 +184,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Probe the host for a named VM (the host is the source of truth for
 /// what is running — not the manifest, which may lag the in-loop state).
-fn vm_alive(backend: &ainigma_provision_vm_worker::SmolVmBackend, spec: &ainigma_provision_vm_worker::VmSpec) -> bool {
+fn vm_alive(
+    backend: &ainigma_provision_vm_worker::SmolVmBackend,
+    spec: &ainigma_provision_vm_worker::VmSpec,
+) -> bool {
     match backend.attach(spec) {
         Ok(instance) => {
             let alive = instance.try_connect_existing();

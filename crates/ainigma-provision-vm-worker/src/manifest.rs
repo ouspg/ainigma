@@ -69,7 +69,7 @@ impl ManifestStore for JsonFileManifestStore {
                 return Err(WorkerError::Manifest {
                     path: self.path.display().to_string(),
                     detail: error.to_string(),
-                })
+                });
             }
         };
         serde_json::from_str(&content).map_err(|error| WorkerError::Manifest {
@@ -83,10 +83,11 @@ impl ManifestStore for JsonFileManifestStore {
         if let Some(parent) = parent {
             std::fs::create_dir_all(parent)?;
         }
-        let json = serde_json::to_string_pretty(records).map_err(|error| WorkerError::Manifest {
-            path: self.path.display().to_string(),
-            detail: format!("serialize: {error}"),
-        })?;
+        let json =
+            serde_json::to_string_pretty(records).map_err(|error| WorkerError::Manifest {
+                path: self.path.display().to_string(),
+                detail: format!("serialize: {error}"),
+            })?;
         // Atomic: write a temp file in the same directory, fsync, rename
         // over the manifest, then fsync the directory (the rename itself is
         // durable only once the directory entry is on disk).
@@ -119,8 +120,7 @@ mod tests {
     use crate::config::{ImageRef, ResourceSpec, VmSpec};
     use std::time::Duration;
 
-    static TEMP_COUNTER: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(0);
+    static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     fn temp_counter() -> u64 {
         TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -179,10 +179,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(store.path(), "{ not json").expect("write");
         let error = store.load().expect_err("corrupt manifest is an error");
-        assert!(
-            matches!(error, WorkerError::Manifest { .. }),
-            "{error}"
-        );
+        assert!(matches!(error, WorkerError::Manifest { .. }), "{error}");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -198,7 +195,10 @@ mod tests {
         store.save(&second).expect("second save");
         let back = store.load().expect("load");
         assert_eq!(back[0].instance_id().as_str(), "vm-second");
-        assert!(!store.path().with_extension("json.tmp").exists(), "no temp file left");
+        assert!(
+            !store.path().with_extension("json.tmp").exists(),
+            "no temp file left"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }

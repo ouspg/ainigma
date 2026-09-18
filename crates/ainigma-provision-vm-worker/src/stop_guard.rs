@@ -82,7 +82,10 @@ impl StopGuardStore {
     /// - `Ok(Some(guard))` — a valid guard: a start must be blocked.
     /// - `Err` — a guard file exists but could not be read or parsed. Callers
     ///   must treat this fail-closed: an unreadable tombstone still blocks.
-    pub fn load(&self, instance_id: &crate::config::InstanceId) -> Result<Option<StopGuard>, io::Error> {
+    pub fn load(
+        &self,
+        instance_id: &crate::config::InstanceId,
+    ) -> Result<Option<StopGuard>, io::Error> {
         let path = self.path(instance_id)?;
         match fs::read(&path) {
             Ok(bytes) => {
@@ -188,16 +191,18 @@ mod tests {
     use super::*;
     use std::time::UNIX_EPOCH;
 
-    static TEMP_COUNTER: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(0);
+    static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     fn temp_counter() -> u64 {
         TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
-
     fn temp_store() -> (StopGuardStore, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("ainigma-guard-test-{}-{}", std::process::id(), temp_counter()));
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-guard-test-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
         let store = StopGuardStore::new(dir.clone());
         (store, dir)
     }
@@ -226,8 +231,16 @@ mod tests {
         assert_eq!(loaded.instance_id, value.instance_id);
         assert_eq!(loaded.reason, value.reason);
         assert_eq!(
-            loaded.stopped_at.duration_since(UNIX_EPOCH).unwrap().as_secs(),
-            value.stopped_at.duration_since(UNIX_EPOCH).unwrap().as_secs(),
+            loaded
+                .stopped_at
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+            value
+                .stopped_at
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
             "the timestamp survives the roundtrip (second precision)"
         );
         std::fs::remove_dir_all(&dir).ok();

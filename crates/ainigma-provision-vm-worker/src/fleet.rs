@@ -252,14 +252,10 @@ pub enum VmEvent {
     },
     /// The manifest could not be loaded (fail-open: empty registry +
     /// `recover()` quarantine).
-    ManifestLoadFailed {
-        detail: String,
-    },
+    ManifestLoadFailed { detail: String },
     /// A manifest flush failed (the dirty flag stays set: the next flush
     /// retries).
-    ManifestSaveFailed {
-        detail: String,
-    },
+    ManifestSaveFailed { detail: String },
 }
 
 /// The outcome of `recover()`.
@@ -311,9 +307,15 @@ mod tests {
         let mut record = VmRecord::new_running(spec("vm-cap", "assign-cap"), 1);
         assert!(record.counts_toward_capacity(), "running counts");
         record.state = VmState::Starting;
-        assert!(record.counts_toward_capacity(), "starting counts (resources committed)");
+        assert!(
+            record.counts_toward_capacity(),
+            "starting counts (resources committed)"
+        );
         record.state = VmState::Stopping;
-        assert!(record.counts_toward_capacity(), "stopping counts (still running until confirmed)");
+        assert!(
+            record.counts_toward_capacity(),
+            "stopping counts (still running until confirmed)"
+        );
         record.state = VmState::Died;
         assert!(record.counts_toward_capacity(), "died stays reserved");
         record.state = VmState::Stopped;

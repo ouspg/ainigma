@@ -1,20 +1,56 @@
+import { readdirSync } from "node:fs";
+import { extname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import { parseCourseOfferingKey } from "./learning/identifiers";
 import {
-  apiRoutes,
   canonicalPath,
   courseRouteTargetPath,
   localizedPath,
-  matchAppRoute,
-  routeUsesLearnerShell,
-  routeAccessGroups,
+  resolveAppRoute,
+  routePatternUsesLearnerShell,
   routes,
+  type AppRouteResolution,
 } from "./routes";
 
 const offeringKey = parseCourseOfferingKey("security-fundamentals-2026-spring");
+const pagesDirectory = fileURLToPath(new URL("../pages", import.meta.url));
+const pageExtensions = new Set([".astro", ".html", ".js", ".md", ".mdx", ".ts"]);
 
-describe("application routes", () => {
-  it("generates canonical and localized course paths", () => {
+function collectPageFiles(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return collectPageFiles(path);
+    return pageExtensions.has(extname(entry.name)) ? [path] : [];
+  });
+}
+
+function sourceRoute(file: string): { kind: "endpoint" | "page"; pattern: string } {
+  const extension = extname(file);
+  const relativePath = relative(pagesDirectory, file)
+    .slice(0, -extension.length)
+    .replaceAll("\\", "/");
+  const withoutIndex =
+    relativePath === "index"
+      ? ""
+      : relativePath.endsWith("/index")
+        ? relativePath.slice(0, -"/index".length)
+        : relativePath;
+  return {
+    kind: extension === ".js" || extension === ".ts" ? "endpoint" : "page",
+    pattern: `/${withoutIndex}`,
+  };
+}
+
+function matchedRoute(resolution: AppRouteResolution) {
+  if (resolution.status !== "matched") {
+    throw new Error(`Expected matched route, received ${resolution.status}`);
+  }
+  return resolution.route;
+}
+
+describe("application route contract", () => {
+  it("generates canonical and localized paths", () => {
     expect(routes.course.path({ offeringKey })).toBe("/courses/security-fundamentals-2026-spring/");
     expect(routes.courseWeek.path({ offeringKey, week: "week 04" })).toBe(
       "/courses/security-fundamentals-2026-spring/week%2004/",
@@ -30,7 +66,7 @@ describe("application routes", () => {
     expect(localizedPath("fi", routes.course.path({ offeringKey }))).toBe(
       "/fi/courses/security-fundamentals-2026-spring/",
     );
-    expect(apiRoutes.courseChallenge.path({ offeringKey })).toBe(
+    expect(routes.courseChallenge.path({ offeringKey })).toBe(
       "/api/courses/security-fundamentals-2026-spring/challenge",
     );
   });
@@ -40,29 +76,94 @@ describe("application routes", () => {
     expect(localizedPath("en", "/fi/activity/")).toBe("/activity/");
   });
 
-  it("classifies every page family by its current access requirement", () => {
-    expect(matchAppRoute("/")?.access).toBe("public");
-    expect(matchAppRoute("/login/")?.access).toBe("guestOnly");
-    expect(matchAppRoute("/auth/callback")?.access).toBe("protocol");
-    expect(matchAppRoute("/auth/local")?.access).toBe("protocol");
-    expect(matchAppRoute("/fi/desk/")?.access).toBe("authenticated");
-    expect(matchAppRoute("/courses/security-fundamentals-2026-spring/week-04/task/")).toMatchObject(
-      {
-        access: "coursePublic",
-        params: { offeringKey, task: "task", week: "week-04" },
-      },
-    );
+  it("resolves Astro patterns and trusted params into typed page policies", () => {
+    expect(matchedRoute(resolveAppRoute(routes.home.pattern, {}, "GET"))).toMatchObject({
+      id: "home",
+      kind: "page",
+      profile: "accountAwareHome",
+    });
+    expect(matchedRoute(resolveAppRoute(routes.login.pattern, {}, "GET"))).toMatchObject({
+      id: "login",
+      profile: "guestOnly",
+    });
+    expect(
+      matchedRoute(
+        resolveAppRoute(
+          routes.courseTask.pattern,
+          { offering: offeringKey, week: "week-04", slug: "task/part-1" },
+          "GET",
+        ),
+      ),
+    ).toMatchObject({
+      id: "courseTask",
+      profile: "publicCourse",
+      params: { offeringKey, task: "task/part-1", week: "week-04" },
+    });
   });
 
-  it("keeps the route access review exhaustive and duplicate-free", () => {
-    const grouped = Object.values(routeAccessGroups).flat();
-    expect(new Set(grouped).size).toBe(grouped.length);
-    expect(new Set(grouped)).toEqual(new Set(Object.keys(routes)));
+  it("assigns endpoint policy per method and rejects unsupported methods", () => {
+    expect(
+      matchedRoute(
+        resolveAppRoute(routes.courseChallenge.pattern, { offering: offeringKey }, "GET"),
+      ),
+    ).toMatchObject({ method: "GET", profile: "authenticatedCourseQuery" });
+    expect(
+      matchedRoute(
+        resolveAppRoute(routes.courseChallenge.pattern, { offering: offeringKey }, "POST"),
+      ),
+    ).toMatchObject({ method: "POST", profile: "authenticatedCourseMutation" });
+
+    expect(
+      resolveAppRoute(routes.courseChallenge.pattern, { offering: offeringKey }, "DELETE"),
+    ).toEqual({
+      status: "methodNotAllowed",
+      id: "courseChallenge",
+      allowedMethods: ["GET", "HEAD", "POST"],
+      pattern: routes.courseChallenge.pattern,
+    });
   });
 
-  it("classifies learner-shell routes independently from access policy", () => {
-    expect(routeUsesLearnerShell("/announcements/")).toBe(true);
-    expect(routeUsesLearnerShell("/fi/courses/security-fundamentals-2026-spring/")).toBe(true);
-    expect(routeUsesLearnerShell("/login/")).toBe(false);
+  it("fails closed for invalid, unknown, and only explicitly bypassed internal patterns", () => {
+    expect(
+      resolveAppRoute(routes.course.pattern, { offering: "not a valid key" }, "GET"),
+    ).toMatchObject({ status: "invalidParams", route: { id: "course" } });
+    expect(resolveAppRoute("/new-unregistered-page", {}, "GET")).toEqual({
+      status: "unregistered",
+      pattern: "/new-unregistered-page",
+    });
+    expect(resolveAppRoute("/_image", {}, "GET")).toEqual({
+      status: "internal",
+      pattern: "/_image",
+    });
+    expect(resolveAppRoute("/_actions/[...path]", {}, "POST")).toEqual({
+      status: "unregistered",
+      pattern: "/_actions/[...path]",
+    });
+  });
+
+  it("derives the learner shell from the selected route pattern", () => {
+    expect(routePatternUsesLearnerShell(routes.announcements.pattern)).toBe(true);
+    expect(routePatternUsesLearnerShell(routes.course.pattern)).toBe(true);
+    expect(routePatternUsesLearnerShell(routes.login.pattern)).toBe(false);
+    expect(routePatternUsesLearnerShell(routes.courseChallenge.pattern)).toBe(false);
+  });
+
+  it("registers every source page exactly once plus the explicit development route", () => {
+    const sourceRoutes = collectPageFiles(pagesDirectory)
+      .map(sourceRoute)
+      .sort((left, right) => left.pattern.localeCompare(right.pattern));
+    const registeredPatterns = Object.values(routes).map((route) => route.pattern);
+    const productionRoutes = Object.values(routes)
+      .filter((route) => route.pattern !== routes.authLocal.pattern)
+      .map(({ kind, pattern }) => ({ kind, pattern }))
+      .sort((left, right) => left.pattern.localeCompare(right.pattern));
+
+    expect(new Set(registeredPatterns).size).toBe(registeredPatterns.length);
+    expect(productionRoutes).toEqual(sourceRoutes);
+    expect(routes.authLocal).toMatchObject({
+      kind: "endpoint",
+      pattern: "/auth/local",
+      methods: { GET: { profile: "authProtocol" } },
+    });
   });
 });

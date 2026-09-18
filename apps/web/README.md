@@ -33,11 +33,11 @@ vp check
 - Every course overview declares an immutable `courseDefinitionKey`. The top-level directory name
   is only its mutable definition slug: renaming a directory must leave `courseDefinitionKey`
   unchanged.
-- Protected course URLs carry the immutable `offeringKey`. The route guard authorizes that exact
-  offering through `list_my_courses()`, then uses its `course_definition_key` to select the shared
-  MDX definition and its `course_definition_release_id` to verify the exact compiler release.
-  Multiple offerings can therefore render one definition without sharing members or release
-  pointers.
+- Course URLs carry the immutable `offeringKey`. The route guard resolves that exact public
+  offering, then uses its `course_definition_key` to select the shared MDX definition and its
+  `course_definition_release_id` to verify the exact compiler release. Signed-in viewers receive
+  membership state separately; multiple offerings can therefore render one definition without
+  sharing members or release pointers.
 - Offering dates live in operational learner/offering data, not in MDX frontmatter, and are shown in
   the learning desk's Course progress list.
 - `src/data/learning.json` is typed prototype state for enrollments, agenda items, and progress. It is
@@ -71,12 +71,11 @@ Feature definitions and defaults live in `src/lib/features.ts`; `.env.example` d
 switches.
 
 Supabase GitHub OAuth uses a browser client to begin sign-in and an on-demand Astro callback to
-exchange the PKCE code into a cookie-backed session. Middleware validates the token claims before
-serving `/desk/`, `/activity/`, `/announcements/`, or `/courses/` routes. Course routes additionally
-require the matching `offering_key` from the database's `list_my_courses()` authorization RPC.
-The MDX collection is still compiled at build time; protected pages render those compiled modules
-only after authentication and course authorization. Database authorization also remains enforced
-by RLS. The public front page deliberately reads no learner progress data.
+exchange the PKCE code into a cookie-backed session. Middleware validates token claims before
+serving `/desk/`, `/activity/`, or `/announcements/`. Course material is public, while its learner
+state and interactive controls remain authenticated and membership-gated. The MDX collection is
+still compiled at build time, and database authorization remains enforced by grants, RLS, and
+narrowly granted RPCs. The public front page deliberately reads no learner progress data.
 
 For local front-end development, set `PUBLIC_AUTH_MODE=local` in `apps/web/.env.local`. The login
 page then shows four fixed seeded personas: empty learner, pending learner, member learner, and
@@ -93,29 +92,31 @@ and Auth Admin/service-role secrets must never use Astro's `PUBLIC_` prefix.
 
 ## Routes and access policy
 
-`src/lib/routes.ts` is the review surface for application routes. It owns canonical path builders,
-locale handling, route matching, the exhaustive `routeAccessGroups` policy, and the independent
-`learnerShellRouteIds` list. Components and data adapters must use `routes.*.path()` instead of
-constructing internal URLs. Prototype data in `src/data/learning.json` stores course offerings and
-route targets keyed by stable `offeringKey` values. Each offering carries a
+`src/lib/routes.ts` is the review surface for application routes. Each typed contract co-locates
+its Astro route pattern, canonical path builder, validated parameters, page or endpoint kind,
+access/cache/shell profile, and endpoint methods. Middleware resolves Astro's selected
+`context.routePattern` in O(1) and never authorizes by reparsing the request pathname. A filesystem
+test rejects missing, duplicate, or wrongly classified route registrations; only the explicit Astro
+image and server-island patterns bypass application policy. Components and data adapters must use
+`routes.*.path()` instead of constructing internal URLs. Prototype data in
+`src/data/learning.json` stores course offerings and route targets keyed by stable `offeringKey`
+values. Each offering carries a
 `courseDefinitionKey` and `courseDefinitionReleaseId`; the catalog maps that authored identity to
 the current definition-directory slug and rejects release mismatches before loading MDX.
 
-`src/middleware.ts` only dispatches the matched policy. All session and course-membership checks
-live in `lib/auth/route-access.ts`, so there is one function to review for page-level access. This
-guard is a rendering boundary, not the database authorization boundary: every read or mutation
-must still be constrained by Postgres grants, RLS, or a narrowly granted RPC.
+`src/middleware.ts` composes one ordered Astro middleware pipeline for route resolution, tracing,
+response policy, viewer loading, and route-context loading. Page behavior is selected by one
+exhaustive profile-to-controller map in `lib/auth/route-access.ts`; route path strings are not
+duplicated in access logic. This is a rendering boundary, not the database authorization boundary:
+every read or mutation must still be constrained by Postgres grants, RLS, or a narrowly granted RPC.
 
-Course pages intentionally remain in the `courseMember` group today. To make authored course
-content public later, first ensure those pages render from public course data without the learner
-workspace, progress, identity, or enrollment state, and then move the course route IDs to the
-`public` group. `learnerShellRouteIds` is separate so that shell/data changes are explicit rather
-than an accidental consequence of changing access. Interactive submissions should remain signed-in
-operations and be authorized again by their server endpoint or Supabase RPC/RLS policy; hiding a
-client component is never the security control.
+Course pages use the `publicCourse` profile: authored material is public, but learner workspace,
+progress, identity, and enrollment state are loaded only for an authenticated viewer. Interactive
+submissions remain signed-in operations and are authorized again by their server endpoint and
+Supabase RPC/RLS policy; hiding a client component is never the security control.
 
 Supabase clients use the CLI-generated `src/lib/supabase/database.types.ts`. After a local schema
-change and reset, regenerate it from the repository root with `npm run supabase:types`; do not edit
+change and reset, regenerate it from the repository root with `vp run supabase:types`; do not edit
 the generated file by hand. JSON-returning RPCs are additionally validated at runtime because their
 generated return type is necessarily the broad `Json` type.
 
@@ -126,3 +127,9 @@ the immutable activity event log.
 
 The shell supports light and dark modes, a resizable desktop course rail, a mobile navigation drawer,
 and a reading outline that disappears when space is constrained.
+
+Production builds verify the checked-in raw and gzip client-JavaScript snapshot for representative
+public, authenticated, and challenge routes. `vp run bundle:baseline` reruns that check; use
+`vp run bundle:baseline:update` only after inspecting an intentional bundle change.
+`src/behavior-baseline.test.ts` similarly locks down route, authentication, cache, and same-origin
+behavior while the remaining middleware phases are refactored.

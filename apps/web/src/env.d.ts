@@ -6,10 +6,12 @@ import type {
   CourseAccessState,
   CourseMembership,
 } from "./lib/auth/course-access";
+import type { RequestPipelineState } from "./lib/middleware/request-state";
 
 declare global {
   namespace App {
     interface Locals {
+      requestPipeline?: RequestPipelineState;
       traceId?: string;
       userId?: string;
       profile?: StudentProfile;

@@ -2,7 +2,6 @@ import { z } from "astro/zod";
 import rawChallenges from "../../data/challenges.json";
 import type { CourseDefinitionKey } from "../learning/identifiers";
 import { courseDefinitionKeySchema } from "../learning/identifier-schemas";
-import type { ChallengeSubmission } from "./submission";
 import type { FlagChallengeData, MultipartChallengeData, MultipartStepData } from "./types";
 
 const flagSchema = z.object({
@@ -42,8 +41,13 @@ const challenges = z
   .record(z.string(), z.discriminatedUnion("type", [flagSchema, multipartSchema]))
   .parse(rawChallenges);
 
-export type ChallengeEvaluation =
-  | { isCorrect: boolean; message?: string }
+export type ChallengeFeedback = {
+  successMessage: string;
+  errorMessage: string;
+};
+
+export type ChallengeFeedbackResult =
+  | ChallengeFeedback
   | { error: "challenge_not_found" | "challenge_step_not_found" };
 
 function findChallenge(courseDefinitionKey: CourseDefinitionKey, activityId: string) {
@@ -99,35 +103,27 @@ export function getMultipartChallenge(
   };
 }
 
-export function evaluateChallengeSubmission(
+export function getChallengeFeedback(
   courseDefinitionKey: CourseDefinitionKey,
-  submission: ChallengeSubmission,
-): ChallengeEvaluation {
-  const challenge = findChallenge(courseDefinitionKey, submission.taskId);
+  activityId: string,
+  stepId: string | null,
+): ChallengeFeedbackResult {
+  const challenge = findChallenge(courseDefinitionKey, activityId);
   if (!challenge) return { error: "challenge_not_found" };
 
-  if (submission.type === "flag") {
-    if (challenge.type !== "flag") return { error: "challenge_not_found" };
-    const isCorrect = submission.value.trim().toUpperCase() === challenge.answer.toUpperCase();
+  if (challenge.type === "flag") {
+    if (stepId !== null) return { error: "challenge_not_found" };
     return {
-      isCorrect,
-      message: isCorrect ? challenge.successMessage : challenge.errorMessage,
+      successMessage: challenge.successMessage,
+      errorMessage: challenge.errorMessage,
     };
   }
 
-  const step =
-    challenge.type === "multipart"
-      ? challenge.steps.find((candidate) => candidate.id === submission.stepId)
-      : undefined;
+  if (stepId === null) return { error: "challenge_step_not_found" };
+  const step = challenge.steps.find((candidate) => candidate.id === stepId);
   if (!step) return { error: "challenge_step_not_found" };
-
-  const isCorrect = step.answer === undefined || submission.value.trim() === step.answer;
   return {
-    isCorrect,
-    ...(isCorrect
-      ? { message: step.successMessage ?? "Checkpoint complete." }
-      : step.errorMessage
-        ? { message: step.errorMessage }
-        : {}),
+    successMessage: step.successMessage ?? step.completedLabel ?? "Checkpoint complete.",
+    errorMessage: step.errorMessage ?? "The checkpoint could not be verified.",
   };
 }

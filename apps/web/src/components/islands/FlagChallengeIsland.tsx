@@ -1,14 +1,14 @@
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { Button } from "@astryxdesign/core/Button";
-import { Card } from "@astryxdesign/core/Card";
 import { TextInput, type TextInputStatus } from "@astryxdesign/core/TextInput";
-import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
-import { Heading, Text } from "@astryxdesign/core/Text";
-import { submitChallenge } from "../../lib/challenges/client";
+import { Text } from "@astryxdesign/core/Text";
+import { createIdempotencyKey, submitChallenge } from "../../lib/challenges/client";
 import type { FlagChallengeData } from "../../lib/challenges/types";
 import type { CourseOfferingKey } from "../../lib/learning/identifiers";
-import { readActivityProgress, writeActivityProgress } from "../../lib/progress/activity-progress";
+import { useTaskProgress } from "../../lib/progress/use-task-progress";
+import TaskIsland from "./TaskIsland";
 
 interface Props {
   taskId: string;
@@ -23,17 +23,27 @@ export default function FlagChallengeIsland({ taskId, challenge, offeringKey }: 
   const [result, setResult] = useState<Result>("idle");
   const [message, setMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const { progress, isLoading, hasError, refresh, updateProgress } = useTaskProgress(
+    offeringKey,
+    taskId,
+  );
+  const submissionKeyRef = useRef("");
 
-  useEffect(() => {
-    if (readActivityProgress(taskId).status === "completed") setResult("correct");
-  }, [taskId]);
+  const isComplete = result === "correct" || progress?.status === "completed";
+  const isInteractionDisabled = isLoading || hasError || progress === null || isComplete;
+  const statusLabel = isLoading
+    ? "Loading"
+    : hasError
+      ? "Unavailable"
+      : isComplete
+        ? "Complete"
+        : "Open";
 
-  const status: TextInputStatus | undefined =
-    result === "correct"
-      ? { type: "success", message: message || "Checkpoint complete." }
-      : result === "incorrect"
-        ? { type: "error", message }
-        : undefined;
+  const status: TextInputStatus | undefined = isComplete
+    ? { type: "success", message: message || "Checkpoint complete." }
+    : result === "incorrect"
+      ? { type: "error", message }
+      : undefined;
 
   const submit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -42,8 +52,17 @@ export default function FlagChallengeIsland({ taskId, challenge, offeringKey }: 
       setMessage("Enter a flag before checking it.");
       return;
     }
+    if (isInteractionDisabled) {
+      return;
+    }
     setIsSubmitting(true);
-    const evaluation = await submitChallenge(offeringKey, { type: "flag", taskId, value });
+    if (!submissionKeyRef.current) submissionKeyRef.current = createIdempotencyKey();
+    const evaluation = await submitChallenge(offeringKey, {
+      type: "flag",
+      taskId,
+      value,
+      idempotencyKey: submissionKeyRef.current,
+    });
     if (!evaluation) {
       setResult("incorrect");
       setMessage("The activity is temporarily unavailable.");
@@ -53,41 +72,29 @@ export default function FlagChallengeIsland({ taskId, challenge, offeringKey }: 
     setResult(evaluation.isCorrect ? "correct" : "incorrect");
     setMessage(evaluation.message);
     setIsSubmitting(false);
-    if (evaluation.isCorrect) {
-      writeActivityProgress(taskId, { status: "completed", completedSteps: [] });
-    }
+    submissionKeyRef.current = "";
+    updateProgress(evaluation.progress);
   };
 
   return (
-    <Card className="task-island" padding={5}>
+    <TaskIsland
+      eyebrow="Final checkpoint"
+      title={challenge.title}
+      description={challenge.description}
+      status={
+        <HStack gap={2} vAlign="center">
+          <StatusDot label={statusLabel} variant={isComplete ? "success" : "neutral"} />
+          <Text type="supporting" color="secondary">
+            {statusLabel}
+          </Text>
+        </HStack>
+      }
+    >
       <form onSubmit={(event) => void submit(event)}>
         <VStack gap={4}>
-          <HStack gap={3} vAlign="start">
-            <StackItem size="fill">
-              <VStack gap={1}>
-                <Text type="supporting" color="secondary" weight="medium">
-                  Final checkpoint
-                </Text>
-                <Heading level={3}>{challenge.title}</Heading>
-                <Text type="body" color="secondary">
-                  {challenge.description}
-                </Text>
-              </VStack>
-            </StackItem>
-            <HStack gap={2} vAlign="center">
-              <StatusDot
-                label={result === "correct" ? "Completed" : "Open"}
-                variant={result === "correct" ? "success" : "neutral"}
-              />
-              <Text type="supporting" color="secondary">
-                {result === "correct" ? "Complete" : "Open"}
-              </Text>
-            </HStack>
-          </HStack>
-
           <TextInput
             hasClear
-            isDisabled={result === "correct"}
+            isDisabled={isInteractionDisabled}
             isRequired
             label="Flag"
             onChange={(nextValue) => {
@@ -105,18 +112,27 @@ export default function FlagChallengeIsland({ taskId, challenge, offeringKey }: 
 
           <HStack gap={3} vAlign="center" wrap="wrap">
             <Button
-              isDisabled={result === "correct"}
+              isDisabled={isInteractionDisabled}
               isLoading={isSubmitting}
-              label={result === "correct" ? "Flag accepted" : "Check flag"}
+              label={isComplete ? "Flag accepted" : "Check flag"}
               type="submit"
               variant="primary"
             />
+            {hasError && (
+              <Button
+                isLoading={isLoading}
+                label="Try again"
+                onClick={() => void refresh()}
+                size="sm"
+                variant="secondary"
+              />
+            )}
             <Text type="supporting" color="secondary">
               Expected form: {challenge.expectedFormat}
             </Text>
           </HStack>
         </VStack>
       </form>
-    </Card>
+    </TaskIsland>
   );
 }

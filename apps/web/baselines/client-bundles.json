@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "generatedBy": "scripts/client-bundle-baseline.mjs",
+  "profiles": {
+    "about": {
+      "route": "/about/",
+      "entries": ["HeaderControls"],
+      "initial": {
+        "chunkCount": 12,
+        "rawBytes": 766345,
+        "gzipBytes": 224164,
+        "chunks": [
+          "AstryxIntlProvider.js",
+          "book-open.js",
+          "client.js",
+          "container.stylex.js",
+          "createLucideIcon.js",
+          "Divider.js",
+          "HeaderControls.js",
+          "HStack.js",
+          "Icon.js",
+          "IconButton.js",
+          "react-dom.js",
+          "routes.js"
+        ]
+      },
+      "deferred": {
+        "chunkCount": 6,
+        "rawBytes": 72244,
+        "gzipBytes": 20330,
+        "chunks": [
+          "ActivityCenter.js",
+          "chevron-right.js",
+          "fi-FI.js",
+          "InteractiveRoleContext.js",
+          "StackItem.js",
+          "Tooltip.js"
+        ]
+      }
+    },
+    "anonymousHome": {
+      "route": "/ (anonymous)",
+      "entries": ["HeaderControls"],
+      "initial": {
+        "chunkCount": 12,
+        "rawBytes": 766345,
+        "gzipBytes": 224164,
+        "chunks": [
+          "AstryxIntlProvider.js",
+          "book-open.js",
+          "client.js",
+          "container.stylex.js",
+          "createLucideIcon.js",
+          "Divider.js",
+          "HeaderControls.js",
+          "HStack.js",
+          "Icon.js",
+          "IconButton.js",
+          "react-dom.js",
+          "routes.js"
+        ]
+      },
+      "deferred": {
+        "chunkCount": 6,
+        "rawBytes": 72244,
+        "gzipBytes": 20330,
+        "chunks": [
+          "ActivityCenter.js",
+          "chevron-right.js",
+          "fi-FI.js",
+          "InteractiveRoleContext.js",
+          "StackItem.js",
+          "Tooltip.js"
+        ]
+      }
+    },
+    "authenticatedDesk": {
+      "route": "/desk/ (authenticated)",
+      "entries": ["HeaderControls", "LearningNavigation", "DashboardAgenda"],
+      "initial": {
+        "chunkCount": 21,
+        "rawBytes": 844003,
+        "gzipBytes": 251462,
+        "chunks": [
+          "AstryxIntlProvider.js",
+          "book-open.js",
+          "chevron-right.js",
+          "client.js",
+          "client.js",
+          "ClientRouter.astro_astro_type_script_index_0_lang.js",
+          "composeEventHandlers.js",
+          "container.stylex.js",
+          "createLucideIcon.js",
+          "DashboardAgenda.js",
+          "Divider.js",
+          "HeaderControls.js",
+          "HStack.js",
+          "Icon.js",
+          "IconButton.js",
+          "InteractiveRoleContext.js",
+          "LearningNavigation.js",
+          "react-dom.js",
+          "routes.js",
+          "StackItem.js",
+          "Tooltip.js"
+        ]
+      },
+      "deferred": {
+        "chunkCount": 2,
+        "rawBytes": 68941,
+        "gzipBytes": 18552,
+        "chunks": ["ActivityCenter.js", "fi-FI.js"]
+      }
+    },
+    "challengePage": {
+      "route": "/courses/test-course-a-local/week-01/packet-traces/",
+      "entries": [
+        "HeaderControls",
+        "LearningNavigation",
+        "MultipartLabIsland",
+        "FlagChallengeIsland"
+      ],
+      "initial": {
+        "chunkCount": 22,
+        "rawBytes": 947370,
+        "gzipBytes": 282690,
+        "chunks": [
+          "AstryxIntlProvider.js",
+          "book-open.js",
+          "client.js",
+          "client.js",
+          "ClientRouter.astro_astro_type_script_index_0_lang.js",
+          "composeEventHandlers.js",
+          "container.stylex.js",
+          "createLucideIcon.js",
+          "Divider.js",
+          "FlagChallengeIsland.js",
+          "HeaderControls.js",
+          "HStack.js",
+          "Icon.js",
+          "IconButton.js",
+          "InteractiveRoleContext.js",
+          "LearningNavigation.js",
+          "MultipartLabIsland.js",
+          "react-dom.js",
+          "routes.js",
+          "StackItem.js",
+          "TaskIsland.js",
+          "Tooltip.js"
+        ]
+      },
+      "deferred": {
+        "chunkCount": 4,
+        "rawBytes": 69337,
+        "gzipBytes": 18907,
+        "chunks": ["ActivityCenter.js", "chevron-right.js", "fi-FI.js", "ProgressBarMarkTooltip.js"]
+      }
+    }
+  }
+}

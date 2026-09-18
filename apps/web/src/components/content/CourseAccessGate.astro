@@ -7,7 +7,7 @@ import { KeyRound } from "lucide-react";
 import type { CourseAccessState } from "../../lib/auth/course-access";
 import { getMessages, type Locale } from "../../lib/i18n";
 import type { CourseOfferingKey } from "../../lib/learning/identifiers";
-import { apiRoutes, localizedPath, routes } from "../../lib/routes";
+import { localizedPath, routes } from "../../lib/routes";
 
 interface Props {
   accessState: CourseAccessState;
@@ -39,7 +39,7 @@ const loginHref = nextPath ? `${loginPath}?next=${encodeURIComponent(nextPath)}`
         <KeyRound slot="icon" size={16} aria-hidden="true" />
       </Button>
     ) : accessState === "empty" ? (
-      <form action={apiRoutes.courseAccessRequest.path({ offeringKey })} method="post">
+      <form action={routes.courseAccessRequest.path({ offeringKey })} method="post">
         <Button label={copy.action} type="submit" variant="primary" />
       </form>
     ) : null}

@@ -74,7 +74,11 @@ function buildCourse(
   }));
   const pages = definition.pages.map((page) => ({
     ...page,
-    href: routes.coursePage.path({ offeringKey: offering.offeringKey, page: page.page }),
+    href: courseRouteTargetPath({
+      route: "coursePage",
+      offeringKey: offering.offeringKey,
+      page: page.page,
+    }),
   }));
 
   return {

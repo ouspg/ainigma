@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { parseCourseDefinitionKey } from "../learning/identifiers";
-import { evaluateChallengeSubmission, getFlagChallenge, getMultipartChallenge } from "./repository";
+import { getChallengeFeedback, getFlagChallenge, getMultipartChallenge } from "./repository";
 
 const courseDefinitionKey = parseCourseDefinitionKey("test-course-a");
 
@@ -32,18 +32,13 @@ describe("challenge repository", () => {
     ).toThrow("Unknown challenge");
   });
 
-  it("evaluates submissions only inside the owning course definition", () => {
-    const submission = {
-      type: "flag" as const,
-      taskId: "investigation-flag",
-      value: "AINIGMA{TTL-17}",
-    };
-
-    expect(evaluateChallengeSubmission(courseDefinitionKey, submission)).toMatchObject({
-      isCorrect: true,
+  it("provides feedback without evaluating the answer locally", () => {
+    expect(getChallengeFeedback(courseDefinitionKey, "investigation-flag", null)).toEqual({
+      successMessage: "Correct. The investigation checkpoint is complete.",
+      errorMessage: "That flag does not match. Recheck the TTL delta and casing.",
     });
     expect(
-      evaluateChallengeSubmission(parseCourseDefinitionKey("test-course-b"), submission),
+      getChallengeFeedback(parseCourseDefinitionKey("test-course-b"), "investigation-flag", null),
     ).toEqual({ error: "challenge_not_found" });
   });
 });

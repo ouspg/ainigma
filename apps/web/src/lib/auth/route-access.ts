@@ -1,18 +1,33 @@
 import type { APIContext } from "astro";
+import { defineMiddleware } from "astro:middleware";
 import { getLocale } from "../i18n";
-import { routes, type AppRouteMatch } from "../routes";
+import { requestPipelineState, type ViewerLoadState } from "../middleware/request-state";
+import { routes, type AppPageRouteMatch } from "../routes";
 import { createServerSupabaseClient } from "../supabase/server";
 import {
   getCourseAccessState,
   listCourseAccessRequests,
   listCourseMemberships,
 } from "./course-access";
-import { routeRequiresPrivateResponse } from "./private-response";
 import { loadStudentProfile } from "./profile";
 import { loadCourseCatalogForRequest } from "./public-course-catalog-cache";
 import { safeNextPath, signInPath } from "./redirects";
 
-function rewriteToStatus(context: APIContext, status: 403 | 404 | 503): Promise<Response> {
+type LoadedViewer = Extract<ViewerLoadState, { kind: "loaded" }>;
+type PublicRouteContextLoader = (
+  context: APIContext,
+  route: AppPageRouteMatch,
+) => Promise<Response | null> | Response | null;
+type ViewerRouteContextLoader = (
+  context: APIContext,
+  route: AppPageRouteMatch,
+  viewer: LoadedViewer,
+) => Promise<Response | null> | Response | null;
+type RouteContextController =
+  | { readonly needsViewer: false; readonly load: PublicRouteContextLoader }
+  | { readonly needsViewer: true; readonly load: ViewerRouteContextLoader };
+
+function rewriteToStatus(context: APIContext, status: 404 | 503): Promise<Response> {
   return context.rewrite(new URL(routes.status.path({ code: String(status) }), context.url));
 }
 
@@ -33,120 +48,73 @@ async function loadOrServiceUnavailable<T>(
   }
 }
 
-/**
- * Enforce the page-level access policy from routeAccessGroups.
- *
- * Database operations still enforce their own grants, RLS, and ownership or membership rules.
- * This guard controls only whether Astro may render the requested page.
- */
-export async function authorizeRouteRequest(
+function loadedViewer(viewer: ViewerLoadState): LoadedViewer {
+  if (viewer.kind !== "loaded") {
+    throw new Error("A route context controller ran before its required viewer was loaded");
+  }
+  return viewer;
+}
+
+function viewerUserId(viewer: LoadedViewer): string | undefined {
+  return viewer.viewer.kind === "authenticated" ? viewer.viewer.userId : undefined;
+}
+
+async function loadHomeContext(
   context: APIContext,
-  route: AppRouteMatch,
+  _route: AppPageRouteMatch,
+  viewer: LoadedViewer,
 ): Promise<Response | null> {
-  const isAccountAwareHome = route.id === "home";
-  const isCourseRoute = route.access === "coursePublic";
-  if (!routeRequiresPrivateResponse(route)) return null;
+  const userId = viewerUserId(viewer);
+  const catalog = await loadOrServiceUnavailable(
+    context,
+    "supabase.rpc.list_available_courses.public_home.error",
+    () => loadCourseCatalogForRequest(viewer.supabase, context.request, userId),
+  );
+  if ("response" in catalog) return catalog.response;
+  context.locals.availableCourseOfferings = catalog.value;
 
-  const requestUrl = new URL(context.request.url);
-  const supabase = createServerSupabaseClient({
-    request: context.request,
-    cookies: context.cookies,
-  });
-  const { data, error: claimsError } = await supabase.auth.getClaims();
-  const userId = claimsError ? undefined : data?.claims?.sub;
-  const loadCourseCatalog = () => loadCourseCatalogForRequest(supabase, context.request, userId);
+  if (!userId) return null;
+  const profile = await loadOrServiceUnavailable(
+    context,
+    "supabase.rpc.get_my_profile.public_home.error",
+    () => loadStudentProfile(viewer.supabase),
+  );
+  if ("response" in profile) return profile.response;
+  context.locals.profile = profile.value;
+  return null;
+}
 
-  if (claimsError) {
-    console.warn("[ainigma supabase]", {
-      event: "supabase.auth.get_claims.error",
-      trace_id: context.locals.traceId,
-      error: claimsError,
-    });
-  }
-  if (userId) context.locals.userId = userId;
+function loadGuestContext(
+  context: APIContext,
+  _route: AppPageRouteMatch,
+  viewerState: LoadedViewer,
+): Response | null {
+  const viewer = viewerState.viewer;
+  return viewer.kind === "authenticated"
+    ? context.redirect(safeNextPath(new URL(context.request.url).searchParams.get("next")))
+    : null;
+}
 
-  if (isAccountAwareHome) {
-    const catalog = await loadOrServiceUnavailable(
-      context,
-      "supabase.rpc.list_available_courses.public_home.error",
-      loadCourseCatalog,
+async function loadLearnerContext(
+  context: APIContext,
+  _route: AppPageRouteMatch,
+  viewer: LoadedViewer,
+): Promise<Response | null> {
+  if (viewer.viewer.kind === "anonymous") {
+    return context.redirect(
+      signInPath(getLocale(context.currentLocale), new URL(context.request.url)),
     );
-    if ("response" in catalog) return catalog.response;
-    context.locals.availableCourseOfferings = catalog.value;
-
-    if (!userId) return null;
-
-    const profile = await loadOrServiceUnavailable(
-      context,
-      "supabase.rpc.get_my_profile.public_home.error",
-      () => loadStudentProfile(supabase),
-    );
-    if ("response" in profile) return profile.response;
-    context.locals.profile = profile.value;
-    return null;
   }
-
-  if (isCourseRoute) {
-    const offeringKey = route.params.offeringKey;
-    if (!offeringKey) return rewriteToStatus(context, 404);
-
-    const catalog = await loadOrServiceUnavailable(
-      context,
-      "supabase.rpc.list_available_courses.error",
-      loadCourseCatalog,
-    );
-    if ("response" in catalog) return catalog.response;
-    const availableOfferings = catalog.value;
-
-    const availableOffering =
-      availableOfferings.find((offering) => offering.offeringKey === offeringKey) ?? null;
-    if (!availableOffering) return rewriteToStatus(context, 404);
-    context.locals.availableCourseOffering = availableOffering;
-    context.locals.availableCourseOfferings = availableOfferings;
-
-    if (!userId) {
-      context.locals.courseAccessState = "anonymous";
-      return null;
-    }
-
-    const courseAccess = await loadOrServiceUnavailable(
-      context,
-      "supabase.rpc.course_access_state.error",
-      () =>
-        Promise.all([
-          loadStudentProfile(supabase),
-          listCourseMemberships(supabase),
-          listCourseAccessRequests(supabase),
-        ]),
-    );
-    if ("response" in courseAccess) return courseAccess.response;
-    const [profile, memberships, accessRequests] = courseAccess.value;
-    context.locals.profile = profile;
-    context.locals.courseMemberships = memberships;
-    context.locals.courseAccessState = getCourseAccessState(
-      memberships,
-      accessRequests,
-      offeringKey,
-    );
-    return null;
-  }
-
-  if (route.access === "guestOnly") {
-    return userId ? context.redirect(safeNextPath(requestUrl.searchParams.get("next"))) : null;
-  }
-
-  if (!userId) {
-    return context.redirect(signInPath(getLocale(context.currentLocale), requestUrl));
-  }
+  const userId = viewer.viewer.userId;
 
   const accountData = await loadOrServiceUnavailable(
     context,
     "supabase.rpc.get_my_profile.error",
     () =>
       Promise.all([
-        loadStudentProfile(supabase),
-        listCourseMemberships(supabase),
-        loadCourseCatalog(),
+        loadStudentProfile(viewer.supabase),
+        listCourseMemberships(viewer.supabase),
+        loadCourseCatalogForRequest(viewer.supabase, context.request, userId),
       ]),
   );
   if ("response" in accountData) return accountData.response;
@@ -154,6 +122,115 @@ export async function authorizeRouteRequest(
   context.locals.profile = profile;
   context.locals.courseMemberships = memberships;
   context.locals.availableCourseOfferings = availableOfferings;
-
   return null;
 }
+
+async function loadPublicCourseContext(
+  context: APIContext,
+  route: AppPageRouteMatch,
+  viewer: LoadedViewer,
+): Promise<Response | null> {
+  if (route.profile !== "publicCourse") {
+    throw new Error("The public-course controller received a different route profile");
+  }
+  const userId = viewerUserId(viewer);
+  const catalog = await loadOrServiceUnavailable(
+    context,
+    "supabase.rpc.list_available_courses.error",
+    () => loadCourseCatalogForRequest(viewer.supabase, context.request, userId),
+  );
+  if ("response" in catalog) return catalog.response;
+
+  const availableOffering =
+    catalog.value.find((offering) => offering.offeringKey === route.params.offeringKey) ?? null;
+  if (!availableOffering) return rewriteToStatus(context, 404);
+  context.locals.availableCourseOffering = availableOffering;
+  context.locals.availableCourseOfferings = catalog.value;
+
+  if (viewer.viewer.kind === "anonymous") {
+    context.locals.courseAccessState = "anonymous";
+    return null;
+  }
+
+  const courseAccess = await loadOrServiceUnavailable(
+    context,
+    "supabase.rpc.course_access_state.error",
+    () =>
+      Promise.all([
+        loadStudentProfile(viewer.supabase),
+        listCourseMemberships(viewer.supabase),
+        listCourseAccessRequests(viewer.supabase),
+      ]),
+  );
+  if ("response" in courseAccess) return courseAccess.response;
+  const [profile, memberships, accessRequests] = courseAccess.value;
+  context.locals.profile = profile;
+  context.locals.courseMemberships = memberships;
+  context.locals.courseAccessState = getCourseAccessState(
+    memberships,
+    accessRequests,
+    route.params.offeringKey,
+  );
+  return null;
+}
+
+const noRouteContext: PublicRouteContextLoader = () => null;
+
+/** One exhaustive policy-to-controller map; route pathnames do not appear in access logic. */
+const routeContextControllers = {
+  staticPublic: { needsViewer: false, load: noRouteContext },
+  accountAwareHome: { needsViewer: true, load: loadHomeContext },
+  guestOnly: { needsViewer: true, load: loadGuestContext },
+  authenticatedLearner: { needsViewer: true, load: loadLearnerContext },
+  publicCourse: { needsViewer: true, load: loadPublicCourseContext },
+  errorPage: { needsViewer: false, load: noRouteContext },
+} as const satisfies Record<AppPageRouteMatch["profile"], RouteContextController>;
+
+function matchedPage(context: APIContext): AppPageRouteMatch | null {
+  const { route } = requestPipelineState(context);
+  return route.status === "matched" && route.route.kind === "page" ? route.route : null;
+}
+
+export const loadViewer = defineMiddleware(async (context, next) => {
+  const state = requestPipelineState(context);
+  const route = matchedPage(context);
+  if (!route || !routeContextControllers[route.profile].needsViewer) {
+    state.viewer = { kind: "notRequired" };
+    return next();
+  }
+
+  const supabase = createServerSupabaseClient({
+    request: context.request,
+    cookies: context.cookies,
+  });
+  const { data, error } = await supabase.auth.getClaims();
+  const userId = error ? undefined : data?.claims?.sub;
+
+  if (error) {
+    console.warn("[ainigma supabase]", {
+      event: "supabase.auth.get_claims.error",
+      trace_id: context.locals.traceId,
+      error,
+    });
+  }
+
+  state.viewer = {
+    kind: "loaded",
+    supabase,
+    viewer: userId ? { kind: "authenticated", userId } : { kind: "anonymous" },
+  };
+  if (userId) context.locals.userId = userId;
+  return next();
+});
+
+export const loadRouteContext = defineMiddleware(async (context, next) => {
+  const state = requestPipelineState(context);
+  const route = matchedPage(context);
+  if (!route) return next();
+
+  const controller = routeContextControllers[route.profile];
+  const response = controller.needsViewer
+    ? await controller.load(context, route, loadedViewer(state.viewer))
+    : await controller.load(context, route);
+  return response ?? next();
+});

@@ -1,5 +1,5 @@
 import { getLocale, getMessages, type Locale } from "../i18n";
-import { routes, type AppPath, type CoursePageName } from "../routes";
+import { courseRouteTargetPath, type AppPath, type CoursePageName } from "../routes";
 import { loadCourseContentPageData, type CourseContentPageData } from "./course-content";
 import type { CourseEntry } from "./course-manifest";
 import type { CourseInfo, WeekInfo } from "./types";
@@ -164,7 +164,11 @@ export function coursePageEyebrow(
 }
 
 export function coursePagePath(course: CourseInfo, page: CoursePageName): AppPath {
-  return routes.coursePage.path({ offeringKey: course.offeringKey, page });
+  return courseRouteTargetPath({
+    route: "coursePage",
+    offeringKey: course.offeringKey,
+    page,
+  });
 }
 
 export function weekEyebrow(course: CourseInfo, weekNumber: number, locale: Locale): string {

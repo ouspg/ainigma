@@ -6,7 +6,7 @@ import etBookSemiBoldUrl from "../assets/fonts/et-book/et-book-semi-bold-old-sty
 import { ClientRouter } from "astro:transitions";
 import { APPEARANCE_COOKIE_NAME, readRequestAppearance } from "../lib/appearance";
 import type { Locale } from "../lib/i18n";
-import { routeUsesLearnerShell } from "../lib/routes";
+import { routePatternUsesLearnerShell } from "../lib/routes";
 import {
   APPEARANCE_VALUES,
   DEFAULT_APPEARANCE,
@@ -20,7 +20,7 @@ interface Props {
 }
 
 const { title, description, locale = "en" } = Astro.props;
-const isLearningRoute = routeUsesLearnerShell(Astro.url.pathname);
+const isLearningRoute = routePatternUsesLearnerShell(Astro.routePattern);
 const appearance = readRequestAppearance(Astro.isPrerendered, Astro.cookies);
 ---
 

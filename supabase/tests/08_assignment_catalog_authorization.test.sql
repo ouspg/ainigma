@@ -1,4 +1,5 @@
 begin;
+\ir fixtures/seed_identities.inc
 
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance, ainigma_publisher;
@@ -148,7 +149,7 @@ select extensions.throws_ok(
 
 select extensions.is(
   private.publish_course_release_assignments(
-    '60000000-0000-0000-0000-000000000001',
+    pg_temp.test_course_release_id('test_course_a_release_1'),
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one',
       'assignment_version', '1.0.0'
@@ -159,7 +160,7 @@ select extensions.is(
 );
 select extensions.is(
   private.publish_course_release_assignments(
-    '60000000-0000-0000-0000-000000000001',
+    pg_temp.test_course_release_id('test_course_a_release_1'),
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one',
       'assignment_version', '1.0.0'
@@ -208,23 +209,23 @@ select extensions.is(
 reset role;
 select set_config(
   'ainigma_assignment_test.owner_profile_id',
-  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = '50000000-0000-0000-0000-000000000001'),
+  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('owner')),
   true
 );
 select set_config(
   'ainigma_assignment_test.member_a_profile_id',
-  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = '50000000-0000-0000-0000-000000000002'),
+  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('member_course_a')),
   true
 );
 select set_config(
   'ainigma_assignment_test.member_b_profile_id',
-  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = '50000000-0000-0000-0000-000000000006'),
+  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('member_course_b')),
   true
 );
 set role ainigma_maintenance;
 select private.branch_course_offering(
   'test-course-a-second-local',
-  '60000000-0000-0000-0000-000000000001',
+  pg_temp.test_course_release_id('test_course_a_release_1'),
   'TEST-A2',
   current_setting('ainigma_assignment_test.owner_profile_id')::uuid
 );
@@ -260,7 +261,7 @@ select extensions.is(
 
 reset role;
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
 select set_config(
   'ainigma_assignment_test.global_event_id',
   (
@@ -310,7 +311,7 @@ select extensions.throws_ok(
 
 reset role;
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000005', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
 select extensions.is(
   (
     select effective_deadline
@@ -336,7 +337,7 @@ select extensions.throws_ok(
 
 reset role;
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
 select extensions.throws_ok(
   $$select * from public.extend_assignment_group_deadline(
     'test-course-a-local', 'week-1', '2099-01-05T00:00:00Z',
@@ -364,7 +365,7 @@ select private.transition_course_membership(
 );
 reset role;
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000005', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
 select extensions.throws_ok(
   $$select * from public.extend_assignment_group_deadline(
       'test-course-a-local', 'week-1', '2099-01-06T00:00:00Z',

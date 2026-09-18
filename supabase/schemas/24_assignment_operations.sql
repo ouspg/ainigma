@@ -42,8 +42,9 @@ declare
   v_version_core bigint[];
   v_range_core bigint[];
   v_token text;
-  v_match text[];
+  v_operator_match text[];
   v_operator text;
+  v_range_version text;
   v_compare integer;
   v_upper_core bigint[];
 begin
@@ -65,27 +66,33 @@ begin
     pg_catalog.btrim(p_range::text),
     '[[:space:]]+'
   ) loop
-    v_match := pg_catalog.regexp_match(
+    v_operator_match := pg_catalog.regexp_match(v_token, '^(\^|~|>=|<=|>|<|=)');
+    v_operator := coalesce(v_operator_match[1], '');
+    v_range_version := pg_catalog.regexp_replace(
       v_token,
-      '^(\^|~|>=|<=|>|<|=)?((0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?)$'
+      '^(\^|~|>=|<=|>|<|=)?',
+      ''
     );
 
-    if v_match is null then
+    if not private.valid_assignment_semver(v_range_version) then
       return false;
     end if;
 
-    v_operator := coalesce(v_match[1], '');
     if v_operator in ('', '=') then
-      if p_version::text <> v_match[2] then
+      if p_version::text <> v_range_version then
         return false;
       end if;
       continue;
     end if;
 
     v_range_core := array[
-      v_match[3]::bigint,
-      v_match[4]::bigint,
-      v_match[5]::bigint
+      pg_catalog.split_part(v_range_version, '.', 1)::bigint,
+      pg_catalog.split_part(v_range_version, '.', 2)::bigint,
+      pg_catalog.split_part(
+        pg_catalog.split_part(pg_catalog.split_part(v_range_version, '.', 3), '-', 1),
+        '+',
+        1
+      )::bigint
     ];
 
     if v_version_core[1] < v_range_core[1]
@@ -299,7 +306,7 @@ create table private.assignment_generation_artifacts (
     and artifact_ref !~ '[[:cntrl:]]'
   ),
   constraint assignment_generation_artifacts_digest_check check (
-    artifact_digest ~ '^[0-9a-f]{64}$'
+    private.valid_sha256_hex(artifact_digest)
   ),
   constraint assignment_generation_artifacts_generation_fkey foreign key (
     generation_id,

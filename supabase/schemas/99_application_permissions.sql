@@ -315,6 +315,8 @@ alter function public.reject_course_access_requests(text, uuid[], text) owner to
 alter function private.valid_assignment_capabilities(private.assignment_capability[]) owner to ainigma_function_owner;
 alter function private.valid_assignment_labels(jsonb) owner to ainigma_function_owner;
 alter function private.valid_assignment_semver_range(text) owner to ainigma_function_owner;
+alter function private.valid_assignment_semver(text) owner to ainigma_function_owner;
+alter function private.valid_sha256_hex(text) owner to ainigma_function_owner;
 alter function private.register_assignment_definition(text, text) owner to ainigma_function_owner;
 alter function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) owner to ainigma_function_owner;
 alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode) owner to ainigma_function_owner;
@@ -378,6 +380,7 @@ revoke all on private.assignment_request_limits from public, anon, authenticated
 alter function private.assignment_required_answers_complete(uuid, uuid) owner to ainigma_function_owner;
 alter function private.assignment_subpart_scores(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.jsonb_matches_object_shape(jsonb, jsonb, jsonb) owner to ainigma_function_owner;
+alter function private.jsonb_is_nonnegative_integer(jsonb) owner to ainigma_function_owner;
 alter function private.valid_reduced_fraction(integer, integer) owner to ainigma_function_owner;
 alter function private.valid_reduced_rational(numeric, numeric) owner to ainigma_function_owner;
 alter function private.valid_credit_rational(numeric, numeric) owner to ainigma_function_owner;
@@ -396,6 +399,9 @@ alter function private.assignment_submission_detail(uuid) owner to ainigma_funct
 alter function private.publish_assignment_release(text, uuid, jsonb, uuid) owner to ainigma_function_owner;
 revoke all on function private.assignment_subpart_scores(uuid, uuid, uuid),
   private.jsonb_matches_object_shape(jsonb, jsonb, jsonb),
+  private.jsonb_is_nonnegative_integer(jsonb),
+  private.valid_assignment_semver(text),
+  private.valid_sha256_hex(text),
   private.valid_reduced_fraction(integer, integer),
   private.valid_reduced_rational(numeric, numeric),
   private.valid_credit_rational(numeric, numeric),

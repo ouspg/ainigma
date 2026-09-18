@@ -1,4 +1,5 @@
 begin;
+\ir fixtures/seed_identities.inc
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_publisher;
 select extensions.no_plan();
@@ -73,6 +74,31 @@ select extensions.throws_ok($$select private.parse_assignment_subpart_input(
 select extensions.throws_ok($$select private.parse_assignment_subpart_input(
   '{"subpart_key":"answer","subpart_type":"learner_answer","weight":5,"is_required":true,"normalizer":"trim-v1","verifier_kind":"shared","max_answer_bytes":128}')$$,
   'PT400', 'invalid_assignment_subpart_input', 'shared publication requires its verifier input');
+select extensions.throws_ok($$select private.parse_assignment_subpart_input(
+  '{"subpart_key":"answer","subpart_type":"learner_answer","weight":5,"is_required":true,"grading_mode":"peer","max_answer_bytes":128}')$$,
+  'PT400', 'invalid_assignment_subpart_input', 'publication maps invalid enum values to its stable boundary error');
+select extensions.col_type_is(
+  'private', 'assignment_generation_outputs', 'output_kind',
+  'private.assignment_generation_output_kind',
+  'generation output kind is represented by its finite database enum'
+);
+select extensions.ok(
+  pg_catalog.pg_get_function_result('public.list_available_courses()'::regprocedure)
+      like '%enrollment_mode private.course_enrollment_mode%'
+  and pg_catalog.pg_get_function_result(
+    'public.request_assignment_generation(uuid,text,text)'::regprocedure
+  ) like '%backend private.assignment_backend%'
+  and pg_catalog.pg_get_function_result(
+    'public.get_my_assignment_progress(text,text)'::regprocedure
+  ) like '%completion_source private.assignment_completion_source%'
+  and pg_catalog.pg_get_function_result(
+    'public.get_my_assignment_instance(uuid)'::regprocedure
+  ) like '%state private.assignment_vm_instance_state%'
+  and pg_catalog.pg_get_function_result(
+    'public.get_my_assignment_outputs(uuid)'::regprocedure
+  ) like '%output_kind private.assignment_generation_output_kind%',
+  'finite public RPC states retain enum-backed contracts'
+);
 select extensions.ok(not has_function_privilege('authenticated', 'private.assignment_subpart_scores(uuid,uuid,uuid)', 'execute')
   and not has_function_privilege('service_role', 'private.publish_assignment_release(text,uuid,jsonb,uuid)', 'execute')
   and not has_function_privilege('ainigma_vm_worker', 'private.publish_assignment_release(text,uuid,jsonb,uuid)', 'execute'),
@@ -80,16 +106,16 @@ select extensions.ok(not has_function_privilege('authenticated', 'private.assign
 
 set local role ainigma_publisher;
 select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
-  pg_temp.publication_manifest('1.0.0', 5), '60000000-0000-0000-0000-000000000001'),
+  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test_course_a_release_1')),
   1, 'one publisher call registers, seals, advances and exposes an assignment');
 select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
-  pg_temp.publication_manifest('1.0.0', 5), '60000000-0000-0000-0000-000000000001'),
+  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test_course_a_release_1')),
   0, 'complete publication replay is idempotent');
 reset role;
 select set_config('publication.assignment', (select id::text from private.assignments where assignment_key='publication-task'), true);
 select extensions.is((select count(*)::integer from private.assignment_version_subparts
   where assignment_key='publication-task'), 2, 'retries do not duplicate subparts');
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
 set local role authenticated;
 select set_config('publication.generation', (select generation_id::text from public.request_assignment_generation(
   current_setting('publication.assignment')::uuid, '1.0.0', 'publication-generation-one')), true);
@@ -104,7 +130,7 @@ select extensions.is(private.publish_assignment_release('test-course-a-local', c
   pg_temp.publication_manifest('1.1.0', 8, true), current_setting('publication.r1')::uuid),
   0, 'point edits and added parts preserve the offering assignment identity');
 select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
-  pg_temp.publication_manifest('1.0.0', 5), '60000000-0000-0000-0000-000000000001')$$,
+  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test_course_a_release_1'))$$,
   'PT409', 'course_release_changed', 'delayed publication retry cannot roll back a newer offering');
 reset role;
 select extensions.is((select course_definition_release_id from private.assignment_generations

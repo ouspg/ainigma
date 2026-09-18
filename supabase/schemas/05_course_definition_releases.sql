@@ -16,7 +16,7 @@ create table private.course_definition_releases (
     source_commit_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'
   ),
   constraint course_definition_releases_digest_check check (
-    course_release_digest ~ '^[0-9a-f]{64}$'
+    private.valid_sha256_hex(course_release_digest)
   ),
   constraint course_definition_releases_artifact_ref_check check (
     artifact_ref = btrim(artifact_ref)

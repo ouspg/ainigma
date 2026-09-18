@@ -169,8 +169,8 @@ or reconciliation sweep: every state transition emits, releases, renews, or arch
 its exact PGMQ message, and visibility timeout handles redelivery.
 
 Lifecycle mutations take the course gate first; delivery discovery skips busy courses.
-Run `supabase test db` and
-`node supabase/tests/assignment_concurrency.mjs` for the SQL and concurrent-session
+Run `vp exec supabase test db` and
+`vp exec node supabase/tests/assignment_concurrency.mjs` for the SQL and concurrent-session
 regressions. The latter creates and removes an isolated database and restricted
 test logins in the local database container, without resetting development data.
 
@@ -178,9 +178,9 @@ test logins in the local database container, without resetting development data.
 
 The Rust worker uses SQLx query macros. The SQLx metadata in the repository's `.sqlx/` directory is
 generated from the local database after the declarative schemas have been applied; it is generated
-output, not a second schema. Use `npm run supabase:reset` first, then set
+output, not a second schema. Use `vp run supabase:reset` first, then set
 `DATABASE_URL=postgres://postgres:postgres@127.0.0.1:54322/postgres` and run
-`npm run sqlx:prepare`. Do not edit `.sqlx/` by hand. `npm run sqlx:check` verifies that the checked
+`vp run sqlx:prepare`. Do not edit `.sqlx/` by hand. `vp run sqlx:check` verifies that the checked
 queries and metadata still agree.
 
 External provider group identity is configured for the course definition, while an access request and

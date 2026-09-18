@@ -1,11 +1,12 @@
 begin;
+\ir fixtures/seed_identities.inc
 
 create extension if not exists pgtap with schema extensions;
 
 select extensions.plan(2);
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000004', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('pending_learner')::text, true);
 select extensions.is(
   (
     select count(*)::bigint
@@ -18,7 +19,7 @@ select extensions.is(
 
 reset role;
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
 select extensions.is(
   (
     select count(*)::bigint

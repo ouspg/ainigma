@@ -26,7 +26,7 @@ declare
   v_purged integer;
 begin
   if p_retention is null or p_retention <= interval '0' then
-    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_webhook_retention';
+    raise invalid_parameter_value using message = 'invalid_webhook_retention';
   end if;
 
   delete from private.external_platform_webhook_events

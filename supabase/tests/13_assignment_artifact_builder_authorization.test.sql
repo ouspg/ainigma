@@ -1,4 +1,5 @@
 begin;
+\ir fixtures/seed_identities.inc
 
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance,
@@ -195,7 +196,7 @@ select extensions.ok(
 
 select extensions.is(
   private.publish_course_release_assignments(
-    '60000000-0000-0000-0000-000000000001',
+    pg_temp.test_course_release_id('test_course_a_release_1'),
     jsonb_build_array(
       jsonb_build_object('assignment_key', 'builder-artifact-one', 'assignment_version', '1.2.3+build-7'),
       jsonb_build_object('assignment_key', 'builder-vm-one', 'assignment_version', '1.2.3')
@@ -229,7 +230,7 @@ select set_config(
 );
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
 select set_config(
   'ainigma_builder_test.artifact_generation_id',
   (
@@ -568,7 +569,7 @@ select extensions.throws_ok(
 reset role;
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
 select set_config(
   'ainigma_builder_test.failed_generation_id',
   (
@@ -658,7 +659,7 @@ select extensions.ok(
       where generation.profile_id = (
           select link.profile_id
           from private.auth_user_links as link
-          where link.auth_user_id = '50000000-0000-0000-0000-000000000002'
+          where link.auth_user_id = pg_temp.test_auth_user_id('member_course_a')
         )
         and generation.assignment_id = current_setting('ainigma_builder_test.artifact_assignment_id')::uuid
         and generation.status = 'ready'
@@ -682,7 +683,7 @@ select extensions.is(
 reset role;
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
 select set_config(
   'ainigma_builder_test.vm_generation_id',
   (
@@ -796,7 +797,7 @@ select extensions.ok(
 
 reset role;
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
 select set_config('ainigma_builder_test.replacement_generation_id', generation_id::text, true)
 from public.request_assignment_generation(
   current_setting('ainigma_builder_test.artifact_assignment_id')::uuid,

@@ -12,7 +12,7 @@ returns table (
   submission_id uuid,
   assignment_id uuid,
   subpart_key text,
-  verdict text,
+  verdict private.assignment_submission_verdict,
   points_awarded_numerator text,
   points_awarded_denominator text,
   attempt_number integer,
@@ -134,7 +134,7 @@ begin
     select v_existing_submission.submission_id,
          v_existing_submission.assignment_id,
          v_existing_submission.subpart_key::text,
-         v_existing_submission.verdict::text,
+         v_existing_submission.verdict,
          v_existing_submission.points_awarded_numerator::text,
          v_existing_submission.points_awarded_denominator::text,
          v_existing_submission.attempt_number::integer,
@@ -522,7 +522,7 @@ begin
   select v_submission.submission_id,
          v_submission.assignment_id,
          v_submission.subpart_key::text,
-         v_submission.verdict::text,
+         v_submission.verdict,
          v_submission.points_awarded_numerator::text,
          v_submission.points_awarded_denominator::text,
          v_submission.attempt_number::integer,
@@ -540,7 +540,7 @@ returns table (
   assignment_key text,
   assignment_version text,
   subpart_key text,
-  subpart_type text,
+  subpart_type private.assignment_subpart_type,
   required boolean,
   weight integer,
   available_points_numerator text,
@@ -548,11 +548,11 @@ returns table (
   earned_points_numerator text,
   earned_points_denominator text,
   completed boolean,
-  completion_source text,
+  completion_source private.assignment_completion_source,
   bookmarked boolean,
   effective_deadline timestamptz,
   generation_locked boolean,
-  progress_status text,
+  progress_status private.assignment_progress_status,
   required_subparts_completed integer,
   required_subparts_total integer,
   earned_points_total_numerator text,
@@ -649,7 +649,7 @@ begin
          v_assignment_key::text,
          v_assignment_version::text,
          rows.subpart_key::text,
-         rows.subpart_type::text,
+         rows.subpart_type,
          rows.is_required,
          rows.weight,
          rows.available_points_numerator::text,
@@ -661,7 +661,7 @@ begin
          rows.bookmarked,
          v_effective_deadline,
          coalesce(state.generation_locked_at is not null, false),
-         private.assignment_progress_status(summary.required_total, summary.required_completed, summary.has_activity)::text,
+         private.assignment_progress_status(summary.required_total, summary.required_completed, summary.has_activity),
          summary.required_completed,
          summary.required_total,
          (summary.earned_total).numerator::text,
@@ -693,7 +693,7 @@ returns table (
   available_points_numerator text,
   available_points_denominator text,
   progress_percent integer,
-  progress_status text,
+  progress_status private.assignment_progress_status,
   locked_assignments integer
 )
 language plpgsql
@@ -750,7 +750,7 @@ begin
            when summary.required_total = 0 then null
            else summary.required_completed * 100 / summary.required_total
          end,
-         private.assignment_progress_status(summary.required_total, summary.required_completed, summary.has_activity)::text,
+         private.assignment_progress_status(summary.required_total, summary.required_completed, summary.has_activity),
          summary.locked_count
   from summary;
 end
@@ -769,8 +769,8 @@ returns table (
   assignment_key text,
   assignment_version text,
   subpart_key text,
-  grading_mode text,
-  verdict text,
+  grading_mode private.assignment_grading_mode,
+  verdict private.assignment_submission_verdict,
   automatic_points_awarded_numerator text,
   automatic_points_awarded_denominator text,
   attempt_number integer,
@@ -779,7 +779,7 @@ returns table (
   current_completed boolean,
   current_points_awarded_numerator text,
   current_points_awarded_denominator text,
-  completion_source text,
+  completion_source private.assignment_completion_source,
   review_event_id bigint,
   review_completed boolean,
   review_credit_numerator text,
@@ -787,7 +787,7 @@ returns table (
   review_points_awarded_numerator text,
   review_points_awarded_denominator text,
   review_feedback text,
-  reviewer_role text,
+  reviewer_role private.course_membership_role,
   reviewed_at timestamptz
 )
 language plpgsql
@@ -831,8 +831,8 @@ begin
          submission.assignment_key::text,
          version.assignment_version::text,
          submission.subpart_key::text,
-         submitted_subpart.grading_mode::text,
-         submission.verdict::text,
+         submitted_subpart.grading_mode,
+         submission.verdict,
          submission.points_awarded_numerator::text,
          submission.points_awarded_denominator::text,
          submission.attempt_number::integer,
@@ -851,7 +851,7 @@ begin
            coalesce(progress.credit_numerator, 0),
            coalesce(progress.credit_denominator, 1)
          )).denominator::text, '1'),
-         progress.source::text,
+         progress.source::text::private.assignment_completion_source,
          review.grading_event_id,
          review.review_completed,
          review.credit_numerator::text,
@@ -859,7 +859,7 @@ begin
          review.points_awarded_numerator::text,
          review.points_awarded_denominator::text,
          review.feedback,
-         review.reviewer_role::text,
+         review.reviewer_role,
          review.created_at
   from private.assignment_submissions as submission
   join private.assignment_versions as version
@@ -917,8 +917,8 @@ returns table (
   assignment_key text,
   assignment_version text,
   subpart_key text,
-  grading_mode text,
-  verdict text,
+  grading_mode private.assignment_grading_mode,
+  verdict private.assignment_submission_verdict,
   automatic_points_awarded_numerator text,
   automatic_points_awarded_denominator text,
   attempt_number integer,
@@ -929,7 +929,7 @@ returns table (
   current_completed boolean,
   current_points_awarded_numerator text,
   current_points_awarded_denominator text,
-  completion_source text,
+  completion_source private.assignment_completion_source,
   review_event_id bigint,
   review_completed boolean,
   review_credit_numerator text,
@@ -937,7 +937,7 @@ returns table (
   review_points_awarded_numerator text,
   review_points_awarded_denominator text,
   review_feedback text,
-  reviewer_role text,
+  reviewer_role private.course_membership_role,
   reviewed_at timestamptz
 )
 language plpgsql
@@ -953,9 +953,9 @@ begin
   return query
   select detail.submission_id,
          detail.assignment_id,
-         detail.assignment_key,
-         detail.assignment_version,
-         detail.subpart_key,
+         detail.assignment_key::text,
+         detail.assignment_version::text,
+         detail.subpart_key::text,
          detail.grading_mode,
          detail.verdict,
          detail.automatic_points_awarded_numerator::text,

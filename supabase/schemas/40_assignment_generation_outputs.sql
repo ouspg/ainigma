@@ -10,7 +10,7 @@ create table private.assignment_generation_outputs (
   operation_id uuid not null,
   operation_kind private.assignment_generation_operation_kind not null default 'build_assignment_artifact',
   output_key text not null check (output_key ~ '^[a-z][a-z0-9_-]{0,63}$'),
-  output_kind text not null check (output_kind in ('download', 'instruction_data')),
+  output_kind private.assignment_generation_output_kind not null,
   object_ref text,
   object_digest text,
   size_bytes bigint,
@@ -20,7 +20,7 @@ create table private.assignment_generation_outputs (
   check (
     (output_kind = 'download' and object_ref is not null
       and object_ref = btrim(object_ref) and char_length(object_ref) between 1 and 2048
-      and object_ref !~ '[[:cntrl:]]' and object_digest ~ '^[0-9a-f]{64}$'
+      and object_ref !~ '[[:cntrl:]]' and private.valid_sha256_hex(object_digest)
       and object_digest is not null and size_bytes is not null and size_bytes >= 0
       and instruction_data is null)
     or (output_kind = 'instruction_data' and object_ref is null and object_digest is null
@@ -46,7 +46,15 @@ as $function$
 declare
   v_operation private.assignment_generation_operations%rowtype;
   v_output private.assignment_generation_outputs%rowtype;
+  v_output_kind private.assignment_generation_output_kind;
 begin
+  begin
+    v_output_kind := p_output_kind::private.assignment_generation_output_kind;
+  exception
+    when invalid_text_representation then
+      raise sqlstate 'PT400' using message = 'invalid_assignment_output';
+  end;
+
   perform 1 from private.get_assignment_work_input(p_operation_id, p_lease_token);
   select * into v_operation from private.assignment_generation_operations
   where operation_id = p_operation_id and operation_kind = 'build_assignment_artifact';
@@ -55,13 +63,13 @@ begin
     generation_id, profile_id, assignment_id, course_id, operation_id,
     output_key, output_kind, object_ref, object_digest, size_bytes, instruction_data
   ) values (v_operation.generation_id, v_operation.profile_id, v_operation.assignment_id,
-    v_operation.course_id, v_operation.operation_id, p_output_key, p_output_kind,
+    v_operation.course_id, v_operation.operation_id, p_output_key, v_output_kind,
     p_object_ref, p_object_digest, p_size_bytes, p_instruction_data)
   on conflict (generation_id, output_key) do nothing returning * into v_output;
   if not found then
     select * into strict v_output from private.assignment_generation_outputs
     where generation_id = v_operation.generation_id and output_key = p_output_key;
-    if v_output.output_kind is distinct from p_output_kind or v_output.object_ref is distinct from p_object_ref
+    if v_output.output_kind is distinct from v_output_kind or v_output.object_ref is distinct from p_object_ref
       or v_output.object_digest is distinct from p_object_digest or v_output.size_bytes is distinct from p_size_bytes
       or v_output.instruction_data is distinct from p_instruction_data then
       raise sqlstate 'PT409' using message = 'assignment_output_conflict';
@@ -72,7 +80,7 @@ end
 $function$;
 
 create function public.get_my_assignment_outputs(p_assignment_id uuid)
-returns table (output_id uuid, output_key text, output_kind text, object_digest text, size_bytes bigint, instruction_data jsonb)
+returns table (output_id uuid, output_key text, output_kind private.assignment_generation_output_kind, object_digest text, size_bytes bigint, instruction_data jsonb)
 language plpgsql stable security definer set search_path = ''
 as $function$
 declare v_profile_id uuid := private.current_profile_id();

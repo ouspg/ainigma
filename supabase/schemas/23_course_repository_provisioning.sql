@@ -252,7 +252,7 @@ declare
     'course_id', p_course_id, 'profile_id', p_profile_id, 'provider_kind', p_provider_kind));
 begin
   if p_limit is null or p_limit < 1 or p_limit > 100 then
-    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_repository_claim_limit';
+    raise invalid_parameter_value using message = 'invalid_repository_claim_limit';
   end if;
 
   for i in 1..p_limit loop
@@ -380,7 +380,7 @@ begin
     or p_external_repository_url <> btrim(p_external_repository_url)
     or char_length(p_external_repository_url) not between 1 and 2048
   then
-    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_repository';
+    raise invalid_parameter_value using message = 'invalid_external_repository';
   end if;
 
   -- Use the same queue-before-domain lock order as claim.
@@ -396,7 +396,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = 'no_data_found', message = 'repository_provisioning_not_started';
+    raise no_data_found using message = 'repository_provisioning_not_started';
   end if;
 
   if v_repository.state = 'ready' then
@@ -406,23 +406,23 @@ begin
     then
       return;
     end if;
-    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_already_bound';
+    raise object_not_in_prerequisite_state using message = 'repository_already_bound';
   end if;
 
   if v_repository.state <> 'provisioning'
     or v_repository.lease_token is distinct from p_lease_token
     or not private.lock_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt)
   then
-    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_lease_invalid';
+    raise object_not_in_prerequisite_state using message = 'repository_lease_invalid';
   end if;
 
   if v_repository.repository_name is distinct from p_repository_name then
-    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_name_mismatch';
+    raise object_not_in_prerequisite_state using message = 'repository_name_mismatch';
   end if;
 
   -- A local revocation after claim must not publish a successful result.
   if private.repository_provisioning_identity(p_course_id, p_profile_id, p_lease_token) is null then
-    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_membership_revoked';
+    raise object_not_in_prerequisite_state using message = 'course_membership_revoked';
   end if;
   perform private.finish_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt);
   update private.course_repository_provisioning
@@ -459,7 +459,7 @@ begin
     or char_length(p_error_code) not between 1 and 255
     or p_retryable is null
   then
-    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_repository_failure';
+    raise invalid_parameter_value using message = 'invalid_repository_failure';
   end if;
 
   -- Use the same queue-before-domain lock order as claim.
@@ -475,7 +475,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = 'no_data_found', message = 'repository_provisioning_not_started';
+    raise no_data_found using message = 'repository_provisioning_not_started';
   end if;
 
   if v_repository.state in ('retry_wait', 'blocked')
@@ -488,7 +488,7 @@ begin
     or v_repository.lease_token is distinct from p_lease_token
     or not private.lock_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt)
   then
-    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'repository_lease_invalid';
+    raise object_not_in_prerequisite_state using message = 'repository_lease_invalid';
   end if;
 
   v_retry_after_seconds := least(

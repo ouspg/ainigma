@@ -69,8 +69,7 @@ language plpgsql
 set search_path = ''
 as $function$
 begin
-  raise exception using
-    errcode = 'object_not_in_prerequisite_state',
+  raise object_not_in_prerequisite_state using
     message = format('%I.%I is append-only', tg_table_schema, tg_table_name);
 end
 $function$;
@@ -164,14 +163,14 @@ declare
 begin
   if p_role is null or p_role not in ('instructor', 'learner') then
     if p_role = 'owner' then
-      raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_owner_transfer_required';
+      raise object_not_in_prerequisite_state using message = 'course_owner_transfer_required';
     end if;
-    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_course_membership_role';
+    raise invalid_parameter_value using message = 'invalid_course_membership_role';
   end if;
 
   perform 1 from public.courses as course where course.id = p_course_id for update;
   if not found then
-    raise exception using errcode = 'no_data_found', message = 'course_not_found';
+    raise no_data_found using message = 'course_not_found';
   end if;
 
   select membership.role
@@ -186,7 +185,7 @@ begin
     or (p_role in ('owner', 'instructor') and v_actor_role <> 'owner')
     or (p_role = 'learner' and v_actor_role not in ('owner', 'instructor'))
   then
-    raise exception using errcode = 'insufficient_privilege', message = 'course_membership_admin_required';
+    raise insufficient_privilege using message = 'course_membership_admin_required';
   end if;
 
   insert into public.course_memberships (course_id, profile_id, role, status)
@@ -233,16 +232,16 @@ declare
   v_active_owner_count integer;
 begin
   if p_new_role is null or p_new_role not in ('owner', 'instructor', 'learner') then
-    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_course_membership_role';
+    raise invalid_parameter_value using message = 'invalid_course_membership_role';
   end if;
 
   if p_new_role = 'owner' then
-    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_owner_transfer_required';
+    raise object_not_in_prerequisite_state using message = 'course_owner_transfer_required';
   end if;
 
   perform 1 from public.courses as course where course.id = p_course_id for update;
   if not found then
-    raise exception using errcode = 'no_data_found', message = 'course_not_found';
+    raise no_data_found using message = 'course_not_found';
   end if;
 
   select membership.role
@@ -263,7 +262,7 @@ begin
       and v_actor_role not in ('owner', 'instructor')
     )
   then
-    raise exception using errcode = 'insufficient_privilege', message = 'course_membership_admin_required';
+    raise insufficient_privilege using message = 'course_membership_admin_required';
   end if;
 
   select membership.*
@@ -274,11 +273,11 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = 'no_data_found', message = 'course_membership_not_found';
+    raise no_data_found using message = 'course_membership_not_found';
   end if;
 
   if v_actor_role = 'instructor' and v_membership.role <> 'learner' then
-    raise exception using errcode = 'insufficient_privilege', message = 'course_staff_admin_required';
+    raise insufficient_privilege using message = 'course_staff_admin_required';
   end if;
 
   if v_membership.role = p_new_role and v_membership.status = p_new_status then
@@ -297,7 +296,7 @@ begin
       and membership.status = 'active';
 
     if v_active_owner_count <= 1 then
-      raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_requires_active_owner';
+      raise object_not_in_prerequisite_state using message = 'course_requires_active_owner';
     end if;
   end if;
 
@@ -351,11 +350,11 @@ declare
   v_target_membership public.course_memberships%rowtype;
 begin
   if p_course_id is null or p_new_owner_profile_id is null or p_actor_profile_id is null then
-    raise exception using errcode = 'null_value_not_allowed', message = 'course_ownership_transfer_arguments_required';
+    raise null_value_not_allowed using message = 'course_ownership_transfer_arguments_required';
   end if;
 
   if p_reason is null or p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 2000 then
-    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_course_membership_reason';
+    raise invalid_parameter_value using message = 'invalid_course_membership_reason';
   end if;
 
   -- All membership mutations lock the course row, so ownership changes are
@@ -366,7 +365,7 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = 'no_data_found', message = 'course_not_found';
+    raise no_data_found using message = 'course_not_found';
   end if;
 
   select membership.profile_id
@@ -378,11 +377,11 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_requires_active_owner';
+    raise object_not_in_prerequisite_state using message = 'course_requires_active_owner';
   end if;
 
   if p_actor_profile_id <> v_current_owner_profile_id then
-    raise exception using errcode = 'insufficient_privilege', message = 'course_owner_required';
+    raise insufficient_privilege using message = 'course_owner_required';
   end if;
 
   if p_new_owner_profile_id = v_current_owner_profile_id then
@@ -398,11 +397,11 @@ begin
   for update;
 
   if not found then
-    raise exception using errcode = 'no_data_found', message = 'course_owner_target_membership_not_found';
+    raise no_data_found using message = 'course_owner_target_membership_not_found';
   end if;
 
   if v_target_membership.role <> 'instructor' then
-    raise exception using errcode = 'object_not_in_prerequisite_state', message = 'course_owner_target_must_be_instructor';
+    raise object_not_in_prerequisite_state using message = 'course_owner_target_must_be_instructor';
   end if;
 
   -- Demote first so the partial unique index can enforce one active owner

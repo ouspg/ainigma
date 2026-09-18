@@ -534,7 +534,7 @@ begin
   if p_artifact_ref <> btrim(p_artifact_ref)
     or char_length(p_artifact_ref) not between 1 and 2048
     or p_artifact_ref ~ '[[:cntrl:]]'
-    or p_artifact_digest !~ '^[0-9a-f]{64}$'
+    or not private.valid_sha256_hex(p_artifact_digest)
   then
     raise sqlstate 'PT400' using message = 'invalid_artifact_provenance';
   end if;

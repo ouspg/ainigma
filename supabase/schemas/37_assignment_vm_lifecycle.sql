@@ -103,18 +103,18 @@ returns table (
   control_operation_id uuid,
   instance_id uuid,
   generation_id uuid,
-  control_kind text,
-  control_status text,
+  control_kind private.assignment_vm_control_kind,
+  control_status private.assignment_vm_control_status,
   successor_generation_id uuid,
-  successor_generation_status text,
-  instance_state text,
+  successor_generation_status private.assignment_generation_status,
+  instance_state private.assignment_vm_instance_state,
   requested_at timestamptz,
   completed_at timestamptz
 )
 language sql stable security definer set search_path = '' begin atomic
   select control.control_operation_id, control.instance_id, control.generation_id,
-    control.control_kind::text, control.status::text, control.successor_generation_id,
-    successor.status::text, instance.state::text, control.requested_at, control.completed_at
+    control.control_kind, control.status, control.successor_generation_id,
+    successor.status, instance.state, control.requested_at, control.completed_at
   from private.assignment_vm_control_operations as control
   join private.assignment_vm_instances as instance
     on instance.instance_id = control.instance_id
@@ -216,7 +216,8 @@ for each row execute function private.schedule_assignment_vm_cleanup();
 create function public.get_my_assignment_instance(p_instance_id uuid)
 returns table (
   instance_id uuid, assignment_id uuid, assignment_key text, assignment_version text,
-  state text, authorized_at timestamptz, provisioning_deadline_at timestamptz,
+  state private.assignment_vm_instance_state,
+  authorized_at timestamptz, provisioning_deadline_at timestamptz,
   expires_at timestamptz, ready_at timestamptz, stopped_at timestamptz,
   connection_protocol text, connection_host text, connection_port integer
 )
@@ -227,7 +228,7 @@ begin
   v_profile_id := private.current_profile_id();
   return query
   select instance.instance_id, instance.assignment_id, assignment.assignment_key::text,
-    version.assignment_version::text, instance.state::text, instance.authorized_at,
+    version.assignment_version::text, instance.state, instance.authorized_at,
     instance.provisioning_deadline_at, instance.expires_at, instance.ready_at, instance.stopped_at,
     instance.connection_protocol, instance.connection_host, instance.connection_port
   from private.assignment_vm_instances as instance
@@ -246,7 +247,8 @@ create function public.list_my_assignment_instances(
 )
 returns table (
   instance_id uuid, assignment_id uuid, assignment_key text, assignment_version text,
-  state text, authorized_at timestamptz, provisioning_deadline_at timestamptz,
+  state private.assignment_vm_instance_state,
+  authorized_at timestamptz, provisioning_deadline_at timestamptz,
   expires_at timestamptz, ready_at timestamptz, stopped_at timestamptz,
   connection_protocol text, connection_host text, connection_port integer
 )
@@ -263,7 +265,7 @@ begin
   if p_assignment_key is not null then v_assignment_key := p_assignment_key::private.assignment_key; end if;
   return query
   select instance.instance_id, instance.assignment_id, assignment.assignment_key::text,
-    version.assignment_version::text, instance.state::text, instance.authorized_at,
+    version.assignment_version::text, instance.state, instance.authorized_at,
     instance.provisioning_deadline_at, instance.expires_at, instance.ready_at, instance.stopped_at,
     instance.connection_protocol, instance.connection_host, instance.connection_port
   from private.assignment_vm_instances as instance
@@ -280,9 +282,13 @@ create function public.request_assignment_instance_stop(
   p_idempotency_key text
 )
 returns table (
-  control_operation_id uuid, instance_id uuid, generation_id uuid, control_kind text,
-  control_status text, successor_generation_id uuid, successor_generation_status text,
-  instance_state text, requested_at timestamptz, completed_at timestamptz
+  control_operation_id uuid, instance_id uuid, generation_id uuid,
+  control_kind private.assignment_vm_control_kind,
+  control_status private.assignment_vm_control_status,
+  successor_generation_id uuid,
+  successor_generation_status private.assignment_generation_status,
+  instance_state private.assignment_vm_instance_state,
+  requested_at timestamptz, completed_at timestamptz
 )
 language plpgsql security definer set search_path = '' as $function$
 declare
@@ -360,9 +366,13 @@ create function public.request_assignment_instance_restart(
   p_idempotency_key text
 )
 returns table (
-  control_operation_id uuid, instance_id uuid, generation_id uuid, control_kind text,
-  control_status text, successor_generation_id uuid, successor_generation_status text,
-  instance_state text, requested_at timestamptz, completed_at timestamptz
+  control_operation_id uuid, instance_id uuid, generation_id uuid,
+  control_kind private.assignment_vm_control_kind,
+  control_status private.assignment_vm_control_status,
+  successor_generation_id uuid,
+  successor_generation_status private.assignment_generation_status,
+  instance_state private.assignment_vm_instance_state,
+  requested_at timestamptz, completed_at timestamptz
 )
 language plpgsql security definer set search_path = '' as $function$
 declare

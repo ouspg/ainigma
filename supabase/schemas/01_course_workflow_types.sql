@@ -27,6 +27,12 @@ create type private.course_access_request_status as enum (
   'cancelled'
 );
 
+create type private.course_access_authorization_status as enum (
+  'preauthorized',
+  'not_preauthorized',
+  'unverified'
+);
+
 create type private.course_membership_status as enum (
   'active',
   'suspended',
@@ -146,11 +152,30 @@ check (
   and value ~ '^[a-z][a-z0-9_-]{0,63}$'
 );
 
+-- Keep the SemVer grammar in one function because worker range expressions
+-- validate the same version token after removing their comparison operator.
+create function private.valid_assignment_semver(p_value text)
+returns boolean
+language sql immutable set search_path = ''
+as $function$
+  select coalesce(
+    p_value = pg_catalog.btrim(p_value)
+    and pg_catalog.char_length(p_value) between 5 and 255
+    and p_value ~ '^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$',
+    false
+  );
+$function$;
+
+create function private.valid_sha256_hex(p_value text)
+returns boolean
+language sql immutable set search_path = ''
+as $function$
+  select coalesce(p_value ~ '^[0-9a-f]{64}$', false);
+$function$;
+
 create domain private.assignment_semver as text
 check (
-  value = btrim(value)
-  and char_length(value) between 5 and 255
-  and value ~ '^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$'
+  value is null or private.valid_assignment_semver(value)
 );
 
 create domain private.assignment_semver_range as text
@@ -259,6 +284,14 @@ create type private.assignment_progress_source as enum (
   'manual_review'
 );
 
+-- API projections include bookmark completion, but durable grading progress
+-- deliberately cannot: bookmark state has its own table and evidence model.
+create type private.assignment_completion_source as enum (
+  'bookmark',
+  'verification',
+  'manual_review'
+);
+
 create type private.assignment_generation_operation_kind as enum (
   'build_assignment_artifact',
   'provision_vm'
@@ -270,6 +303,11 @@ create type private.assignment_generation_operation_status as enum (
   'completed',
   'failed',
   'cancelled'
+);
+
+create type private.assignment_generation_output_kind as enum (
+  'download',
+  'instruction_data'
 );
 
 create type private.assignment_vm_instance_state as enum (

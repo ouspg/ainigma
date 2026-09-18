@@ -11,7 +11,7 @@ returns table (
   course_definition_key text,
   course_definition_release_id uuid,
   code text,
-  enrollment_mode text,
+  enrollment_mode private.course_enrollment_mode,
   starts_at timestamptz,
   ends_at timestamptz,
   external_url text
@@ -26,7 +26,7 @@ as $function$
     course.course_definition_key,
     course.course_definition_release_id,
     course.code,
-    course.enrollment_mode::text,
+    course.enrollment_mode,
     course.starts_at,
     course.ends_at,
     course.external_url

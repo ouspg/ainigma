@@ -24,7 +24,7 @@ returns table (
   credit_denominator text,
   feedback text,
   reviewer_profile_id uuid,
-  reviewer_role text,
+  reviewer_role private.course_membership_role,
   reviewed_at timestamptz
 )
 language plpgsql
@@ -135,7 +135,7 @@ begin
            v_existing_review.credit_denominator::text,
            v_existing_review.feedback,
            v_existing_review.reviewer_profile_id,
-           v_existing_review.reviewer_role::text,
+           v_existing_review.reviewer_role,
            v_existing_review.created_at;
     return;
   end if;
@@ -356,7 +356,7 @@ begin
          v_review.credit_denominator::text,
          v_review.feedback,
          v_review.reviewer_profile_id,
-         v_review.reviewer_role::text,
+         v_review.reviewer_role,
          v_review.created_at;
 end
 $function$;
@@ -382,7 +382,7 @@ returns table (
   earned_points_denominator text,
   credit_numerator text,
   credit_denominator text,
-  completion_source text,
+  completion_source private.assignment_completion_source,
   generation_id uuid,
   grading_event_id bigint,
   attempt_number integer,
@@ -433,7 +433,7 @@ begin
          earned_points.denominator::text,
          progress.credit_numerator::text,
          progress.credit_denominator::text,
-         progress.source::text,
+         progress.source::text::private.assignment_completion_source,
          progress.source_generation_id,
          event_row.grading_event_id,
          event_row.attempt_number::integer,
@@ -507,8 +507,8 @@ returns table (
   assignment_key text,
   assignment_version text,
   subpart_key text,
-  grading_mode text,
-  verdict text,
+  grading_mode private.assignment_grading_mode,
+  verdict private.assignment_submission_verdict,
   automatic_points_awarded_numerator text,
   automatic_points_awarded_denominator text,
   attempt_number integer,
@@ -517,7 +517,7 @@ returns table (
   current_completed boolean,
   current_points_awarded_numerator text,
   current_points_awarded_denominator text,
-  completion_source text,
+  completion_source private.assignment_completion_source,
   review_event_id bigint,
   review_completed boolean,
   review_credit_numerator text,
@@ -562,8 +562,8 @@ begin
          submission.assignment_key::text,
          version.assignment_version::text,
          submission.subpart_key::text,
-         submitted_subpart.grading_mode::text,
-         submission.verdict::text,
+         submitted_subpart.grading_mode,
+         submission.verdict,
          submission.points_awarded_numerator::text,
          submission.points_awarded_denominator::text,
          submission.attempt_number::integer,
@@ -582,7 +582,7 @@ begin
            coalesce(progress.credit_numerator, 0),
            coalesce(progress.credit_denominator, 1)
          )).denominator::text, '1'),
-         progress.source::text,
+         progress.source::text::private.assignment_completion_source,
          review.grading_event_id,
          review.review_completed,
          review.credit_numerator::text,
@@ -656,8 +656,8 @@ returns table (
   assignment_key text,
   assignment_version text,
   subpart_key text,
-  grading_mode text,
-  verdict text,
+  grading_mode private.assignment_grading_mode,
+  verdict private.assignment_submission_verdict,
   automatic_points_awarded_numerator text,
   automatic_points_awarded_denominator text,
   attempt_number integer,
@@ -668,7 +668,7 @@ returns table (
   current_completed boolean,
   current_points_awarded_numerator text,
   current_points_awarded_denominator text,
-  completion_source text,
+  completion_source private.assignment_completion_source,
   review_event_id bigint,
   review_completed boolean,
   review_credit_numerator text,
@@ -678,7 +678,7 @@ returns table (
   review_feedback text,
   reviewer_profile_id uuid,
   reviewer_display_name text,
-  reviewer_role text,
+  reviewer_role private.course_membership_role,
   reviewed_at timestamptz
 )
 language plpgsql
@@ -708,9 +708,9 @@ begin
          detail.profile_id,
          learner.display_name,
          detail.assignment_id,
-         detail.assignment_key,
-         detail.assignment_version,
-         detail.subpart_key,
+         detail.assignment_key::text,
+         detail.assignment_version::text,
+         detail.subpart_key::text,
          detail.grading_mode,
          detail.verdict,
          detail.automatic_points_awarded_numerator::text,

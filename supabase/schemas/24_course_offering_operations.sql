@@ -40,9 +40,7 @@ begin
     if v_release.source_commit_sha <> p_source_commit_sha
       or v_release.artifact_ref <> p_artifact_ref
     then
-      raise exception using
-        errcode = 'raise_exception',
-        message = 'course_definition_release_metadata_mismatch';
+      raise exception 'course_definition_release_metadata_mismatch';
     end if;
   end if;
 
@@ -70,7 +68,7 @@ begin
   where release.id = p_course_definition_release_id;
 
   if v_course_definition_key is null then
-    raise exception using errcode = 'no_data_found', message = 'course_definition_release_not_found';
+    raise no_data_found using message = 'course_definition_release_not_found';
   end if;
 
   update public.courses as course
@@ -111,13 +109,13 @@ begin
   where release.id = p_course_definition_release_id;
 
   if v_course_definition_key is null then
-    raise exception using errcode = 'no_data_found', message = 'course_definition_release_not_found';
+    raise no_data_found using message = 'course_definition_release_not_found';
   end if;
 
   if not exists (
     select 1 from public.profiles as profile where profile.id = p_owner_profile_id
   ) then
-    raise exception using errcode = 'no_data_found', message = 'owner_profile_not_found';
+    raise no_data_found using message = 'owner_profile_not_found';
   end if;
 
   insert into public.courses (

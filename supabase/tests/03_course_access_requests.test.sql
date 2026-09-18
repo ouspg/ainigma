@@ -1,8 +1,9 @@
 begin;
+\ir fixtures/seed_identities.inc
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(75);
+select extensions.plan(76);
 
 select extensions.has_table('private', 'course_access_requests', 'access request table exists');
 select extensions.has_table('private', 'course_roster_allowlist', 'roster allowlist table exists');
@@ -99,7 +100,7 @@ select set_config(
 );
 select set_config(
   'ainigma_access_test.owner_profile_id',
-  (select profile_id::text from private.auth_user_links where auth_user_id = '50000000-0000-0000-0000-000000000001'),
+  (select profile_id::text from private.auth_user_links where auth_user_id = pg_temp.test_auth_user_id('owner')),
   true
 );
 select set_config(
@@ -306,13 +307,19 @@ select extensions.throws_ok(
 
 reset role;
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
 
 select extensions.is(
   (select count(*)::bigint
    from public.list_course_access_requests('access-gate-course-test', 'pending', 'preauthorized')),
   1::bigint,
   'the owner can filter the queue by trusted roster authorization'
+);
+select extensions.throws_ok(
+  $$select count(*) from public.list_course_access_requests('access-gate-course-test', 'pending', 'all')$$,
+  'PT400',
+  'invalid_authorization_filter',
+  'staff authorization filters reject values outside the shared enum'
 );
 select extensions.is(
   (select public.approve_course_access_requests('access-gate-course-test')),
@@ -774,7 +781,7 @@ select extensions.throws_ok(
 );
 reset role;
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
 select extensions.throws_ok(
   $$select public.approve_course_access_requests(
     'access-gate-course-test',
@@ -958,7 +965,7 @@ select set_config(
 );
 reset role;
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
 select set_config(
   'ainigma_access_test.allowlist_result',
   public.add_course_roster_allowlist_entry(

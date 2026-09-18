@@ -16,6 +16,19 @@ as $function$
     ) end;
 $function$;
 
+-- JSON numbers are not necessarily integers. Validate their lexical form
+-- before jsonb_populate_record can coerce a fractional value into an integer.
+create function private.jsonb_is_nonnegative_integer(p_value jsonb)
+returns boolean
+language sql immutable set search_path = ''
+as $function$
+  select coalesce(
+    pg_catalog.jsonb_typeof(p_value) = 'number'
+    and p_value::text ~ '^(0|[1-9][0-9]*)$',
+    false
+  );
+$function$;
+
 create function private.valid_reduced_fraction(
   p_numerator integer,
   p_denominator integer
@@ -142,8 +155,9 @@ begin
     p_value,
     '{"numerator":"number","denominator":"number"}'
   )
-    or (p_value->>'numerator') !~ '^(0|[1-9][0-9]{0,9})$'
-    or (p_value->>'denominator') !~ '^[1-9][0-9]{0,9}$'
+    or not private.jsonb_is_nonnegative_integer(p_value->'numerator')
+    or not private.jsonb_is_nonnegative_integer(p_value->'denominator')
+    or p_value->>'denominator' = '0'
   then
     raise sqlstate 'PT400' using message = 'invalid_exact_fraction';
   end if;
@@ -211,11 +225,21 @@ begin
   if not private.jsonb_matches_object_shape(p_value,
     '{"subpart_key":"string","subpart_type":"string","weight":"number","is_required":"boolean"}',
     '{"grading_mode":"string","normalizer":"string","verifier_kind":"string","max_answer_bytes":"number","shared_answer":"string","pepper_id":"string"}')
-    or (p_value->>'weight') !~ '^[0-9]+$'
-    or (p_value->>'max_answer_bytes') !~ '^[0-9]+$' then
+    or not private.jsonb_is_nonnegative_integer(p_value->'weight')
+    or (
+      p_value ? 'max_answer_bytes'
+      and p_value->'max_answer_bytes' <> 'null'::jsonb
+      and not private.jsonb_is_nonnegative_integer(p_value->'max_answer_bytes')
+    ) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_subpart_input';
   end if;
-  v_part := jsonb_populate_record(null::private.assignment_subpart_input, p_value);
+
+  begin
+    v_part := jsonb_populate_record(null::private.assignment_subpart_input, p_value);
+  exception
+    when invalid_text_representation or numeric_value_out_of_range or check_violation then
+      raise sqlstate 'PT400' using message = 'invalid_assignment_subpart_input';
+  end;
   v_part.grading_mode := coalesce(v_part.grading_mode, 'automatic');
   if not private.valid_assignment_subpart_contract(v_part.subpart_type, v_part.weight,
     v_part.normalizer, v_part.verifier_kind, v_part.max_answer_bytes, v_part.grading_mode)

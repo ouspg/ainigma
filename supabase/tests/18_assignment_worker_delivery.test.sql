@@ -1,4 +1,5 @@
 begin;
+\ir fixtures/seed_identities.inc
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_publisher, ainigma_maintenance, ainigma_artifact_builder, ainigma_vm_worker;
 grant ainigma_maintenance, ainigma_artifact_builder, ainigma_vm_worker to postgres;
@@ -20,7 +21,7 @@ select set_config('delivery.other_version', private.register_assignment_version(
   private.register_assignment_definition('test-course-a', 'delivery-other'), '1.0.0', 'static', 0)::text, true);
 select private.register_assignment_version(
   private.register_assignment_definition('test-course-a', 'delivery-other-vm'), '1.0.0', 'vm', 0);
-select private.publish_course_release_assignments('60000000-0000-0000-0000-000000000001',
+select private.publish_course_release_assignments(pg_temp.test_course_release_id('test_course_a_release_1'),
   '[{"assignment_key":"delivery-vm","assignment_version":"1.0.0"},
     {"assignment_key":"delivery-static","assignment_version":"1.0.0"},
     {"assignment_key":"delivery-other","assignment_version":"1.0.0"},
@@ -35,7 +36,7 @@ select set_config('delivery.assignment', (select id::text from private.assignmen
 select set_config('delivery.static', (select id::text from private.assignments where assignment_key = 'delivery-static'), true);
 select set_config('delivery.other', (select id::text from private.assignments where assignment_key = 'delivery-other'), true);
 select set_config('delivery.other_vm', (select id::text from private.assignments where assignment_key = 'delivery-other-vm'), true);
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
 set local role authenticated;
 select set_config('delivery.generation', (select generation_id::text from public.request_assignment_generation(
   current_setting('delivery.assignment')::uuid, '1.0.0', 'delivery-first')), true);
@@ -180,10 +181,10 @@ select extensions.is((select count(*)::integer from public.get_my_assignment_out
   2, 'owner can list committed outputs after readiness');
 select extensions.ok((select bool_and(not (to_jsonb(output) ? 'object_ref'))
   from public.get_my_assignment_outputs(current_setting('delivery.assignment')::uuid) as output), 'learner API never exposes storage locators');
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000006', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_b')::text, true);
 select extensions.throws_ok($$select public.get_my_assignment_outputs(current_setting('delivery.assignment')::uuid)$$,
   'PT404', 'assignment_not_found', 'nonmember cannot read these outputs');
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
 select set_config('delivery.stop', (select control_operation_id::text from public.request_assignment_instance_stop(
   current_setting('delivery.instance')::uuid, 'delivery-stop')), true);
 reset role;

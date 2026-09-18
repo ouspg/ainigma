@@ -11,15 +11,15 @@ The concise schema map and course-identity glossary live in [`schemas/README.md`
 From the repository root:
 
 ```sh
-npx supabase --version
-npx supabase start
-npx supabase db reset --local --yes
-npx supabase test db --local
-npx supabase migration list --local
-npm run supabase:types
+vp exec supabase --version
+vp exec supabase start
+vp exec supabase db reset --local --yes
+vp exec supabase test db --local
+vp exec supabase migration list --local
+vp run supabase:types
 ```
 
-Stop it with `npx supabase stop`.
+Stop it with `vp exec supabase stop`.
 
 ## Local GitHub authentication
 
@@ -42,9 +42,9 @@ The client secret belongs only in the root `.env`; never put it in an `apps/web/
 variable. Restart the local stack after changing provider configuration or credentials:
 
 ```sh
-npx supabase stop
-npx supabase start
-npx supabase status --output env
+vp exec supabase stop
+vp exec supabase start
+vp exec supabase status --output env
 ```
 
 The web login requests GitHub's read-only `user:email` scope because a public GitHub profile may
@@ -58,7 +58,7 @@ Copy the reported API URL and publishable key (or legacy anon key) into the igno
 `apps/web/.env.local`, using the names documented in `apps/web/.env.example`. Then run the web app:
 
 ```sh
-npm run dev
+vp run dev
 ```
 
 Open `http://localhost:4323/login/`. GitHub redirects to local Supabase Auth first, and Supabase
@@ -70,7 +70,7 @@ project; enable GitHub and configure its hosted callback separately in the Supab
 
 Real GitHub OAuth is useful for provider testing, but it is slow for developing each application
 state. To use the seeded users instead, copy the local secret/service-role key reported by
-`supabase status --output env` into the server-only `SUPABASE_SECRET_KEY` variable in
+`vp exec supabase status --output env` into the server-only `SUPABASE_SECRET_KEY` variable in
 `apps/web/.env.local`, and set:
 
 ```env
@@ -94,7 +94,7 @@ redeems it through `/auth/callback`. The Admin key stays server-side. Resetting 
 recreates all seven personas and their course states:
 
 ```sh
-npx supabase db reset --local --yes
+vp exec supabase db reset --local --yes
 ```
 
 Set `PUBLIC_AUTH_MODE=github` or remove it when you want the normal GitHub button again. Local mode
@@ -115,8 +115,8 @@ loads the custom roles from `roles.sql`. The generated seed is produced from the
 changing either file:
 
 ```sh
-npm run supabase:fixtures
-npx supabase db reset --local --yes
+vp run supabase:fixtures
+vp exec supabase db reset --local --yes
 ```
 
 Use `migration up --local` when you only want to apply pending migrations without resetting local
@@ -129,7 +129,7 @@ when changing tables, functions, policies, privileges, or other database objects
 versioned migration from the declared state:
 
 ```sh
-npx supabase db schema declarative sync \
+vp exec supabase db schema declarative sync \
   --name describe_the_change \
   --no-apply \
   --strict-coverage
@@ -150,7 +150,7 @@ The custom database roles are managed in `roles.sql`. Include them when pushing 
 project:
 
 ```sh
-npx supabase db push --linked --include-roles
+vp exec supabase db push --linked --include-roles
 ```
 
 ## Future schema changes
@@ -162,20 +162,20 @@ npx supabase db push --linked --include-roles
 4. Verify the complete chain and regenerate the web client's database types:
 
 ```sh
-npx supabase db reset --local --yes
-npx supabase test db --local
-npx supabase db lint --local --fail-on error
-npx supabase db advisors --local --type security --level info
-npx supabase db schema declarative sync \
+vp exec supabase db reset --local --yes
+vp exec supabase test db --local
+vp exec supabase db lint --local --fail-on error
+vp exec supabase db advisors --local --type security --level info
+vp exec supabase db schema declarative sync \
   --no-apply --no-cache --strict-coverage
-npm run supabase:types
+vp run supabase:types
 ```
 
 The final sync should report `No schema changes found`. Keep migrations that have been deployed;
 future production changes must be forward migrations. Only squash/delete migration history before
 the first remote deployment, as was done for this initial baseline.
 
-`npm run supabase:types` reads the running local database and mechanically replaces
+`vp run supabase:types` reads the running local database and mechanically replaces
 `apps/web/src/lib/supabase/database.types.ts`. Commit that generated file with the schema and
 migration that produced it; never hand-edit it.
 
@@ -196,8 +196,8 @@ setting, not a Cloud project setting. For a hosted project, disable **Automatica
 tables and functions** in Dashboard → Integrations → Data API, then push the migration:
 
 ```sh
-npx supabase link --project-ref <PROJECT_REF>
-npx supabase db push --linked --include-roles
+vp exec supabase link --project-ref <PROJECT_REF>
+vp exec supabase db push --linked --include-roles
 ```
 
 Do not use `--include-seed` for Cloud or production. For the NixOS self-host, apply the same
@@ -211,12 +211,12 @@ changing it. Keep ports 5432/6543 restricted to an administrator CIDR or use an 
 Run these once for a new checkout/project, then use `db push` for releases:
 
 ```sh
-npx supabase login
-npx supabase link --project-ref "$SUPABASE_PROJECT_REF"
-npx supabase migration list --linked
-npx supabase db push --linked --include-roles --dry-run
-npx supabase db push --linked --include-roles
-npx supabase migration list --linked
+vp exec supabase login
+vp exec supabase link --project-ref "$SUPABASE_PROJECT_REF"
+vp exec supabase migration list --linked
+vp exec supabase db push --linked --include-roles --dry-run
+vp exec supabase db push --linked --include-roles
+vp exec supabase migration list --linked
 ```
 
 Do not pass `--include-seed` for production. `seed.sql` is for local/test data.
@@ -230,17 +230,17 @@ default privileges. Effective privileges include access inherited through `PUBLI
 
 ```sh
 # Local database
-npx supabase db query --local --file supabase/audit_access.sql
+vp exec supabase db query --local --file supabase/audit_access.sql
 
 # Linked remote database
-npx supabase db query --linked --file supabase/audit_access.sql
+vp exec supabase db query --linked --file supabase/audit_access.sql
 
 # Supabase security advisors
-npx supabase db advisors --local --type security --level info
-npx supabase db advisors --linked --type security --level info
+vp exec supabase db advisors --local --type security --level info
+vp exec supabase db advisors --linked --type security --level info
 
 # Role definitions and API-exposed schemas
-npx supabase db dump --local --role-only
+vp exec supabase db dump --local --role-only
 rg -n '^\[api\]|^schemas\s*=' supabase/config.toml
 ```
 

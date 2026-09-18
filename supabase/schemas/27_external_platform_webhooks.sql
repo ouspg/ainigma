@@ -107,7 +107,7 @@ begin
     or p_payload = 'null'::jsonb
     or pg_column_size(p_payload) > 1048576
   then
-    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_platform_webhook';
+    raise invalid_parameter_value using message = 'invalid_external_platform_webhook';
   end if;
 
   insert into private.external_platform_webhook_events (
@@ -154,7 +154,7 @@ language plpgsql security definer set search_path = '' as $function$
 declare v_work record;
 begin
   if p_provider_kind is null then
-    raise exception using errcode = 'invalid_parameter_value', message = 'invalid_external_provider_kind';
+    raise invalid_parameter_value using message = 'invalid_external_provider_kind';
   end if;
   for i in 1..25 loop
     select * into v_work from private.read_work('external_webhooks',

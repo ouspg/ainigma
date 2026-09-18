@@ -14,7 +14,7 @@ returns table (
   verified_email text,
   reason text,
   status private.course_access_request_status,
-  authorization_status text,
+  authorization_status private.course_access_authorization_status,
   requested_at timestamptz,
   decided_at timestamptz,
   external_access_state private.external_course_access_state
@@ -27,6 +27,7 @@ as $function$
 declare
   v_course_id uuid;
   v_provider_issuer text;
+  v_authorization_filter private.course_access_authorization_status;
 begin
   select course.id, organization.provider_issuer
   into v_course_id, v_provider_issuer
@@ -37,6 +38,15 @@ begin
 
   if v_course_id is null or not private.has_course_role(v_course_id, array['owner']::private.course_membership_role[]) then
     raise sqlstate 'PT404' using message = 'course_not_found';
+  end if;
+
+  if p_authorization_filter is not null then
+    begin
+      v_authorization_filter := p_authorization_filter::private.course_access_authorization_status;
+    exception
+      when invalid_text_representation then
+        raise sqlstate 'PT400' using message = 'invalid_authorization_filter';
+    end;
   end if;
 
   return query
@@ -56,7 +66,16 @@ begin
     ),
     request_row.reason,
     request_row.status,
-    case
+    authz.status,
+    request_row.requested_at,
+    request_row.decided_at,
+    access_row.state
+  from private.course_access_requests as request_row
+  join public.courses as course on course.id = request_row.course_id
+  join public.profiles as profile on profile.id = request_row.requester_profile_id
+  left join private.external_course_access as access_row on access_row.access_request_id = request_row.id
+  cross join lateral (
+    select case
       when exists (
         select 1
         from private.course_roster_allowlist as allowlist
@@ -76,38 +95,13 @@ begin
           and identifier.revoked_at is null
       ) then 'not_preauthorized'
       else 'unverified'
-    end,
-    request_row.requested_at,
-    request_row.decided_at,
-    access_row.state
-  from private.course_access_requests as request_row
-  join public.courses as course on course.id = request_row.course_id
-  join public.profiles as profile on profile.id = request_row.requester_profile_id
-  left join private.external_course_access as access_row on access_row.access_request_id = request_row.id
+    end::private.course_access_authorization_status as status
+  ) as authz
   where request_row.course_id = v_course_id
     and (p_status is null or request_row.status = p_status)
     and (
-      p_authorization_filter is null
-      or p_authorization_filter = case
-        when exists (
-          select 1
-          from private.course_roster_allowlist as allowlist
-          join private.profile_identifiers as identifier
-            on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
-           and identifier.issuer = allowlist.identifier_issuer
-           and identifier.scheme_version = allowlist.identifier_scheme_version
-           and identifier.normalized_value = allowlist.normalized_identifier_value
-           and identifier.profile_id = request_row.requester_profile_id
-           and identifier.revoked_at is null
-          where allowlist.course_id = v_course_id and allowlist.status = 'active'
-        ) then 'preauthorized'
-        when exists (
-          select 1 from private.profile_identifiers as identifier
-          where identifier.profile_id = request_row.requester_profile_id
-            and identifier.revoked_at is null
-        ) then 'not_preauthorized'
-        else 'unverified'
-      end
+      v_authorization_filter is null
+      or v_authorization_filter = authz.status
     )
   order by request_row.requested_at;
 end

@@ -1,4 +1,5 @@
 begin;
+\ir fixtures/seed_identities.inc
 
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance, ainigma_publisher;
@@ -129,7 +130,7 @@ select extensions.ok(
 );
 select extensions.is(
   private.publish_course_release_assignments(
-    '60000000-0000-0000-0000-000000000001',
+    pg_temp.test_course_release_id('test_course_a_release_1'),
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'staff-review-one',
       'assignment_version', '1.0.0'
@@ -177,7 +178,7 @@ select set_config(
   (
     select link.profile_id::text
     from private.auth_user_links as link
-    where link.auth_user_id = '50000000-0000-0000-0000-000000000002'
+    where link.auth_user_id = pg_temp.test_auth_user_id('member_course_a')
   ),
   true
 );
@@ -186,7 +187,7 @@ select set_config(
   (
     select link.profile_id::text
     from private.auth_user_links as link
-    where link.auth_user_id = '50000000-0000-0000-0000-000000000001'
+    where link.auth_user_id = pg_temp.test_auth_user_id('owner')
   ),
   true
 );
@@ -195,13 +196,13 @@ select set_config(
   (
     select link.profile_id::text
     from private.auth_user_links as link
-    where link.auth_user_id = '50000000-0000-0000-0000-000000000005'
+    where link.auth_user_id = pg_temp.test_auth_user_id('instructor')
   ),
   true
 );
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
 select public.request_assignment_generation(
   current_setting('ainigma_staff_test.assignment_id')::uuid,
   '1.0.0',
@@ -245,7 +246,7 @@ select set_config(
 );
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
 select extensions.is(
   (
     select count(*)::integer
@@ -398,7 +399,7 @@ select extensions.throws_ok(
   'staff submission review enforces a bounded page size'
 );
 
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000005', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
 select extensions.is(
   (
     select count(*)::integer
@@ -427,7 +428,7 @@ select extensions.is(
   'an instructor can review submissions in the same offering'
 );
 
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_a')::text, true);
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_grades(
     'test-course-a-local', 'staff-review-one', null, 10
@@ -444,7 +445,7 @@ select extensions.throws_ok(
   'course_not_found',
   'learners cannot use the staff submission review boundary'
 );
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000006', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('member_course_b')::text, true);
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_grades(
     'test-course-a-local', 'staff-review-one', null, 10
@@ -466,7 +467,7 @@ select private.transition_course_membership(
 );
 reset role;
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000005', true);
+select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_grades(
     'test-course-a-local', 'staff-review-one', null, 10

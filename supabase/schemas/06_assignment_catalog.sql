@@ -61,7 +61,9 @@ begin atomic
       from pg_catalog.unnest(
         pg_catalog.regexp_split_to_array(pg_catalog.btrim(p_range), '[[:space:]]+')
       ) as range_part(value)
-      where range_part.value !~ '^(\^|~|>=|<=|>|<|=)?(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$'
+      where not private.valid_assignment_semver(
+        pg_catalog.regexp_replace(range_part.value, '^(\^|~|>=|<=|>|<|=)?', '')
+      )
     );
 end;
 
@@ -105,7 +107,7 @@ create table private.assignment_versions (
     private.valid_assignment_labels(required_labels)
   ),
   constraint assignment_versions_content_digest_check check (
-    content_digest is null or content_digest ~ '^[0-9a-f]{64}$'
+    content_digest is null or private.valid_sha256_hex(content_digest)
   ),
   constraint assignment_versions_points_check check (
     private.valid_reduced_fraction(points_numerator, points_denominator)
@@ -279,15 +281,20 @@ as $function$
 declare
   v_version_id uuid;
   v_version private.assignment_semver;
+  v_points private.exact_fraction_input;
   v_definition private.assignment_definitions%rowtype;
   v_existing private.assignment_versions%rowtype;
 begin
   v_version := p_assignment_version::private.assignment_semver;
 
-  if not private.valid_reduced_fraction(p_points_numerator, p_points_denominator)
-    or p_points_numerator > 1000000000
-    or p_points_denominator > 1000000000
-  then
+  begin
+    v_points := row(p_points_numerator, p_points_denominator)::private.exact_fraction_input;
+  exception
+    when numeric_value_out_of_range or check_violation then
+      raise sqlstate 'PT400' using message = 'invalid_assignment_points';
+  end;
+
+  if not private.valid_reduced_fraction(v_points.numerator, v_points.denominator) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_points';
   end if;
 
@@ -318,8 +325,8 @@ begin
     v_definition.assignment_key,
     v_version,
     p_backend,
-    p_points_numerator,
-    p_points_denominator,
+    v_points.numerator,
+    v_points.denominator,
     coalesce(p_required_capabilities, '{}'),
     coalesce(p_required_labels, '{}'),
     p_content_digest
@@ -335,8 +342,8 @@ begin
       and version.assignment_version = v_version;
 
     if v_existing.backend <> p_backend
-      or v_existing.points_numerator <> p_points_numerator
-      or v_existing.points_denominator <> p_points_denominator
+      or v_existing.points_numerator <> v_points.numerator
+      or v_existing.points_denominator <> v_points.denominator
       or v_existing.required_capabilities <> coalesce(p_required_capabilities, '{}')
       or v_existing.required_labels <> coalesce(p_required_labels, '{}')
       or v_existing.content_digest is distinct from p_content_digest

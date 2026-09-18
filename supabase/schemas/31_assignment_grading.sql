@@ -935,7 +935,8 @@ returns table (
   subpart_type private.assignment_subpart_type, is_required boolean, weight integer,
   available_points_numerator numeric, available_points_denominator numeric,
   earned_points_numerator numeric, earned_points_denominator numeric, completed boolean,
-  completion_source text, bookmarked boolean, generation_locked boolean, has_activity boolean
+  completion_source private.assignment_completion_source,
+  bookmarked boolean, generation_locked boolean, has_activity boolean
 )
 language sql stable set search_path = ''
 as $function$
@@ -970,9 +971,9 @@ as $function$
     (earned).numerator, (earned).denominator,
     case when contract.subpart_type = 'bookmark' then coalesce(bookmark.completed, false)
       else progress.profile_id is not null end,
-    case when contract.subpart_type = 'bookmark' and bookmark.completed then 'bookmark'
+    (case when contract.subpart_type = 'bookmark' and bookmark.completed then 'bookmark'
       when contract.subpart_type <> 'bookmark' and progress.profile_id is not null
-        then progress.source::text end,
+        then progress.source::text end)::private.assignment_completion_source,
     coalesce(bookmark.completed, false), state.generation_locked_at is not null,
     state.started_at is not null or progress.profile_id is not null or bookmark.profile_id is not null
   from contracts as contract
@@ -1015,11 +1016,11 @@ returns table (
   profile_id uuid,
   assignment_id uuid,
   course_id uuid,
-  assignment_key text,
-  assignment_version text,
-  subpart_key text,
-  grading_mode text,
-  verdict text,
+  assignment_key private.assignment_key,
+  assignment_version private.assignment_semver,
+  subpart_key private.assignment_subpart_key,
+  grading_mode private.assignment_grading_mode,
+  verdict private.assignment_submission_verdict,
   automatic_points_awarded_numerator numeric,
   automatic_points_awarded_denominator numeric,
   attempt_number integer,
@@ -1030,7 +1031,7 @@ returns table (
   current_completed boolean,
   current_points_awarded_numerator numeric,
   current_points_awarded_denominator numeric,
-  completion_source text,
+  completion_source private.assignment_completion_source,
   review_event_id bigint,
   review_completed boolean,
   review_credit_numerator numeric,
@@ -1039,7 +1040,7 @@ returns table (
   review_points_awarded_denominator numeric,
   review_feedback text,
   reviewer_profile_id uuid,
-  reviewer_role text,
+  reviewer_role private.course_membership_role,
   reviewed_at timestamptz
 )
 language sql
@@ -1050,11 +1051,11 @@ as $function$
          submission.profile_id,
          submission.assignment_id,
          submission.course_id,
-         submission.assignment_key::text,
-         version.assignment_version::text,
-         submission.subpart_key::text,
-         submitted_subpart.grading_mode::text,
-         submission.verdict::text,
+         submission.assignment_key,
+         version.assignment_version,
+         submission.subpart_key,
+         submitted_subpart.grading_mode,
+         submission.verdict,
          submission.points_awarded_numerator::numeric,
          submission.points_awarded_denominator::numeric,
          submission.attempt_number::integer,
@@ -1065,7 +1066,7 @@ as $function$
          progress.profile_id is not null,
          coalesce(current_points.numerator, 0),
          coalesce(current_points.denominator, 1),
-         progress.source::text,
+         progress.source::text::private.assignment_completion_source,
          review.grading_event_id,
          review.review_completed,
          review.credit_numerator,
@@ -1074,7 +1075,7 @@ as $function$
          review.points_awarded_denominator,
          review.feedback,
          review.reviewer_profile_id,
-         review.reviewer_role::text,
+         review.reviewer_role,
          review.created_at
   from private.assignment_submissions as submission
   join private.assignment_versions as version

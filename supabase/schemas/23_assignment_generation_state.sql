@@ -275,9 +275,7 @@ begin
     and subpart.subpart_key = new.subpart_key;
 
   if v_subpart_type is distinct from 'bookmark' then
-    raise exception using
-      errcode = 'check_violation',
-      message = 'bookmark_subpart_required';
+    raise check_violation using message = 'bookmark_subpart_required';
   end if;
 
   return new;

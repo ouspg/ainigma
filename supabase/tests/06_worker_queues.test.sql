@@ -16,7 +16,7 @@ select extensions.ok(not public.receive_external_platform_webhook('queue-test', 
 select extensions.is((select count(*) from pgmq.q_external_webhooks where message->>'provider_kind' = 'queue-test'), 1::bigint, 'one message for one delivery');
 do $$ begin
   perform public.receive_external_platform_webhook('queue-rollback', 'queue-rollback-delivery', 'organization', null, '{}');
-  raise exception using errcode = 'P0001', message = 'simulate transaction abort';
+  raise exception 'simulate transaction abort';
 exception when raise_exception then null;
 end $$;
 select extensions.is((select count(*) from private.external_platform_webhook_events where provider_kind = 'queue-rollback'), 0::bigint, 'aborted domain write rolls back');

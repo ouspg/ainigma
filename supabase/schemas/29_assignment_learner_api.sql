@@ -12,10 +12,10 @@ returns table (
   assignment_id uuid,
   assignment_key text,
   assignment_version text,
-  backend text,
+  backend private.assignment_backend,
   generation_id uuid,
-  status text,
-  slot text,
+  status private.assignment_generation_status,
+  slot private.assignment_generation_slot,
   requested_at timestamptz,
   ready_at timestamptz
 )
@@ -119,10 +119,10 @@ begin
     select v_existing_generation.assignment_id,
            v_existing_generation.assignment_key::text,
            version.assignment_version::text,
-           v_existing_generation.backend::text,
+           v_existing_generation.backend,
            v_existing_generation.generation_id,
-           v_existing_generation.status::text,
-           v_existing_generation.slot::text,
+           v_existing_generation.status,
+           v_existing_generation.slot,
            v_existing_generation.requested_at,
            v_existing_generation.ready_at
     from private.assignment_versions as version
@@ -249,10 +249,10 @@ begin
   select v_generation.assignment_id,
          v_generation.assignment_key::text,
          v_assignment_version::text,
-         v_generation.backend::text,
+         v_generation.backend,
          v_generation.generation_id,
-         v_generation.status::text,
-         v_generation.slot::text,
+         v_generation.status,
+         v_generation.slot,
          v_generation.requested_at,
          v_generation.ready_at;
 end
@@ -265,13 +265,13 @@ returns table (
   assignment_id uuid,
   assignment_key text,
   current_generation_id uuid,
-  current_status text,
+  current_status private.assignment_generation_status,
   current_assignment_version text,
-  current_backend text,
+  current_backend private.assignment_backend,
   pending_generation_id uuid,
-  pending_status text,
+  pending_status private.assignment_generation_status,
   pending_assignment_version text,
-  pending_backend text,
+  pending_backend private.assignment_backend,
   generation_locked boolean,
   started_at timestamptz
 )
@@ -306,13 +306,13 @@ begin
   select p_assignment_id,
          v_assignment_key::text,
          current_generation.generation_id,
-         current_generation.status::text,
+         current_generation.status,
          current_version.assignment_version::text,
-         current_generation.backend::text,
+         current_generation.backend,
          pending_generation.generation_id,
-         pending_generation.status::text,
+         pending_generation.status,
          pending_version.assignment_version::text,
-         pending_generation.backend::text,
+         pending_generation.backend,
          state.generation_locked_at is not null,
          state.started_at
   from (select 1) as anchor

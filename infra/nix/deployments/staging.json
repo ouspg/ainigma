@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "environment": "staging",
+  "stack": "staging",
+  "frontPublicIpv4": "86.50.253.185",
+  "dataPrivateIpv4": "192.168.1.138",
+  "workerPrivateIpv4": "192.168.1.175"
+}

@@ -1,26 +1,34 @@
-{
-  ...
-}:
+{ config, ... }:
+let
+  environment = "staging";
+  deployment = import ../deployment.nix environment;
+  publicSettings = import ../supabase-public.nix environment;
+in
 {
   imports = [
     ../modules/base.nix
     ../modules/front.nix
+    ../modules/sops.nix
   ];
 
   networking.hostName = "ainigma-front";
 
+  sops.defaultSopsFile = ../secrets/front/staging.yaml;
+  sops.secrets.front-basic-auth = {
+    key = "BASIC_AUTH_HTPASSWD";
+    owner = "root";
+    group = "nginx";
+    mode = "0440";
+    restartUnits = [ "nginx.service" ];
+  };
+
   ainigma.front = {
     enable = true;
 
-    # These are deployment inputs, not defaults to use unchanged. The
-    # publishable key is public, but must belong to the staging Supabase
-    # project before building the production bundle.
-    acmeEmail = "ainigma@nicce.dev";
-    publicSupabasePublishableKey = "sb_publishable_r04LXRJ6l7dYTsea97Jn_H_V-Wl5tUR";
+    inherit (publicSettings) acmeEmail publicSupabasePublishableKey;
 
-    # Replace these with the fixed/private addresses assigned by OpenStack.
-    # The front host must never route through the data host's public address.
-    supabaseUpstream = "192.168.1.138:8000";
-    workerIngressUpstream = "192.168.1.175:31337";
+    stagingBasicAuthFile = config.sops.secrets.front-basic-auth.path;
+    supabaseUpstream = "${deployment.dataPrivateIpv4}:8000";
+    workerIngressUpstream = "${deployment.workerPrivateIpv4}:31337";
   };
 }

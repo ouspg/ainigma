@@ -3,6 +3,7 @@
 # shellcheck shell=bash
 
 set -euo pipefail
+umask 077
 
 host="${1:-ainigma-data}"
 remote_user="${REMOTE_USER:-cloud-user}"
@@ -16,15 +17,15 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 nix_dir="$(cd -- "$script_dir/.." && pwd)"
 infra_dir="$(cd -- "$nix_dir/.." && pwd)"
 sops_config="$infra_dir/.sops.yaml"
-encrypted_env="$nix_dir/supabase.env"
+encrypted_env="$nix_dir/supabase.staging.env"
 
 temporary_directory="$(mktemp -d)"
 trap 'rm -rf "$temporary_directory"' EXIT
 
 ssh_public_key="$temporary_directory/ssh_host_ed25519_key.pub"
-plain_env="$temporary_directory/supabase.env.plain"
+plain_env="$temporary_directory/supabase.staging.env.plain"
 new_sops_config="$temporary_directory/.sops.yaml"
-new_encrypted_env="$temporary_directory/supabase.env"
+new_encrypted_env="$temporary_directory/supabase.staging.env"
 
 echo "Reading the SSH host public key from $ssh_target..."
 ssh "$ssh_target" 'cat /etc/ssh/ssh_host_ed25519_key.pub' > "$ssh_public_key"
@@ -67,7 +68,7 @@ echo "Downloading $remote_env from $ssh_target as root..."
 ssh "$ssh_target" 'sudo -n cat /var/lib/ainigma/supabase/.env' > "$plain_env"
 chmod 0600 "$plain_env"
 
-for required_key in POSTGRES_PASSWORD JWT_SECRET SUPABASE_PUBLIC_URL; do
+for required_key in POSTGRES_PASSWORD JWT_SECRET SUPABASE_PUBLIC_URL SUPABASE_PUBLISHABLE_KEY CERTBOT_EMAIL; do
   if ! grep -q "^$required_key=" "$plain_env"; then
     echo "Downloaded .env is missing $required_key; refusing to replace local configuration" >&2
     exit 1
@@ -77,12 +78,17 @@ done
 echo "Encrypting configured secret fields..."
 SOPS_CONFIG="$new_sops_config" sops \
   --encrypt \
-  --filename-override nix/supabase.env \
+  --filename-override nix/supabase.staging.env \
   --output "$new_encrypted_env" \
   "$plain_env"
 
 if ! grep -q '^POSTGRES_PASSWORD=ENC\[' "$new_encrypted_env"; then
   echo "POSTGRES_PASSWORD was not encrypted; refusing to replace local configuration" >&2
+  exit 1
+fi
+
+if ! grep -Eq '^SUPABASE_PUBLISHABLE_KEY=sb_publishable_[A-Za-z0-9_-]+$' "$new_encrypted_env"; then
+  echo "SUPABASE_PUBLISHABLE_KEY must remain plaintext for the Nix web build" >&2
   exit 1
 fi
 

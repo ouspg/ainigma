@@ -6,19 +6,7 @@
 }:
 let
   cfg = config.ainigma.front;
-  flakeRepositoryRoot = ../../..;
-  localRepositoryRoot = builtins.getEnv "AINIGMA_SOURCE_ROOT";
-  repoRoot =
-    if builtins.pathExists "${toString flakeRepositoryRoot}/package.json" then
-      flakeRepositoryRoot
-    else if localRepositoryRoot != "" && builtins.pathExists "${localRepositoryRoot}/package.json" then
-      builtins.toPath localRepositoryRoot
-    else
-      throw ''
-        The Astro source is outside this local subdirectory flake. Build from the
-        published Git flake, or run with --impure and AINIGMA_SOURCE_ROOT set to
-        the repository root.
-      '';
+  repoRoot = ../../..;
 
   isWithin = prefix: path: path == prefix || lib.hasPrefix "${prefix}/" path;
 
@@ -106,13 +94,11 @@ in
 
     acmeEmail = lib.mkOption {
       type = lib.types.str;
-      default = "replace-with-operations-email@example.org";
       description = "Email address used for the ACME account.";
     };
 
     publicSupabasePublishableKey = lib.mkOption {
       type = lib.types.str;
-      default = "replace-with-staging-publishable-key";
       description = ''
         The Supabase publishable key embedded in the public Astro bundle.
         This is intentionally public, but must be the key for the staging
@@ -122,22 +108,19 @@ in
 
     supabaseUpstream = lib.mkOption {
       type = lib.types.str;
-      default = "10.0.0.10:8000";
       description = "Private data-host address and port for the Supabase API gateway.";
     };
 
     workerIngressUpstream = lib.mkOption {
       type = lib.types.str;
-      default = "10.0.0.11:31337";
       description = "Private worker-ingress address and port for the TCP stream.";
     };
 
     stagingBasicAuthFile = lib.mkOption {
       type = lib.types.str;
-      default = "/var/lib/ainigma-front/secrets/staging.htpasswd";
       description = ''
-        Root-owned htpasswd file. It is deliberately outside the Nix store;
-        nginx will not start until the file exists.
+        Runtime htpasswd file installed for Nginx without entering the Nix
+        store. Every enabled front host must select its own SOPS secret path.
       '';
     };
 
@@ -155,7 +138,7 @@ in
 
     challengeMaxConnectionsPerIp = lib.mkOption {
       type = lib.types.ints.positive;
-      default = 8;
+      default = 64;
       description = "Outer Nginx connection limit per source IP for challenge TCP.";
     };
   };
@@ -184,13 +167,6 @@ in
       acceptTerms = true;
       defaults.email = cfg.acmeEmail;
     };
-
-    environment.systemPackages = [ pkgs.apacheHttpd ];
-
-    systemd.tmpfiles.rules = [
-      "d /var/lib/ainigma-front 0750 root nginx -"
-      "d /var/lib/ainigma-front/secrets 0750 root nginx -"
-    ];
 
     systemd.services.ainigma-web = {
       description = "Ainigma Astro web application";
@@ -231,6 +207,14 @@ in
       sslProtocols = "TLSv1.3";
       clientMaxBodySize = "5m";
 
+      # Proxied sessions consume both a client and an upstream connection.
+      appendConfig = ''
+        worker_processes auto;
+      '';
+      eventsConfig = ''
+        worker_connections 2048;
+      '';
+
       appendHttpConfig = ''
         limit_req_zone $binary_remote_addr zone=ainigma_web_requests:10m rate=10r/s;
         limit_conn_zone $binary_remote_addr zone=ainigma_web_connections:10m;
@@ -262,7 +246,7 @@ in
             auth_basic "Ainigma staging";
             auth_basic_user_file ${cfg.stagingBasicAuthFile};
             limit_req zone=ainigma_web_requests burst=20 nodelay;
-            limit_conn ainigma_web_connections 20;
+            limit_conn ainigma_web_connections 256;
             limit_req_status 429;
             limit_conn_status 429;
             add_header X-Content-Type-Options "nosniff" always;
@@ -284,7 +268,7 @@ in
           addSSL = true;
           extraConfig = ''
             limit_req zone=ainigma_api_requests burst=40 nodelay;
-            limit_conn ainigma_api_connections 50;
+            limit_conn ainigma_api_connections 256;
             limit_req_status 429;
             limit_conn_status 429;
           '';

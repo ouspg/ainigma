@@ -26,10 +26,9 @@ in
 
     sopsFile = lib.mkOption {
       type = lib.types.path;
-      default = ../secrets/ainigma-test-worker.yaml;
       description = ''
         SOPS YAML file whose top-level scalar values are exported to the
-        worker. Change this path to select another environment.
+        worker. Every worker host must select its own environment-specific file.
       '';
     };
 

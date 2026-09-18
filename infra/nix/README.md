@@ -12,6 +12,74 @@ The image uses cloud-init, creates `cloud-user` from OpenStack metadata, regener
 
 See requirements in here: https://docs.csc.fi/cloud/pouta/adding-images/
 
+## Deployment inventory: Pulumi → NixOS
+
+Provision the base image, hosts and network with Pulumi first. The OpenStack
+program writes the deployment inventory directly from its typed resource outputs:
+
+```sh
+pulumi -C infra/pulumi up --stack staging
+git diff -- infra/nix/deployments/
+```
+
+Use the intended stack name explicitly:
+
+| Pulumi stack | Generated inventory                     |
+| ------------ | --------------------------------------- |
+| `staging`    | `infra/nix/deployments/staging.json`    |
+| `production` | `infra/nix/deployments/production.json` |
+
+Keep one active owning stack per environment. Unknown names fail before image
+preparation or cloud resource declarations. A production inventory is generated
+only after configuring and updating the production stack; do not seed it with
+staging addresses. This change does not initialize that stack.
+
+The `deployment-inventory` command resource waits for the hosts, floating IP
+and data-volume attachment, validates the three IPv4 addresses, and atomically
+writes only its environment's JSON file. It consumes typed Pulumi values, not parsed
+CLI output. No credentials are included. Preview never writes the file; each
+update checks it and repairs a missing file without rewriting unchanged content.
+Expect one inventory command update even when cloud resources are unchanged.
+Destroy leaves this source file intact. It is written on the machine running
+Pulumi; remote CI must return it as an artifact for review and commit.
+
+Only deploy NixOS after the **whole Pulumi update succeeds**. A failed update
+may leave the previous inventory or one reflecting a partial update; the file is
+not a cross-resource transaction or a success marker. Review/refresh Pulumi state
+before updating if cloud resources may have changed outside Pulumi.
+
+Review and commit the generated file with the deployment configuration. It is
+intentionally **not ignored**: Git flakes and the hosts' Git-based automatic
+upgrades must receive the same inventory. When first adding this change, include
+the new `deployment.nix` reader and JSON file in Git before using `--flake .`.
+Nix reads the JSON as an ordinary source input; no live commands, environment
+variables, import-from-derivation, or `--impure` are required. Missing/invalid
+inventory fails evaluation instead of falling back to an old address.
+
+Only the front configuration requires this inventory. The base OpenStack image
+can be built before addresses exist, avoiding a provisioning/build dependency
+cycle. The current `ainigma-front` host explicitly loads staging with
+`import ../deployment.nix "staging"`. The reader rejects a mismatched environment
+or missing inventory; it never falls back to another environment. A future
+production host uses `import ../deployment.nix "production"` and must also supply
+its own domains, public Supabase key, secret references and upgrade target.
+This inventory split does not create production NixOS host configurations or
+change the existing staging host names. NixOS continues to own service ports.
+
+After reviewing the inventory, deploy the host configuration separately:
+
+```sh
+nix run nixpkgs#nixos-rebuild -- switch \
+  --flake .#ainigma-front \
+  --build-host ainigma-front \
+  --target-host ainigma-front \
+  --elevate=sudo
+```
+
+The SSH aliases below are still operator configuration; inventory generation does not
+modify SSH configuration or host-key trust. Use the inventory's `frontPublicIpv4`,
+`dataPrivateIpv4` and `workerPrivateIpv4` when setting up those aliases.
+
 ## Building initial image
 
 If the current machine is not `x86_64`, the initial image remotely for CSC deployment.
@@ -41,7 +109,7 @@ dr-xr-xr-x  3 root  nixbld    96B Jan  1  1970 nix-support/
 
 ## Configuring `ainigma-data`
 
-The `ainigma-data` NixOS configuration enables Podman, pins Supabase self-hosted `v0.8.1`, hardens SSH, enables weekly garbage collection and host updates, and opens TCP ports `22`, `443`, `5432`, `6543`, and `8000` in the host firewall.
+The `ainigma-data` NixOS configuration enables Podman, pins Supabase self-hosted `v0.8.1`, hardens SSH, enables weekly garbage collection and host updates, and opens TCP ports `22`, `443`, `5432`, and `8000` in the host firewall. Worker database traffic uses Supavisor session mode on `5432`; transaction port `6543` is intentionally not exposed because durable workers use session features such as `LISTEN/NOTIFY`.
 
 Pulumi must attach the protected Cinder data volume first and reports its ID and device. A small fail-closed NixOS service accepts only a Cinder-style `/dev/vdb`: it formats a blank disk or relabels the initial ext4 label `vdb` to `ainigma-data`, but refuses every other existing filesystem or label. NixOS then mounts only `LABEL=ainigma-data` at `/var/lib/ainigma`, so later remounts do not depend on the Linux device name. Supabase refuses to initialize or start unless that path is a mount point.
 
@@ -74,11 +142,29 @@ nix run nixpkgs#nixos-rebuild -- switch \
 
 ### Supabase secrets and host replacement
 
-`infra/nix/supabase.env` is the canonical configuration: SOPS encrypts secrets
+`infra/nix/supabase.staging.env` is the canonical staging configuration: SOPS encrypts secrets
 for both the data-host SSH host key and a dedicated operator recovery age key,
 while ordinary settings remain readable. Keep the recovery private key outside
 the repository, and never regenerate existing Supabase passwords, JWT keys, or
 encryption keys during replacement.
+
+`CERTBOT_EMAIL` and `SUPABASE_PUBLISHABLE_KEY` stay in plaintext in that same
+file. The front host reads only those two literal, unquoted settings through
+`supabase-public.nix`; it never decrypts the document or imports the complete
+dotenv into a build. These values must not be duplicated in Pulumi or the Nix
+host module. A publishable-key change requires a web rebuild and deployment.
+
+Use `sops edit infra/nix/supabase.staging.env` for edits. Do not manually replace
+an encrypted field with plaintext: the file's encryption policy and MAC must
+remain consistent. Changing `infra/.sops.yaml` alone does not convert existing
+encrypted values, and `sops updatekeys` changes recipients, not the encryption
+selection policy. Policy changes require a verified decrypt/re-encrypt operation.
+Never write a fully decrypted dotenv into the repository or the Nix store.
+
+A production host must explicitly select `supabase.production.env`, with its
+own reviewed SOPS recipient rule. Neither that file nor a production rule is
+created here, and the reader never falls back to staging. The current import
+and recovery helper workflow targets the staging hosts.
 
 Generate or rotate the recovery identity locally:
 
@@ -99,13 +185,13 @@ chmod 600 ~/.config/sops/age/keys.txt
 
 export SOPS_AGE_KEY_FILE=~/.config/sops/age/ainigma-recover-new.txt
 ./infra/nix/scripts/import-supabase-env.sh ainigma-data
-sops -d infra/nix/supabase.env >/dev/null
+sops -d infra/nix/supabase.staging.env >/dev/null
 ```
 
 The import script retains the recovery recipient and derives the new host
 recipient from SSH. Review and commit `infra/.sops.yaml`,
-`infra/nix/supabase.env`, and the test-worker secret when changed; use
-`sops updatekeys infra/nix/supabase.env` for later recipient changes. NixOS
+`infra/nix/supabase.staging.env`, and the test-worker secret when changed; use
+`sops updatekeys infra/nix/supabase.staging.env` for later recipient changes. NixOS
 decrypts the result to `/run/secrets/supabase.env` and starts Supabase only
 when that file and the mounted Cinder volume are available. Database state,
 storage, and caches live under `/var/lib/ainigma/supabase` on that volume.
@@ -124,12 +210,14 @@ sops-nix decrypts them during activation on `ainigma-data` with its host SSH
 key. The operator's age private key is not sent to the host.
 
 The external access worker uses the selected encrypted top-level YAML file
-(currently `infra/nix/secrets/ainigma-test-worker.yaml`): the
+(currently `infra/nix/secrets/workers/staging/data/ainigma_external_access_worker_staging.yaml`): the
 shared SOPS entrypoint decrypts it at startup, exports its scalar values only
-to the worker process, and drops to the dedicated worker user. It re-decrypts
+to the worker process, and drops to the dedicated worker user. Each deployed
+worker gets its own SOPS file, encrypted only to that worker's host and the
+recovery key. It re-decrypts
 on every restart, so swapping `ainigma.externalAccessWorker.sopsFile` changes
 the complete environment without enumerating individual keys. The Supabase
-ports `8000`, `5432`, and `6543` remain private.
+ports `8000` and `5432` remain private.
 
 Inspect the service with:
 
@@ -170,25 +258,29 @@ host, and forwards TCP `31337` to the private worker-ingress host.
 The API vhost returns a static JSON `403` for ordinary HTTP requests instead
 of redirecting them; only its ACME challenge path is served over HTTP.
 
-Before building a front image, replace the deployment inputs in
-`hosts/ainigma-front.nix`:
+Before building a front image, generate the deployment inventory above and review
+the public settings in `supabase.staging.env`:
 
-- `acmeEmail` — the real ACME account email;
-- `publicSupabasePublishableKey` — the staging publishable key (safe to embed
-  in the public browser bundle);
-- `supabaseUpstream` — the data VM's private address and port `8000`;
-- `workerIngressUpstream` — the worker/ingress VM's private address and port
-  `31337`.
+- `CERTBOT_EMAIL` → `acmeEmail` — the real ACME account email;
+- `SUPABASE_PUBLISHABLE_KEY` → `publicSupabasePublishableKey` — the staging key (safe to embed
+  in the public browser bundle).
 
-Create the staging Basic Auth file on the host before starting Nginx. It is
-kept outside the Nix store and Nginx is conditioned on its existence:
+The data and worker upstream addresses come from `deployments/staging.json`; the host
+configuration supplies ports `8000` and `31337` respectively.
+
+The staging Basic Auth password is generated by the main Pulumi stack. After
+`pulumi up`, synchronize only its bcrypt hash into the front-host SOPS file:
 
 ```sh
-sudo install -d -o root -g nginx -m 0750 /var/lib/ainigma-front/secrets
-sudo htpasswd -B -c /var/lib/ainigma-front/secrets/staging.htpasswd tester
-sudo chown root:nginx /var/lib/ainigma-front/secrets/staging.htpasswd
-sudo chmod 0640 /var/lib/ainigma-front/secrets/staging.htpasswd
+npm --workspace infra/pulumi run front-secrets:sync -- staging
 ```
+
+The committed encrypted file is readable only by the front host and recovery
+recipients. `sops-nix` installs it as a root-owned runtime secret readable by
+Nginx; neither the plaintext password nor hash enters the Nix store. The
+checked-in fail-closed placeholder rejects every login until the first sync.
+Retrieve the plaintext once from Pulumi and put it in the password manager as
+described in `infra/pulumi/README.md`.
 
 The canonical flake is at repository root; the NixOS modules and image
 definitions remain under `infra/nix`. Build the front image from the root:

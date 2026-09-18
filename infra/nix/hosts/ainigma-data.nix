@@ -9,6 +9,16 @@
 
   networking.hostName = "ainigma-data";
 
+  sops.defaultSopsFile = ../supabase.staging.env;
+  sops.secrets.supabase-env = {
+    format = "dotenv";
+    path = "/run/secrets/supabase.env";
+    owner = "root";
+    group = "root";
+    mode = "0600";
+    restartUnits = [ "supabase.service" ];
+  };
+
   ainigma.supabase = {
     publicUrl = "https://api.staging.ainigma.ouspg.org";
     siteUrl = "https://staging.ainigma.ouspg.org";
@@ -16,7 +26,7 @@
 
   ainigma.externalAccessWorker = {
     enable = true;
-    sopsFile = ../secrets/ainigma-staging-worker.yaml;
+    sopsFile = ../secrets/workers/staging/data/ainigma_external_access_worker_staging.yaml;
   };
 
   systemd.services.ainigma-data-volume-prepare = {
@@ -89,7 +99,6 @@
     22
     443
     5432
-    6543
     8000
   ];
 }

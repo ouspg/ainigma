@@ -13,7 +13,7 @@ describe("course content entry ids", () => {
     ]);
   });
 
-  it("keeps concrete page and task ids as the first lookup candidate", () => {
+  it("keeps concrete page and assignment ids as the first lookup candidate", () => {
     expect(courseEntryIdCandidates("test-course-a/materials")[0]).toBe("test-course-a/materials");
     expect(courseEntryIdCandidates("test-course-a/week-01/packet-traces")[0]).toBe(
       "test-course-a/week-01/packet-traces",

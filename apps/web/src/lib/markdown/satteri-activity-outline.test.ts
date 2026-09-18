@@ -6,7 +6,7 @@ describe("satteriActivityOutline", () => {
   it("records supported activity islands under their preceding heading", () => {
     const frontmatter: Record<string, unknown> = {};
     const result = mdxToJs(
-      `## Observe\n\n<FlagChallenge taskId="observe-network" />\n\n## Verify\n\n<MultipartLab taskId="verify-network" />\n\n<Unsupported taskId="ignored" />`,
+      `## Observe\n\n<FlagChallenge assignmentKey="observe-network" />\n\n## Verify\n\n<MultipartLab assignmentKey="verify-network" />\n\n<Unsupported assignmentKey="ignored" />`,
       {
         data: {
           astro: {

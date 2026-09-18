@@ -7,7 +7,7 @@ import type { CourseInfo, WeekInfo } from "./types";
 
 type CourseEntryKind = CourseEntry["data"]["kind"];
 
-interface ReadingPageLink {
+export interface ReadingPageLink {
   href: AppPath;
   label: string;
 }
@@ -78,7 +78,7 @@ export async function loadWeekReadingContent(
   if (!week) throw new Error(`Missing week manifest: ${content.entry.id}`);
 
   const locale = getLocale(currentLocale);
-  const next = startTaskLink(week, locale);
+  const next = startAssignmentLink(week, locale);
   return {
     Content: content.Content,
     ...courseReadingPageProps(content, locale, {
@@ -91,37 +91,42 @@ export async function loadWeekReadingContent(
   };
 }
 
-export async function loadTaskReadingContent(
+export async function loadAssignmentReadingContent(
   context: CourseRouteContext,
   weekSlug: string,
-  taskSlug: string,
+  assignmentSlug: string,
   currentLocale: string | undefined,
 ) {
   const content = await loadCourseContentPageData(
     context,
-    (course) => `${course.courseDefinitionSlug}/${weekSlug}/${taskSlug}`,
-    "task",
+    (course) => `${course.courseDefinitionSlug}/${weekSlug}/${assignmentSlug}`,
+    "assignment",
   );
   if (!content) return null;
 
   const { course } = content.page;
   const week = course.weeks.find((candidate) => candidate.slug === weekSlug);
-  if (!week) throw new Error(`Missing week manifest for task: ${content.entry.id}`);
+  if (!week) throw new Error(`Missing week manifest for assignment: ${content.entry.id}`);
 
-  const taskIndex = week.tasks.findIndex((task) => content.entry.id.endsWith(`/${task.slug}`));
-  const previousTask = taskIndex > 0 ? week.tasks[taskIndex - 1] : undefined;
-  const nextTask = taskIndex >= 0 ? week.tasks[taskIndex + 1] : undefined;
+  const assignmentIndex = week.assignments.findIndex((assignment) =>
+    content.entry.id.endsWith(`/${assignment.slug}`),
+  );
+  const previousAssignment =
+    assignmentIndex > 0 ? week.assignments[assignmentIndex - 1] : undefined;
+  const nextAssignment = assignmentIndex >= 0 ? week.assignments[assignmentIndex + 1] : undefined;
   const locale = getLocale(currentLocale);
   return {
     Content: content.Content,
     ...courseReadingPageProps(content, locale, {
-      currentPath: week.tasks[taskIndex]?.href ?? week.href,
-      eyebrow: activityEyebrow(course, week, taskIndex, locale),
-      meta: taskMeta(content.entry.data.estimatedMinutes, content.entry.data.points, locale),
-      previous: previousTask
-        ? { href: previousTask.href, label: previousTask.title }
+      currentPath: week.assignments[assignmentIndex]?.href ?? week.href,
+      eyebrow: activityEyebrow(course, week, assignmentIndex, locale),
+      meta: assignmentMeta(content.entry.data.estimatedMinutes, content.entry.data.points, locale),
+      previous: previousAssignment
+        ? { href: previousAssignment.href, label: previousAssignment.title }
         : { href: week.href, label: weekOverviewLabel(week, locale) },
-      ...(nextTask ? { next: { href: nextTask.href, label: nextTask.title } } : {}),
+      ...(nextAssignment
+        ? { next: { href: nextAssignment.href, label: nextAssignment.title } }
+        : {}),
     }),
   };
 }
@@ -179,30 +184,30 @@ export function weekEyebrow(course: CourseInfo, weekNumber: number, locale: Loca
 export function activityEyebrow(
   course: CourseInfo,
   week: WeekInfo,
-  taskIndex: number,
+  assignmentIndex: number,
   locale: Locale,
 ): string {
   const copy = getMessages(locale).course;
-  return `${course.code} · ${copy.week} ${week.number} · ${copy.activity} ${taskIndex + 1}`;
+  return `${course.code} · ${copy.week} ${week.number} · ${copy.activity} ${assignmentIndex + 1}`;
 }
 
 export function weekActivityMeta(week: WeekInfo, locale: Locale): string[] {
   const copy = getMessages(locale).course;
-  const label = week.tasks.length === 1 ? copy.activity : copy.activities;
-  return [`${week.tasks.length} ${label}`];
+  const label = week.assignments.length === 1 ? copy.activity : copy.activities;
+  return [`${week.assignments.length} ${label}`];
 }
 
-export function taskMeta(estimatedMinutes: number, points: number, locale: Locale): string[] {
+export function assignmentMeta(estimatedMinutes: number, points: number, locale: Locale): string[] {
   const copy = getMessages(locale).course;
   return [`${estimatedMinutes} ${copy.minutes}`, `${points} ${copy.pointsUnit}`];
 }
 
-export function startTaskLink(week: WeekInfo, locale: Locale) {
-  const task = week.tasks[0];
-  return task
+export function startAssignmentLink(week: WeekInfo, locale: Locale) {
+  const assignment = week.assignments[0];
+  return assignment
     ? {
-        href: task.href,
-        label: `${getMessages(locale).course.startActivity} ${task.title}`,
+        href: assignment.href,
+        label: `${getMessages(locale).course.startActivity} ${assignment.title}`,
       }
     : undefined;
 }

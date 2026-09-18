@@ -11,6 +11,11 @@ import {
   courseOfferingKeySchema,
 } from "../learning/identifier-schemas";
 import type { Database } from "../supabase/database.types";
+import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
+
+type AvailableCourseRow = PublicRpcRow<"list_available_courses">;
+type CourseEnrollmentMode = AvailableCourseRow["enrollment_mode"];
+type CourseAccessRequestStatus = PublicRpcRow<"list_my_course_access_requests">["status"];
 
 const courseAccessResponseSchema = z.object({
   courses: z.array(
@@ -22,8 +27,17 @@ const courseAccessResponseSchema = z.object({
   ),
 });
 
-const courseEnrollmentModeSchema = z.enum(["approval_required", "allowlist_auto", "closed"]);
-const courseAccessRequestStatusSchema = z.enum(["pending", "approved", "rejected", "cancelled"]);
+const courseEnrollmentModeSchema = exhaustiveStringEnumSchema<CourseEnrollmentMode>()([
+  "approval_required",
+  "allowlist_auto",
+  "closed",
+]);
+const courseAccessRequestStatusSchema = exhaustiveStringEnumSchema<CourseAccessRequestStatus>()([
+  "pending",
+  "approved",
+  "rejected",
+  "cancelled",
+]);
 
 const availableCourseResponseSchema = z.array(
   z.object({
@@ -52,8 +66,6 @@ export interface CourseOfferingReference {
 }
 
 export type CourseMembership = CourseOfferingReference;
-type CourseEnrollmentMode = z.infer<typeof courseEnrollmentModeSchema>;
-type CourseAccessRequestStatus = z.infer<typeof courseAccessRequestStatusSchema>;
 
 export interface AvailableCourseOffering extends CourseOfferingReference {
   code: string;

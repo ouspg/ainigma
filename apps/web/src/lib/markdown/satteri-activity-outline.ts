@@ -3,10 +3,10 @@ import type { MdxJsxAttributeUnion, MdxJsxFlowElement } from "satteri";
 
 const ACTIVITY_COMPONENTS = new Set(["FlagChallenge", "MultipartLab"]);
 
-type ActivityOutlineEntry = {
+export interface ActivityOutlineEntry {
   headingIndex: number;
   activityIds: string[];
-};
+}
 
 type AstroPluginData = {
   astro?: {
@@ -14,21 +14,14 @@ type AstroPluginData = {
   };
 };
 
-function getStringAttribute(
-  attributes: readonly MdxJsxAttributeUnion[],
-  name: string,
-) {
+function getStringAttribute(attributes: readonly MdxJsxAttributeUnion[], name: string) {
   const attribute = attributes.find(
-    (candidate) =>
-      candidate.type === "mdxJsxAttribute" && candidate.name === name,
+    (candidate) => candidate.type === "mdxJsxAttribute" && candidate.name === name,
   );
   return typeof attribute?.value === "string" ? attribute.value : undefined;
 }
 
-function setActivityOutline(
-  context: MdastVisitorContext,
-  outline: ActivityOutlineEntry[],
-) {
+function setActivityOutline(context: MdastVisitorContext, outline: ActivityOutlineEntry[]) {
   const data = context.data as AstroPluginData;
   data.astro ??= { frontmatter: {} };
   data.astro.frontmatter.activityOutline = outline;
@@ -43,14 +36,10 @@ export function satteriActivityOutline() {
   let headingIndex = -1;
   const activityIdsByHeading = new Map<number, string[]>();
 
-  function recordActivity(
-    node: Readonly<MdxJsxFlowElement>,
-    context: MdastVisitorContext,
-  ) {
-    if (!node.name || !ACTIVITY_COMPONENTS.has(node.name) || headingIndex < 0)
-      return;
+  function recordActivity(node: Readonly<MdxJsxFlowElement>, context: MdastVisitorContext) {
+    if (!node.name || !ACTIVITY_COMPONENTS.has(node.name) || headingIndex < 0) return;
 
-    const activityId = getStringAttribute(node.attributes, "taskId");
+    const activityId = getStringAttribute(node.attributes, "assignmentKey");
     if (!activityId) return;
 
     const activityIds = activityIdsByHeading.get(headingIndex) ?? [];

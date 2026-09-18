@@ -144,7 +144,7 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
             ))}
             {course.weeks.map((week) => (
               <SideNavItem
-                {...(week.tasks.length > 0
+                {...(week.assignments.length > 0
                   ? {
                       collapsible: {
                         isCollapsed: expandedWeekKey !== `${course.offeringKey}/${week.slug}`,
@@ -161,13 +161,13 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
                 label={`Week ${week.number} · ${week.title}`}
                 size="sm"
               >
-                {week.tasks.length > 0
-                  ? week.tasks.map((task) => (
+                {week.assignments.length > 0
+                  ? week.assignments.map((assignment) => (
                       <SideNavItem
-                        href={localizedPath(locale, task.href)}
-                        isSelected={currentPath === task.href}
-                        key={task.slug}
-                        label={task.title}
+                        href={localizedPath(locale, assignment.href)}
+                        isSelected={currentPath === assignment.href}
+                        key={assignment.slug}
+                        label={assignment.title}
                         size="sm"
                       />
                     ))

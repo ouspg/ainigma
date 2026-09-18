@@ -2,13 +2,9 @@
 import LearningLayout from "./LearningLayout.astro";
 import ReadingWorkspace from "../pages/ReadingWorkspace.astro";
 import type { CoursePageData, OutlineSection } from "../../lib/learning/catalog";
+import type { ReadingPageLink } from "../../lib/learning/course-reading-page";
 import type { Locale } from "../../lib/i18n";
 import type { AppPath } from "../../lib/routes";
-
-interface ReadingPageLink {
-  href: AppPath;
-  label: string;
-}
 
 interface Props {
   currentPath: AppPath;

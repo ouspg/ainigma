@@ -1,22 +1,25 @@
 import { z } from "astro/zod";
-import { taskProgressSchema, type TaskProgress } from "../progress/assignment-progress";
 import type { CourseOfferingKey } from "../learning/identifiers";
+import {
+  assignmentProgressSchema,
+  type AssignmentProgress,
+} from "../progress/assignment-progress-contract";
 import { routes } from "../routes";
 import type { ChallengeSubmission } from "./submission";
 
 export interface ChallengeResult {
   isCorrect: boolean;
   message: string;
-  progress: TaskProgress;
+  progress: AssignmentProgress;
 }
 
 export type ChallengeFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-const progressResponseSchema = z.object({ progress: taskProgressSchema });
+const progressResponseSchema = z.object({ progress: assignmentProgressSchema });
 const challengeResponseSchema = z.object({
   isCorrect: z.boolean(),
   message: z.string(),
-  progress: taskProgressSchema,
+  progress: assignmentProgressSchema,
 });
 
 async function parseResponse<T>(response: Response, schema: z.ZodType<T>): Promise<T | null> {
@@ -35,11 +38,11 @@ export function createIdempotencyKey(): string {
 
 export async function loadChallengeProgress(
   offeringKey: CourseOfferingKey,
-  taskId: string,
+  assignmentKey: string,
   fetcher: ChallengeFetcher = globalThis.fetch,
-): Promise<TaskProgress | null> {
+): Promise<AssignmentProgress | null> {
   try {
-    const url = `${routes.courseChallenge.path({ offeringKey })}?taskId=${encodeURIComponent(taskId)}`;
+    const url = `${routes.courseChallenge.path({ offeringKey })}?assignmentKey=${encodeURIComponent(assignmentKey)}`;
     const response = await fetcher(url, {
       credentials: "same-origin",
       headers: { Accept: "application/json" },

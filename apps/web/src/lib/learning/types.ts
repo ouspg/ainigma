@@ -10,8 +10,13 @@ import type {
 
 export type { CourseStatus, CourseTone } from "./course-grammar";
 
-export type AgendaStatus = "todo" | "in-progress" | "completed";
-export type ActivityKind = "attempt" | "grading" | "artifact" | "instance";
+export const agendaItemTypes = ["lab", "reading", "setup"] as const;
+export const agendaStatuses = ["todo", "in-progress", "completed"] as const;
+export const activityKinds = ["attempt", "grading", "artifact", "instance"] as const;
+
+export type AgendaItemType = (typeof agendaItemTypes)[number];
+export type AgendaStatus = (typeof agendaStatuses)[number];
+export type ActivityKind = (typeof activityKinds)[number];
 
 interface CourseOverviewFields {
   code: string;
@@ -25,7 +30,7 @@ export interface CourseSchedule {
   endDate: string;
 }
 
-interface TaskDefinition {
+interface AssignmentDefinition {
   slug: string;
   title: string;
   summary: string;
@@ -33,7 +38,7 @@ interface TaskDefinition {
   points: number;
 }
 
-export interface TaskInfo extends TaskDefinition {
+export interface AssignmentInfo extends AssignmentDefinition {
   href: AppPath;
 }
 
@@ -42,7 +47,7 @@ interface WeekDefinition {
   number: number;
   title: string;
   summary: string;
-  tasks: TaskDefinition[];
+  assignments: AssignmentDefinition[];
 }
 
 interface PageDefinition {
@@ -60,12 +65,12 @@ export interface CourseDefinition extends CourseOverviewFields {
   draft: boolean;
   weeks: WeekDefinition[];
   pages: PageDefinition[];
-  taskCount: number;
+  assignmentCount: number;
 }
 
-export interface WeekInfo extends Omit<WeekDefinition, "tasks"> {
+export interface WeekInfo extends Omit<WeekDefinition, "assignments"> {
   href: AppPath;
-  tasks: TaskInfo[];
+  assignments: AssignmentInfo[];
 }
 
 export interface CoursePageInfo extends PageDefinition {
@@ -107,14 +112,14 @@ export interface CourseInfo extends CourseOverviewFields {
   catalogUrl?: ExternalUrl;
   weeks: WeekInfo[];
   pages: CoursePageInfo[];
-  taskCount: number;
+  assignmentCount: number;
   learner?: CourseLearnerState;
 }
 
 export interface AgendaItem {
   id: string;
   offeringKey: CourseOfferingKey;
-  type: "lab" | "reading" | "setup";
+  type: AgendaItemType;
   title: string;
   supporting: string;
   dueLabel: string;

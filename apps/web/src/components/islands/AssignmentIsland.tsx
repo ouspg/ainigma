@@ -11,9 +11,9 @@ interface Props {
   children: ReactNode;
 }
 
-export default function TaskIsland({ eyebrow, title, description, status, children }: Props) {
+export default function AssignmentIsland({ eyebrow, title, description, status, children }: Props) {
   return (
-    <Card className="task-island" padding={5}>
+    <Card className="assignment-island" padding={5}>
       <VStack gap={4}>
         <HStack gap={3} vAlign="start">
           <StackItem size="fill">

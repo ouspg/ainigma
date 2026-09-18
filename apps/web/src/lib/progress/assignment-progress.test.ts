@@ -100,6 +100,17 @@ describe("assignment progress RPC adapter", () => {
     ]);
   });
 
+  it("rejects progress values outside the generated database enum contract", async () => {
+    const supabase = fakeSupabase({
+      data: [{ ...progressRows[0], completion_source: "unexpected" }],
+      error: null,
+    });
+
+    await expect(
+      loadAssignmentProgress(supabase as never, offeringKey, "packet-triage"),
+    ).rejects.toThrow();
+  });
+
   it("maps a successful submission and sends its idempotency key", async () => {
     const supabase = fakeSupabase({
       data: [

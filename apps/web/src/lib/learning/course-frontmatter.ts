@@ -47,7 +47,7 @@ export const courseEntrySchema = z.discriminatedUnion("kind", [
     summary: z.string(),
   }),
   z.object({
-    kind: z.literal("task"),
+    kind: z.literal("assignment"),
     order: z.number().int().nonnegative(),
     title: z.string(),
     navLabel: z.string().optional(),

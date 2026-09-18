@@ -7,8 +7,8 @@
       "entries": ["HeaderControls"],
       "initial": {
         "chunkCount": 12,
-        "rawBytes": 536578,
-        "gzipBytes": 164880,
+        "rawBytes": 536584,
+        "gzipBytes": 164881,
         "chunks": [
           "AstryxIntlProvider.js",
           "book-open.js",
@@ -27,7 +27,7 @@
       "deferred": {
         "chunkCount": 6,
         "rawBytes": 72244,
-        "gzipBytes": 20331,
+        "gzipBytes": 20328,
         "chunks": [
           "ActivityCenter.js",
           "chevron-right.js",
@@ -43,8 +43,8 @@
       "entries": ["HeaderControls"],
       "initial": {
         "chunkCount": 12,
-        "rawBytes": 536578,
-        "gzipBytes": 164880,
+        "rawBytes": 536584,
+        "gzipBytes": 164881,
         "chunks": [
           "AstryxIntlProvider.js",
           "book-open.js",
@@ -63,7 +63,7 @@
       "deferred": {
         "chunkCount": 6,
         "rawBytes": 72244,
-        "gzipBytes": 20331,
+        "gzipBytes": 20328,
         "chunks": [
           "ActivityCenter.js",
           "chevron-right.js",
@@ -79,8 +79,8 @@
       "entries": ["HeaderControls", "LearningNavigation", "DashboardAgenda"],
       "initial": {
         "chunkCount": 21,
-        "rawBytes": 614236,
-        "gzipBytes": 192179,
+        "rawBytes": 614260,
+        "gzipBytes": 192183,
         "chunks": [
           "AstryxIntlProvider.js",
           "book-open.js",
@@ -108,7 +108,7 @@
       "deferred": {
         "chunkCount": 2,
         "rawBytes": 68941,
-        "gzipBytes": 18552,
+        "gzipBytes": 18551,
         "chunks": ["ActivityCenter.js", "fi-FI.js"]
       }
     },
@@ -122,9 +122,10 @@
       ],
       "initial": {
         "chunkCount": 22,
-        "rawBytes": 717603,
-        "gzipBytes": 223395,
+        "rawBytes": 711423,
+        "gzipBytes": 221827,
         "chunks": [
+          "AssignmentIsland.js",
           "AstryxIntlProvider.js",
           "book-open.js",
           "client.js",
@@ -145,7 +146,6 @@
           "react-dom.js",
           "routes.js",
           "StackItem.js",
-          "TaskIsland.js",
           "Tooltip.js"
         ]
       },

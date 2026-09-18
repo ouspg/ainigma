@@ -7,6 +7,7 @@ import {
   courseDefinitionReleaseIdSchema,
   courseOfferingKeySchema,
 } from "./identifier-schemas";
+import { activityKinds, agendaItemTypes, agendaStatuses } from "./types";
 
 const courseRouteTargetSchema = z.discriminatedUnion("route", [
   z.object({ route: z.literal("course"), offeringKey: courseOfferingKeySchema }),
@@ -72,18 +73,18 @@ const learningSchema = z.object({
     z.object({
       id: z.string().min(1),
       ...linkedCourseItemSchema,
-      type: z.enum(["lab", "reading", "setup"]),
+      type: z.enum(agendaItemTypes),
       title: z.string().min(1),
       supporting: z.string().min(1),
       dueLabel: z.string().min(1),
-      status: z.enum(["todo", "in-progress", "completed"]),
+      status: z.enum(agendaStatuses),
     }),
   ),
   activity: z.array(
     z.object({
       id: z.string().min(1),
       ...linkedCourseItemSchema,
-      kind: z.enum(["attempt", "grading", "artifact", "instance"]),
+      kind: z.enum(activityKinds),
       title: z.string().min(1),
       description: z.string().min(1),
       timeLabel: z.string().min(1),

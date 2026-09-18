@@ -19,11 +19,11 @@ export const COURSE_DEFINITIONS = [
         "number": 3,
         "title": "Network layers",
         "summary": "Review the layers that shape how network traffic moves through a system.",
-        "tasks": []
+        "assignments": []
       }
     ],
     "pages": [],
-    "taskCount": 0
+    "assignmentCount": 0
   },
   {
     "courseDefinitionSlug": "test-course-a",
@@ -42,7 +42,7 @@ export const COURSE_DEFINITIONS = [
         "number": 1,
         "title": "Network forensics",
         "summary": "Learn to separate observable network evidence from the explanations we build around it.",
-        "tasks": [
+        "assignments": [
           {
             "slug": "packet-traces",
             "title": "Packet traces",
@@ -57,7 +57,7 @@ export const COURSE_DEFINITIONS = [
         "number": 2,
         "title": "Web protocols",
         "summary": "Prepare for the next set of exercises on HTTP semantics and proxy behavior.",
-        "tasks": []
+        "assignments": []
       }
     ],
     "pages": [
@@ -72,7 +72,7 @@ export const COURSE_DEFINITIONS = [
         "label": "Reading materials"
       }
     ],
-    "taskCount": 1
+    "assignmentCount": 1
   },
   {
     "courseDefinitionSlug": "test-course-b",
@@ -87,6 +87,6 @@ export const COURSE_DEFINITIONS = [
     "draft": false,
     "weeks": [],
     "pages": [],
-    "taskCount": 0
+    "assignmentCount": 0
   }
 ] as const satisfies readonly CourseDefinition[];

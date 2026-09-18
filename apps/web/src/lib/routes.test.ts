@@ -90,14 +90,14 @@ describe("application route contract", () => {
       matchedRoute(
         resolveAppRoute(
           routes.courseAssignment.pattern,
-          { offering: offeringKey, week: "week-04", assignment: "task/part-1" },
+          { offering: offeringKey, week: "week-04", assignment: "assignment/part-1" },
           "GET",
         ),
       ),
     ).toMatchObject({
       id: "courseAssignment",
       profile: "publicCourse",
-      params: { assignment: "task/part-1", offeringKey, week: "week-04" },
+      params: { assignment: "assignment/part-1", offeringKey, week: "week-04" },
     });
   });
 

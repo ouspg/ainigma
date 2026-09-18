@@ -7,25 +7,25 @@ import { Text } from "@astryxdesign/core/Text";
 import { createIdempotencyKey, submitChallenge } from "../../lib/challenges/client";
 import type { FlagChallengeData } from "../../lib/challenges/types";
 import type { CourseOfferingKey } from "../../lib/learning/identifiers";
-import { useTaskProgress } from "../../lib/progress/use-task-progress";
-import TaskIsland from "./TaskIsland";
+import { useAssignmentProgress } from "../../lib/progress/use-assignment-progress";
+import AssignmentIsland from "./AssignmentIsland";
 
 interface Props {
-  taskId: string;
+  assignmentKey: string;
   challenge: FlagChallengeData;
   offeringKey: CourseOfferingKey;
 }
 
 type Result = "idle" | "incorrect" | "correct";
 
-export default function FlagChallengeIsland({ taskId, challenge, offeringKey }: Props) {
+export default function FlagChallengeIsland({ assignmentKey, challenge, offeringKey }: Props) {
   const [value, setValue] = useState("");
   const [result, setResult] = useState<Result>("idle");
   const [message, setMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const { progress, isLoading, hasError, refresh, updateProgress } = useTaskProgress(
+  const { progress, isLoading, hasError, refresh, updateProgress } = useAssignmentProgress(
     offeringKey,
-    taskId,
+    assignmentKey,
   );
   const submissionKeyRef = useRef("");
 
@@ -59,7 +59,7 @@ export default function FlagChallengeIsland({ taskId, challenge, offeringKey }: 
     if (!submissionKeyRef.current) submissionKeyRef.current = createIdempotencyKey();
     const evaluation = await submitChallenge(offeringKey, {
       type: "flag",
-      taskId,
+      assignmentKey,
       value,
       idempotencyKey: submissionKeyRef.current,
     });
@@ -77,7 +77,7 @@ export default function FlagChallengeIsland({ taskId, challenge, offeringKey }: 
   };
 
   return (
-    <TaskIsland
+    <AssignmentIsland
       eyebrow="Final checkpoint"
       title={challenge.title}
       description={challenge.description}
@@ -133,6 +133,6 @@ export default function FlagChallengeIsland({ taskId, challenge, offeringKey }: 
           </HStack>
         </VStack>
       </form>
-    </TaskIsland>
+    </AssignmentIsland>
   );
 }

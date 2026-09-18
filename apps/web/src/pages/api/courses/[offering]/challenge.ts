@@ -24,11 +24,11 @@ export const GET: APIRoute = async (context) => {
   const authorized = await requireCourseMembership(context, offeringKey);
   if (authorized instanceof Response) return authorized;
 
-  const taskId = new URL(request.url).searchParams.get("taskId");
-  if (!taskId) return jsonResponse({ error: "invalid_challenge_request" }, 400);
+  const assignmentKey = new URL(request.url).searchParams.get("assignmentKey");
+  if (!assignmentKey) return jsonResponse({ error: "invalid_challenge_request" }, 400);
 
   try {
-    const progress = await loadAssignmentProgress(authorized.supabase, offeringKey, taskId);
+    const progress = await loadAssignmentProgress(authorized.supabase, offeringKey, assignmentKey);
     return jsonResponse({ progress });
   } catch (error) {
     return mapAssignmentError(error);
@@ -60,7 +60,7 @@ export const POST: APIRoute = async (context) => {
   const stepId = submission.data.type === "flag" ? null : submission.data.stepId;
   const feedback = getChallengeFeedback(
     authorized.membership.courseDefinitionKey,
-    submission.data.taskId,
+    submission.data.assignmentKey,
     stepId,
   );
   if ("error" in feedback) return jsonResponse({ error: feedback.error }, 404);
@@ -69,14 +69,14 @@ export const POST: APIRoute = async (context) => {
     const progress = await loadAssignmentProgress(
       authorized.supabase,
       offeringKey,
-      submission.data.taskId,
+      submission.data.assignmentKey,
     );
 
     let isCorrect: boolean;
     if (submission.data.type === "bookmark") {
       const bookmark = await setAssignmentBookmark(authorized.supabase, {
         offeringKey,
-        assignmentKey: submission.data.taskId,
+        assignmentKey: submission.data.assignmentKey,
         assignmentVersion: progress.assignmentVersion,
         subpartKey: submission.data.stepId,
         completed: true,
@@ -95,7 +95,7 @@ export const POST: APIRoute = async (context) => {
     const nextProgress = await loadAssignmentProgress(
       authorized.supabase,
       offeringKey,
-      submission.data.taskId,
+      submission.data.assignmentKey,
     );
     return jsonResponse({
       isCorrect,

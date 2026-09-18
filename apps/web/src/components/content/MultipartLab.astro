@@ -5,19 +5,19 @@ import { getMultipartChallenge } from "../../lib/challenges/repository";
 import { requireRouteContext } from "../../lib/middleware/request-state";
 
 interface Props {
-  taskId: string;
+  assignmentKey: string;
 }
 
-const { taskId } = Astro.props;
+const { assignmentKey } = Astro.props;
 const { offering } = requireRouteContext(Astro.locals.routeContext, "course");
-const challenge = getMultipartChallenge(offering.courseDefinitionKey, taskId);
+const challenge = getMultipartChallenge(offering.courseDefinitionKey, assignmentKey);
 ---
 
-<section class="task-island-anchor" data-task-id={taskId}>
+<section class="assignment-island-anchor" data-assignment-key={assignmentKey}>
   <CourseInteraction offeringKey={offering.offeringKey}>
     <MultipartLabIsland
       client:idle
-      {taskId}
+      {assignmentKey}
       {challenge}
       offeringKey={offering.offeringKey}
     />

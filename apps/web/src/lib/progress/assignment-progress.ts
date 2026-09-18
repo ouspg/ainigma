@@ -2,24 +2,39 @@ import { z } from "astro/zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CourseOfferingKey } from "../learning/identifiers";
 import type { Database } from "../supabase/database.types";
+import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
+import type { AssignmentProgress } from "./assignment-progress-contract";
 
-export type TaskProgressStatus = "not-started" | "in-progress" | "completed";
+type AssignmentProgressRow = PublicRpcRow<"get_my_assignment_progress">;
+type DatabaseProgressStatus = AssignmentProgressRow["progress_status"];
+type AssignmentCompletionSource = AssignmentProgressRow["completion_source"];
+type AssignmentSubpartType = AssignmentProgressRow["subpart_type"];
+type AssignmentSubmissionRow = PublicRpcRow<"submit_assignment_answer">;
 
-export interface TaskProgress {
-  assignmentId: string;
-  assignmentKey: string;
-  assignmentVersion: string;
-  completedSteps: string[];
-  status: TaskProgressStatus;
-}
+export type AssignmentVerdict = AssignmentSubmissionRow["verdict"];
 
-export const taskProgressSchema = z.object({
-  assignmentId: z.uuid(),
-  assignmentKey: z.string().min(1),
-  assignmentVersion: z.string().min(1),
-  completedSteps: z.array(z.string().min(1)),
-  status: z.enum(["not-started", "in-progress", "completed"]),
-});
+const assignmentCompletionSourceSchema = exhaustiveStringEnumSchema<AssignmentCompletionSource>()([
+  "bookmark",
+  "verification",
+  "manual_review",
+]);
+const assignmentSubpartTypeSchema = exhaustiveStringEnumSchema<AssignmentSubpartType>()([
+  "learner_answer",
+  "shared_answer",
+  "bookmark",
+]);
+const databaseProgressStatusSchema = exhaustiveStringEnumSchema<DatabaseProgressStatus>()([
+  "not_started",
+  "in_progress",
+  "completed",
+]);
+const assignmentVerdictSchema = exhaustiveStringEnumSchema<AssignmentVerdict>()([
+  "correct",
+  "incorrect",
+  "invalid_format",
+  "verifier_error",
+  "submitted_for_review",
+]);
 
 export interface SubmitAssignmentAnswerInput {
   assignmentId: string;
@@ -27,13 +42,6 @@ export interface SubmitAssignmentAnswerInput {
   idempotencyKey: string;
   subpartKey: string | null;
 }
-
-export type AssignmentVerdict =
-  | "correct"
-  | "incorrect"
-  | "invalid_format"
-  | "verifier_error"
-  | "submitted_for_review";
 
 export interface ExactFraction {
   numerator: string;
@@ -77,7 +85,7 @@ const assignmentProgressRowsSchema = z.array(
     assignment_key: z.string().min(1),
     assignment_version: z.string().min(1),
     subpart_key: z.string().min(1),
-    subpart_type: z.enum(["learner_answer", "shared_answer", "bookmark"]),
+    subpart_type: assignmentSubpartTypeSchema,
     required: z.boolean(),
     weight: z.number().int().nonnegative(),
     available_points_numerator: exactFractionComponentSchema,
@@ -85,11 +93,11 @@ const assignmentProgressRowsSchema = z.array(
     earned_points_numerator: exactFractionComponentSchema,
     earned_points_denominator: exactFractionDenominatorSchema,
     completed: z.boolean(),
-    completion_source: z.string().nullable(),
+    completion_source: assignmentCompletionSourceSchema.nullable(),
     bookmarked: z.boolean(),
     effective_deadline: z.string().nullable(),
     generation_locked: z.boolean(),
-    progress_status: z.enum(["not_started", "in_progress", "completed"]),
+    progress_status: databaseProgressStatusSchema,
     required_subparts_completed: z.number().int().nonnegative(),
     required_subparts_total: z.number().int().nonnegative(),
     earned_points_total_numerator: exactFractionComponentSchema,
@@ -105,13 +113,7 @@ const assignmentSubmissionRowsSchema = z.array(
     submission_id: z.uuid(),
     assignment_id: z.uuid(),
     subpart_key: z.string().min(1),
-    verdict: z.enum([
-      "correct",
-      "incorrect",
-      "invalid_format",
-      "verifier_error",
-      "submitted_for_review",
-    ]),
+    verdict: assignmentVerdictSchema,
     points_awarded_numerator: exactFractionComponentSchema,
     points_awarded_denominator: exactFractionDenominatorSchema,
     attempt_number: z.number().int().positive(),
@@ -146,7 +148,7 @@ function throwRpcError(error: { code: string; message: string }): never {
   throw new AssignmentRpcError(error.code, error.message, error);
 }
 
-function progressStatus(value: "not_started" | "in_progress" | "completed"): TaskProgressStatus {
+function progressStatus(value: DatabaseProgressStatus): AssignmentProgress["status"] {
   switch (value) {
     case "not_started":
       return "not-started";
@@ -167,7 +169,7 @@ export async function loadAssignmentProgress(
   supabase: SupabaseClient<Database>,
   offeringKey: CourseOfferingKey,
   assignmentKey: string,
-): Promise<TaskProgress> {
+): Promise<AssignmentProgress> {
   const { data, error } = await supabase.rpc("get_my_assignment_progress", {
     p_offering_key: offeringKey,
     p_assignment_key: assignmentKey,

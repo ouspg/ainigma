@@ -64,17 +64,19 @@ const definitions: CourseDefinition[] = courses.map(({ id: slug, data: overview 
       number: data.weekNumber,
       title: data.title,
       summary: data.summary,
-      tasks: entries
-        .flatMap(({ id: taskId, data }) =>
-          data.kind === "task" && taskId.startsWith(`${weekId}/`) ? [{ id: taskId, data }] : [],
+      assignments: entries
+        .flatMap(({ id: assignmentId, data }) =>
+          data.kind === "assignment" && assignmentId.startsWith(`${weekId}/`)
+            ? [{ id: assignmentId, data }]
+            : [],
         )
         .sort((a, b) => a.data.order - b.data.order)
-        .map(({ id: taskId, data: task }) => ({
-          slug: taskId.slice(`${weekId}/`.length),
-          title: task.navLabel ?? task.title,
-          summary: task.summary,
-          estimatedMinutes: task.estimatedMinutes,
-          points: task.points,
+        .map(({ id: assignmentId, data: assignment }) => ({
+          slug: assignmentId.slice(`${weekId}/`.length),
+          title: assignment.navLabel ?? assignment.title,
+          summary: assignment.summary,
+          estimatedMinutes: assignment.estimatedMinutes,
+          points: assignment.points,
         })),
     }));
   const pages = entries
@@ -98,7 +100,7 @@ const definitions: CourseDefinition[] = courses.map(({ id: slug, data: overview 
     draft: overview.draft,
     weeks,
     pages,
-    taskCount: weeks.reduce((count, week) => count + week.tasks.length, 0),
+    assignmentCount: weeks.reduce((count, week) => count + week.assignments.length, 0),
   };
 });
 

@@ -3,10 +3,10 @@ import { parseCourseOfferingKey } from "../learning/identifiers";
 import { loadChallengeProgress, submitChallenge } from "./client";
 
 const offeringKey = parseCourseOfferingKey("test-course-a-local");
-const taskId = "packet-triage";
+const assignmentKey = "packet-triage";
 const progress = {
   assignmentId: "70000000-0000-4000-8000-000000000001",
-  assignmentKey: taskId,
+  assignmentKey,
   assignmentVersion: "1.0.0",
   completedSteps: ["unusual-exchange"],
   status: "in-progress" as const,
@@ -25,7 +25,7 @@ describe("challenge API client", () => {
     let settled = false;
     const request = loadChallengeProgress(
       offeringKey,
-      taskId,
+      assignmentKey,
       () =>
         new Promise<Response>((resolve) => {
           resolveResponse = resolve;
@@ -44,7 +44,7 @@ describe("challenge API client", () => {
 
   it("turns a lost network connection into an unavailable result", async () => {
     await expect(
-      loadChallengeProgress(offeringKey, taskId, async () => {
+      loadChallengeProgress(offeringKey, assignmentKey, async () => {
         throw new TypeError("network offline");
       }),
     ).resolves.toBeNull();
@@ -52,7 +52,7 @@ describe("challenge API client", () => {
 
   it("turns an API error response into an unavailable result", async () => {
     await expect(
-      loadChallengeProgress(offeringKey, taskId, async () =>
+      loadChallengeProgress(offeringKey, assignmentKey, async () =>
         jsonResponse({ error: "activity_unavailable" }, 503),
       ),
     ).resolves.toBeNull();
@@ -65,7 +65,7 @@ describe("challenge API client", () => {
       offeringKey,
       {
         type: "step",
-        taskId,
+        assignmentKey,
         stepId: "application-protocol",
         value: "dns",
         idempotencyKey: "challenge-test-0001",

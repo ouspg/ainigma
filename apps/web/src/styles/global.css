@@ -887,11 +887,11 @@ a {
   padding-inline-start: var(--spacing-5);
 }
 
-.task-island-anchor {
+.assignment-island-anchor {
   scroll-margin-block-start: var(--spacing-12);
 }
 
-.task-island {
+.assignment-island {
   margin-block: var(--spacing-6);
 }
 

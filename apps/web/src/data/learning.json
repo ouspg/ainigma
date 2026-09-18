@@ -50,7 +50,7 @@
       "nextActivity": {
         "eyebrow": "Course B · Getting started",
         "title": "Test course B: Applied cryptography",
-        "description": "This course has not started yet. Its week and task files will be added when published.",
+        "description": "This course has not started yet. Its week and assignment files will be added when published.",
         "target": { "route": "course", "offeringKey": "test-course-b-local" },
         "estimatedMinutes": 0,
         "completedSteps": 0,
@@ -116,7 +116,7 @@
       "offeringKey": "test-course-a-local",
       "kind": "artifact",
       "title": "Packet analysis export is ready",
-      "description": "The report bundle from your latest task run is available for download.",
+      "description": "The report bundle from your latest assignment run is available for download.",
       "timeLabel": "18 minutes ago",
       "occurredAt": "2026-08-24T14:42:00+03:00",
       "target": {
@@ -133,7 +133,7 @@
       "offeringKey": "test-course-a-local",
       "kind": "instance",
       "title": "Forensics lab instance closed",
-      "description": "The instance reached its idle limit. You can open a new one from the task.",
+      "description": "The instance reached its idle limit. You can open a new one from the assignment.",
       "timeLabel": "47 minutes ago",
       "occurredAt": "2026-08-24T14:13:00+03:00",
       "target": {
@@ -150,7 +150,7 @@
       "offeringKey": "test-course-a-local",
       "kind": "attempt",
       "title": "Packet trace attempt accepted",
-      "description": "Your latest answer passed the task checks and was recorded.",
+      "description": "Your latest answer passed the assignment checks and was recorded.",
       "timeLabel": "2 hours ago",
       "occurredAt": "2026-08-24T13:00:00+03:00",
       "target": {

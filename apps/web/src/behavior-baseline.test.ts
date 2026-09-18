@@ -411,7 +411,7 @@ describe("endpoint behavior baseline", () => {
           headers: { ...crossOrigin, "Content-Type": "application/json" },
           body: JSON.stringify({
             type: "flag",
-            taskId: "investigation-flag",
+            assignmentKey: "investigation-flag",
             value: "answer",
             idempotencyKey: "request-1234",
           }),
@@ -517,7 +517,7 @@ describe("endpoint behavior baseline", () => {
       getChallenge,
       routes.courseChallenge.pattern,
       endpointContext(
-        `/api/courses/${offeringKey}/challenge?taskId=investigation-flag`,
+        `/api/courses/${offeringKey}/challenge?assignmentKey=investigation-flag`,
         { method: "GET" },
         { offering: offeringKey },
       ),
@@ -542,7 +542,7 @@ describe("endpoint behavior baseline", () => {
       getChallenge,
       routes.courseChallenge.pattern,
       endpointContext(
-        `/api/courses/${offeringKey}/challenge?taskId=investigation-flag`,
+        `/api/courses/${offeringKey}/challenge?assignmentKey=investigation-flag`,
         { method: "GET" },
         { offering: offeringKey },
       ),
@@ -565,7 +565,7 @@ describe("endpoint behavior baseline", () => {
           headers: { Origin: origin, "Content-Type": "application/json" },
           body: JSON.stringify({
             type: "flag",
-            taskId: "investigation-flag",
+            assignmentKey: "investigation-flag",
             value: "evidence",
             idempotencyKey: "request-1234",
           }),

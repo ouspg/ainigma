@@ -1,4 +1,5 @@
 import { courseRouteTargetPath, routes } from "../routes";
+import type { ActivityOutlineEntry } from "../markdown/satteri-activity-outline";
 import type {
   Announcement,
   CourseInfo,
@@ -63,10 +64,10 @@ function buildCourse(
   const weeks = definition.weeks.map((week) => ({
     ...week,
     href: routes.courseWeek.path({ offeringKey: offering.offeringKey, week: week.slug }),
-    tasks: week.tasks.map((task) => ({
-      ...task,
+    assignments: week.assignments.map((assignment) => ({
+      ...assignment,
       href: routes.courseAssignment.path({
-        assignment: task.slug,
+        assignment: assignment.slug,
         offeringKey: offering.offeringKey,
         week: week.slug,
       }),
@@ -95,7 +96,7 @@ function buildCourse(
     tone: definition.tone,
     weeks,
     pages,
-    taskCount: definition.taskCount,
+    assignmentCount: definition.assignmentCount,
     ...(snapshot
       ? {
           learner: {
@@ -289,11 +290,6 @@ export interface HeadingInfo {
 }
 
 export interface OutlineSection extends HeadingInfo {
-  activityIds: string[];
-}
-
-interface ActivityOutlineEntry {
-  headingIndex: number;
   activityIds: string[];
 }
 

@@ -129,7 +129,7 @@ export const en = {
     emptyDescription: "These events remain available in your activity history.",
     historyTitle: "Activity history",
     historyDescription:
-      "A lasting record of task attempts, grading, generated artifacts, and lab instance events across your courses.",
+      "A lasting record of assignment attempts, grading, generated artifacts, and lab instance events across your courses.",
     eventList: "Learner activity",
     kind: {
       attempt: "Task attempt",

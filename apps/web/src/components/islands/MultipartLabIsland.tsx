@@ -9,24 +9,24 @@ import { Text } from "@astryxdesign/core/Text";
 import { createIdempotencyKey, submitChallenge } from "../../lib/challenges/client";
 import type { MultipartChallengeData } from "../../lib/challenges/types";
 import type { CourseOfferingKey } from "../../lib/learning/identifiers";
-import { useTaskProgress } from "../../lib/progress/use-task-progress";
-import TaskIsland from "./TaskIsland";
+import { useAssignmentProgress } from "../../lib/progress/use-assignment-progress";
+import AssignmentIsland from "./AssignmentIsland";
 
 interface Props {
-  taskId: string;
+  assignmentKey: string;
   challenge: MultipartChallengeData;
   offeringKey: CourseOfferingKey;
 }
 
-export default function MultipartLabIsland({ taskId, challenge, offeringKey }: Props) {
+export default function MultipartLabIsland({ assignmentKey, challenge, offeringKey }: Props) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<Record<string, { isCorrect: boolean; message: string }>>(
     {},
   );
   const [submittingStep, setSubmittingStep] = useState<string | null>(null);
-  const { progress, isLoading, hasError, refresh, updateProgress } = useTaskProgress(
+  const { progress, isLoading, hasError, refresh, updateProgress } = useAssignmentProgress(
     offeringKey,
-    taskId,
+    assignmentKey,
   );
   const submissionKeysRef = useRef<Record<string, string>>({});
   const completedIds = new Set(progress?.completedSteps ?? []);
@@ -57,7 +57,7 @@ export default function MultipartLabIsland({ taskId, challenge, offeringKey }: P
     setSubmittingStep(step.id);
     const evaluation = await submitChallenge(offeringKey, {
       type: "step",
-      taskId,
+      assignmentKey,
       stepId: step.id,
       value: values[step.id] ?? "",
       idempotencyKey: getSubmissionKey(step.id),
@@ -86,7 +86,7 @@ export default function MultipartLabIsland({ taskId, challenge, offeringKey }: P
     setSubmittingStep(step.id);
     const evaluation = await submitChallenge(offeringKey, {
       type: "bookmark",
-      taskId,
+      assignmentKey,
       stepId: step.id,
       idempotencyKey: getSubmissionKey(step.id),
     });
@@ -108,7 +108,7 @@ export default function MultipartLabIsland({ taskId, challenge, offeringKey }: P
   };
 
   return (
-    <TaskIsland
+    <AssignmentIsland
       eyebrow="Guided analysis"
       title={challenge.title}
       description={challenge.description}
@@ -220,6 +220,6 @@ export default function MultipartLabIsland({ taskId, challenge, offeringKey }: P
           </VStack>
         );
       })}
-    </TaskIsland>
+    </AssignmentIsland>
   );
 }

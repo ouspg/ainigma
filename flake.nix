@@ -91,6 +91,7 @@
         ainigma-front = nixpkgs.lib.nixosSystem {
           inherit system;
           modules = cscPoutaModules ++ [
+            sops-nix.nixosModules.sops
             ./infra/nix/hosts/ainigma-front.nix
           ];
         };

@@ -31,6 +31,8 @@
     "supabase:start": "npx --no-install supabase start",
     "supabase:status": "npx --no-install supabase status",
     "supabase:reset": "npm run supabase:fixtures && npx --no-install supabase db reset --local --yes",
+    "supabase:assignment-fixtures": "psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/assignment-seed.sql",
+    "supabase:reset:assignments": "npm run supabase:reset && npm run supabase:assignment-fixtures",
     "supabase:test:db": "npx --no-install supabase test db --local",
     "supabase:migrations:list": "npx --no-install supabase migration list --local",
     "supabase:schema:sync": "npx --no-install supabase db schema declarative sync --no-apply --strict-coverage",

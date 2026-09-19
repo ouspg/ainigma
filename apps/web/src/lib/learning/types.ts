@@ -10,13 +10,9 @@ import type {
 
 export type { CourseStatus, CourseTone } from "./course-grammar";
 
-export const agendaItemTypes = ["lab", "reading", "setup"] as const;
-export const agendaStatuses = ["todo", "in-progress", "completed"] as const;
-export const activityKinds = ["attempt", "grading", "artifact", "instance"] as const;
-
-export type AgendaItemType = (typeof agendaItemTypes)[number];
-export type AgendaStatus = (typeof agendaStatuses)[number];
-export type ActivityKind = (typeof activityKinds)[number];
+export type AgendaItemType = "lab" | "reading" | "setup";
+export type AgendaStatus = "todo" | "in-progress" | "completed";
+export type ActivityKind = "attempt" | "grading" | "artifact" | "instance";
 
 interface CourseOverviewFields {
   code: string;
@@ -26,19 +22,26 @@ interface CourseOverviewFields {
 }
 
 export interface CourseSchedule {
-  startDate: string;
-  endDate: string;
+  startDate: string | null;
+  endDate: string | null;
 }
 
-interface AssignmentDefinition {
+interface WeekContentDefinition {
   slug: string;
   title: string;
   summary: string;
   estimatedMinutes: number;
+}
+
+interface AssignmentDefinition extends WeekContentDefinition {
   points: number;
 }
 
 export interface AssignmentInfo extends AssignmentDefinition {
+  href: AppPath;
+}
+
+export interface ReadingInfo extends WeekContentDefinition {
   href: AppPath;
 }
 
@@ -48,6 +51,7 @@ interface WeekDefinition {
   title: string;
   summary: string;
   assignments: readonly AssignmentDefinition[];
+  readings: readonly WeekContentDefinition[];
 }
 
 interface PageDefinition {
@@ -68,9 +72,10 @@ export interface CourseDefinition extends CourseOverviewFields {
   assignmentCount: number;
 }
 
-export interface WeekInfo extends Omit<WeekDefinition, "assignments"> {
+export interface WeekInfo extends Omit<WeekDefinition, "assignments" | "readings"> {
   href: AppPath;
   assignments: readonly AssignmentInfo[];
+  readings: readonly ReadingInfo[];
 }
 
 export interface CoursePageInfo extends PageDefinition {
@@ -131,7 +136,7 @@ export interface Announcement {
   id: string;
   offeringKey: CourseOfferingKey;
   title: string;
-  timeLabel: string;
+  publishedAt: string;
   href: AppPath;
 }
 
@@ -155,11 +160,8 @@ export interface StudentProfile {
 
 export interface AcademicTerm {
   label: string;
-  dateLabel: string;
+  date: string;
   currentWeek: number;
-  weekCount: number;
-  completedActivities: number;
-  totalActivities: number;
 }
 
 export interface LearningWorkspace {

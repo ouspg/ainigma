@@ -4,14 +4,12 @@ import { getLocale } from "../i18n";
 import { requestPipelineState, type ViewerLoadState } from "../middleware/request-state";
 import { routes, type AppPageRouteMatch } from "../routes";
 import { createServerSupabaseClient } from "../supabase/server";
-import {
-  getCourseAccessState,
-  listCourseAccessRequests,
-  listCourseMemberships,
-} from "./course-access";
+import { getCourseAccessState, listCourseAccessRequests } from "./course-access";
 import { loadStudentProfile } from "./profile";
 import { loadCourseCatalogForRequest } from "./public-course-catalog-cache";
+import { loadLearningSnapshot } from "../learning/repository";
 import { safeNextPath, signInPath } from "./redirects";
+import { loadVerifiedUserId } from "./viewer";
 
 type LoadedViewer = Extract<ViewerLoadState, { kind: "loaded" }>;
 type PublicRouteContextLoader = (
@@ -127,17 +125,17 @@ async function loadLearnerContext(
     () =>
       Promise.all([
         loadStudentProfile(viewer.supabase),
-        listCourseMemberships(viewer.supabase),
         loadCourseCatalogForRequest(viewer.supabase, context.request, userId),
+        loadLearningSnapshot(viewer.supabase),
       ]),
   );
   if ("response" in accountData) return accountData.response;
-  const [profile, memberships, availableOfferings] = accountData.value;
+  const [profile, availableOfferings, learning] = accountData.value;
   context.locals.routeContext = {
     kind: "learner",
     viewer: viewer.viewer,
     profile,
-    memberships,
+    learning,
     offerings: availableOfferings,
   };
   return null;
@@ -180,18 +178,22 @@ async function loadPublicCourseContext(
     () =>
       Promise.all([
         loadStudentProfile(viewer.supabase),
-        listCourseMemberships(viewer.supabase),
         listCourseAccessRequests(viewer.supabase),
+        loadLearningSnapshot(viewer.supabase),
       ]),
   );
   if ("response" in courseAccess) return courseAccess.response;
-  const [profile, memberships, accessRequests] = courseAccess.value;
+  const [profile, accessRequests, learning] = courseAccess.value;
   context.locals.routeContext = {
     kind: "course",
     viewer: viewer.viewer,
-    accessState: getCourseAccessState(memberships, accessRequests, route.params.offeringKey),
+    accessState: getCourseAccessState(
+      learning.courseOfferings,
+      accessRequests,
+      route.params.offeringKey,
+    ),
     profile,
-    memberships,
+    learning,
     offering: availableOffering,
     offerings: catalog.value,
   };
@@ -227,21 +229,22 @@ export const loadViewer = defineMiddleware(async (context, next) => {
   }
 
   const supabase = createServerSupabaseClient(context);
-  const { data, error } = await supabase.auth.getClaims();
-  const userId = error ? undefined : data?.claims?.sub;
-
-  if (error) {
-    console.warn("[ainigma supabase]", {
-      event: "supabase.auth.get_claims.error",
+  let userId: string | null;
+  try {
+    userId = await loadVerifiedUserId(supabase);
+  } catch (error) {
+    console.error("[ainigma supabase]", {
+      event: "supabase.auth.verify.error",
       trace_id: context.locals.traceId,
       error,
     });
+    return rewriteToStatus(context, 503);
   }
 
   state.viewer = {
     kind: "loaded",
     supabase,
-    viewer: userId ? { kind: "authenticated", userId } : { kind: "anonymous" },
+    viewer: userId === null ? { kind: "anonymous" } : { kind: "authenticated", userId },
   };
   return next();
 });

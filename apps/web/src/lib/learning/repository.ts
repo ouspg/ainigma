@@ -1,136 +1,132 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "astro/zod";
-import rawLearning from "../../data/learning.json";
-import { coursePageNameSchema, courseStatusSchema } from "./course-grammar";
-import { type CourseOfferingKey } from "./identifiers";
+import type { CourseOfferingReference } from "../auth/course-access";
+import type { Database } from "../supabase/database.types";
+import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
+import type { CourseOfferingKey } from "./identifiers";
 import {
   courseDefinitionKeySchema,
   courseDefinitionReleaseIdSchema,
   courseOfferingKeySchema,
 } from "./identifier-schemas";
-import { activityKinds, agendaItemTypes, agendaStatuses } from "./types";
+import type { CourseStatus } from "./types";
 
-const courseRouteTargetSchema = z.discriminatedUnion("route", [
-  z.object({ route: z.literal("course"), offeringKey: courseOfferingKeySchema }),
-  z.object({
-    route: z.literal("coursePage"),
-    offeringKey: courseOfferingKeySchema,
-    page: coursePageNameSchema,
-  }),
-  z.object({
-    route: z.literal("courseWeek"),
-    offeringKey: courseOfferingKeySchema,
-    week: z.string().min(1),
-  }),
-  z.object({
-    route: z.literal("courseAssignment"),
-    assignment: z.string().min(1),
-    offeringKey: courseOfferingKeySchema,
-    week: z.string().min(1),
-  }),
+type DatabaseProgressStatus = PublicRpcRow<"get_my_course_progress">["progress_status"];
+
+const databaseProgressStatusSchema = exhaustiveStringEnumSchema<DatabaseProgressStatus>()([
+  "not_started",
+  "in_progress",
+  "completed",
 ]);
+const fractionPartSchema = z.string().regex(/^(0|[1-9]\d*)$/);
+const positiveFractionPartSchema = z.string().regex(/^[1-9]\d*$/);
 
-const nextActivitySchema = z.object({
-  eyebrow: z.string().min(1),
-  title: z.string().min(1),
-  description: z.string().min(1),
-  target: courseRouteTargetSchema,
-  estimatedMinutes: z.number().int().nonnegative(),
-  completedSteps: z.number().int().nonnegative(),
-  totalSteps: z.number().int().positive(),
-  savedLabel: z.string().min(1),
-});
-
-const linkedCourseItemSchema = {
-  offeringKey: courseOfferingKeySchema,
-  target: courseRouteTargetSchema,
-};
-
-const learningSchema = z.object({
-  term: z.object({
-    label: z.string().min(1),
-    dateLabel: z.string().min(1),
-    currentWeek: z.number().int().positive(),
-    weekCount: z.number().int().positive(),
-    completedActivities: z.number().int().nonnegative(),
-    totalActivities: z.number().int().positive(),
-  }),
-  courseOfferings: z.record(
-    courseOfferingKeySchema,
-    z.object({
-      courseDefinitionKey: courseDefinitionKeySchema,
-      courseDefinitionReleaseId: courseDefinitionReleaseIdSchema,
-      startDate: z.iso.date(),
-      endDate: z.iso.date(),
-      progress: z.number().min(0).max(100),
-      status: courseStatusSchema,
-      earnedPoints: z.number().nonnegative(),
-      availablePoints: z.number().nonnegative(),
-      weekStatuses: z.record(z.string(), courseStatusSchema),
-      nextActivity: nextActivitySchema,
-    }),
-  ),
-  agenda: z.array(
-    z.object({
-      id: z.string().min(1),
-      ...linkedCourseItemSchema,
-      type: z.enum(agendaItemTypes),
-      title: z.string().min(1),
-      supporting: z.string().min(1),
-      dueLabel: z.string().min(1),
-      status: z.enum(agendaStatuses),
-    }),
-  ),
-  activity: z.array(
-    z.object({
-      id: z.string().min(1),
-      ...linkedCourseItemSchema,
-      kind: z.enum(activityKinds),
-      title: z.string().min(1),
-      description: z.string().min(1),
-      timeLabel: z.string().min(1),
-      occurredAt: z.iso.datetime({ offset: true }),
-      isUnread: z.boolean(),
-      isRecent: z.boolean(),
+const workspaceResponseSchema = z.strictObject({
+  as_of: z.iso.datetime({ offset: true }),
+  courses: z.array(
+    z.strictObject({
+      offering_key: courseOfferingKeySchema,
+      course_definition_key: courseDefinitionKeySchema,
+      course_definition_release_id: courseDefinitionReleaseIdSchema,
+      starts_at: z.iso.datetime({ offset: true }).nullable(),
+      ends_at: z.iso.datetime({ offset: true }).nullable(),
+      required_activities_completed: z.number().int().nonnegative(),
+      required_activities_total: z.number().int().nonnegative(),
+      earned_points_numerator: fractionPartSchema,
+      earned_points_denominator: positiveFractionPartSchema,
+      available_points_numerator: fractionPartSchema,
+      available_points_denominator: positiveFractionPartSchema,
+      progress_percent: z.number().int().min(0).max(100).nullable(),
+      progress_status: databaseProgressStatusSchema,
     }),
   ),
   announcements: z.array(
-    z.object({
-      id: z.string().min(1),
-      ...linkedCourseItemSchema,
-      title: z.string().min(1),
-      timeLabel: z.string().min(1),
+    z.strictObject({
+      id: z.uuid(),
+      offering_key: courseOfferingKeySchema,
+      title: z.string().trim().min(1).max(240),
+      published_at: z.iso.datetime({ offset: true }),
     }),
   ),
+  // Reserved arrays fail closed until their durable event projections exist.
+  agenda: z.array(z.never()),
+  activity: z.array(z.never()),
 });
 
-export type LearningSnapshot = z.infer<typeof learningSchema>;
-type CourseOfferingSnapshot = LearningSnapshot["courseOfferings"][CourseOfferingKey];
-
-export interface LearningRepository {
-  getSnapshot(): Promise<LearningSnapshot>;
-  getCourseOfferingSnapshot(
-    offeringKey: CourseOfferingKey,
-  ): Promise<CourseOfferingSnapshot | undefined>;
+export interface CourseOfferingSnapshot extends CourseOfferingReference {
+  readonly startDate: string | null;
+  readonly endDate: string | null;
+  readonly progress: number;
+  readonly status: CourseStatus;
+  readonly earnedPoints: number;
+  readonly availablePoints: number;
+  readonly completedActivities: number;
+  readonly totalActivities: number;
 }
 
-const learningSnapshot = learningSchema.parse(rawLearning);
+export interface LearningAnnouncementSnapshot {
+  readonly id: string;
+  readonly offeringKey: CourseOfferingKey;
+  readonly title: string;
+  readonly publishedAt: string;
+}
 
-/** JSON-backed application data source. Replace this module with a Supabase
- * repository later; consumers should use these functions, not import JSON. */
-export const learningRepository: LearningRepository = {
-  async getSnapshot() {
-    return learningSnapshot;
-  },
+export interface LearningSnapshot {
+  readonly asOf: string;
+  readonly courseOfferings: readonly CourseOfferingSnapshot[];
+  readonly announcements: readonly LearningAnnouncementSnapshot[];
+}
 
-  async getCourseOfferingSnapshot(offeringKey) {
-    return learningSnapshot.courseOfferings[offeringKey];
-  },
-};
+function courseStatus(status: DatabaseProgressStatus): CourseStatus {
+  switch (status) {
+    case "not_started":
+      return "not-started";
+    case "in_progress":
+      return "in-progress";
+    case "completed":
+      return "completed";
+  }
+}
 
-export const getLearningSnapshot = (): Promise<LearningSnapshot> =>
-  learningRepository.getSnapshot();
+function fraction(numerator: string, denominator: string): number {
+  const value = Number(numerator) / Number(denominator);
+  if (!Number.isFinite(value)) throw new Error("Learning workspace returned invalid points.");
+  return value;
+}
 
-export const getCourseOfferingSnapshot = (
-  offeringKey: CourseOfferingKey,
-): Promise<CourseOfferingSnapshot | undefined> =>
-  learningRepository.getCourseOfferingSnapshot(offeringKey);
+export function parseLearningSnapshot(data: unknown): LearningSnapshot {
+  const result = workspaceResponseSchema.parse(data);
+  return {
+    asOf: result.as_of,
+    courseOfferings: result.courses.map((course) => ({
+      offeringKey: course.offering_key,
+      courseDefinitionKey: course.course_definition_key,
+      courseDefinitionReleaseId: course.course_definition_release_id,
+      startDate: course.starts_at,
+      endDate: course.ends_at,
+      progress: course.progress_percent ?? 0,
+      status: courseStatus(course.progress_status),
+      earnedPoints: fraction(course.earned_points_numerator, course.earned_points_denominator),
+      availablePoints: fraction(
+        course.available_points_numerator,
+        course.available_points_denominator,
+      ),
+      completedActivities: course.required_activities_completed,
+      totalActivities: course.required_activities_total,
+    })),
+    announcements: result.announcements.map((announcement) => ({
+      id: announcement.id,
+      offeringKey: announcement.offering_key,
+      title: announcement.title,
+      publishedAt: announcement.published_at,
+    })),
+  };
+}
+
+export async function loadLearningSnapshot(
+  supabase: SupabaseClient<Database>,
+): Promise<LearningSnapshot> {
+  const { data, error } = await supabase.rpc("get_my_learning_workspace");
+  if (error) throw new Error("Unable to load the learning workspace.", { cause: error });
+  return parseLearningSnapshot(data);
+}

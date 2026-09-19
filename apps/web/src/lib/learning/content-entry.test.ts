@@ -7,10 +7,13 @@ describe("course content entry ids", () => {
     expect(canonicalCourseEntryId("test-course-a/week-01/index.md")).toBe("test-course-a/week-01");
   });
 
-  it("keeps concrete page, assignment, and route ids canonical", () => {
+  it("keeps concrete page, assignment, and nested reading ids canonical", () => {
     expect(canonicalCourseEntryId("/test-course-a/materials.mdx/")).toBe("test-course-a/materials");
     expect(canonicalCourseEntryId("test-course-a/week-01/packet-traces")).toBe(
       "test-course-a/week-01/packet-traces",
+    );
+    expect(canonicalCourseEntryId("test-course-a/week-01/readings/packet-format.md")).toBe(
+      "test-course-a/week-01/readings/packet-format",
     );
   });
 });

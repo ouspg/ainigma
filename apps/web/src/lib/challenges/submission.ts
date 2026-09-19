@@ -1,25 +1,35 @@
 import { z } from "astro/zod";
 
+const utf8 = new TextEncoder();
+const assignmentKeySchema = z.string().regex(/^[a-z][a-z0-9_-]{2,127}$/);
+const subpartKeySchema = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
+const idempotencyKeySchema = z.string().regex(/^\S{8,128}$/);
+const answerSchema = z
+  .string()
+  .max(65_536)
+  .refine((value) => utf8.encode(value).byteLength <= 65_536, "Answer exceeds 65536 bytes");
+
 export const challengeSubmissionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("flag"),
-    assignmentKey: z.string().min(1),
-    value: z.string(),
-    idempotencyKey: z.string().min(8).max(128),
+    assignmentKey: assignmentKeySchema,
+    value: answerSchema,
+    idempotencyKey: idempotencyKeySchema,
   }),
   z.object({
     type: z.literal("step"),
-    assignmentKey: z.string().min(1),
-    stepId: z.string().min(1),
-    value: z.string(),
-    idempotencyKey: z.string().min(8).max(128),
+    assignmentKey: assignmentKeySchema,
+    stepId: subpartKeySchema,
+    value: answerSchema,
+    idempotencyKey: idempotencyKeySchema,
   }),
   z.object({
     type: z.literal("bookmark"),
-    assignmentKey: z.string().min(1),
-    stepId: z.string().min(1),
-    idempotencyKey: z.string().min(8).max(128),
+    assignmentKey: assignmentKeySchema,
+    stepId: subpartKeySchema,
+    idempotencyKey: idempotencyKeySchema,
   }),
 ]);
 
+export { assignmentKeySchema };
 export type ChallengeSubmission = z.infer<typeof challengeSubmissionSchema>;

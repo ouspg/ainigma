@@ -1,6 +1,11 @@
 import { getLocale, getMessages, type Locale } from "../i18n";
 import type { CourseRouteContext } from "../middleware/request-state";
-import { courseRouteTargetPath, type AppPath, type CoursePageName } from "../routes";
+import {
+  courseRouteTargetPath,
+  parseCourseWeekContentSubpath,
+  type AppPath,
+  type CoursePageName,
+} from "../routes";
 import { loadCourseContentPageData, type CourseContentPageData } from "./course-content";
 import type { CourseEntryKind } from "./course-manifest";
 import type { CourseInfo, WeekInfo } from "./types";
@@ -89,7 +94,20 @@ export async function loadWeekReadingContent(
   };
 }
 
-export async function loadAssignmentReadingContent(
+export async function loadWeekContentReadingContent(
+  context: CourseRouteContext,
+  weekSlug: string,
+  contentPath: string,
+  currentLocale: string | undefined,
+) {
+  const location = parseCourseWeekContentSubpath(contentPath);
+  if (!location) return null;
+  return location.kind === "reading"
+    ? loadReadingContent(context, weekSlug, location.slug, currentLocale)
+    : loadAssignmentContent(context, weekSlug, location.slug, currentLocale);
+}
+
+async function loadAssignmentContent(
   context: CourseRouteContext,
   weekSlug: string,
   assignmentSlug: string,
@@ -109,6 +127,7 @@ export async function loadAssignmentReadingContent(
   const assignmentIndex = week.assignments.findIndex((assignment) =>
     content.entry.id.endsWith(`/${assignment.slug}`),
   );
+  if (assignmentIndex < 0) return null;
   const previousAssignment =
     assignmentIndex > 0 ? week.assignments[assignmentIndex - 1] : undefined;
   const nextAssignment = assignmentIndex >= 0 ? week.assignments[assignmentIndex + 1] : undefined;
@@ -125,6 +144,45 @@ export async function loadAssignmentReadingContent(
       ...(nextAssignment
         ? { next: { href: nextAssignment.href, label: nextAssignment.title } }
         : {}),
+    }),
+  };
+}
+
+async function loadReadingContent(
+  context: CourseRouteContext,
+  weekSlug: string,
+  readingSlug: string,
+  currentLocale: string | undefined,
+) {
+  const content = await loadCourseContentPageData(
+    context,
+    (course) => `${course.courseDefinitionSlug}/${weekSlug}/readings/${readingSlug}`,
+    "reading",
+  );
+  if (!content) return null;
+
+  const { course } = content.page;
+  const week = course.weeks.find((candidate) => candidate.slug === weekSlug);
+  if (!week) throw new Error(`Missing week manifest for reading: ${content.entry.id}`);
+
+  const readingIndex = week.readings.findIndex((reading) =>
+    content.entry.id.endsWith(`/readings/${reading.slug}`),
+  );
+  if (readingIndex < 0) return null;
+
+  const previousReading = readingIndex > 0 ? week.readings[readingIndex - 1] : undefined;
+  const nextReading = week.readings[readingIndex + 1];
+  const locale = getLocale(currentLocale);
+  return {
+    Content: content.Content,
+    ...courseReadingPageProps(content, locale, {
+      currentPath: week.readings[readingIndex]?.href ?? week.href,
+      eyebrow: readingEyebrow(course, week, readingIndex, locale),
+      meta: readingMeta(content.entry.data.estimatedMinutes, locale),
+      previous: previousReading
+        ? { href: previousReading.href, label: previousReading.title }
+        : { href: week.href, label: weekOverviewLabel(week, locale) },
+      ...(nextReading ? { next: { href: nextReading.href, label: nextReading.title } } : {}),
     }),
   };
 }
@@ -189,15 +247,34 @@ export function activityEyebrow(
   return `${course.code} · ${copy.week} ${week.number} · ${copy.activity} ${assignmentIndex + 1}`;
 }
 
+export function readingEyebrow(
+  course: CourseInfo,
+  week: WeekInfo,
+  readingIndex: number,
+  locale: Locale,
+): string {
+  const copy = getMessages(locale).course;
+  return `${course.code} · ${copy.week} ${week.number} · ${copy.reading} ${readingIndex + 1}`;
+}
+
 export function weekActivityMeta(week: WeekInfo, locale: Locale): string[] {
   const copy = getMessages(locale).course;
-  const label = week.assignments.length === 1 ? copy.activity : copy.activities;
-  return [`${week.assignments.length} ${label}`];
+  const activityLabel = week.assignments.length === 1 ? copy.activity : copy.activities;
+  const readingLabel = week.readings.length === 1 ? copy.reading : copy.readings;
+  return [
+    `${week.assignments.length} ${activityLabel}`,
+    ...(week.readings.length > 0 ? [`${week.readings.length} ${readingLabel}`] : []),
+  ];
 }
 
 export function assignmentMeta(estimatedMinutes: number, points: number, locale: Locale): string[] {
   const copy = getMessages(locale).course;
   return [`${estimatedMinutes} ${copy.minutes}`, `${points} ${copy.pointsUnit}`];
+}
+
+export function readingMeta(estimatedMinutes: number, locale: Locale): string[] {
+  const copy = getMessages(locale);
+  return [`${estimatedMinutes} ${copy.course.minutes}`, copy.reading.material];
 }
 
 export function startAssignmentLink(week: WeekInfo, locale: Locale) {

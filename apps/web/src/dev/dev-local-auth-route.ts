@@ -1,13 +1,14 @@
 import type { APIRoute } from "astro";
 import { safeNextPath } from "../lib/auth/redirects";
 import { markPrivateNoStore } from "../lib/http/response-cache";
+import { requireSameOriginRequest } from "../lib/http/endpoint";
 import { routes } from "../lib/routes";
 import { isLocalAuthEnabled } from "./dev-local-auth";
 import { createLocalSupabaseAdmin, getLocalAuthPersona } from "./dev-local-auth-server";
 
 export const prerender = false;
 
-export const GET: APIRoute = async ({ redirect, request }) => {
+export const POST: APIRoute = async ({ redirect, request }) => {
   const requestUrl = new URL(request.url);
   const isLoopbackHost = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(requestUrl.hostname);
 
@@ -15,7 +16,17 @@ export const GET: APIRoute = async ({ redirect, request }) => {
     return markPrivateNoStore(new Response("Not found", { status: 404 }));
   }
 
-  const persona = getLocalAuthPersona(requestUrl.searchParams.get("persona"));
+  const originError = requireSameOriginRequest(request);
+  if (originError) return markPrivateNoStore(originError);
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return markPrivateNoStore(new Response("Invalid local auth request.", { status: 400 }));
+  }
+  const personaKey = form.get("persona");
+  const persona = getLocalAuthPersona(typeof personaKey === "string" ? personaKey : null);
   if (!persona) {
     return markPrivateNoStore(new Response("Unknown local auth persona.", { status: 400 }));
   }
@@ -33,7 +44,8 @@ export const GET: APIRoute = async ({ redirect, request }) => {
     }
 
     const callback = new URL(routes.authCallback.path(), requestUrl.origin);
-    callback.searchParams.set("next", safeNextPath(requestUrl.searchParams.get("next")));
+    const next = form.get("next");
+    callback.searchParams.set("next", safeNextPath(typeof next === "string" ? next : null));
     callback.searchParams.set("token_hash", data.properties.hashed_token);
     callback.searchParams.set("type", "magiclink");
     return markPrivateNoStore(redirect(`${callback.pathname}${callback.search}`));

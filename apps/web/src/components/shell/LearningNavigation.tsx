@@ -11,7 +11,7 @@ import {
 import { Text } from "@astryxdesign/core/Text";
 import { TopNavHeading } from "@astryxdesign/core/TopNav";
 import { useTranslator } from "@astryxdesign/core/i18n";
-import { Bell, BookOpenCheck, Home, Megaphone } from "lucide-react";
+import { Bell, BookOpen, BookOpenCheck, Home, Megaphone } from "lucide-react";
 import { getMessages, type Locale } from "../../lib/i18n";
 import { CourseMark } from "../../lib/learning/course-icons";
 import {
@@ -33,7 +33,9 @@ interface Props {
 
 function LearningNavigationContent({ currentPath, courses, isAuthenticated, locale }: Props) {
   const translateAstryx = useTranslator();
-  const copy = getMessages(locale).navigation;
+  const messages = getMessages(locale);
+  const copy = messages.navigation;
+  const courseCopy = messages.course;
   const hasMemberCourses = courses.some((course) => course.learner);
   const [isSidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isMobileNavOpen, setMobileNavOpen] = useState(false);
@@ -60,6 +62,22 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
   useEffect(() => {
     setExpandedWeekKey(activeWeekKey);
   }, [activeWeekKey]);
+
+  const activeReadingGroupKey = courses
+    .flatMap((course) =>
+      course.weeks.map((week) => ({
+        key: `${course.offeringKey}/${week.slug}/readings`,
+        isActive: week.readings.some((reading) => reading.href === currentPath),
+      })),
+    )
+    .find(({ isActive }) => isActive)?.key;
+  const [expandedReadingGroupKey, setExpandedReadingGroupKey] = useState<string | undefined>(
+    activeReadingGroupKey,
+  );
+
+  useEffect(() => {
+    setExpandedReadingGroupKey(activeReadingGroupKey);
+  }, [activeReadingGroupKey]);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 1024px)");
@@ -142,38 +160,69 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
                 size="sm"
               />
             ))}
-            {course.weeks.map((week) => (
-              <SideNavItem
-                {...(week.assignments.length > 0
-                  ? {
-                      collapsible: {
-                        isCollapsed: expandedWeekKey !== `${course.offeringKey}/${week.slug}`,
+            {course.weeks.map((week) => {
+              const weekKey = `${course.offeringKey}/${week.slug}`;
+              const readingGroupKey = `${weekKey}/readings`;
+              const hasWeekContent = week.assignments.length > 0 || week.readings.length > 0;
+              const isReadingActive = week.readings.some((reading) => reading.href === currentPath);
+
+              return (
+                <SideNavItem
+                  {...(hasWeekContent
+                    ? {
+                        collapsible: {
+                          isCollapsed: expandedWeekKey !== weekKey,
+                          onCollapsedChange: (isCollapsed) =>
+                            setExpandedWeekKey(isCollapsed ? undefined : weekKey),
+                        },
+                      }
+                    : {})}
+                  href={localizedPath(locale, week.href)}
+                  isSelected={currentPath === week.href}
+                  key={week.slug}
+                  label={`${courseCopy.week} ${week.number} · ${week.title}`}
+                  size="sm"
+                >
+                  {week.assignments.map((assignment) => (
+                    <SideNavItem
+                      href={localizedPath(locale, assignment.href)}
+                      isSelected={currentPath === assignment.href}
+                      key={assignment.slug}
+                      label={assignment.title}
+                      size="sm"
+                    />
+                  ))}
+                  {week.readings.length > 0 ? (
+                    <SideNavItem
+                      collapsible={{
+                        isCollapsed: expandedReadingGroupKey !== readingGroupKey,
                         onCollapsedChange: (isCollapsed) =>
-                          setExpandedWeekKey(
-                            isCollapsed ? undefined : `${course.offeringKey}/${week.slug}`,
-                          ),
-                      },
-                    }
-                  : {})}
-                href={localizedPath(locale, week.href)}
-                isSelected={currentPath === week.href}
-                key={week.slug}
-                label={`Week ${week.number} · ${week.title}`}
-                size="sm"
-              >
-                {week.assignments.length > 0
-                  ? week.assignments.map((assignment) => (
-                      <SideNavItem
-                        href={localizedPath(locale, assignment.href)}
-                        isSelected={currentPath === assignment.href}
-                        key={assignment.slug}
-                        label={assignment.title}
-                        size="sm"
-                      />
-                    ))
-                  : undefined}
-              </SideNavItem>
-            ))}
+                          setExpandedReadingGroupKey(isCollapsed ? undefined : readingGroupKey),
+                      }}
+                      endContent={
+                        <Text type="supporting" color="secondary" hasTabularNumbers>
+                          {week.readings.length}
+                        </Text>
+                      }
+                      icon={BookOpen}
+                      isSelected={isReadingActive}
+                      label={copy.readingMaterials}
+                      size="sm"
+                    >
+                      {week.readings.map((reading) => (
+                        <SideNavItem
+                          href={localizedPath(locale, reading.href)}
+                          isSelected={currentPath === reading.href}
+                          key={reading.slug}
+                          label={reading.title}
+                          size="sm"
+                        />
+                      ))}
+                    </SideNavItem>
+                  ) : null}
+                </SideNavItem>
+              );
+            })}
           </>
         ) : null}
       </SideNavItem>
@@ -219,6 +268,7 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
   return (
     <>
       <SideNav
+        className="ainigma-learning-navigation"
         collapsible={collapsible}
         resizable={{
           defaultWidth: 256,
@@ -232,6 +282,7 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
       {isMobile
         ? createPortal(
             <MobileNav
+              className="ainigma-learning-navigation"
               data-testid="ainigma-mobile-navigation"
               header={
                 <TopNavHeading

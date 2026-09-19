@@ -17,9 +17,10 @@ const componentEntries = {
   MultipartLabIsland: "/src/components/islands/MultipartLabIsland.tsx",
 };
 
-// Authenticated SSR output needs a live session, so these route variants state
-// their client islands explicitly. `initialEntries` hydrate on load;
-// `deferredEntries` hydrate later (currently ActivityCenter via client:idle).
+// This measures external hydrated module graphs, not native inline scripts in
+// rendered HTML. Authenticated SSR output needs a live session, so these route
+// variants state their client islands explicitly. `initialEntries` hydrate on
+// load; `deferredEntries` hydrate later (currently ActivityCenter via client:idle).
 const profiles = [
   {
     id: "about",

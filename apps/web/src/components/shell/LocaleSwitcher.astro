@@ -1,0 +1,29 @@
+---
+import { Button } from "@astryxdesign/core/Button";
+import { features } from "../../lib/features";
+import { getMessages, getOtherLocale, type Locale } from "../../lib/i18n";
+import { localizedPath, type AppPath } from "../../lib/routes";
+
+interface Props {
+  locale: Locale;
+  path: AppPath;
+}
+
+const { locale, path } = Astro.props;
+const otherLocale = getOtherLocale(locale);
+const option = getMessages(locale).languageSwitcher.options[otherLocale];
+---
+
+{features.finnish ? (
+  <Button
+    className="locale-switcher"
+    href={localizedPath(otherLocale, path)}
+    {...{ hrefLang: otherLocale }}
+    label={`${option.name}: ${option.switchLabel}`}
+    rel="alternate"
+    size="sm"
+    variant="ghost"
+  >
+    <span lang={otherLocale}>{option.name}</span>
+  </Button>
+) : null}

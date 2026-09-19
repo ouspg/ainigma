@@ -6,7 +6,9 @@ import { parseCourseOfferingKey } from "./learning/identifiers";
 import {
   canonicalPath,
   courseRouteTargetPath,
+  courseWeekContentSubpath,
   localizedPath,
+  parseCourseWeekContentSubpath,
   resolveAppRoute,
   routePatternUsesLearnerShell,
   routes,
@@ -57,18 +59,24 @@ describe("application route contract", () => {
     );
     expect(
       courseRouteTargetPath({
-        route: "courseAssignment",
-        assignment: "lab/part 1",
+        route: "courseWeekContent",
+        content: "readings/part 1",
         offeringKey,
         week: "week-04",
       }),
-    ).toBe("/courses/security-fundamentals-2026-spring/week-04/lab/part%201/");
+    ).toBe("/courses/security-fundamentals-2026-spring/week-04/readings/part%201/");
     expect(localizedPath("fi", routes.course.path({ offeringKey }))).toBe(
       "/fi/courses/security-fundamentals-2026-spring/",
     );
     expect(routes.courseChallenge.path({ offeringKey })).toBe(
       "/api/courses/security-fundamentals-2026-spring/challenge",
     );
+    expect(courseWeekContentSubpath({ kind: "reading", slug: "part 1" })).toBe("readings/part 1");
+    expect(parseCourseWeekContentSubpath("readings/part 1")).toEqual({
+      kind: "reading",
+      slug: "part 1",
+    });
+    expect(parseCourseWeekContentSubpath("readings/nested/part")).toBeNull();
   });
 
   it("normalizes locale prefixes without changing query strings or fragments", () => {
@@ -89,15 +97,15 @@ describe("application route contract", () => {
     expect(
       matchedRoute(
         resolveAppRoute(
-          routes.courseAssignment.pattern,
-          { offering: offeringKey, week: "week-04", assignment: "assignment/part-1" },
+          routes.courseWeekContent.pattern,
+          { offering: offeringKey, week: "week-04", content: "readings/part-1" },
           "GET",
         ),
       ),
     ).toMatchObject({
-      id: "courseAssignment",
+      id: "courseWeekContent",
       profile: "publicCourse",
-      params: { assignment: "assignment/part-1", offeringKey, week: "week-04" },
+      params: { content: "readings/part-1", offeringKey, week: "week-04" },
     });
   });
 
@@ -167,7 +175,7 @@ describe("application route contract", () => {
     expect(routes.authLocal).toMatchObject({
       kind: "endpoint",
       pattern: "/auth/local",
-      methods: { GET: { profile: "authProtocol" } },
+      methods: { POST: { profile: "authProtocol" } },
     });
   });
 });

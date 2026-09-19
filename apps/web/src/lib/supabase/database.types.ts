@@ -343,6 +343,7 @@ export type Database = {
         Args: { p_offering_key: string }
         Returns: Json
       }
+      get_my_learning_workspace: { Args: never; Returns: Json }
       get_my_profile: {
         Args: never
         Returns: {

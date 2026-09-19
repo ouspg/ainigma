@@ -1,21 +1,55 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseCourseOfferingKey } from "./identifiers";
-import { getCourseOfferingSnapshot, getLearningSnapshot } from "./repository";
+import { parseLearningSnapshot } from "./repository";
 
-describe("JSON learning repository", () => {
-  it("returns a validated learning snapshot without account data", async () => {
-    const snapshot = await getLearningSnapshot();
+const response = {
+  as_of: "2026-09-18T12:00:00+00:00",
+  courses: [
+    {
+      offering_key: "test-course-a-local",
+      course_definition_key: "test-course-a",
+      course_definition_release_id: "60000000-0000-0000-0000-000000000001",
+      starts_at: "2026-08-24T00:00:00+00:00",
+      ends_at: "2026-12-13T00:00:00+00:00",
+      required_activities_completed: 1,
+      required_activities_total: 3,
+      earned_points_numerator: "2",
+      earned_points_denominator: "1",
+      available_points_numerator: "6",
+      available_points_denominator: "1",
+      progress_percent: 33,
+      progress_status: "in_progress",
+    },
+  ],
+  announcements: [
+    {
+      id: "70000000-0000-4000-8000-000000000001",
+      offering_key: "test-course-a-local",
+      title: "Welcome",
+      published_at: "2026-08-24T08:00:00+00:00",
+    },
+  ],
+  agenda: [],
+  activity: [],
+};
 
-    expect(Object.keys(snapshot.courseOfferings).length).toBeGreaterThan(0);
+describe("learning workspace repository", () => {
+  it("validates and maps the database projection", () => {
+    const snapshot = parseLearningSnapshot(response);
+
+    expect(snapshot.courseOfferings[0]).toMatchObject({
+      offeringKey: "test-course-a-local",
+      progress: 33,
+      status: "in-progress",
+    });
+    expect(snapshot.announcements[0]).toMatchObject({ title: "Welcome" });
   });
 
-  it("resolves course-specific data without exposing the JSON module", async () => {
-    const offering = await getCourseOfferingSnapshot(parseCourseOfferingKey("test-course-a-local"));
-
-    expect(offering?.courseDefinitionKey).toBe("test-course-a");
-    expect(offering?.courseDefinitionReleaseId).toBe("60000000-0000-0000-0000-000000000001");
-    expect(
-      await getCourseOfferingSnapshot(parseCourseOfferingKey("missing-course-offering")),
-    ).toBeUndefined();
+  it("rejects a malformed database contract", () => {
+    expect(() =>
+      parseLearningSnapshot({
+        ...response,
+        courses: [{ ...response.courses[0], earned_points_denominator: "0" }],
+      }),
+    ).toThrow();
   });
 });

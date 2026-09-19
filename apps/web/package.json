@@ -38,6 +38,7 @@
     "@astrojs/check": "^0.9.10",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.5",
+    "shiki": "^4.4.3",
     "typescript": "^7.0.2"
   }
 }

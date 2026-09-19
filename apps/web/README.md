@@ -17,7 +17,7 @@ The app uses port `4323`. Build and validate with:
 ```sh
 vp run build
 vp test
-vp check
+vp run check
 ```
 
 ## Architecture
@@ -25,7 +25,9 @@ vp check
 - Astro owns routing, content loading, and server-rendered reading pages.
 - Astro uses hybrid output: public informational routes remain prerendered, while authentication,
   learner pages, and protected MDX course routes render on demand through the Node adapter.
-- React islands own stateful interactions: dashboard filters, theme switching, and challenge forms.
+- React islands own stateful interactions such as dashboard filters, mobile navigation, and challenge
+  forms. The appearance control uses a small native script and noninteractive header controls render
+  entirely on the server.
 - Astryx owns the shell and reusable UI primitives. Custom CSS is limited to layout composition and
   uses design tokens.
 - Course titles, public directory metadata, and authored material come from the repository-level
@@ -40,8 +42,10 @@ vp check
   sharing members or release pointers.
 - Offering dates live in operational learner/offering data, not in MDX frontmatter, and are shown in
   the learning desk's Course progress list.
-- `src/data/learning.json` is typed prototype state for enrollments, agenda items, and progress. It is
-  deliberately separate from Git-authored content so a Supabase-backed repository can replace it.
+- Authenticated learner state comes from the narrowly granted `get_my_learning_workspace` Supabase
+  RPC. It derives progress from durable assignment records and reads offering schedules and course
+  announcements from Postgres. Local examples belong in `supabase/seed.template.sql`; the web app
+  has no fallback learner-state fixture.
 - Challenge rendering receives presentation-only definitions from
   `lib/challenges/repository.ts`. Expected answers are published separately to Postgres and are never
   part of the web metadata or production bundle; the assignment RPC is the authoritative evaluator.
@@ -54,7 +58,8 @@ vp check
 - `/activity/` — persistent learner history for announcements, generated artifacts, and lab events
 - `/courses/[offering-key]/` — one offering's progress and course map
 - `/courses/[offering-key]/[week]/` — week overview for that offering
-- `/courses/[offering-key]/[week]/[assignment]/` — reading and interactive assignment workspace
+- `/courses/[offering-key]/[week]/[assignment]/` — assignment workspace
+- `/courses/[offering-key]/[week]/readings/[reading]/` — week reading material
 - `/courses/[offering-key]/announcements/` and `/materials/` — offering resources
 - `/login/` — Supabase GitHub OAuth entry point
 
@@ -77,8 +82,9 @@ still compiled at build time, and database authorization remains enforced by gra
 narrowly granted RPCs. The public front page deliberately reads no learner progress data.
 
 For local front-end development, set `PUBLIC_AUTH_MODE=local` in `apps/web/.env.local`. The login
-page then shows four fixed seeded personas: empty learner, pending learner, member learner, and
-course owner. Choosing one calls the loopback-only `/auth/local` endpoint, which uses the server-only
+page then shows the seven personas defined by `supabase/dev-personas.json`, covering empty, pending,
+single-course, multi-course, instructor, and owner states. Choosing one posts to the loopback-only
+`/auth/local` endpoint, which uses the server-only
 Supabase Auth Admin key to generate a one-time magic-link token and sends it through the same
 `/auth/callback` cookie exchange used by GitHub. This tests the real Supabase session, middleware,
 RLS, and RPC path without adding product email/password authentication. It does not replace a real
@@ -96,10 +102,10 @@ has its extension-free path. `vp run course:generate` validates all course front
 before updating the committed manifest. CI or reviewers can use `vp run course:check` to reject drift
 without rewriting the file. The manifest is derived output and must not be edited directly.
 
-The generator rejects missing or nested course/week overviews, orphaned assignments, mismatched
-course-page filenames, duplicate definition keys, week numbers, pages, and entry IDs. Catalogs use
-`catalogOrder`; weeks use `weekNumber`; page and assignment `order` fields control their local
-navigation order.
+The generator rejects missing or nested course/week overviews, orphaned week content, readings
+outside a week's `readings/` folder, mismatched course-page filenames, duplicate definition keys,
+week numbers, pages, and entry IDs. Catalogs use `catalogOrder`; weeks use `weekNumber`; page,
+assignment, and reading `order` fields independently control their local navigation order.
 
 ## Routes and access policy
 
@@ -109,9 +115,8 @@ access/cache/shell profile, and endpoint methods. Middleware resolves Astro's se
 `context.routePattern` in O(1) and never authorizes by reparsing the request pathname. A filesystem
 test rejects missing, duplicate, or wrongly classified route registrations; only the explicit Astro
 image and server-island patterns bypass application policy. Components and data adapters must use
-`routes.*.path()` instead of constructing internal URLs. Prototype data in
-`src/data/learning.json` stores course offerings and route targets keyed by stable `offeringKey`
-values. Each offering carries a
+`routes.*.path()` instead of constructing internal URLs. The authenticated workspace RPC returns
+operational course offerings keyed by stable `offeringKey` values. Each offering carries a
 `courseDefinitionKey` and `courseDefinitionReleaseId`; the catalog maps that authored identity to
 the current definition-directory slug and rejects release mismatches before loading MDX.
 
@@ -140,10 +145,9 @@ change and reset, regenerate it from the repository root with `vp run supabase:t
 the generated file by hand. JSON-returning RPCs are additionally validated at runtime because their
 generated return type is necessarily the broad `Json` type.
 
-The top-navigation Activity control shows a short, dismissible recent-events list. Clearing that
-panel stores only the local dismissal state; the complete prototype event record remains available
-at `/activity/`. A production adapter should persist per-learner read/dismissed state separately from
-the immutable activity event log.
+The activity and agenda views remain empty until they have durable database event projections. The
+web adapter deliberately does not invent fallback activity. When those projections are added,
+per-learner read/dismissed state should remain separate from the immutable activity event log.
 
 The shell supports light and dark modes, a resizable desktop course rail, a mobile navigation drawer,
 and a reading outline that disappears when space is constrained.
@@ -151,5 +155,7 @@ and a reading outline that disappears when space is constrained.
 Production builds verify the checked-in raw and gzip client-JavaScript snapshot for representative
 public, authenticated, and challenge routes. `vp run bundle:baseline` reruns that check; use
 `vp run bundle:baseline:update` only after inspecting an intentional bundle change.
+The reported zero-byte profiles mean no external hydrated module graph; they do not mean the HTML
+contains zero JavaScript. Static pages retain a small native inline appearance script.
 `src/behavior-baseline.test.ts` similarly locks down route, authentication, cache, and same-origin
 behavior while the remaining middleware phases are refactored.

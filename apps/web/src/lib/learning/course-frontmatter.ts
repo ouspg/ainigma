@@ -8,6 +8,14 @@ const externalUrlSchema = z
   .refine((value) => value.startsWith("https://"), "External URLs must use HTTPS")
   .transform((value): ExternalUrl => value as ExternalUrl);
 
+const orderedWeekContentFields = {
+  order: z.number().int().nonnegative(),
+  title: z.string(),
+  navLabel: z.string().optional(),
+  summary: z.string(),
+  estimatedMinutes: z.number().int().nonnegative(),
+} as const;
+
 export const courseEntrySchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("course"),
@@ -37,12 +45,12 @@ export const courseEntrySchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("assignment"),
-    order: z.number().int().nonnegative(),
-    title: z.string(),
-    navLabel: z.string().optional(),
-    summary: z.string(),
-    estimatedMinutes: z.number().int().nonnegative(),
+    ...orderedWeekContentFields,
     points: z.number().int().nonnegative(),
+  }),
+  z.strictObject({
+    kind: z.literal("reading"),
+    ...orderedWeekContentFields,
   }),
 ]);
 

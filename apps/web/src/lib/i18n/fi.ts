@@ -114,6 +114,7 @@ export const fi = {
     signOut: "Kirjaudu ulos",
     student: "Opiskelija",
     collapse: "Tiivistä kurssinavigaatio",
+    readingMaterials: "Lukumateriaalit",
   },
   activity: {
     trigger: "Tapahtumat",
@@ -169,6 +170,8 @@ export const fi = {
     week: "Viikko",
     activity: "tehtävä",
     activities: "tehtävää",
+    reading: "lukumateriaali",
+    readings: "lukumateriaalia",
     about: "Tietoa kurssista",
     accessGate: {
       anonymous: {

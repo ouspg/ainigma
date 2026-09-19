@@ -28,13 +28,13 @@ const statusVariants: Record<CourseStatus, "neutral" | "accent" | "success"> = {
   completed: "success",
 };
 
-function formatCourseDate(value: string, locale: Locale): string {
+function formatDate(value: string, locale: Locale): string {
   return new Intl.DateTimeFormat(locale === "fi" ? "fi-FI" : "en-GB", {
     day: "numeric",
     month: "short",
     timeZone: "UTC",
     year: "numeric",
-  }).format(new Date(`${value}T00:00:00Z`));
+  }).format(new Date(value));
 }
 
 const { availableCourses, workspace, locale } = Astro.props;
@@ -49,7 +49,7 @@ const focus = focusCourse?.learner ? { course: focusCourse, learner: focusCourse
   <VStack as="header" className="dashboard-header" gap={2}>
     <Text className="page-eyebrow" type="supporting" color="secondary" weight="medium">
       {focus
-        ? `${workspace.term.dateLabel} · ${copy.week} ${workspace.term.currentWeek}`
+        ? `${formatDate(workspace.term.date, locale)} · ${copy.week} ${workspace.term.currentWeek}`
         : copy.courseProgress}
     </Text>
     <Heading level={1}>
@@ -186,16 +186,22 @@ const focus = focusCourse?.learner ? { course: focusCourse, learner: focusCourse
                       <Text type="supporting" color="secondary" maxLines={1}>
                         {course.code} · {course.summary}
                       </Text>
-                      <Text type="supporting" color="secondary">
-                        <span class="visually-hidden">{copy.courseDates}: </span>
-                        <time datetime={learner.schedule.startDate}>
-                          {formatCourseDate(learner.schedule.startDate, locale)}
-                        </time>{" "}
-                        –{" "}
-                        <time datetime={learner.schedule.endDate}>
-                          {formatCourseDate(learner.schedule.endDate, locale)}
-                        </time>
-                      </Text>
+                      {learner.schedule.startDate || learner.schedule.endDate ? (
+                        <Text type="supporting" color="secondary">
+                          <span class="visually-hidden">{copy.courseDates}: </span>
+                          {learner.schedule.startDate ? (
+                            <time datetime={learner.schedule.startDate}>
+                              {formatDate(learner.schedule.startDate, locale)}
+                            </time>
+                          ) : null}
+                          {learner.schedule.startDate && learner.schedule.endDate ? " – " : null}
+                          {learner.schedule.endDate ? (
+                            <time datetime={learner.schedule.endDate}>
+                              {formatDate(learner.schedule.endDate, locale)}
+                            </time>
+                          ) : null}
+                        </Text>
+                      ) : null}
                     </VStack>
                     <VStack slot="endContent" className="course-progress-cell" gap={1}>
                       <HStack gap={2} vAlign="center">

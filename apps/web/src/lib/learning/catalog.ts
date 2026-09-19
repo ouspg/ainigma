@@ -1,39 +1,64 @@
 import type { MarkdownHeading } from "astro";
-import { courseRouteTargetPath, routes } from "../routes";
+import { courseRouteTargetPath, courseWeekContentSubpath, routes } from "../routes";
 import type { ActivityOutlineEntry } from "../markdown/satteri-activity-outline";
 import type {
   Announcement,
   CourseInfo,
-  LearnerActivity,
   LearningWorkspace,
+  NextActivity,
   StudentProfile,
 } from "./types";
-import { getLearningSnapshot, type LearningSnapshot } from "./repository";
-import { parseCourseOfferingKey, type CourseOfferingKey } from "./identifiers";
-import { COURSE_DEFINITION_BY_KEY } from "./course-manifest";
+import type {
+  CourseOfferingSnapshot,
+  LearningAnnouncementSnapshot,
+  LearningSnapshot,
+} from "./repository";
+import { COURSE_DEFINITION_BY_KEY, type PublishedCourseDefinition } from "./course-manifest";
 import type {
   AvailableCourseOffering,
   CourseAccessState,
-  CourseMembership,
   CourseOfferingReference,
 } from "../auth/course-access";
-type CourseOfferingSnapshot = LearningSnapshot["courseOfferings"][CourseOfferingKey];
-type LinkedSnapshotItem =
-  | LearningSnapshot["agenda"][number]
-  | LearningSnapshot["announcements"][number]
-  | LearningSnapshot["activity"][number];
-
-function courseForLinkedItem(
-  item: LinkedSnapshotItem,
+function courseForAnnouncement(
+  item: LearningAnnouncementSnapshot,
   courseByOfferingKey: Map<CourseInfo["offeringKey"], CourseInfo>,
-): CourseInfo | undefined {
-  if (item.offeringKey !== item.target.offeringKey) {
+): CourseInfo {
+  const course = courseByOfferingKey.get(item.offeringKey);
+  if (!course) {
     throw new Error(
-      `Course offering mismatch for learning item ${item.id}: ` +
-        `${item.offeringKey} !== ${item.target.offeringKey}`,
+      `Learning workspace returned announcement ${item.id} for non-member offering ${item.offeringKey}`,
     );
   }
-  return courseByOfferingKey.get(item.offeringKey);
+  return course;
+}
+
+function nextActivity(
+  offering: CourseOfferingReference,
+  definition: PublishedCourseDefinition,
+  snapshot: CourseOfferingSnapshot,
+): NextActivity {
+  const week = definition.weeks.find((candidate) => candidate.assignments.length > 0);
+  const assignment = week?.assignments[0];
+  const href =
+    week && assignment
+      ? routes.courseWeekContent.path({
+          content: courseWeekContentSubpath({ kind: "assignment", slug: assignment.slug }),
+          offeringKey: offering.offeringKey,
+          week: week.slug,
+        })
+      : routes.course.path({ offeringKey: offering.offeringKey });
+  const totalSteps = Math.max(snapshot.totalActivities, 1);
+
+  return {
+    eyebrow: week ? `Week ${week.number} · ${week.title}` : definition.code,
+    title: assignment?.title ?? definition.title,
+    description: assignment?.summary ?? definition.summary,
+    href,
+    estimatedMinutes: assignment?.estimatedMinutes ?? 0,
+    completedSteps: Math.min(snapshot.completedActivities, totalSteps),
+    totalSteps,
+    savedLabel: `${snapshot.progress}%`,
+  };
 }
 
 function buildCourse(
@@ -58,17 +83,21 @@ function buildCourse(
         `${offering.courseDefinitionReleaseId} !== ${snapshot.courseDefinitionReleaseId}`,
     );
   }
-  if (snapshot && snapshot.nextActivity.target.offeringKey !== offering.offeringKey) {
-    throw new Error(`Next activity points outside course offering ${offering.offeringKey}`);
-  }
-
   const weeks = definition.weeks.map((week) => ({
     ...week,
     href: routes.courseWeek.path({ offeringKey: offering.offeringKey, week: week.slug }),
     assignments: week.assignments.map((assignment) => ({
       ...assignment,
-      href: routes.courseAssignment.path({
-        assignment: assignment.slug,
+      href: routes.courseWeekContent.path({
+        content: courseWeekContentSubpath({ kind: "assignment", slug: assignment.slug }),
+        offeringKey: offering.offeringKey,
+        week: week.slug,
+      }),
+    })),
+    readings: week.readings.map((reading) => ({
+      ...reading,
+      href: routes.courseWeekContent.path({
+        content: courseWeekContentSubpath({ kind: "reading", slug: reading.slug }),
         offeringKey: offering.offeringKey,
         week: week.slug,
       }),
@@ -109,17 +138,8 @@ function buildCourse(
             status: snapshot.status,
             earnedPoints: snapshot.earnedPoints,
             availablePoints: snapshot.availablePoints,
-            weekStatuses: snapshot.weekStatuses,
-            nextActivity: {
-              eyebrow: snapshot.nextActivity.eyebrow,
-              title: snapshot.nextActivity.title,
-              description: snapshot.nextActivity.description,
-              href: courseRouteTargetPath(snapshot.nextActivity.target),
-              estimatedMinutes: snapshot.nextActivity.estimatedMinutes,
-              completedSteps: snapshot.nextActivity.completedSteps,
-              totalSteps: snapshot.nextActivity.totalSteps,
-              savedLabel: snapshot.nextActivity.savedLabel,
-            },
+            weekStatuses: {},
+            nextActivity: nextActivity(offering, definition, snapshot),
           },
         }
       : {}),
@@ -139,19 +159,22 @@ function compareCourses(left: CourseInfo, right: CourseInfo): number {
   );
 }
 
-export async function getCoursePageData({
-  accessState,
-  availableOfferings,
-  memberships = [],
-  offering,
-  profile,
-}: {
-  accessState: CourseAccessState;
-  availableOfferings: readonly AvailableCourseOffering[];
-  memberships?: readonly CourseMembership[];
-  offering: AvailableCourseOffering;
-  profile?: StudentProfile | undefined;
-}): Promise<CoursePageData> {
+type CoursePageInput =
+  | {
+      readonly accessState: "anonymous";
+      readonly availableOfferings: readonly AvailableCourseOffering[];
+      readonly offering: AvailableCourseOffering;
+    }
+  | {
+      readonly accessState: Exclude<CourseAccessState, "anonymous">;
+      readonly availableOfferings: readonly AvailableCourseOffering[];
+      readonly learning: LearningSnapshot;
+      readonly offering: AvailableCourseOffering;
+      readonly profile: StudentProfile;
+    };
+
+export function getCoursePageData(input: CoursePageInput): CoursePageData {
+  const { accessState, availableOfferings, offering } = input;
   const availableCourses = buildCourseCatalog(availableOfferings);
   const availableCourse = availableCourses.find(
     (course) => course.offeringKey === offering.offeringKey,
@@ -161,14 +184,19 @@ export async function getCoursePageData({
       `Course offering is missing from the available catalog: ${offering.offeringKey}`,
     );
   }
-  const workspace = profile
-    ? await getLearningWorkspace(profile, undefined, memberships)
-    : undefined;
-  const course =
-    workspace?.courses.find((candidate) => candidate.offeringKey === offering.offeringKey) ??
-    availableCourse;
+  const workspace =
+    input.accessState === "anonymous"
+      ? undefined
+      : getLearningWorkspace(input.profile, input.learning);
+  const snapshot =
+    input.accessState === "anonymous"
+      ? undefined
+      : input.learning.courseOfferings.find(
+          (candidate) => candidate.offeringKey === offering.offeringKey,
+        );
+  const course = snapshot ? buildCourse(offering, snapshot) : availableCourse;
 
-  if (accessState === "accepted" && (!profile || !course.learner)) {
+  if (accessState === "accepted" && !course.learner) {
     throw new Error(`Accepted course access is missing learner state: ${offering.offeringKey}`);
   }
 
@@ -205,13 +233,13 @@ export interface CoursePageData extends LearningShellContext {
   course: CourseInfo;
 }
 
-export async function getLearningShellData(
+export function getLearningShellData(
   profile: StudentProfile,
-  memberships: readonly CourseMembership[],
   availableOfferings: readonly AvailableCourseOffering[],
-): Promise<LearningShellData> {
+  learning: LearningSnapshot,
+): LearningShellData {
   const availableCourses = buildCourseCatalog(availableOfferings);
-  const workspace = await getLearningWorkspace(profile, undefined, memberships);
+  const workspace = getLearningWorkspace(profile, learning);
   return {
     availableCourses,
     navigationCourses: workspace.courses.length > 0 ? workspace.courses : availableCourses,
@@ -219,41 +247,40 @@ export async function getLearningShellData(
   };
 }
 
-export async function getLearningWorkspace(
+export function getLearningWorkspace(
   profile: StudentProfile,
-  learning?: LearningSnapshot,
-  memberships?: readonly CourseMembership[],
-): Promise<LearningWorkspace> {
-  const snapshot = learning ?? (await getLearningSnapshot());
-  const courses = buildCourses(snapshot, memberships);
+  learning: LearningSnapshot,
+): LearningWorkspace {
+  const courses = learning.courseOfferings
+    .map((snapshot) => buildCourse(snapshot, snapshot))
+    .sort(compareCourses);
 
-  return buildWorkspace(profile, snapshot, courses);
+  return buildWorkspace(profile, learning, courses);
 }
 
-function buildCourses(
-  learning: LearningSnapshot,
-  memberships?: readonly CourseMembership[],
-): CourseInfo[] {
-  const membershipByOfferingKey = memberships
-    ? new Map(memberships.map((membership) => [membership.offeringKey, membership] as const))
-    : null;
+function buildAcademicTerm(learning: LearningSnapshot) {
+  const starts = learning.courseOfferings.flatMap(({ startDate }) =>
+    startDate === null ? [] : [Date.parse(startDate)],
+  );
+  const ends = learning.courseOfferings.flatMap(({ endDate }) =>
+    endDate === null ? [] : [Date.parse(endDate)],
+  );
+  const asOf = Date.parse(learning.asOf);
+  const start = starts.length > 0 ? Math.min(...starts) : asOf;
+  const end = ends.length > 0 ? Math.max(...ends) : start;
+  const millisecondsPerWeek = 7 * 24 * 60 * 60 * 1000;
+  const currentWeek = Math.max(
+    1,
+    Math.floor((Math.min(asOf, end) - start) / millisecondsPerWeek) + 1,
+  );
+  const startYear = new Date(start).getUTCFullYear();
+  const endYear = new Date(end).getUTCFullYear();
 
-  return Object.entries(learning.courseOfferings)
-    .filter(
-      ([offeringKey]) =>
-        !membershipByOfferingKey ||
-        membershipByOfferingKey.has(parseCourseOfferingKey(offeringKey)),
-    )
-    .map(([offeringKey, snapshot]) => {
-      const parsedOfferingKey = parseCourseOfferingKey(offeringKey);
-      const offering = membershipByOfferingKey?.get(parsedOfferingKey) ?? {
-        offeringKey: parsedOfferingKey,
-        courseDefinitionKey: snapshot.courseDefinitionKey,
-        courseDefinitionReleaseId: snapshot.courseDefinitionReleaseId,
-      };
-      return buildCourse(offering, snapshot);
-    })
-    .sort(compareCourses);
+  return {
+    label: startYear === endYear ? String(startYear) : `${startYear}–${endYear}`,
+    date: learning.asOf,
+    currentWeek,
+  };
 }
 
 function buildWorkspace(
@@ -267,31 +294,18 @@ function buildWorkspace(
 
   return {
     profile,
-    term: learning.term,
+    term: buildAcademicTerm(learning),
     courses,
-    agenda: learning.agenda.flatMap((item) => {
-      const course = courseForLinkedItem(item, courseByOfferingKey);
-      if (!course) return [];
-      const { target, ...agenda } = item;
-      return [{ ...agenda, href: courseRouteTargetPath(target) }];
+    agenda: [],
+    announcements: learning.announcements.map((item): Announcement => {
+      const course = courseForAnnouncement(item, courseByOfferingKey);
+      const announcementPage = course.pages.find((page) => page.page === "announcements");
+      return {
+        ...item,
+        href: announcementPage?.href ?? course.href,
+      };
     }),
-    announcements: learning.announcements.flatMap((item): Announcement[] => {
-      const course = courseForLinkedItem(item, courseByOfferingKey);
-      if (!course) return [];
-      const { target, ...announcement } = item;
-      return [
-        {
-          ...announcement,
-          href: courseRouteTargetPath(target),
-        },
-      ];
-    }),
-    activity: learning.activity.flatMap((item): LearnerActivity[] => {
-      const course = courseForLinkedItem(item, courseByOfferingKey);
-      if (!course) return [];
-      const { target, ...activity } = item;
-      return [{ ...activity, href: courseRouteTargetPath(target) }];
-    }),
+    activity: [],
   };
 }
 

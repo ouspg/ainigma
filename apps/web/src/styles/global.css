@@ -139,14 +139,19 @@ a {
   letter-spacing: 0.03em;
 }
 
-/* Keep the course hierarchy legible without changing the sidebar structure. */
-.learning-frame .astryx-side-nav-item + [role="group"] {
+/* Keep the course hierarchy legible while limiting each nested level to 16px. */
+.ainigma-learning-navigation .astryx-side-nav-item + [role="group"] {
   margin-block: var(--spacing-1);
-  padding-inline-start: var(--spacing-2);
+  padding-inline-start: var(--spacing-1);
   border-inline-start: var(--border-width) solid var(--color-border);
 }
 
-.learning-frame .astryx-side-nav-item + [role="group"] .astryx-side-nav-item {
+.ainigma-learning-navigation .astryx-side-nav-item + [role="group"] > div {
+  /* Astryx's generated wrapper uses spacing-6; halve that 24px indentation. */
+  padding-inline-start: var(--spacing-3) !important;
+}
+
+.ainigma-learning-navigation .astryx-side-nav-item + [role="group"] .astryx-side-nav-item {
   margin-block: var(--spacing-0-5);
 }
 
@@ -819,13 +824,113 @@ a {
 
 .course-prose pre.astro-code,
 .reading-prose pre.astro-code {
+  --code-gutter-width: 2ch;
+  --code-gutter-before-divider: var(--spacing-3);
+  --code-gutter-after-divider: var(--spacing-4);
+  position: relative;
+  counter-reset: code-line;
+  padding-inline: var(--spacing-4);
+  /* Shiki selects token colors; Astryx owns the active theme's code surface. */
   background-color: var(--color-background-card) !important;
-  color: var(--color-text-primary) !important;
 }
 
+.course-prose pre.astro-code,
+.reading-prose pre.astro-code,
 .course-prose pre.astro-code span,
 .reading-prose pre.astro-code span {
-  color: inherit !important;
+  color: var(--shiki-academic-light);
+}
+
+html[data-astryx-theme="ainigma-terminal"] .course-prose pre.astro-code,
+html[data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code,
+html[data-astryx-theme="ainigma-terminal"] .course-prose pre.astro-code span,
+html[data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code span {
+  color: var(--shiki-terminal-light);
+}
+
+html[data-color-mode="dark"] .course-prose pre.astro-code,
+html[data-color-mode="dark"] .reading-prose pre.astro-code,
+html[data-color-mode="dark"] .course-prose pre.astro-code span,
+html[data-color-mode="dark"] .reading-prose pre.astro-code span {
+  color: var(--shiki-academic-dark);
+}
+
+html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"] .course-prose pre.astro-code,
+html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code,
+html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
+  .course-prose
+  pre.astro-code
+  span,
+html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
+  .reading-prose
+  pre.astro-code
+  span {
+  color: var(--shiki-terminal-dark);
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-color-mode]) .course-prose pre.astro-code,
+  html:not([data-color-mode]) .reading-prose pre.astro-code,
+  html:not([data-color-mode]) .course-prose pre.astro-code span,
+  html:not([data-color-mode]) .reading-prose pre.astro-code span {
+    color: var(--shiki-academic-dark);
+  }
+
+  html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"] .course-prose pre.astro-code,
+  html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code,
+  html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"]
+    .course-prose
+    pre.astro-code
+    span,
+  html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"]
+    .reading-prose
+    pre.astro-code
+    span {
+    color: var(--shiki-terminal-dark);
+  }
+}
+
+/* Keep the divider continuous, like Astryx CodeBlock, instead of repeating it
+ * on every highlighted line. */
+.course-prose pre.astro-code::after,
+.reading-prose pre.astro-code::after {
+  display: none;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(
+    var(--spacing-4) + var(--code-gutter-width) + var(--code-gutter-before-divider)
+  );
+  border-inline-start: var(--border-width) solid var(--color-border);
+  content: "";
+  pointer-events: none;
+}
+
+.course-prose pre.astro-code[data-line-numbers="on"]::after,
+.reading-prose pre.astro-code[data-line-numbers="on"]::after {
+  display: block;
+}
+
+.course-prose pre.astro-code .line,
+.reading-prose pre.astro-code .line {
+  counter-increment: code-line;
+}
+
+.course-prose pre.astro-code .line::before,
+.reading-prose pre.astro-code .line::before {
+  display: none;
+  width: var(--code-gutter-width);
+  margin-inline-end: calc(
+    var(--code-gutter-before-divider) + var(--code-gutter-after-divider) + var(--border-width)
+  );
+  color: var(--color-text-secondary);
+  content: counter(code-line);
+  text-align: end;
+  user-select: none;
+}
+
+.course-prose pre.astro-code[data-line-numbers="on"] .line::before,
+.reading-prose pre.astro-code[data-line-numbers="on"] .line::before {
+  display: inline-block;
 }
 
 .course-prose :not(pre) > code,

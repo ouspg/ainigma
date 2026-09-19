@@ -1,11 +1,8 @@
 import type { APIContext } from "astro";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type {
-  AvailableCourseOffering,
-  CourseAccessState,
-  CourseMembership,
-} from "../auth/course-access";
+import type { AvailableCourseOffering, CourseAccessState } from "../auth/course-access";
 import type { StudentProfile } from "../learning/types";
+import type { LearningSnapshot } from "../learning/repository";
 import type { RequestTrace } from "../observability/request-tracing";
 import type { AppRouteResolution } from "../routes";
 import type { Database } from "../supabase/database.types";
@@ -36,7 +33,7 @@ export interface LearnerRouteContext {
   readonly kind: "learner";
   readonly viewer: AuthenticatedViewer;
   readonly profile: StudentProfile;
-  readonly memberships: readonly CourseMembership[];
+  readonly learning: LearningSnapshot;
   readonly offerings: readonly AvailableCourseOffering[];
 }
 
@@ -53,7 +50,7 @@ export type CourseRouteContext =
       readonly viewer: AuthenticatedViewer;
       readonly accessState: Exclude<CourseAccessState, "anonymous">;
       readonly profile: StudentProfile;
-      readonly memberships: readonly CourseMembership[];
+      readonly learning: LearningSnapshot;
       readonly offering: AvailableCourseOffering;
       readonly offerings: readonly AvailableCourseOffering[];
     };

@@ -1,11 +1,13 @@
 import { createServerClient, parseCookieHeader } from "@supabase/ssr";
 import type { APIContext } from "astro";
+import { withFetchTimeout } from "../http/fetch-timeout";
 import { requestPipelineState } from "../middleware/request-state";
 import { getSupabasePublicConfig } from "./config";
 import type { Database } from "./database.types";
 import { recordSupabaseResponseHeaders } from "./response-headers";
 
 type ServerClientContext = Pick<APIContext, "cookies" | "locals" | "request">;
+const fetchSupabase = withFetchTimeout(globalThis.fetch, 10_000);
 
 export function createServerSupabaseClient(context: ServerClientContext) {
   const { cookies, request } = context;
@@ -13,6 +15,7 @@ export function createServerSupabaseClient(context: ServerClientContext) {
   const { url, publishableKey } = getSupabasePublicConfig();
 
   return createServerClient<Database>(url, publishableKey, {
+    global: { fetch: fetchSupabase },
     cookies: {
       getAll() {
         return parseCookieHeader(request.headers.get("Cookie") ?? "");

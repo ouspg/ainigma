@@ -118,10 +118,7 @@ export async function listCourseAccessRequests(
 }
 
 export function parseCourseMemberships(data: unknown): CourseMembership[] {
-  const result = courseAccessResponseSchema.safeParse(data);
-  if (!result.success) return [];
-
-  return result.data.courses.map((course) => ({
+  return courseAccessResponseSchema.parse(data).courses.map((course) => ({
     offeringKey: course.offering_key,
     courseDefinitionKey: course.course_definition_key,
     courseDefinitionReleaseId: course.course_definition_release_id,
@@ -129,10 +126,7 @@ export function parseCourseMemberships(data: unknown): CourseMembership[] {
 }
 
 export function parseCourseAccessRequests(data: unknown): CourseAccessRequest[] {
-  const result = accessRequestResponseSchema.safeParse(data);
-  if (!result.success) return [];
-
-  return result.data.map((request) => ({
+  return accessRequestResponseSchema.parse(data).map((request) => ({
     offeringKey: request.offering_key,
     status: request.status,
   }));

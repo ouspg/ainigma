@@ -7,6 +7,7 @@ const dependencies = vi.hoisted(() => ({
   listCourseMemberships: vi.fn(),
   loadAssignmentProgress: vi.fn(),
   loadCourseCatalogForRequest: vi.fn(),
+  loadLearningSnapshot: vi.fn(),
   loadStudentProfile: vi.fn(),
   submitAssignmentAnswer: vi.fn(),
 }));
@@ -35,6 +36,11 @@ vi.mock("./lib/auth/public-course-catalog-cache", () => ({
   loadCourseCatalogForRequest: dependencies.loadCourseCatalogForRequest,
 }));
 
+vi.mock("./lib/learning/repository", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./lib/learning/repository")>();
+  return { ...original, loadLearningSnapshot: dependencies.loadLearningSnapshot };
+});
+
 vi.mock("./lib/progress/assignment-progress", async (importOriginal) => {
   const original = await importOriginal<typeof import("./lib/progress/assignment-progress")>();
   return {
@@ -51,6 +57,7 @@ import {
   parseCourseDefinitionReleaseId,
   parseCourseOfferingKey,
 } from "./lib/learning/identifiers";
+import type { LearningSnapshot } from "./lib/learning/repository";
 import { routes, type AstroRoutePattern } from "./lib/routes";
 import { onRequest } from "./middleware";
 import { POST as requestCourseAccess } from "./pages/api/courses/[offering]/access-request";
@@ -82,6 +89,25 @@ const offering = {
   externalUrl: null,
 };
 const membership = { offeringKey, courseDefinitionKey, courseDefinitionReleaseId };
+const learning = {
+  asOf: "2026-09-18T12:00:00+00:00",
+  courseOfferings: [
+    {
+      offeringKey,
+      courseDefinitionKey,
+      courseDefinitionReleaseId,
+      startDate: "2026-08-24T00:00:00+00:00",
+      endDate: "2026-12-13T00:00:00+00:00",
+      progress: 0,
+      status: "not-started",
+      earnedPoints: 0,
+      availablePoints: 6,
+      completedActivities: 0,
+      totalActivities: 1,
+    },
+  ],
+  announcements: [],
+} satisfies LearningSnapshot;
 const assignmentProgress = {
   assignmentId: "90000000-0000-0000-0000-000000000001",
   assignmentKey: "investigation-flag",
@@ -228,6 +254,7 @@ beforeEach(() => {
   dependencies.listCourseMemberships.mockResolvedValue([membership]);
   dependencies.loadAssignmentProgress.mockResolvedValue(assignmentProgress);
   dependencies.loadCourseCatalogForRequest.mockResolvedValue([offering]);
+  dependencies.loadLearningSnapshot.mockResolvedValue(learning);
   dependencies.loadStudentProfile.mockResolvedValue(profile);
   dependencies.submitAssignmentAnswer.mockResolvedValue({ verdict: "correct" });
 });
@@ -305,11 +332,11 @@ describe("page behavior baseline", () => {
       kind: "learner",
       viewer: { kind: "authenticated", userId: "user-1" },
       profile,
-      memberships: [membership],
+      learning,
       offerings: [offering],
     });
     expect(dependencies.loadStudentProfile).toHaveBeenCalledOnce();
-    expect(dependencies.listCourseMemberships).toHaveBeenCalledOnce();
+    expect(dependencies.listCourseMemberships).not.toHaveBeenCalled();
     expect(dependencies.loadCourseCatalogForRequest).toHaveBeenCalledOnce();
   });
 
@@ -348,11 +375,12 @@ describe("page behavior baseline", () => {
       viewer: { kind: "authenticated", userId: "user-1" },
       accessState: "accepted",
       profile,
-      memberships: [membership],
+      learning,
       offering,
       offerings: [offering],
     });
     expect(dependencies.listCourseAccessRequests).toHaveBeenCalledOnce();
+    expect(dependencies.listCourseMemberships).not.toHaveBeenCalled();
   });
 
   it("rewrites Supabase failures to a private 503 response", async () => {

@@ -15,6 +15,12 @@ interface Props {
 const { announcements, courses, locale } = Astro.props;
 const copy = getMessages(locale).dashboard;
 const courseByOfferingKey = new Map(courses.map((course) => [course.offeringKey, course]));
+const dateFormatter = new Intl.DateTimeFormat(locale === "fi" ? "fi-FI" : "en-GB", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+  year: "numeric",
+});
 ---
 
 <List density="compact" hasDividers>
@@ -24,7 +30,7 @@ const courseByOfferingKey = new Map(courses.map((course) => [course.offeringKey,
     return (
       <ListItem href={localizedPath(locale, announcement.href)} label={announcement.title}>
         <Text slot="description" type="supporting" color="secondary">
-          {course?.code} · {announcement.timeLabel}
+          {course?.code} · {dateFormatter.format(new Date(announcement.publishedAt))}
         </Text>
         <ChevronRight slot="endContent" size={16} aria-hidden="true" />
       </ListItem>

@@ -89,6 +89,25 @@ function encodeSubpath(value: string): string {
   return value.split("/").map(encodeSegment).join("/");
 }
 
+export type CourseWeekContentLocation =
+  | { readonly kind: "assignment"; readonly slug: string }
+  | { readonly kind: "reading"; readonly slug: string };
+
+export function courseWeekContentSubpath(location: CourseWeekContentLocation): string {
+  if (!location.slug || location.slug.includes("/")) {
+    throw new Error(`Invalid ${location.kind} slug: ${location.slug}`);
+  }
+  return location.kind === "reading" ? `readings/${location.slug}` : location.slug;
+}
+
+export function parseCourseWeekContentSubpath(value: string): CourseWeekContentLocation | null {
+  const parts = value.split("/");
+  if (parts.length === 1 && parts[0]) return { kind: "assignment", slug: parts[0] };
+  return parts.length === 2 && parts[0] === "readings" && parts[1]
+    ? { kind: "reading", slug: parts[1] }
+    : null;
+}
+
 const emptyParams = Object.freeze({});
 
 function noParams(_params: AstroRouteParams): typeof emptyParams {
@@ -123,14 +142,14 @@ function courseWeekParams(
   return offering && week ? { ...offering, week } : null;
 }
 
-function courseAssignmentParams(params: AstroRouteParams): {
-  readonly assignment: string;
+function courseWeekContentParams(params: AstroRouteParams): {
+  readonly content: string;
   readonly offeringKey: CourseOfferingKey;
   readonly week: string;
 } | null {
   const week = courseWeekParams(params);
-  const assignment = requiredParam(params, "assignment");
-  return week && assignment ? { ...week, assignment } : null;
+  const content = requiredParam(params, "content");
+  return week && content ? { ...week, content } : null;
 }
 
 /**
@@ -204,7 +223,7 @@ export const routes = {
   authLocal: defineRoute({
     kind: "endpoint",
     pattern: "/auth/local",
-    methods: { GET: routePolicy("authProtocol") },
+    methods: { POST: routePolicy("authProtocol") },
     path: () => asAppPath("/auth/local"),
     parseParams: noParams,
   }),
@@ -271,23 +290,23 @@ export const routes = {
       asAppPath(`/courses/${encodeSegment(offeringKey)}/${encodeSegment(week)}/`),
     parseParams: courseWeekParams,
   }),
-  courseAssignment: defineRoute({
+  courseWeekContent: defineRoute({
     kind: "page",
-    pattern: "/courses/[offering]/[week]/[...assignment]",
+    pattern: "/courses/[offering]/[week]/[...content]",
     ...routePolicy("publicCourse"),
     path: ({
       offeringKey,
-      assignment,
+      content,
       week,
     }: {
-      assignment: string;
+      content: string;
       offeringKey: CourseOfferingKey;
       week: string;
     }) =>
       asAppPath(
-        `/courses/${encodeSegment(offeringKey)}/${encodeSegment(week)}/${encodeSubpath(assignment)}/`,
+        `/courses/${encodeSegment(offeringKey)}/${encodeSegment(week)}/${encodeSubpath(content)}/`,
       ),
-    parseParams: courseAssignmentParams,
+    parseParams: courseWeekContentParams,
   }),
   courseAccessRequest: defineRoute({
     kind: "endpoint",
@@ -483,8 +502,8 @@ export type CourseRouteTarget =
   | { route: "coursePage"; offeringKey: CourseOfferingKey; page: CoursePageName }
   | { route: "courseWeek"; offeringKey: CourseOfferingKey; week: string }
   | {
-      route: "courseAssignment";
-      assignment: string;
+      route: "courseWeekContent";
+      content: string;
       offeringKey: CourseOfferingKey;
       week: string;
     };
@@ -499,7 +518,7 @@ export function courseRouteTargetPath(target: CourseRouteTarget): AppPath {
         : routes.courseMaterials.path(target);
     case "courseWeek":
       return routes.courseWeek.path(target);
-    case "courseAssignment":
-      return routes.courseAssignment.path(target);
+    case "courseWeekContent":
+      return routes.courseWeekContent.path(target);
   }
 }

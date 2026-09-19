@@ -11,7 +11,53 @@ import {
   parseCourseDefinitionReleaseId,
   parseCourseOfferingKey,
 } from "./identifiers";
-import { getLearningSnapshot } from "./repository";
+import type { CourseOfferingSnapshot, LearningSnapshot } from "./repository";
+
+const courseAOfferingKey = parseCourseOfferingKey("test-course-a-local");
+const courseADefinitionKey = parseCourseDefinitionKey("test-course-a");
+const courseAReleaseId = parseCourseDefinitionReleaseId("60000000-0000-0000-0000-000000000001");
+
+function courseSnapshot(
+  offeringKey = courseAOfferingKey,
+  overrides: Partial<CourseOfferingSnapshot> = {},
+): CourseOfferingSnapshot {
+  return {
+    offeringKey,
+    courseDefinitionKey: courseADefinitionKey,
+    courseDefinitionReleaseId: courseAReleaseId,
+    startDate: "2026-08-24T00:00:00+00:00",
+    endDate: "2026-12-13T00:00:00+00:00",
+    progress: 42,
+    status: "in-progress",
+    earnedPoints: 2,
+    availablePoints: 6,
+    completedActivities: 1,
+    totalActivities: 3,
+    ...overrides,
+  };
+}
+
+function learningSnapshot(
+  courseOfferings: readonly CourseOfferingSnapshot[] = [],
+): LearningSnapshot {
+  return {
+    asOf: "2026-09-18T12:00:00+00:00",
+    courseOfferings,
+    announcements: [],
+  };
+}
+
+const courseAOffering: AvailableCourseOffering = {
+  offeringKey: courseAOfferingKey,
+  courseDefinitionKey: courseADefinitionKey,
+  courseDefinitionReleaseId: courseAReleaseId,
+  code: "IC00AAAA",
+  enrollmentMode: "approval_required",
+  startsAt: null,
+  endsAt: null,
+  externalUrl: null,
+};
+const profile = { displayName: "Test Learner", firstName: "Test" };
 
 describe("buildCourseCatalog", () => {
   it("orders the public catalog by authored order with stable title ties", () => {
@@ -67,11 +113,10 @@ describe("buildCourseCatalog", () => {
 });
 
 describe("getLearningWorkspace", () => {
-  it("keeps an empty learner workspace free of enrolled courses and activity", async () => {
-    const workspace = await getLearningWorkspace(
+  it("keeps an empty learner workspace free of enrolled courses and activity", () => {
+    const workspace = getLearningWorkspace(
       { displayName: "Test Learner", firstName: "Test" },
-      await getLearningSnapshot(),
-      [],
+      learningSnapshot(),
     );
 
     expect(workspace.courses).toHaveLength(0);
@@ -80,33 +125,16 @@ describe("getLearningWorkspace", () => {
     expect(workspace.activity).toHaveLength(0);
   });
 
-  it("keeps two offerings of one authored definition as separate course spaces", async () => {
-    const learning = await getLearningSnapshot();
-    const originalOfferingKey = parseCourseOfferingKey("test-course-a-local");
-    const originalOffering = learning.courseOfferings[originalOfferingKey];
-    if (!originalOffering) throw new Error("Missing test course offering fixture");
+  it("keeps two offerings of one authored definition as separate course spaces", () => {
+    const originalOffering = courseSnapshot();
     const secondOfferingKey = parseCourseOfferingKey("test-course-a-retake-local");
-    const secondOffering = {
-      ...originalOffering,
-      startDate: "2027-01-11",
-      endDate: "2027-05-16",
-      nextActivity: {
-        ...originalOffering.nextActivity,
-        target: {
-          ...originalOffering.nextActivity.target,
-          offeringKey: secondOfferingKey,
-        },
-      },
-    };
-    const workspace = await getLearningWorkspace(
+    const secondOffering = courseSnapshot(secondOfferingKey, {
+      startDate: "2027-01-11T00:00:00+00:00",
+      endDate: "2027-05-16T00:00:00+00:00",
+    });
+    const workspace = getLearningWorkspace(
       { displayName: "Test Learner", firstName: "Test" },
-      {
-        ...learning,
-        courseOfferings: {
-          ...learning.courseOfferings,
-          [secondOfferingKey]: secondOffering,
-        },
-      },
+      learningSnapshot([originalOffering, secondOffering]),
     );
 
     const matchingOfferings = workspace.courses.filter(
@@ -122,52 +150,45 @@ describe("getLearningWorkspace", () => {
     );
   });
 
-  it("rejects content state from a different compiler release", async () => {
-    const learning = await getLearningSnapshot();
-    await expect(
-      getLearningWorkspace({ displayName: "Test Learner", firstName: "Test" }, learning, [
-        {
-          offeringKey: parseCourseOfferingKey("test-course-a-local"),
-          courseDefinitionKey: parseCourseDefinitionKey("test-course-a"),
-          courseDefinitionReleaseId: parseCourseDefinitionReleaseId(
-            "60000000-0000-0000-0000-000000000099",
-          ),
-        },
-      ]),
-    ).rejects.toThrow("Course definition release mismatch");
+  it("rejects content state from a different compiler release", () => {
+    expect(() =>
+      getCoursePageData({
+        accessState: "accepted",
+        availableOfferings: [courseAOffering],
+        learning: learningSnapshot([
+          courseSnapshot(courseAOfferingKey, {
+            courseDefinitionReleaseId: parseCourseDefinitionReleaseId(
+              "60000000-0000-0000-0000-000000000099",
+            ),
+          }),
+        ]),
+        offering: courseAOffering,
+        profile,
+      }),
+    ).toThrow("Course definition release mismatch");
   });
 });
 
 describe("getCoursePageData", () => {
-  const offering: AvailableCourseOffering = {
-    offeringKey: parseCourseOfferingKey("test-course-a-local"),
-    courseDefinitionKey: parseCourseDefinitionKey("test-course-a"),
-    courseDefinitionReleaseId: parseCourseDefinitionReleaseId(
-      "60000000-0000-0000-0000-000000000001",
-    ),
-    code: "IC00AAAA",
-    enrollmentMode: "approval_required",
-    startsAt: null,
-    endsAt: null,
-    externalUrl: null,
-  };
-  const profile = { displayName: "Test Learner", firstName: "Test" };
+  const offering = courseAOffering;
 
-  it("uses the same course shape for anonymous and empty learners", async () => {
-    const anonymous = await getCoursePageData({
+  it("uses the same course shape for anonymous and empty learners", () => {
+    const anonymous = getCoursePageData({
       accessState: "anonymous",
       availableOfferings: [offering],
       offering,
     });
-    const empty = await getCoursePageData({
+    const empty = getCoursePageData({
       accessState: "empty",
       availableOfferings: [offering],
+      learning: learningSnapshot(),
       offering,
       profile,
     });
-    const pending = await getCoursePageData({
+    const pending = getCoursePageData({
       accessState: "pending",
       availableOfferings: [offering],
+      learning: learningSnapshot(),
       offering,
       profile,
     });
@@ -181,11 +202,11 @@ describe("getCoursePageData", () => {
     expect(pending.course.learner).toBeUndefined();
   });
 
-  it("adds learner state only for accepted membership", async () => {
-    const accepted = await getCoursePageData({
+  it("adds learner state only for accepted membership", () => {
+    const accepted = getCoursePageData({
       accessState: "accepted",
       availableOfferings: [offering],
-      memberships: [offering],
+      learning: learningSnapshot([courseSnapshot()]),
       offering,
       profile,
     });

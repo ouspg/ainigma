@@ -35,9 +35,7 @@ describe("course access", () => {
     expect(
       findCourseMembership(memberships, parseCourseOfferingKey("security-fundamentals-2025")),
     ).toBeNull();
-    expect(
-      findCourseMembership(parseCourseMemberships({ courses: "invalid" }), offeringKey),
-    ).toBeNull();
+    expect(() => parseCourseMemberships({ courses: "invalid" })).toThrow();
   });
 
   it("maps empty, pending, approved, and accepted records to UI access states", () => {

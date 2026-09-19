@@ -17,13 +17,68 @@ export const COURSE_DEFINITIONS = [
       {
         "slug": "week-03",
         "number": 3,
-        "title": "Network layers",
-        "summary": "Review the layers that shape how network traffic moves through a system.",
-        "assignments": []
+        "title": "Shellcoding and exploits",
+        "summary": "Study memory corruption, shellcode construction, and code-reuse attacks through practical exploitation.",
+        "assignments": [
+          {
+            "slug": "task-1-buffer-overflows",
+            "title": "Task 1 · Buffer overflows",
+            "summary": "Analyze a buffer overflow and redirect execution to a hidden function.",
+            "estimatedMinutes": 120,
+            "points": 1
+          },
+          {
+            "slug": "task-2-arbitrary-code-execution",
+            "title": "Task 2 · Arbitrary code execution",
+            "summary": "Craft shellcode and execute it through the vulnerable program.",
+            "estimatedMinutes": 120,
+            "points": 2
+          },
+          {
+            "slug": "task-3-defeating-nx",
+            "title": "Task 3 · Defeating NX",
+            "summary": "Apply return-to-libc and return-oriented programming without an executable stack.",
+            "estimatedMinutes": 240,
+            "points": 1
+          },
+          {
+            "slug": "task-4-advanced-rop",
+            "title": "Task 4 · Advanced ROP",
+            "summary": "Develop a more advanced ROP implementation against an ASLR-enabled target.",
+            "estimatedMinutes": 240,
+            "points": 1
+          }
+        ],
+        "readings": [
+          {
+            "slug": "remote-targets",
+            "title": "Remote targets",
+            "summary": "Build, run, and inspect the reproducible targets used for automatic grading.",
+            "estimatedMinutes": 30
+          },
+          {
+            "slug": "gdb-tutorial",
+            "title": "GDB tutorial",
+            "summary": "Use GDB to inspect registers, memory, stack frames, and the sample overflow.",
+            "estimatedMinutes": 45
+          },
+          {
+            "slug": "radare2-and-gadgets",
+            "title": "Radare2 and ROP gadgets",
+            "summary": "Inspect a binary, locate gadgets, and construct a ROP payload with pwntools.",
+            "estimatedMinutes": 60
+          },
+          {
+            "slug": "extended-ascii",
+            "title": "ASCII reference",
+            "summary": "Look up ASCII control, printable, and extended character values.",
+            "estimatedMinutes": 10
+          }
+        ]
       }
     ],
     "pages": [],
-    "assignmentCount": 0
+    "assignmentCount": 4
   },
   {
     "courseDefinitionSlug": "test-course-a",
@@ -50,14 +105,16 @@ export const COURSE_DEFINITIONS = [
             "estimatedMinutes": 35,
             "points": 6
           }
-        ]
+        ],
+        "readings": []
       },
       {
         "slug": "week-02",
         "number": 2,
         "title": "Web protocols",
         "summary": "Prepare for the next set of exercises on HTTP semantics and proxy behavior.",
-        "assignments": []
+        "assignments": [],
+        "readings": []
       }
     ],
     "pages": [

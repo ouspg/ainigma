@@ -6,6 +6,7 @@ import {
 } from "../progress/assignment-progress-contract";
 import { routes } from "../routes";
 import type { ChallengeSubmission } from "./submission";
+import { withFetchTimeout, type Fetcher } from "../http/fetch-timeout";
 
 export interface ChallengeResult {
   isCorrect: boolean;
@@ -13,7 +14,7 @@ export interface ChallengeResult {
   progress: AssignmentProgress;
 }
 
-export type ChallengeFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+export type ChallengeFetcher = Fetcher;
 
 const progressResponseSchema = z.object({ progress: assignmentProgressSchema });
 const challengeResponseSchema = z.object({
@@ -43,7 +44,7 @@ export async function loadChallengeProgress(
 ): Promise<AssignmentProgress | null> {
   try {
     const url = `${routes.courseChallenge.path({ offeringKey })}?assignmentKey=${encodeURIComponent(assignmentKey)}`;
-    const response = await fetcher(url, {
+    const response = await withFetchTimeout(fetcher, 15_000)(url, {
       credentials: "same-origin",
       headers: { Accept: "application/json" },
       method: "GET",
@@ -61,12 +62,15 @@ export async function submitChallenge(
   fetcher: ChallengeFetcher = globalThis.fetch,
 ): Promise<ChallengeResult | null> {
   try {
-    const response = await fetcher(routes.courseChallenge.path({ offeringKey }), {
-      body: JSON.stringify(submission),
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
+    const response = await withFetchTimeout(fetcher, 15_000)(
+      routes.courseChallenge.path({ offeringKey }),
+      {
+        body: JSON.stringify(submission),
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      },
+    );
     return parseResponse(response, challengeResponseSchema);
   } catch {
     return null;

@@ -16,12 +16,6 @@ interface Props {
 const { locale, next, personas } = Astro.props;
 const copy = getMessages(locale).login;
 
-const localAuthHref = (persona: LocalAuthPersonaOption["key"]): string => {
-  const localAuthUrl = new URL(routes.authLocal.path(), "https://ainigma.invalid");
-  localAuthUrl.searchParams.set("next", next);
-  localAuthUrl.searchParams.set("persona", persona);
-  return `${localAuthUrl.pathname}${localAuthUrl.search}`;
-};
 ---
 
 <Card padding={6}>
@@ -34,13 +28,17 @@ const localAuthHref = (persona: LocalAuthPersonaOption["key"]): string => {
     </VStack>
     {personas.map((persona) => (
       <VStack gap={1}>
-        <Button
-          href={localAuthHref(persona.key)}
-          label={persona.label}
-          size="md"
-          variant="secondary"
-          width="100%"
-        />
+        <form action={routes.authLocal.path()} method="post">
+          <input name="next" type="hidden" value={next} />
+          <input name="persona" type="hidden" value={persona.key} />
+          <Button
+            label={persona.label}
+            size="md"
+            type="submit"
+            variant="secondary"
+            width="100%"
+          />
+        </form>
         <Text type="supporting" color="secondary">
           {persona.description}
         </Text>

@@ -7,6 +7,7 @@ import {
 import { parseCourseOfferingKey, type CourseOfferingKey } from "../learning/identifiers";
 import { AssignmentRpcError } from "../progress/assignment-progress";
 import { createServerSupabaseClient } from "../supabase/server";
+import { loadVerifiedUserId } from "../auth/viewer";
 
 type EndpointContext = Pick<APIContext, "cookies" | "locals" | "params" | "request">;
 type ServerSupabaseClient = ReturnType<typeof createServerSupabaseClient>;
@@ -63,9 +64,19 @@ export async function requireAuthenticatedViewer(
   context: EndpointContext,
 ): Promise<AuthenticatedEndpointRequest | Response> {
   const supabase = createServerSupabaseClient(context);
-  const { data, error } = await supabase.auth.getClaims();
-  const userId = error ? undefined : data?.claims?.sub;
-  return userId ? { supabase, userId } : jsonResponse({ error: "sign_in_required" }, 401);
+  try {
+    const userId = await loadVerifiedUserId(supabase);
+    return userId === null
+      ? jsonResponse({ error: "sign_in_required" }, 401)
+      : { supabase, userId };
+  } catch (error) {
+    console.error("[ainigma supabase]", {
+      event: "supabase.auth.verify.endpoint.error",
+      trace_id: context.locals.traceId,
+      error,
+    });
+    return jsonResponse({ error: "authentication_unavailable" }, 503);
+  }
 }
 
 export async function requireCourseMembership(

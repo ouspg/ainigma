@@ -26,6 +26,7 @@ export interface AuthoredCourseRecord {
 interface WeekGroup {
   readonly slug: string;
   readonly assignments: Map<string, CourseEntryDataOfKind<"assignment">>;
+  readonly readings: Map<string, CourseEntryDataOfKind<"reading">>;
   overview?: CourseEntryDataOfKind<"week">;
 }
 
@@ -38,6 +39,15 @@ interface CourseGroup {
 
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function inAuthoredOrder<Value extends { readonly order: number }>(
+  entries: ReadonlyMap<string, Value>,
+): [string, Value][] {
+  return [...entries.entries()].sort(
+    ([leftSlug, left], [rightSlug, right]) =>
+      left.order - right.order || compareText(leftSlug, rightSlug),
+  );
 }
 
 function filesIn(directory: string): string[] {
@@ -84,7 +94,7 @@ function getWeekGroup(course: CourseGroup, slug: string): WeekGroup {
   const existing = course.weeks.get(slug);
   if (existing) return existing;
 
-  const group: WeekGroup = { slug, assignments: new Map() };
+  const group: WeekGroup = { slug, assignments: new Map(), readings: new Map() };
   course.weeks.set(slug, group);
   return group;
 }
@@ -106,25 +116,26 @@ function buildDefinition(group: CourseGroup): CourseDefinition {
     .map((week) => {
       const weekOverview = week.overview;
       if (!weekOverview) {
-        throw new Error(`Assignments in ${group.slug}/${week.slug} have no containing week`);
+        throw new Error(`Content in ${group.slug}/${week.slug} has no containing week`);
       }
       if (weekNumbers.has(weekOverview.weekNumber)) {
         throw new Error(`Duplicate week number ${weekOverview.weekNumber} in course ${group.slug}`);
       }
       weekNumbers.add(weekOverview.weekNumber);
 
-      const assignments = [...week.assignments.entries()]
-        .sort(
-          ([leftSlug, left], [rightSlug, right]) =>
-            left.order - right.order || compareText(leftSlug, rightSlug),
-        )
-        .map(([slug, assignment]) => ({
-          slug,
-          title: assignment.navLabel ?? assignment.title,
-          summary: assignment.summary,
-          estimatedMinutes: assignment.estimatedMinutes,
-          points: assignment.points,
-        }));
+      const assignments = inAuthoredOrder(week.assignments).map(([slug, assignment]) => ({
+        slug,
+        title: assignment.navLabel ?? assignment.title,
+        summary: assignment.summary,
+        estimatedMinutes: assignment.estimatedMinutes,
+        points: assignment.points,
+      }));
+      const readings = inAuthoredOrder(week.readings).map(([slug, reading]) => ({
+        slug,
+        title: reading.navLabel ?? reading.title,
+        summary: reading.summary,
+        estimatedMinutes: reading.estimatedMinutes,
+      }));
 
       return {
         slug: week.slug,
@@ -132,6 +143,7 @@ function buildDefinition(group: CourseGroup): CourseDefinition {
         title: weekOverview.title,
         summary: weekOverview.summary,
         assignments,
+        readings,
       };
     })
     .sort((left, right) => left.number - right.number || compareText(left.slug, right.slug));
@@ -240,6 +252,18 @@ export function buildCourseDefinitions(
         }
         const week = getWeekGroup(group, sourceParts[1]);
         week.assignments.set(assignmentSlug, data);
+        break;
+      }
+      case "reading": {
+        if (sourceParts.length !== 4 || sourceParts[2] !== "readings" || !sourceParts[1]) {
+          invalidStructure(record, `${courseSlug}/<week>/readings/<reading>.mdx`);
+        }
+        const readingSlug = markdownStem(sourceParts[3] ?? "");
+        if (readingSlug === "index") {
+          invalidStructure(record, `${courseSlug}/<week>/readings/<reading>.mdx`);
+        }
+        const week = getWeekGroup(group, sourceParts[1]);
+        week.readings.set(readingSlug, data);
         break;
       }
     }

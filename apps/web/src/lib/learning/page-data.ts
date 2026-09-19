@@ -22,7 +22,7 @@ export async function loadCoursePageData(context: CourseRouteContext): Promise<C
   return getCoursePageData({
     accessState: context.accessState,
     availableOfferings: context.offerings,
-    memberships: context.memberships,
+    learning: context.learning,
     offering: context.offering,
     profile: context.profile,
   });
@@ -31,7 +31,7 @@ export async function loadCoursePageData(context: CourseRouteContext): Promise<C
 export async function loadLearningShellData(
   context: LearnerRouteContext,
 ): Promise<LearningShellData> {
-  return getLearningShellData(context.profile, context.memberships, context.offerings);
+  return getLearningShellData(context.profile, context.offerings, context.learning);
 }
 
 export async function loadLearningPageContext(

@@ -1,0 +1,16 @@
+---
+import { Banner } from "@astryxdesign/core/Banner";
+
+type CalloutStatus = "info" | "warning" | "error" | "success";
+
+interface Props {
+  status: CalloutStatus;
+  title: string;
+}
+
+const { status, title } = Astro.props;
+---
+
+<Banner {status} {title} container="section" collapsible={false}>
+  <slot />
+</Banner>

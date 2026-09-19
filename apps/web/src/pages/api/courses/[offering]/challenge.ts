@@ -5,7 +5,10 @@ import {
   submitAssignmentAnswer,
 } from "../../../../lib/progress/assignment-progress";
 import { getChallengeFeedback } from "../../../../lib/challenges/repository";
-import { challengeSubmissionSchema } from "../../../../lib/challenges/submission";
+import {
+  assignmentKeySchema,
+  challengeSubmissionSchema,
+} from "../../../../lib/challenges/submission";
 import {
   jsonResponse,
   mapAssignmentError,
@@ -13,6 +16,7 @@ import {
   requireCourseMembership,
   requireSameOriginJson,
 } from "../../../../lib/http/endpoint";
+import { readBoundedJson } from "../../../../lib/http/request-body";
 
 export const prerender = false;
 
@@ -24,11 +28,17 @@ export const GET: APIRoute = async (context) => {
   const authorized = await requireCourseMembership(context, offeringKey);
   if (authorized instanceof Response) return authorized;
 
-  const assignmentKey = new URL(request.url).searchParams.get("assignmentKey");
-  if (!assignmentKey) return jsonResponse({ error: "invalid_challenge_request" }, 400);
+  const assignmentKey = assignmentKeySchema.safeParse(
+    new URL(request.url).searchParams.get("assignmentKey"),
+  );
+  if (!assignmentKey.success) return jsonResponse({ error: "invalid_challenge_request" }, 400);
 
   try {
-    const progress = await loadAssignmentProgress(authorized.supabase, offeringKey, assignmentKey);
+    const progress = await loadAssignmentProgress(
+      authorized.supabase,
+      offeringKey,
+      assignmentKey.data,
+    );
     return jsonResponse({ progress });
   } catch (error) {
     return mapAssignmentError(error);
@@ -46,13 +56,9 @@ export const POST: APIRoute = async (context) => {
   const authorized = await requireCourseMembership(context, offeringKey);
   if (authorized instanceof Response) return authorized;
 
-  let payload: unknown;
-  try {
-    payload = await request.json();
-  } catch {
-    return jsonResponse({ error: "invalid_challenge_request" }, 400);
-  }
-  const submission = challengeSubmissionSchema.safeParse(payload);
+  const body = await readBoundedJson(request, 256 * 1024);
+  if ("response" in body) return body.response;
+  const submission = challengeSubmissionSchema.safeParse(body.data);
   if (!submission.success) {
     return jsonResponse({ error: "invalid_challenge_request" }, 400);
   }

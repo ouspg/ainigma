@@ -237,6 +237,12 @@ const labels = copy.status;
                       ) : null}
                       <Text type="supporting" color="secondary">
                         {week.assignments.length}{" "}{week.assignments.length === 1 ? copy.activity : copy.activities}
+                        {week.readings.length > 0 ? (
+                          <>
+                            {" · "}{week.readings.length}{" "}
+                            {week.readings.length === 1 ? copy.reading : copy.readings}
+                          </>
+                        ) : null}
                       </Text>
                     </VStack>
                   </a>

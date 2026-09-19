@@ -1,26 +1,162 @@
 import { describe, expect, it } from "vite-plus/test";
-import { buildCourseDefinitions } from "../../../scripts/build-course-manifest";
+import {
+  buildCourseDefinitions,
+  type AuthoredCourseRecord,
+} from "../../../scripts/build-course-manifest";
 import { courseEntrySchema } from "./course-frontmatter";
 
-describe("course manifest identity", () => {
+function record(sourcePath: string, data: unknown): AuthoredCourseRecord {
+  return { sourcePath, data: courseEntrySchema.parse(data) };
+}
+
+function course(slug: string, courseDefinitionKey = slug, catalogOrder = 0) {
+  return record(`${slug}/index.mdx`, {
+    kind: "course",
+    courseDefinitionKey,
+    catalogOrder,
+    code: "TEST1000",
+    navMark: "TST",
+    tone: "blue",
+    title: `Course ${slug}`,
+    summary: "Course summary",
+  });
+}
+
+function week(courseSlug: string, weekSlug: string, weekNumber: number) {
+  return record(`${courseSlug}/${weekSlug}/index.mdx`, {
+    kind: "week",
+    weekNumber,
+    title: `Week ${weekNumber}`,
+    summary: "Week summary",
+  });
+}
+
+function assignment(courseSlug: string, weekSlug: string, slug: string, order = 0) {
+  return record(`${courseSlug}/${weekSlug}/${slug}.mdx`, {
+    kind: "assignment",
+    order,
+    title: `Assignment ${slug}`,
+    summary: "Assignment summary",
+    estimatedMinutes: 30,
+    points: 10,
+  });
+}
+
+function reading(courseSlug: string, weekSlug: string, slug: string, order = 0) {
+  return record(`${courseSlug}/${weekSlug}/readings/${slug}.mdx`, {
+    kind: "reading",
+    order,
+    title: `Reading ${slug}`,
+    summary: "Reading summary",
+    estimatedMinutes: 20,
+  });
+}
+
+describe("course manifest", () => {
   it("keeps the authored identity independent from the directory and route slug", () => {
     const definitions = buildCourseDefinitions([
-      {
-        sourcePath: "renamed-course-directory/index.mdx",
-        data: courseEntrySchema.parse({
-          kind: "course",
-          courseDefinitionKey: "stable-course-definition",
-          catalogOrder: 1,
-          code: "TEST1000",
-          navMark: "TST",
-          tone: "blue",
-          title: "Renamed course",
-          summary: "The directory is not its durable identity.",
-        }),
-      },
+      course("renamed-course-directory", "stable-course-definition"),
     ]);
 
     expect(definitions[0]?.courseDefinitionSlug).toBe("renamed-course-directory");
     expect(definitions[0]?.courseDefinitionKey).toBe("stable-course-definition");
+  });
+
+  it("is deterministic when filesystem input order changes", () => {
+    const records = [
+      course("course-b", "definition-b", 2),
+      assignment("course-a", "week-01", "zeta", 1),
+      reading("course-a", "week-01", "last", 2),
+      week("course-a", "week-02", 2),
+      course("course-a", "definition-a", 1),
+      assignment("course-a", "week-01", "alpha", 1),
+      reading("course-a", "week-01", "first", 1),
+      week("course-a", "week-01", 1),
+    ];
+
+    const definitions = buildCourseDefinitions(records);
+    expect(buildCourseDefinitions([...records].reverse())).toEqual(definitions);
+    expect(definitions.map((definition) => definition.courseDefinitionKey)).toEqual([
+      "definition-a",
+      "definition-b",
+    ]);
+    expect(definitions[0]?.weeks.map((entry) => entry.slug)).toEqual(["week-01", "week-02"]);
+    expect(definitions[0]?.weeks[0]?.assignments.map((entry) => entry.slug)).toEqual([
+      "alpha",
+      "zeta",
+    ]);
+    expect(definitions[0]?.weeks[0]?.readings.map((entry) => entry.slug)).toEqual([
+      "first",
+      "last",
+    ]);
+  });
+
+  it.each([
+    {
+      name: "an assignment without a week overview",
+      records: [course("course-a"), assignment("course-a", "week-01", "orphan")],
+      message: "has no containing week",
+    },
+    {
+      name: "a reused durable course key",
+      records: [course("course-a", "shared-key"), course("course-b", "shared-key")],
+      message: "Duplicate course definition key shared-key",
+    },
+    {
+      name: "a duplicate week number",
+      records: [
+        course("course-a"),
+        week("course-a", "week-01", 1),
+        week("course-a", "intro-week", 1),
+      ],
+      message: "Duplicate week number 1",
+    },
+    {
+      name: "a course page whose filename disagrees with its page type",
+      records: [
+        course("course-a"),
+        record("course-a/materials.mdx", {
+          kind: "course-page",
+          page: "announcements",
+          order: 0,
+          title: "Announcements",
+          summary: "Course announcements",
+        }),
+      ],
+      message: "disagrees with page field announcements",
+    },
+    {
+      name: "a reading outside its readings folder",
+      records: [
+        course("course-a"),
+        week("course-a", "week-01", 1),
+        record("course-a/week-01/reference.mdx", {
+          kind: "reading",
+          order: 0,
+          title: "Reference",
+          summary: "Reference material",
+          estimatedMinutes: 10,
+        }),
+      ],
+      message: "expected course-a/<week>/readings/<reading>.mdx",
+    },
+    {
+      name: "an assignment inside the readings folder",
+      records: [
+        course("course-a"),
+        week("course-a", "week-01", 1),
+        record("course-a/week-01/readings/not-a-reading.mdx", {
+          kind: "assignment",
+          order: 0,
+          title: "Assignment",
+          summary: "Assignment summary",
+          estimatedMinutes: 10,
+          points: 1,
+        }),
+      ],
+      message: "expected course-a/<week>/<assignment>.mdx",
+    },
+  ])("rejects $name", ({ records, message }) => {
+    expect(() => buildCourseDefinitions(records)).toThrow(message);
   });
 });

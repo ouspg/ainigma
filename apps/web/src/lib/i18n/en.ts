@@ -115,6 +115,7 @@ export const en = {
     signOut: "Sign out",
     student: "Student",
     collapse: "Collapse course navigation",
+    readingMaterials: "Reading materials",
   },
   activity: {
     trigger: "Activity",
@@ -169,6 +170,8 @@ export const en = {
     week: "Week",
     activity: "activity",
     activities: "activities",
+    reading: "reading",
+    readings: "readings",
     about: "About this course",
     accessGate: {
       anonymous: {

@@ -4,7 +4,9 @@ import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { ArrowLeft, ArrowRight, Clock3 } from "lucide-react";
+import AssignmentFiles from "./AssignmentFiles.astro";
 import type { OutlineSection } from "../../lib/learning/catalog";
+import type { CourseFile } from "../../lib/learning/course-files";
 import type { ReadingPageLink } from "../../lib/learning/course-reading-page";
 import { getMessages, type Locale } from "../../lib/i18n";
 import { localizedPath } from "../../lib/routes";
@@ -13,6 +15,7 @@ interface Props {
   eyebrow: string;
   title: string;
   summary: string;
+  files?: readonly CourseFile[];
   meta?: string[];
   outline?: OutlineSection[];
   previous?: ReadingPageLink;
@@ -24,6 +27,7 @@ const {
   eyebrow,
   title,
   summary,
+  files = [],
   meta = [],
   outline = [],
   previous,
@@ -59,36 +63,65 @@ const copy = getMessages(locale).reading;
   </VStack>
 
   <Layout className="reading-layout" height="auto">
-    {outline.length > 0 ? (
+    {outline.length > 0 || files.length > 0 ? (
       <LayoutPanel
         slot="end"
-        className="reading-outline-panel"
+        className="reading-outline-panel reading-resource-panel"
         isScrollable={false}
-        label={copy.onThisPage}
+        label={outline.length > 0 ? copy.onThisPage : copy.files}
         padding={0}
         width={240}
       >
-        <nav class="outline-nav" aria-label={copy.onThisPage}>
-          <VStack gap={2}>
-            <Text type="supporting" color="secondary" weight="medium">
-              {copy.onThisPage}
-            </Text>
-            <VStack gap={0}>
-              {outline.map((section) => (
-                <a
-                  class={`outline-link${section.depth === 3 ? " is-nested" : ""}`}
-                  href={`#${section.slug}`}
-                >
-                  {section.text}
-                </a>
-              ))}
-            </VStack>
-          </VStack>
-        </nav>
+        <VStack gap={6}>
+          {outline.length > 0 ? (
+            <nav class="outline-nav" aria-label={copy.onThisPage}>
+              <VStack gap={2}>
+                <Text type="supporting" color="secondary" weight="medium">
+                  {copy.onThisPage}
+                </Text>
+                <VStack gap={0}>
+                  {outline.map((section) => (
+                    <a
+                      class={`outline-link${section.depth === 3 ? " is-nested" : ""}`}
+                      href={`#${section.slug}`}
+                    >
+                      {section.text}
+                    </a>
+                  ))}
+                </VStack>
+              </VStack>
+            </nav>
+          ) : null}
+          {files.length > 0 ? (
+            <AssignmentFiles
+              files={files}
+              title={copy.files}
+              closeLabel={copy.closeFile}
+              copyLabel={copy.copyFile}
+              copiedLabel={copy.copiedFile}
+              downloadLabel={copy.downloadFile}
+              previewLabel={copy.previewFile}
+            />
+          ) : null}
+        </VStack>
       </LayoutPanel>
     ) : null}
     <LayoutContent isScrollable={false} label={copy.material} padding={0}>
       <article class="reading-prose"><slot /></article>
+
+      {files.length > 0 ? (
+        <AssignmentFiles
+          files={files}
+          title={copy.files}
+          closeLabel={copy.closeFile}
+          copyLabel={copy.copyFile}
+          copiedLabel={copy.copiedFile}
+          downloadLabel={copy.downloadFile}
+          previewLabel={copy.previewFile}
+          renderDialogs={false}
+          variant="mobile"
+        />
+      ) : null}
 
       {(previous || next) && (
         <nav class="lesson-navigation" aria-label={copy.navigation}>

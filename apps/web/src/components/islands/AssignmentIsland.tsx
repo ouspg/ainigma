@@ -11,6 +11,14 @@ interface Props {
   children: ReactNode;
 }
 
+/**
+ * Shared shell for authenticated assignment interactions.
+ *
+ * Runtime results such as generated artifacts, learner-specific files, and VM
+ * connection metadata belong in this island's stateful children. The static
+ * assignment-file panel is intentionally build-time only and never receives
+ * learner data.
+ */
 export default function AssignmentIsland({ eyebrow, title, description, status, children }: Props) {
   return (
     <Card className="assignment-island" padding={5}>

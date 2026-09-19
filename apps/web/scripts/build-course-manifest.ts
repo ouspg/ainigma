@@ -1,19 +1,27 @@
 // Builds the committed course manifest from the authored MDX frontmatter.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "astro/zod";
 import { JSON_SCHEMA, load } from "js-yaml";
+import { codeToHtml } from "shiki";
 import { courseEntrySchema, type CourseEntryData } from "../src/lib/learning/course-frontmatter.ts";
 import { canonicalCourseEntryId } from "../src/lib/learning/content-entry-id.ts";
+import { courseAssetUrl } from "../src/lib/learning/course-asset-path.ts";
 import { isCourseDefinitionSlug } from "../src/lib/learning/identifiers.ts";
 import type { CourseDefinition } from "../src/lib/learning/types.ts";
 import { writeGeneratedFile } from "./generated-file.ts";
+import { normalizeShikiLanguage, shikiThemes } from "./syntax-highlighting.ts";
 
 const root = fileURLToPath(new URL("../../../courses", import.meta.url));
+const authoredAssetsDirectory = "assets";
 const output = fileURLToPath(
   new URL("../src/lib/learning/course-manifest.generated.ts", import.meta.url),
 );
+const fileManifestOutput = fileURLToPath(
+  new URL("../src/lib/learning/course-files.generated.ts", import.meta.url),
+);
+const previewLimitBytes = 128 * 1024;
 
 type CourseEntryKind = CourseEntryData["kind"];
 type CourseEntryDataOfKind<Kind extends CourseEntryKind> = Extract<CourseEntryData, { kind: Kind }>;
@@ -35,6 +43,17 @@ interface CourseGroup {
   readonly pages: Map<string, CourseEntryDataOfKind<"course-page">>;
   readonly weeks: Map<string, WeekGroup>;
   overview?: CourseEntryDataOfKind<"course">;
+}
+
+interface GeneratedCourseFile {
+  readonly id: string;
+  readonly name: string;
+  readonly url: `/${string}`;
+  /** Authored source path, relative to the configured courses root. */
+  readonly sourcePath: string;
+  readonly language: string;
+  readonly sizeBytes: number;
+  readonly previewHtml?: string;
 }
 
 function compareText(left: string, right: string): number {
@@ -173,6 +192,188 @@ function buildDefinition(group: CourseGroup): CourseDefinition {
   };
 }
 
+interface ResolvedCourseAsset {
+  readonly absolutePath: string;
+  /** Validated course/week/asset path used by the streaming endpoint. */
+  readonly assetRelativePath: string;
+  /** Authored path relative to the configured courses root. */
+  readonly sourcePath: string;
+}
+
+function resolvedCourseAsset(relativePath: string, sourcePath: string): ResolvedCourseAsset {
+  const sourceParts = sourcePath.split("/");
+  const courseSlug = sourceParts[0];
+  const weekSlug = sourceParts[1];
+  if (sourceParts.length !== 3 || !courseSlug || !weekSlug || !isCourseDefinitionSlug(courseSlug)) {
+    throw new Error(
+      `Assignment file ${relativePath} has an invalid source location: ${sourcePath}`,
+    );
+  }
+
+  const authoredAssetsPrefix = `${authoredAssetsDirectory}/`;
+  if (!relativePath.startsWith(authoredAssetsPrefix)) {
+    throw new Error(
+      `Assignment file ${relativePath} in ${sourcePath} must be under that week's assets/ directory`,
+    );
+  }
+
+  const assetRelativePath = relativePath.slice(authoredAssetsPrefix.length);
+  const normalizedAssetRelativePath = path.posix.normalize(assetRelativePath);
+  if (
+    assetRelativePath === "" ||
+    normalizedAssetRelativePath !== assetRelativePath ||
+    normalizedAssetRelativePath === "." ||
+    normalizedAssetRelativePath.startsWith("../") ||
+    path.posix.isAbsolute(normalizedAssetRelativePath)
+  ) {
+    throw new Error(`Assignment file path is not a normalized asset path: ${relativePath}`);
+  }
+
+  const assetsRoot = path.resolve(root, courseSlug, weekSlug, "assets");
+  const absolutePath = path.resolve(assetsRoot, ...assetRelativePath.split("/"));
+  const relativeToAssetsRoot = path.relative(assetsRoot, absolutePath);
+  if (
+    relativeToAssetsRoot === "" ||
+    relativeToAssetsRoot.startsWith("..") ||
+    path.isAbsolute(relativeToAssetsRoot)
+  ) {
+    throw new Error(`Assignment file escapes the week's assets directory: ${relativePath}`);
+  }
+
+  const resolvedAssetRelativePath = path.posix.join(courseSlug, weekSlug, assetRelativePath);
+  const authoredSourcePath = path.posix.join(
+    courseSlug,
+    weekSlug,
+    authoredAssetsDirectory,
+    assetRelativePath,
+  );
+
+  // Do not let a repository symlink make a preview or streamed download point
+  // outside the explicitly allowed week's asset tree.
+  let resolvedRoot: string;
+  try {
+    resolvedRoot = realpathSync(assetsRoot);
+  } catch {
+    return {
+      absolutePath,
+      assetRelativePath: resolvedAssetRelativePath,
+      sourcePath: authoredSourcePath,
+    };
+  }
+
+  let resolvedFile: string;
+  try {
+    resolvedFile = realpathSync(absolutePath);
+  } catch {
+    return {
+      absolutePath,
+      assetRelativePath: resolvedAssetRelativePath,
+      sourcePath: authoredSourcePath,
+    };
+  }
+
+  const resolvedRelativePath = path.relative(resolvedRoot, resolvedFile);
+  if (
+    resolvedRelativePath === "" ||
+    resolvedRelativePath.startsWith("..") ||
+    path.isAbsolute(resolvedRelativePath)
+  ) {
+    throw new Error(`Assignment file symlink escapes the week's assets directory: ${relativePath}`);
+  }
+
+  return {
+    absolutePath: resolvedFile,
+    assetRelativePath: resolvedAssetRelativePath,
+    sourcePath: authoredSourcePath,
+  };
+}
+
+function assertRegularCourseAsset(asset: ResolvedCourseAsset, relativePath: string): void {
+  let stats;
+  try {
+    stats = statSync(asset.absolutePath);
+  } catch {
+    throw new Error(`Assignment file does not exist: ${relativePath}`);
+  }
+  if (!stats.isFile()) {
+    throw new Error(`Assignment file is not a regular file: ${relativePath}`);
+  }
+}
+
+export async function buildCourseFileManifest(
+  records: readonly AuthoredCourseRecord[],
+): Promise<Readonly<Record<string, readonly GeneratedCourseFile[]>>> {
+  const filesByEntryId: Record<string, readonly GeneratedCourseFile[]> = {};
+  const sourceByAssetUrl = new Map<string, string>();
+
+  const orderedRecords = [...records].sort((left, right) =>
+    compareText(canonicalCourseEntryId(left.sourcePath), canonicalCourseEntryId(right.sourcePath)),
+  );
+  for (const record of orderedRecords) {
+    if (record.data.kind !== "assignment" || record.data.files.length === 0) continue;
+
+    const ids = new Set<string>();
+    const files: GeneratedCourseFile[] = [];
+    for (const file of record.data.files) {
+      if (ids.has(file.id)) {
+        throw new Error(`Duplicate assignment file ID ${file.id} in ${record.sourcePath}`);
+      }
+      ids.add(file.id);
+
+      const asset = resolvedCourseAsset(file.path, record.sourcePath);
+      assertRegularCourseAsset(asset, `${file.path} (${record.sourcePath})`);
+
+      const url = courseAssetUrl(asset.assetRelativePath);
+      const previousSource = sourceByAssetUrl.get(url);
+      if (previousSource !== undefined) {
+        throw new Error(
+          `Assignment files collide at ${url}: ${previousSource}, ${record.sourcePath}`,
+        );
+      }
+      sourceByAssetUrl.set(url, record.sourcePath);
+
+      const bytes = readFileSync(asset.absolutePath);
+      if (file.preview && bytes.byteLength > previewLimitBytes) {
+        throw new Error(
+          `Preview file ${file.path} exceeds ${previewLimitBytes} bytes; set preview: false`,
+        );
+      }
+      if (file.preview && bytes.includes(0)) {
+        throw new Error(`Preview file ${file.path} is binary; set preview: false`);
+      }
+      if (file.preview && file.language === undefined) {
+        throw new Error(`Preview file ${file.path} must declare a language`);
+      }
+
+      // Shiki escapes source text before adding its own spans. Keep this as
+      // the only producer of previewHtml; the UI inserts only this generated
+      // markup, never file contents or request data directly.
+      const previewHtml = file.preview
+        ? await codeToHtml(bytes.toString("utf8"), {
+            lang: normalizeShikiLanguage(file.language),
+            themes: shikiThemes,
+            defaultColor: false,
+          })
+        : undefined;
+      const displayLanguage = file.language ?? "Binary";
+      const generatedFile = {
+        id: file.id,
+        name: file.label ?? path.posix.basename(file.path),
+        url: url as `/${string}`,
+        sourcePath: asset.sourcePath,
+        language: displayLanguage,
+        sizeBytes: bytes.byteLength,
+        ...(previewHtml ? { previewHtml } : {}),
+      } satisfies GeneratedCourseFile;
+      files.push(generatedFile);
+    }
+
+    filesByEntryId[canonicalCourseEntryId(record.sourcePath)] = files;
+  }
+
+  return filesByEntryId;
+}
+
 /** Build and validate the complete manifest independently of filesystem order. */
 export function buildCourseDefinitions(
   records: readonly AuthoredCourseRecord[],
@@ -295,24 +496,47 @@ function renderManifest(definitions: readonly CourseDefinition[]): string {
   return `// @generated by scripts/build-course-manifest.ts — do not edit manually.\nimport type { CourseDefinition } from "./types";\n\nexport const COURSE_DEFINITIONS = ${JSON.stringify(definitions, null, 2)} as const satisfies readonly CourseDefinition[];\n`;
 }
 
-function main(): void {
+function renderFileManifest(
+  files: Readonly<Record<string, readonly GeneratedCourseFile[]>>,
+): string {
+  return `// @generated by scripts/build-course-manifest.ts — do not edit manually.\nimport type { CourseFile } from "./course-files";\n\nexport const COURSE_ASSIGNMENT_FILES: Readonly<Record<string, readonly CourseFile[]>> = ${JSON.stringify(files, null, 2)};\n`;
+}
+
+async function main(): Promise<void> {
   const arguments_ = process.argv.slice(2);
   if (arguments_.length > 1 || (arguments_.length === 1 && arguments_[0] !== "--check")) {
     throw new Error("Usage: node scripts/build-course-manifest.ts [--check]");
   }
 
-  const source = renderManifest(buildCourseDefinitions(readCourseRecords()));
+  const records = readCourseRecords();
+  const source = renderManifest(buildCourseDefinitions(records));
+  const fileSource = renderFileManifest(await buildCourseFileManifest(records));
   if (arguments_[0] === "--check") {
-    if (!existsSync(output) || readFileSync(output, "utf8") !== source) {
+    if (
+      !existsSync(output) ||
+      readFileSync(output, "utf8") !== source ||
+      !existsSync(fileManifestOutput) ||
+      readFileSync(fileManifestOutput, "utf8") !== fileSource
+    ) {
       throw new Error("Course manifest is stale; run `vp run course:generate`");
     }
     console.log(`checked ${output} (${source.length} bytes)`);
+    console.log(`checked ${fileManifestOutput} (${fileSource.length} bytes)`);
     return;
   }
 
   const changed = writeGeneratedFile(output, source);
   console.log(`${changed ? "wrote" : "unchanged"} ${output} (${source.length} bytes)`);
+  const filesChanged = writeGeneratedFile(fileManifestOutput, fileSource);
+  console.log(
+    `${filesChanged ? "wrote" : "unchanged"} ${fileManifestOutput} (${fileSource.length} bytes)`,
+  );
 }
 
 const invokedScript = process.argv[1];
-if (invokedScript && import.meta.url === pathToFileURL(path.resolve(invokedScript)).href) main();
+if (invokedScript && import.meta.url === pathToFileURL(path.resolve(invokedScript)).href) {
+  void main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}

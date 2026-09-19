@@ -680,10 +680,13 @@ a {
 
 .assignment-files-list {
   display: grid;
-  gap: var(--spacing-1);
+  gap: 0;
   margin: 0;
   padding: 0;
   list-style: none;
+  overflow: hidden;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-element);
 }
 
 .assignment-file-row {
@@ -692,11 +695,20 @@ a {
   align-items: center;
   gap: var(--spacing-2);
   min-width: 0;
-  padding-block: var(--spacing-1);
+  padding: var(--spacing-2) var(--spacing-3);
+  border-block-end: var(--border-width) solid var(--color-border);
 }
 
-.assignment-file-trigger,
-.assignment-file-name-static {
+.assignment-file-row:last-child {
+  border-block-end: 0;
+}
+
+.assignment-file-row:hover,
+.assignment-file-row:focus-within {
+  background: var(--color-background-muted);
+}
+
+.assignment-file-details {
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--color-text-primary);
@@ -706,21 +718,23 @@ a {
   text-align: start;
 }
 
-.assignment-file-trigger {
-  margin: calc(var(--spacing-1) * -1);
-  padding: var(--spacing-1);
-  border: 0;
+.assignment-file-preview-trigger {
+  padding: var(--spacing-1) var(--spacing-2);
+  border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-element);
   background: transparent;
-  cursor: pointer;
-}
-
-.assignment-file-trigger:hover {
-  background: var(--color-background-muted);
   color: var(--color-text-accent);
+  cursor: pointer;
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
 }
 
-.assignment-file-trigger:focus-visible,
+.assignment-file-preview-trigger:hover {
+  border-color: var(--color-border-emphasized);
+  background: var(--color-background-card);
+}
+
+.assignment-file-preview-trigger:focus-visible,
 .assignment-file-download:focus-visible,
 .assignment-file-dialog-close:focus-visible,
 .assignment-file-dialog-download:focus-visible {

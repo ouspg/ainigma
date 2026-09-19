@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildCourseDefinitions,
+  buildCourseFileManifest,
   type AuthoredCourseRecord,
 } from "../../../scripts/build-course-manifest";
 import { courseEntrySchema } from "./course-frontmatter";
@@ -39,6 +40,23 @@ function assignment(courseSlug: string, weekSlug: string, slug: string, order = 
     summary: "Assignment summary",
     estimatedMinutes: 30,
     points: 10,
+  });
+}
+
+function assignmentWithFiles(
+  courseSlug: string,
+  weekSlug: string,
+  slug: string,
+  files: readonly Record<string, unknown>[],
+) {
+  return record(`${courseSlug}/${weekSlug}/${slug}.mdx`, {
+    kind: "assignment",
+    order: 0,
+    title: `Assignment ${slug}`,
+    summary: "Assignment summary",
+    estimatedMinutes: 30,
+    points: 10,
+    files,
   });
 }
 
@@ -89,6 +107,92 @@ describe("course manifest", () => {
       "first",
       "last",
     ]);
+  });
+
+  it("builds highlighted text previews while keeping binary files as downloads", async () => {
+    const records = [
+      assignmentWithFiles("software-hardware-security", "week-03", "task-1-buffer-overflows", [
+        {
+          id: "source",
+          path: "assets/src/vuln_progs/overflow.c",
+          language: "C",
+          preview: true,
+        },
+        {
+          id: "binary",
+          path: "assets/prog_bins/task1",
+        },
+      ]),
+    ];
+
+    const files = (await buildCourseFileManifest(records))[
+      "software-hardware-security/week-03/task-1-buffer-overflows"
+    ];
+    expect(files?.[0]?.previewHtml).toContain("stackoverflow");
+    expect(files?.[0]?.previewHtml).toContain('class="shiki');
+    expect(files?.[0]?.previewHtml).toContain("--shiki-academic-light");
+    expect(files?.[0]?.previewHtml).toContain("&#x3C;");
+    expect(files?.[0]?.previewHtml).not.toContain("<script");
+    expect(files?.[0]?.language).toBe("C");
+    expect(files?.[0]?.url).toBe(
+      "/course-assets/software-hardware-security/week-03/src/vuln_progs/overflow.c",
+    );
+    expect(files?.[1]?.url).toBe(
+      "/course-assets/software-hardware-security/week-03/prog_bins/task1",
+    );
+    expect(files?.[1]?.language).toBe("Binary");
+    expect(files?.[1]?.previewHtml).toBeUndefined();
+  });
+
+  it.each([
+    {
+      name: "duplicate file IDs",
+      files: [
+        {
+          id: "same",
+          path: "assets/src/vuln_progs/overflow.c",
+        },
+        {
+          id: "same",
+          path: "assets/src/vuln_progs/overflow.c",
+        },
+      ],
+      message: "Duplicate assignment file ID same",
+    },
+    {
+      name: "files outside the week's authored asset root",
+      files: [{ id: "private", path: "private/student.txt" }],
+      message: "must be under that week's assets/ directory",
+    },
+    {
+      name: "binary previews",
+      files: [
+        {
+          id: "binary",
+          path: "assets/prog_bins/task1",
+          language: "text",
+          preview: true,
+        },
+      ],
+      message: "is binary; set preview: false",
+    },
+    {
+      name: "previews without a language",
+      files: [
+        {
+          id: "source",
+          path: "assets/src/vuln_progs/overflow.c",
+          preview: true,
+        },
+      ],
+      message: "must declare a language",
+    },
+  ])("rejects $name", async ({ files, message }) => {
+    await expect(
+      buildCourseFileManifest([
+        assignmentWithFiles("software-hardware-security", "week-03", "files", files),
+      ]),
+    ).rejects.toThrow(message);
   });
 
   it.each([

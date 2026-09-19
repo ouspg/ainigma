@@ -1,4 +1,5 @@
 import { defaultLocale, locales, type Locale } from "./i18n";
+import { courseAssetUrl } from "./learning/course-asset-path";
 import type { CoursePageName } from "./learning/course-grammar";
 import { isCourseOfferingKey, type CourseOfferingKey } from "./learning/identifiers";
 
@@ -16,7 +17,8 @@ type PageRouteProfile =
 type EndpointRouteProfile =
   | "authProtocol"
   | "authenticatedCourseMutation"
-  | "authenticatedCourseQuery";
+  | "authenticatedCourseQuery"
+  | "publicCourseAsset";
 export type RouteProfile = PageRouteProfile | EndpointRouteProfile;
 export type EndpointMethod = "GET" | "POST";
 export type AstroRouteParams = Readonly<Record<string, string | undefined>>;
@@ -31,6 +33,7 @@ const profilePolicies = {
   publicCourse: { cache: "privateNoStore", shell: "learner" },
   authenticatedCourseMutation: { cache: "privateNoStore", shell: "none" },
   authenticatedCourseQuery: { cache: "privateNoStore", shell: "none" },
+  publicCourseAsset: { cache: "public", shell: "none" },
   errorPage: { cache: "public", shell: "none" },
 } as const satisfies Record<
   RouteProfile,
@@ -87,6 +90,11 @@ function encodeSegment(value: string): string {
 
 function encodeSubpath(value: string): string {
   return value.split("/").map(encodeSegment).join("/");
+}
+
+function courseAssetParams(params: AstroRouteParams): { readonly path: string } | null {
+  const path = requiredParam(params, "path");
+  return path ? { path } : null;
 }
 
 export type CourseWeekContentLocation =
@@ -326,6 +334,13 @@ export const routes = {
     path: ({ offeringKey }: { offeringKey: CourseOfferingKey }) =>
       asAppPath(`/api/courses/${encodeSegment(offeringKey)}/challenge`),
     parseParams: courseOfferingParams,
+  }),
+  courseAsset: defineRoute({
+    kind: "endpoint",
+    pattern: "/course-assets/[...path]",
+    methods: { GET: routePolicy("publicCourseAsset") },
+    path: ({ path }: { path: string }) => courseAssetUrl(path),
+    parseParams: courseAssetParams,
   }),
 } as const satisfies Readonly<Record<string, RouteContract & { readonly path: unknown }>>;
 

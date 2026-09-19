@@ -274,6 +274,20 @@ in
             proxyWebsockets = true;
             recommendedProxySettings = true;
           };
+          # Course assets are repository-owned downloads. Keep them out of
+          # inline document contexts even if a browser ignores the download
+          # attribute or receives a misleading upstream MIME type.
+          locations."^~ /course-assets/" = {
+            proxyPass = "http://127.0.0.1:${toString cfg.webPort}";
+            recommendedProxySettings = true;
+            extraConfig = ''
+              # The Astro endpoint owns the download-specific policy. Keep
+              # the edge-wide security headers here, but do not hide or
+              # replace the endpoint's Content-Type, disposition, CSP, or
+              # cache headers.
+              ${edgeSecurityHeaders}
+            '';
+          };
         };
 
         "${cfg.apiDomain}" = {

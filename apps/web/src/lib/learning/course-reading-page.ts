@@ -7,6 +7,7 @@ import {
   type CoursePageName,
 } from "../routes";
 import { loadCourseContentPageData, type CourseContentPageData } from "./course-content";
+import type { CourseFile } from "./course-files";
 import type { CourseEntryKind } from "./course-manifest";
 import type { CourseInfo, WeekInfo } from "./types";
 
@@ -17,6 +18,7 @@ export interface ReadingPageLink {
 
 export interface CourseReadingPageViewProps {
   currentPath: AppPath;
+  files: readonly CourseFile[];
   eyebrow: string;
   locale: Locale;
   meta?: string[];
@@ -31,12 +33,16 @@ export interface CourseReadingPageViewProps {
 export function courseReadingPageProps<Kind extends CourseEntryKind>(
   content: CourseContentPageData<Kind>,
   locale: Locale,
-  props: Omit<CourseReadingPageViewProps, "locale" | "outline" | "page" | "summary" | "title">,
+  props: Omit<
+    CourseReadingPageViewProps,
+    "files" | "locale" | "outline" | "page" | "summary" | "title"
+  >,
 ): CourseReadingPageViewProps {
   const entryData = content.entry.data as { summary: string; title: string };
   return {
     ...props,
     locale,
+    files: content.files,
     outline: content.outline,
     page: content.page,
     summary: entryData.summary,

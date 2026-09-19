@@ -107,6 +107,20 @@ outside a week's `readings/` folder, mismatched course-page filenames, duplicate
 week numbers, pages, and entry IDs. Catalogs use `catalogOrder`; weeks use `weekNumber`; page,
 assignment, and reading `order` fields independently control their local navigation order.
 
+Assignment files are authored next to their week under
+`courses/<course>/<week>/assets/`. Frontmatter paths are relative to that directory, for example
+`assets/src/example.c`. The manifest generator validates the file, rejects traversal and escaping
+symlinks, renders only explicitly marked small text files for previews, and compiles the exact
+allowlisted download URLs into the server manifest. The Astro `/course-assets/[...path]` endpoint
+looks up only those generated URLs and streams the corresponding authored file; it never searches a
+directory based on request input. Production config supplies the read-only course source root via
+`AINIGMA_COURSE_ASSET_ROOT`.
+
+The endpoint owns the download policy (`application/octet-stream`, attachment disposition,
+`nosniff`, restrictive CSP, same-origin resource policy, and bounded caching). Nginx keeps the
+same `/course-assets/` prefix as defense in depth, but the application remains safe if that edge
+override is removed. The Astro Node process is still loopback-only in deployment.
+
 ## Routes and access policy
 
 `src/lib/routes.ts` is the review surface for application routes. Each typed contract co-locates

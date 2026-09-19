@@ -2,6 +2,7 @@
 import LearningLayout from "./LearningLayout.astro";
 import ReadingWorkspace from "../pages/ReadingWorkspace.astro";
 import type { CoursePageData, OutlineSection } from "../../lib/learning/catalog";
+import type { CourseFile } from "../../lib/learning/course-files";
 import type { ReadingPageLink } from "../../lib/learning/course-reading-page";
 import type { Locale } from "../../lib/i18n";
 import type { AppPath } from "../../lib/routes";
@@ -9,6 +10,7 @@ import type { AppPath } from "../../lib/routes";
 interface Props {
   currentPath: AppPath;
   eyebrow: string;
+  files: readonly CourseFile[];
   locale: Locale;
   meta?: string[];
   next?: ReadingPageLink;
@@ -22,6 +24,7 @@ interface Props {
 const {
   currentPath,
   eyebrow,
+  files,
   locale,
   meta,
   next,
@@ -42,6 +45,7 @@ const {
 >
   <ReadingWorkspace
     {eyebrow}
+    {files}
     {title}
     {summary}
     {locale}

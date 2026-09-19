@@ -16,6 +16,22 @@ const orderedWeekContentFields = {
   estimatedMinutes: z.number().int().nonnegative(),
 } as const;
 
+const assignmentFileSchema = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9._-]*$/),
+  // Authored paths are resolved below the assignment's week/assets directory;
+  // the generator owns the separate streamed download URL.
+  path: z.string().regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]+$/),
+  label: z.string().min(1).optional(),
+  language: z
+    .string()
+    // Preserve the author's display casing; Shiki normalization is separate.
+    .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/)
+    .optional(),
+  // Assignment files are download-only unless an author explicitly opts into
+  // a bounded, syntax-highlighted text preview.
+  preview: z.boolean().default(false),
+});
+
 export const courseEntrySchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("course"),
@@ -47,6 +63,7 @@ export const courseEntrySchema = z.discriminatedUnion("kind", [
     kind: z.literal("assignment"),
     ...orderedWeekContentFields,
     points: z.number().int().nonnegative(),
+    files: z.array(assignmentFileSchema).default([]),
   }),
   z.strictObject({
     kind: z.literal("reading"),

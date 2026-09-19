@@ -1,0 +1,143 @@
+---
+import type { CourseFile } from "../../lib/learning/course-files";
+
+interface Props {
+  files: readonly CourseFile[];
+  title: string;
+  closeLabel: string;
+  copyLabel: string;
+  copiedLabel: string;
+  downloadLabel: string;
+  previewLabel: string;
+  /** Render the list for the narrow-screen reading layout. */
+  variant?: "panel" | "mobile";
+  /** The mobile list reuses the dialogs rendered by the desktop panel. */
+  renderDialogs?: boolean;
+}
+
+const {
+  closeLabel,
+  copyLabel,
+  copiedLabel,
+  downloadLabel,
+  files,
+  previewLabel,
+  renderDialogs = true,
+  title,
+  variant = "panel",
+} = Astro.props;
+const previewFiles = files.filter((file) => file.previewHtml !== undefined);
+const titleId = `assignment-files-title-${variant}`;
+
+function dialogId(file: CourseFile): string {
+  return `assignment-file-${file.id}`;
+}
+---
+
+<section
+  class:list={[
+    "assignment-files",
+    variant === "mobile" ? "assignment-files-mobile" : "assignment-files-panel",
+  ]}
+  aria-labelledby={titleId}
+>
+  <h2 id={titleId} class="assignment-files-title">{title}</h2>
+  <ul class="assignment-files-list">
+    {files.map((file) => (
+      <li class="assignment-file-row">
+        <div class="assignment-file-details">
+          <span class="assignment-file-name">{file.name}</span>
+          <span class="assignment-file-language">{file.language}</span>
+        </div>
+        {file.previewHtml !== undefined ? (
+          <button
+            class="assignment-file-preview-trigger"
+            type="button"
+            data-file-preview={dialogId(file)}
+            aria-haspopup="dialog"
+            aria-label={`${previewLabel} ${file.name}`}
+          >
+            {previewLabel}
+          </button>
+        ) : (
+          <a class="assignment-file-download" href={file.url} download={file.name}>
+            {downloadLabel}
+          </a>
+        )}
+      </li>
+    ))}
+  </ul>
+</section>
+
+{renderDialogs
+  ? previewFiles.map((file) => (
+      <dialog
+        id={dialogId(file)}
+        class="assignment-file-dialog"
+        aria-labelledby={`${dialogId(file)}-title`}
+      >
+        <header class="assignment-file-dialog-header">
+          <h2 id={`${dialogId(file)}-title`} class="assignment-file-dialog-title">{file.name}</h2>
+          <form method="dialog">
+            <button class="assignment-file-dialog-close" type="submit">{closeLabel}</button>
+          </form>
+        </header>
+        <!--
+          This is build-generated Shiki output from repository-owned bytes. It
+          is never populated from learner or request data.
+        -->
+        <div class="assignment-file-preview" set:html={file.previewHtml}></div>
+        <div class="assignment-file-dialog-actions">
+          <button
+            class="assignment-file-dialog-close"
+            type="button"
+            data-copy-preview={dialogId(file)}
+            data-copy-label={copyLabel}
+            data-copied-label={copiedLabel}
+          >
+            {copyLabel}
+          </button>
+          <a class="assignment-file-dialog-download" href={file.url} download={file.name}>
+            {downloadLabel}
+          </a>
+        </div>
+      </dialog>
+    ))
+  : null}
+
+<script>
+  const copyPreview = (button: HTMLButtonElement) => {
+    const code = button.closest("dialog")?.querySelector("pre code");
+    if (!(code instanceof HTMLElement) || !navigator.clipboard) return;
+
+    const originalLabel = button.dataset.copyLabel ?? button.textContent ?? "";
+    void navigator.clipboard
+      .writeText(code.textContent ?? "")
+      .then(() => {
+        button.textContent = button.dataset.copiedLabel ?? originalLabel;
+        window.setTimeout(() => {
+          button.textContent = originalLabel;
+        }, 1500);
+      })
+      .catch(() => undefined);
+  };
+
+  const handleFileClick = (event: Event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const copyButton = target.closest<HTMLButtonElement>("[data-copy-preview]");
+    if (copyButton) {
+      copyPreview(copyButton);
+      return;
+    }
+    const trigger = target.closest<HTMLButtonElement>("[data-file-preview]");
+    if (!trigger) return;
+    const dialog = document.getElementById(trigger.dataset.filePreview ?? "");
+    if (dialog instanceof HTMLDialogElement && !dialog.open) dialog.showModal();
+  };
+
+  if (!document.documentElement.hasAttribute("data-assignment-file-dialogs")) {
+    document.documentElement.setAttribute("data-assignment-file-dialogs", "");
+    document.addEventListener("click", handleFileClick);
+  }
+</script>

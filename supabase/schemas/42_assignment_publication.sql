@@ -33,7 +33,7 @@ begin
   if exists (select 1 from jsonb_array_elements(p_assignments) as item(value)
     where not private.jsonb_matches_object_shape(item.value,
       '{"assignment_key":"string","assignment_version":"string","backend":"string","group_key":"string","points":"object","subparts":"array"}',
-      '{"required_capabilities":"array","required_labels":"object","content_digest":"string","submission_deadline":"string"}'))
+      '{"required_capabilities":"array","required_labels":"object","content_digest":"string","submission_deadline":"string","ingress_policy":"object"}'))
     or (select count(*) <> count(distinct value->>'assignment_key') from jsonb_array_elements(p_assignments)) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_publication';
   end if;
@@ -95,7 +95,8 @@ begin
     v_mapping := v_mapping || jsonb_build_object('assignment_key', v_item->>'assignment_key',
       'assignment_version', v_item->>'assignment_version');
     v_offering := v_offering || jsonb_build_object('assignment_key', v_item->>'assignment_key',
-      'group_key', v_item->>'group_key', 'submission_deadline', v_item->>'submission_deadline');
+      'group_key', v_item->>'group_key', 'submission_deadline', v_item->>'submission_deadline',
+      'ingress_policy', coalesce(nullif(v_item->'ingress_policy', 'null'::jsonb), '{}'::jsonb));
   end loop;
   perform private.publish_course_release_assignments(p_release_id, v_mapping);
   if (select count(*) from private.course_release_assignments where course_definition_release_id = p_release_id)

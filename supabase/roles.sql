@@ -16,7 +16,8 @@ begin
       ('ainigma_external_provisioning_worker'::name),
       ('ainigma_publisher'::name),
       ('ainigma_artifact_builder'::name),
-      ('ainigma_vm_worker'::name)
+      ('ainigma_vm_worker'::name),
+      ('ainigma_ingress'::name)
     ) as application_roles(role_name)
   loop
     if not exists (select 1 from pg_roles where rolname = v_role_name) then

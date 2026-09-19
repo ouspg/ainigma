@@ -304,6 +304,17 @@ select extensions.ok(
       and (select oid from pg_catalog.pg_roles where rolname = 'authenticated') = any(policy.polroles)
       and pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) like '%realtime.topic()%'
       and pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) like '%auth.uid()%'
+  )
+  and not exists (
+    select 1
+    from pg_catalog.pg_policy as policy
+    where policy.polrelid = 'realtime.messages'::regclass
+      and policy.polname <> 'learner_activity_broadcast_receive'
+      and policy.polcmd in ('r', '*')
+      and (
+        0 = any(policy.polroles)
+        or (select oid from pg_catalog.pg_roles where rolname = 'authenticated') = any(policy.polroles)
+      )
   ),
   'authenticated clients may receive Broadcast only through the reviewed user-topic policy'
 );

@@ -96,8 +96,14 @@ select extensions.is((select count(*)::integer from public.get_my_assignment_out
 select pg_temp.test_reset_authentication();
 update private.worker_hosts set database_login_role = 'delivery-builder-login'
 where worker_host_id = '71000000-0000-0000-0000-000000000001';
-insert into private.worker_hosts (worker_host_id, database_login_role, worker_kind, host_label)
-values ('71000000-0000-0000-0000-000000000002', 'postgres', 'vm_worker', 'delivery-vm');
+insert into private.worker_hosts (worker_host_id, database_login_role, worker_kind, course_id, host_label)
+values (
+  '71000000-0000-0000-0000-000000000002',
+  'postgres',
+  'vm_worker',
+  (select id from public.courses where offering_key = 'test-course-a-local'),
+  'delivery-vm'
+);
 select private.register_worker_assignment_support('71000000-0000-0000-0000-000000000002', 'vm', '1.0.0');
 set local role ainigma_vm_worker;
 select private.start_worker_process('71000000-0000-0000-0000-000000000102');

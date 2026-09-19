@@ -637,6 +637,7 @@ create table private.worker_hosts (
   worker_host_id uuid primary key,
   database_login_role name not null unique,
   worker_kind private.worker_kind not null,
+  course_id uuid references public.courses (id) on delete restrict,
   host_label text not null,
   status private.worker_host_status not null default 'active',
   current_process_generation uuid,
@@ -651,6 +652,10 @@ create table private.worker_hosts (
   constraint worker_hosts_label_check check (
     host_label = pg_catalog.btrim(host_label)
     and pg_catalog.char_length(host_label) between 1 and 128
+  ),
+  constraint worker_hosts_offering_scope_check check (
+    worker_kind = 'vm_worker'
+    or (worker_kind = 'artifact_builder' and course_id is null)
   )
 );
 
@@ -677,6 +682,9 @@ create index worker_assignment_support_backend_idx
   on private.worker_assignment_support (assignment_backend, worker_host_id);
 create index worker_hosts_status_idx
   on private.worker_hosts (status, worker_host_id);
+create index worker_hosts_course_status_idx
+  on private.worker_hosts (course_id, status, worker_host_id)
+  where worker_kind = 'vm_worker';
 
 create trigger worker_hosts_set_updated_at
 before update on private.worker_hosts
@@ -688,7 +696,8 @@ create function private.register_worker_host(
   p_worker_host_id uuid,
   p_database_login_role name,
   p_worker_kind private.worker_kind,
-  p_host_label text
+  p_host_label text,
+  p_course_id uuid default null
 )
 returns uuid
 language plpgsql
@@ -702,6 +711,18 @@ declare
 begin
   if p_worker_host_id is null or p_database_login_role is null or p_worker_kind is null then
     raise sqlstate 'PT400' using message = 'invalid_worker_registration';
+  end if;
+
+  if (p_worker_kind = 'vm_worker' and p_course_id is null)
+    or (p_worker_kind = 'artifact_builder' and p_course_id is not null)
+  then
+    raise sqlstate 'PT400' using message = 'invalid_worker_offering_scope';
+  end if;
+
+  if p_course_id is not null
+    and not exists (select 1 from public.courses as course where course.id = p_course_id)
+  then
+    raise sqlstate 'PT404' using message = 'worker_offering_not_found';
   end if;
 
   v_capability_role := case p_worker_kind
@@ -739,12 +760,14 @@ begin
     worker_host_id,
     database_login_role,
     worker_kind,
+    course_id,
     host_label
   )
   values (
     p_worker_host_id,
     p_database_login_role,
     p_worker_kind,
+    p_course_id,
     p_host_label
   )
   on conflict (worker_host_id) do nothing
@@ -763,6 +786,7 @@ begin
         and (
           host.database_login_role <> p_database_login_role
           or host.worker_kind <> p_worker_kind
+          or host.course_id is distinct from p_course_id
           or host.host_label <> p_host_label
         )
     ) then
@@ -771,6 +795,65 @@ begin
   end if;
 
   return v_worker_host_id;
+end
+$function$;
+
+-- Existing VM workers predate offering-scoped routing. They may remain
+-- unbound while an operator audits their owned instances, but all new
+-- registrations require a course and every VM admission/claim path rejects an
+-- unbound worker. This idempotent transition RPC refuses ambiguous ownership.
+create function private.bind_vm_worker_offering(
+  p_worker_host_id uuid,
+  p_course_id uuid
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_worker private.worker_hosts%rowtype;
+begin
+  if p_worker_host_id is null or p_course_id is null then
+    raise sqlstate 'PT400' using message = 'invalid_worker_offering_scope';
+  end if;
+
+  if not exists (select 1 from public.courses as course where course.id = p_course_id) then
+    raise sqlstate 'PT404' using message = 'worker_offering_not_found';
+  end if;
+
+  select host.*
+  into v_worker
+  from private.worker_hosts as host
+  where host.worker_host_id = p_worker_host_id
+  for update;
+
+  if not found or v_worker.worker_kind <> 'vm_worker' then
+    raise sqlstate 'PT404' using message = 'vm_worker_not_found';
+  end if;
+
+  if v_worker.course_id = p_course_id then
+    return v_worker.worker_host_id;
+  end if;
+
+  if v_worker.course_id is not null then
+    raise sqlstate 'PT409' using message = 'worker_offering_binding_conflict';
+  end if;
+
+  if exists (
+    select 1
+    from private.assignment_vm_instances as instance
+    where instance.worker_host_id = p_worker_host_id
+      and instance.course_id <> p_course_id
+  ) then
+    raise sqlstate 'PT409' using message = 'worker_owned_instance_scope_conflict';
+  end if;
+
+  update private.worker_hosts as host
+  set course_id = p_course_id
+  where host.worker_host_id = p_worker_host_id;
+
+  return p_worker_host_id;
 end
 $function$;
 
@@ -885,6 +968,6 @@ comment on table private.assignment_version_subparts is
 comment on table private.course_release_assignments is
   'Exact assignment-version mappings included in one compiler release.';
 comment on table private.worker_hosts is
-  'Operator-managed bindings between worker hosts and dedicated database login roles.';
+  'Operator-managed bindings between worker hosts, dedicated database login roles, and one offering per active VM worker; legacy unbound VM workers are denied new work until bound.';
 comment on function private.current_worker_host_id() is
   'Resolve worker authority from session_user; caller-supplied host IDs are not accepted.';

@@ -116,6 +116,7 @@ declare
   v_definition_id uuid;
   v_version_id uuid;
   v_existing private.assignments%rowtype;
+  v_ingress_policy jsonb;
   v_inserted integer := 0;
 begin
   if p_offering_key is null or p_assignments is null
@@ -154,6 +155,10 @@ begin
       then (v_item->>'submission_deadline')::timestamptz
       else null
     end;
+    v_ingress_policy := coalesce(
+      nullif(v_item->'ingress_policy', 'null'::jsonb),
+      '{}'::jsonb
+    );
 
     select group_row.id
     into v_group_id
@@ -231,6 +236,11 @@ begin
     else
       v_inserted := v_inserted + 1;
     end if;
+
+    perform private.publish_assignment_ingress_policy(
+      v_existing.id,
+      v_ingress_policy
+    );
   end loop;
 
   return v_inserted;

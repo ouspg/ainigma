@@ -98,6 +98,10 @@ begin
               and operation.process_generation is distinct from p_process_generation)
         )))
       and generation.slot = 'pending' and generation.status = 'pending'
+      and (
+        p_operation_kind <> 'provision_vm'
+        or generation.course_id = v_host.course_id
+      )
       and private.worker_supports_assignment_version(v_host.worker_host_id, generation.assignment_version_id)
     union all
     select control.control_operation_id, control.course_id, control.requested_at
@@ -157,6 +161,9 @@ begin
         select to_jsonb(result) into v_claim
         from private.claim_assignment_vm_cleanup(v_candidate.id, p_process_generation, p_lease_seconds) as result;
       end if;
+      if v_claim is null then
+        continue;
+      end if;
       return query select v_candidate.id, p_operation_kind, v_claim;
       return;
     exception when sqlstate 'PT409' or sqlstate 'PT403' then
@@ -208,6 +215,10 @@ begin
   left join private.assignment_generation_artifacts as artifact on artifact.generation_id = generation.generation_id
   where generation.generation_id = v_operation.generation_id
     and generation.slot = 'pending' and generation.status = 'pending'
+    and (
+      v_host.worker_kind <> 'vm_worker'
+      or generation.course_id = v_host.course_id
+    )
     and private.worker_supports_assignment_version(v_host.worker_host_id, version.id);
   if not found then raise sqlstate 'PT404' using message = 'assignment_work_not_found'; end if;
 end

@@ -82,6 +82,20 @@ alter table private.assignment_vm_instances enable row level security;
 alter table private.assignment_vm_instances force row level security;
 alter table private.assignment_vm_control_operations enable row level security;
 alter table private.assignment_vm_control_operations force row level security;
+alter table private.learner_challenge_credentials enable row level security;
+alter table private.learner_challenge_credentials force row level security;
+alter table private.assignment_ingress_policies enable row level security;
+alter table private.assignment_ingress_policies force row level security;
+alter table private.assignment_ingress_accounting enable row level security;
+alter table private.assignment_ingress_accounting force row level security;
+alter table private.ingress_hosts enable row level security;
+alter table private.ingress_hosts force row level security;
+alter table private.worker_ingress_endpoints enable row level security;
+alter table private.worker_ingress_endpoints force row level security;
+alter table private.ingress_allowed_worker_endpoints enable row level security;
+alter table private.ingress_allowed_worker_endpoints force row level security;
+alter table private.challenge_ingress_sessions enable row level security;
+alter table private.challenge_ingress_sessions force row level security;
 alter table private.assignment_bookmarks enable row level security;
 alter table private.assignment_bookmarks force row level security;
 alter table private.assignment_verifier_peppers enable row level security;
@@ -444,7 +458,8 @@ alter function private.register_assignment_definition(text, text) owner to ainig
 alter function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) owner to ainigma_function_owner;
 alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode) owner to ainigma_function_owner;
 alter function private.publish_course_release_assignments(uuid, jsonb) owner to ainigma_function_owner;
-alter function private.register_worker_host(uuid, name, private.worker_kind, text) owner to ainigma_function_owner;
+alter function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) owner to ainigma_function_owner;
+alter function private.bind_vm_worker_offering(uuid, uuid) owner to ainigma_function_owner;
 alter function private.register_worker_assignment_support(uuid, private.assignment_backend, text, private.assignment_capability[], jsonb) owner to ainigma_function_owner;
 alter function private.current_worker_host_id() owner to ainigma_function_owner;
 alter function private.start_worker_process(uuid) owner to ainigma_function_owner;
@@ -496,6 +511,41 @@ create policy assignment_request_limits_function_access on private.assignment_re
 for all to ainigma_function_owner using (true) with check (true);
 grant select, insert, update on private.assignment_request_limits to ainigma_function_owner;
 revoke all on private.assignment_request_limits from public, anon, authenticated, service_role;
+create policy learner_challenge_credentials_function_access
+on private.learner_challenge_credentials
+for all to ainigma_function_owner using (true) with check (true);
+create policy assignment_ingress_policies_function_access
+on private.assignment_ingress_policies
+for all to ainigma_function_owner using (true) with check (true);
+create policy assignment_ingress_accounting_function_access
+on private.assignment_ingress_accounting
+for all to ainigma_function_owner using (true) with check (true);
+create policy ingress_hosts_function_access
+on private.ingress_hosts
+for all to ainigma_function_owner using (true) with check (true);
+create policy worker_ingress_endpoints_function_access
+on private.worker_ingress_endpoints
+for all to ainigma_function_owner using (true) with check (true);
+create policy ingress_allowed_worker_endpoints_function_access
+on private.ingress_allowed_worker_endpoints
+for all to ainigma_function_owner using (true) with check (true);
+create policy challenge_ingress_sessions_function_access
+on private.challenge_ingress_sessions
+for all to ainigma_function_owner using (true) with check (true);
+grant select, insert, update on private.learner_challenge_credentials,
+  private.assignment_ingress_accounting, private.ingress_hosts,
+  private.worker_ingress_endpoints, private.ingress_allowed_worker_endpoints,
+  private.challenge_ingress_sessions to ainigma_function_owner;
+grant delete on private.ingress_allowed_worker_endpoints to ainigma_function_owner;
+grant select, insert on private.assignment_ingress_policies to ainigma_function_owner;
+revoke all on private.learner_challenge_credentials,
+  private.assignment_ingress_policies,
+  private.assignment_ingress_accounting,
+  private.ingress_hosts,
+  private.worker_ingress_endpoints,
+  private.ingress_allowed_worker_endpoints,
+  private.challenge_ingress_sessions
+from public, anon, authenticated, service_role, ainigma_ingress, ainigma_vm_worker;
 alter function private.assignment_required_answers_complete(uuid, uuid) owner to ainigma_function_owner;
 alter function private.assignment_subpart_scores(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.jsonb_matches_object_shape(jsonb, jsonb, jsonb) owner to ainigma_function_owner;
@@ -576,6 +626,97 @@ alter function private.complete_assignment_artifact_build(uuid, uuid, text, text
 alter function private.fail_assignment_artifact_build(uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.purge_external_platform_webhook_events(interval) owner to ainigma_function_owner;
 
+alter function private.new_challenge_ticket() owner to ainigma_function_owner;
+alter function private.ensure_learner_challenge_credential(uuid) owner to ainigma_function_owner;
+alter function private.ensure_membership_challenge_credential() owner to ainigma_function_owner;
+alter function private.backfill_learner_challenge_credentials(uuid, integer) owner to ainigma_function_owner;
+alter function public.get_my_challenge_ticket() owner to ainigma_function_owner;
+alter function public.rotate_my_challenge_ticket(integer) owner to ainigma_function_owner;
+alter function private.publish_assignment_ingress_policy(uuid, jsonb) owner to ainigma_function_owner;
+alter function private.initialize_assignment_ingress_policy() owner to ainigma_function_owner;
+alter function private.backfill_assignment_ingress_policies(uuid, integer) owner to ainigma_function_owner;
+alter function private.register_ingress_host(uuid, name, text, bigint) owner to ainigma_function_owner;
+alter function private.current_ingress_host_id() owner to ainigma_function_owner;
+alter function private.start_ingress_process(uuid) owner to ainigma_function_owner;
+alter function private.register_worker_ingress_endpoint(uuid, uuid, uuid, private.ingress_transport_kind, text, bigint, text, integer, text, boolean) owner to ainigma_function_owner;
+alter function private.set_worker_ingress_endpoint_enabled(uuid, uuid, boolean) owner to ainigma_function_owner;
+alter function private.bind_ingress_worker_endpoint(uuid, uuid) owner to ainigma_function_owner;
+alter function private.challenge_execution_eligible(uuid, uuid, uuid, timestamptz) owner to ainigma_function_owner;
+alter function private.reap_challenge_ingress_sessions(uuid, uuid, timestamptz) owner to ainigma_function_owner;
+alter function private.admit_challenge_connection(bytea, uuid, uuid) owner to ainigma_function_owner;
+alter function private.claim_worker_challenge_session(uuid, uuid) owner to ainigma_function_owner;
+alter function private.current_challenge_relay_side() owner to ainigma_function_owner;
+alter function private.renew_challenge_sessions(uuid, jsonb) owner to ainigma_function_owner;
+alter function private.close_challenge_sessions(uuid, jsonb) owner to ainigma_function_owner;
+alter function public.get_my_challenge_connection_status() owner to ainigma_function_owner;
+alter function private.end_challenge_assignment_execution(uuid, uuid, text) owner to ainigma_function_owner;
+alter function private.close_membership_challenge_sessions() owner to ainigma_function_owner;
+alter function private.close_completed_challenge_execution() owner to ainigma_function_owner;
+alter function private.close_archived_offering_execution() owner to ainigma_function_owner;
+
+revoke all on function
+  private.new_challenge_ticket(),
+  private.ensure_learner_challenge_credential(uuid),
+  private.ensure_membership_challenge_credential(),
+  private.backfill_learner_challenge_credentials(uuid, integer),
+  public.get_my_challenge_ticket(),
+  public.rotate_my_challenge_ticket(integer),
+  private.publish_assignment_ingress_policy(uuid, jsonb),
+  private.initialize_assignment_ingress_policy(),
+  private.backfill_assignment_ingress_policies(uuid, integer),
+  private.register_ingress_host(uuid, name, text, bigint),
+  private.current_ingress_host_id(),
+  private.start_ingress_process(uuid),
+  private.register_worker_ingress_endpoint(uuid, uuid, uuid, private.ingress_transport_kind, text, bigint, text, integer, text, boolean),
+  private.set_worker_ingress_endpoint_enabled(uuid, uuid, boolean),
+  private.bind_ingress_worker_endpoint(uuid, uuid),
+  private.challenge_execution_eligible(uuid, uuid, uuid, timestamptz),
+  private.reap_challenge_ingress_sessions(uuid, uuid, timestamptz),
+  private.admit_challenge_connection(bytea, uuid, uuid),
+  private.claim_worker_challenge_session(uuid, uuid),
+  private.current_challenge_relay_side(),
+  private.renew_challenge_sessions(uuid, jsonb),
+  private.close_challenge_sessions(uuid, jsonb),
+  public.get_my_challenge_connection_status(),
+  private.end_challenge_assignment_execution(uuid, uuid, text),
+  private.close_membership_challenge_sessions(),
+  private.close_completed_challenge_execution(),
+  private.close_archived_offering_execution()
+from public, anon, authenticated, service_role, ainigma_maintenance,
+  ainigma_publisher, ainigma_artifact_builder, ainigma_vm_worker, ainigma_ingress;
+
+grant execute on function
+  public.get_my_challenge_ticket(),
+  public.rotate_my_challenge_ticket(integer),
+  public.get_my_challenge_connection_status()
+to authenticated;
+
+grant usage on schema private to ainigma_ingress;
+grant execute on function
+  private.start_ingress_process(uuid),
+  private.admit_challenge_connection(bytea, uuid, uuid),
+  private.renew_challenge_sessions(uuid, jsonb),
+  private.close_challenge_sessions(uuid, jsonb)
+to ainigma_ingress;
+
+grant execute on function
+  private.claim_worker_challenge_session(uuid, uuid),
+  private.renew_challenge_sessions(uuid, jsonb),
+  private.close_challenge_sessions(uuid, jsonb)
+to ainigma_vm_worker;
+
+grant execute on function
+  private.backfill_learner_challenge_credentials(uuid, integer),
+  private.backfill_assignment_ingress_policies(uuid, integer),
+  private.register_ingress_host(uuid, name, text, bigint),
+  private.register_worker_ingress_endpoint(uuid, uuid, uuid, private.ingress_transport_kind, text, bigint, text, integer, text, boolean),
+  private.set_worker_ingress_endpoint_enabled(uuid, uuid, boolean),
+  private.bind_ingress_worker_endpoint(uuid, uuid)
+to ainigma_maintenance;
+
+grant execute on function private.publish_assignment_ingress_policy(uuid, jsonb)
+to ainigma_publisher;
+
 -- ============================================================================
 -- DEFAULT FUNCTION LOCKDOWN
 -- Remove PostgreSQL's default PUBLIC EXECUTE privilege before adding explicit
@@ -643,7 +784,8 @@ revoke all on function
   private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text),
   private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode),
   private.publish_course_release_assignments(uuid, jsonb),
-  private.register_worker_host(uuid, name, private.worker_kind, text),
+  private.register_worker_host(uuid, name, private.worker_kind, text, uuid),
+  private.bind_vm_worker_offering(uuid, uuid),
   private.register_worker_assignment_support(uuid, private.assignment_backend, text, private.assignment_capability[], jsonb),
   private.current_worker_host_id(),
   private.start_worker_process(uuid),
@@ -747,7 +889,8 @@ grant execute on function private.publish_course_release_assignments(uuid, jsonb
 grant execute on function private.publish_course_offering_assignments(text, jsonb) to ainigma_publisher;
 grant execute on function private.register_shared_assignment_verifier(uuid, text, text, uuid) to ainigma_publisher;
 
-grant execute on function private.register_worker_host(uuid, name, private.worker_kind, text) to ainigma_maintenance;
+grant execute on function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) to ainigma_maintenance;
+grant execute on function private.bind_vm_worker_offering(uuid, uuid) to ainigma_maintenance;
 grant execute on function private.register_worker_assignment_support(uuid, private.assignment_backend, text, private.assignment_capability[], jsonb) to ainigma_maintenance;
 grant usage on schema private to ainigma_artifact_builder, ainigma_vm_worker;
 grant execute on function private.start_worker_process(uuid) to ainigma_artifact_builder, ainigma_vm_worker;

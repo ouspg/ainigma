@@ -109,10 +109,11 @@ try {
     "--no-subscriptions",
   ]);
   sql(dump, database, "supabase_admin");
+  const authContext = readFileSync(new URL("./fixtures/auth_context.inc", import.meta.url), "utf8");
   const seedIdentities = readFileSync(
     new URL("./fixtures/seed_identities.inc", import.meta.url),
     "utf8",
-  );
+  ).replace("\\ir auth_context.inc", authContext);
   const fixture = readFileSync(
     new URL("./18_assignment_worker_delivery.test.sql", import.meta.url),
     "utf8",
@@ -171,7 +172,13 @@ try {
   );
   rolesCreated = true;
   sql(`update private.worker_hosts set database_login_role='${ownerLogin}' where worker_host_id='${instance.worker_host_id}';
-    select private.register_worker_host('71000000-0000-0000-0000-000000000099', '${otherLogin}', 'vm_worker', 'other-test-host');`);
+    select private.register_worker_host(
+      '71000000-0000-0000-0000-000000000099',
+      '${otherLogin}',
+      'vm_worker',
+      'other-test-host',
+      '${instance.course_id}'
+    );`);
   sql(
     "select private.start_worker_process('71000000-0000-0000-0000-000000000199');",
     database,

@@ -34,6 +34,8 @@ declare
   v_event private.assignment_group_deadline_events%rowtype;
   v_membership_role private.course_membership_role;
   v_membership_status private.course_membership_status;
+  v_instance record;
+  v_cleanup_delay integer;
 begin
   v_group_key := p_group_key::private.assignment_group_key;
   v_idempotency_key := p_idempotency_key::private.assignment_idempotency_key;
@@ -187,6 +189,31 @@ begin
     p_reason
   )
   returning * into v_event;
+
+  -- Preserve one durable cleanup delivery per incarnation while moving its
+  -- visibility to the earlier of the hard VM lifetime and extended deadline.
+  for v_instance in
+    select instance.instance_id, instance.expires_at,
+      assignment.id as assignment_id, instance.profile_id
+    from private.assignment_vm_instances as instance
+    join private.assignments as assignment
+      on assignment.id = instance.assignment_id
+     and assignment.course_id = instance.course_id
+    where assignment.assignment_group_id = v_group_id
+      and instance.course_id = v_course_id
+      and instance.state = 'ready'
+      and (p_target_profile_id is null or instance.profile_id = p_target_profile_id)
+  loop
+    v_cleanup_delay := greatest(1, ceil(extract(epoch from
+      least(
+        v_instance.expires_at,
+        private.effective_assignment_deadline(
+          v_instance.assignment_id, v_course_id, v_instance.profile_id
+        )
+      ) - clock_timestamp()
+    ))::integer);
+    perform private.ensure_assignment_vm_cleanup(v_instance.instance_id, v_cleanup_delay);
+  end loop;
 
   return query
   select p_offering_key,

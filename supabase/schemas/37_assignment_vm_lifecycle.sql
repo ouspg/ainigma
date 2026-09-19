@@ -151,6 +151,11 @@ begin
     ), p_delay_seconds);
   elsif p_delay_seconds = 0 and v_control.status = 'queued' then
     perform private.assignment_queue_delivery('cleanup_vm', v_control.control_operation_id, 'release');
+  elsif p_delay_seconds > 0 and v_control.status = 'queued' then
+    perform private.assignment_queue_delivery(
+      'cleanup_vm', v_control.control_operation_id, 'renew',
+      least(3600, greatest(1, p_delay_seconds))
+    );
   end if;
 end
 $function$;
@@ -197,10 +202,18 @@ $function$;
 
 create function private.schedule_assignment_vm_cleanup()
 returns trigger language plpgsql security definer set search_path = '' as $function$
-declare v_delay_seconds integer;
+declare
+  v_delay_seconds integer;
+  v_effective_deadline timestamptz;
 begin
   if new.state = 'ready' and old.state is distinct from 'ready' then
-    v_delay_seconds := greatest(1, ceil(extract(epoch from new.expires_at - clock_timestamp()))::integer);
+    v_effective_deadline := private.effective_assignment_deadline(
+      new.assignment_id, new.course_id, new.profile_id
+    );
+    v_delay_seconds := greatest(1, ceil(extract(epoch from
+      least(new.expires_at, coalesce(v_effective_deadline, new.expires_at))
+      - clock_timestamp()
+    ))::integer);
     perform private.ensure_assignment_vm_cleanup(new.instance_id, v_delay_seconds);
   elsif new.state = 'cleanup_pending' and old.state is distinct from 'cleanup_pending' then
     perform private.ensure_assignment_vm_cleanup(new.instance_id, 0);
@@ -543,8 +556,24 @@ begin
       and (v_control.worker_host_id is distinct from v_worker_host_id
         or v_control.process_generation = p_process_generation))
   then raise sqlstate 'PT409' using message = 'vm_cleanup_not_claimable'; end if;
-  if v_instance.state = 'ready' and v_instance.expires_at > clock_timestamp() then
-    raise sqlstate 'PT409' using message = 'vm_cleanup_not_due';
+  if v_instance.state = 'ready'
+    and v_instance.expires_at > clock_timestamp()
+    and private.challenge_execution_eligible(
+      v_instance.profile_id, v_instance.assignment_id, v_instance.course_id, clock_timestamp()
+    )
+  then
+    perform private.assignment_queue_delivery(
+      'cleanup_vm', v_control.control_operation_id, 'renew',
+      least(3600, greatest(1, ceil(extract(epoch from
+        least(
+          v_instance.expires_at,
+          private.effective_assignment_deadline(
+            v_instance.assignment_id, v_instance.course_id, v_instance.profile_id
+          )
+        ) - clock_timestamp()
+      ))::integer))
+    );
+    return;
   end if;
   if v_instance.state not in ('ready', 'cleanup_pending') then
     raise sqlstate 'PT409' using message = 'vm_cleanup_not_claimable';

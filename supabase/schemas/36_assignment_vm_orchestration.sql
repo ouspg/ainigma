@@ -235,6 +235,13 @@ begin
   if not found or v_host.status <> 'active' or v_host.worker_kind <> 'vm_worker' then
     raise sqlstate 'PT403' using message = 'worker_host_not_active';
   end if;
+  if v_host.course_id is distinct from (
+    select operation.course_id
+    from private.assignment_generation_operations as operation
+    where operation.operation_id = p_operation_id
+  ) then
+    raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
+  end if;
   update private.assignment_generation_operations as operation
   set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
   where operation.operation_id = p_operation_id and operation.operation_kind = 'provision_vm'
@@ -293,6 +300,9 @@ begin
   if not found then raise sqlstate 'PT404' using message = 'assignment_operation_not_found'; end if;
   if v_operation.operation_kind <> 'provision_vm' then
     raise sqlstate 'PT403' using message = 'vm_provision_operation_required';
+  end if;
+  if v_host.course_id is distinct from v_operation.course_id then
+    raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   select instance.* into v_instance from private.assignment_vm_instances as instance
   where instance.operation_id = v_operation.operation_id for update;
@@ -470,6 +480,9 @@ begin
   select operation.* into v_operation from private.assignment_generation_operations as operation
   where operation.operation_id = p_operation_id for update;
   if not found then raise sqlstate 'PT404' using message = 'assignment_operation_not_found'; end if;
+  if v_host.course_id is distinct from v_operation.course_id then
+    raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
+  end if;
   if v_operation.operation_kind <> 'provision_vm' or v_operation.worker_host_id <> v_worker_host_id
     or v_operation.process_generation <> v_host.current_process_generation
     or v_operation.lease_token <> p_provision_lease_token
@@ -508,6 +521,11 @@ begin
     and state.course_id = v_operation.course_id for update;
   if not found or v_state.generation_locked_at is not null then
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
+  end if;
+  if not private.challenge_execution_eligible(
+    v_operation.profile_id, v_operation.assignment_id, v_operation.course_id, clock_timestamp()
+  ) then
+    raise sqlstate 'PT409' using message = 'vm_execution_window_closed';
   end if;
   update private.assignment_vm_instances as instance
   set state = 'ready', provider_instance_ref = p_provider_instance_ref,
@@ -569,6 +587,9 @@ begin
   select operation.* into v_operation from private.assignment_generation_operations as operation
   where operation.operation_id = p_operation_id for update;
   if not found then raise sqlstate 'PT404' using message = 'assignment_operation_not_found'; end if;
+  if v_host.course_id is distinct from v_operation.course_id then
+    raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
+  end if;
   if v_operation.operation_kind <> 'provision_vm' or v_operation.worker_host_id <> v_worker_host_id
     or v_operation.process_generation <> v_host.current_process_generation
     or v_operation.lease_token <> p_provision_lease_token

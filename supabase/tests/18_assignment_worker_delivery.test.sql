@@ -31,16 +31,15 @@ select private.publish_course_offering_assignments('test-course-a-local',
     {"assignment_key":"delivery-static","group_key":"delivery"},
     {"assignment_key":"delivery-other","group_key":"delivery"},
     {"assignment_key":"delivery-other-vm","group_key":"delivery"}]');
-reset role;
+select pg_temp.test_reset_authentication();
 select set_config('delivery.assignment', (select id::text from private.assignments where assignment_key = 'delivery-vm'), true);
 select set_config('delivery.static', (select id::text from private.assignments where assignment_key = 'delivery-static'), true);
 select set_config('delivery.other', (select id::text from private.assignments where assignment_key = 'delivery-other'), true);
 select set_config('delivery.other_vm', (select id::text from private.assignments where assignment_key = 'delivery-other-vm'), true);
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config('delivery.generation', (select generation_id::text from public.request_assignment_generation(
   current_setting('delivery.assignment')::uuid, '1.0.0', 'delivery-first')), true);
-reset role;
+select pg_temp.test_reset_authentication();
 insert into private.worker_hosts (worker_host_id, database_login_role, worker_kind, host_label)
 values ('71000000-0000-0000-0000-000000000001', 'postgres', 'artifact_builder', 'delivery-builder');
 set local role ainigma_artifact_builder;
@@ -51,7 +50,7 @@ select extensions.is((select count(*)::integer from private.claim_next_assignmen
 select extensions.throws_ok($$select private.claim_next_assignment_work(
   '71000000-0000-0000-0000-000000000101', 'provision_vm')$$,
   'PT403', 'worker_capability_required', 'builder cannot dequeue VM provisioning');
-reset role;
+select pg_temp.test_reset_authentication();
 select private.register_worker_assignment_support('71000000-0000-0000-0000-000000000001', 'vm', '1.0.0');
 set local role ainigma_artifact_builder;
 select set_config('delivery.build_op', operation_id::text, true),
@@ -78,7 +77,7 @@ select extensions.throws_ok($$do $probe$ begin
     current_setting('delivery.build_token')::uuid, 'private-image://vm-image', repeat('b',64));
   raise exception 'rollback completion';
 end $probe$;$$, 'P0001', 'rollback completion', 'completion can roll back with its transaction');
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is((select count(*)::integer from pgmq.q_build_assignment_artifact
   where message->>'operation_id' = current_setting('delivery.build_op')), 1, 'rolled-back completion retains its delivery');
 select extensions.is((select status::text from private.assignment_generation_operations
@@ -86,15 +85,15 @@ select extensions.is((select status::text from private.assignment_generation_ope
 set local role ainigma_artifact_builder;
 select private.complete_assignment_artifact_build(current_setting('delivery.build_op')::uuid,
   current_setting('delivery.build_token')::uuid, 'private-image://vm-image', repeat('b',64));
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is((select count(*)::integer from pgmq.q_build_assignment_artifact
   where message->>'operation_id' = current_setting('delivery.build_op')), 0, 'builder completion removes the live delivery');
 select extensions.is((select count(*)::integer from pgmq.a_build_assignment_artifact
   where message->>'operation_id' = current_setting('delivery.build_op')), 1, 'builder completion archives its delivery');
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is((select count(*)::integer from public.get_my_assignment_outputs(current_setting('delivery.assignment')::uuid)),
   0, 'unready VM outputs are not exposed');
-reset role;
+select pg_temp.test_reset_authentication();
 update private.worker_hosts set database_login_role = 'delivery-builder-login'
 where worker_host_id = '71000000-0000-0000-0000-000000000001';
 insert into private.worker_hosts (worker_host_id, database_login_role, worker_kind, host_label)
@@ -118,7 +117,7 @@ select extensions.ok(not has_function_privilege(current_user,
   'private.register_generated_assignment_verifier(uuid,uuid,text,text,uuid)', 'EXECUTE'), 'VM worker cannot register flags');
 select private.renew_assignment_vm_provision(current_setting('delivery.vm_op')::uuid,
   current_setting('delivery.vm_token')::uuid, 300);
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.ok((select vt > clock_timestamp() from pgmq.q_provision_vm
   where message->>'operation_id' = current_setting('delivery.vm_op')), 'domain renewal extends PGMQ visibility');
 -- A replacement process on the same worker host fences the predecessor and
@@ -143,12 +142,12 @@ select extensions.throws_ok(
   'PT409', 'assignment_operation_lease_conflict',
   'the predecessor lease token is fenced after recovery'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 set local role ainigma_vm_worker;
 select private.complete_assignment_vm_provision(current_setting('delivery.vm_op')::uuid,
   current_setting('delivery.vm_token')::uuid, current_setting('delivery.instance')::uuid,
   current_setting('delivery.incarnation')::uuid, 'provider-delivery');
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is((select count(*)::integer from pgmq.a_provision_vm
   where message->>'operation_id' = current_setting('delivery.vm_op')), 1, 'readiness archives the VM delivery atomically');
 select extensions.ok(exists (
@@ -160,6 +159,72 @@ select extensions.ok(exists (
     and control.status = 'queued'
     and message.vt > clock_timestamp()
 ), 'readiness creates one delayed durable cleanup event');
+select set_config('delivery.activity_event', (
+  select activity.event_id::text
+  from private.learner_activity_events as activity
+  where activity.generation_id = current_setting('delivery.generation')::uuid
+), true);
+select extensions.ok(
+  current_setting('delivery.activity_event') <> '',
+  'VM readiness records one durable learner activity event'
+);
+select extensions.ok(
+  exists (
+    select 1
+    from realtime.messages as message
+    where message.topic = 'user:' || pg_temp.test_auth_user_id('memberCourseA')::text
+      and message.extension = 'broadcast'
+      and message.event = 'activity_changed'
+      and message.private
+      and (message.payload ->> 'event_id')::bigint = current_setting('delivery.activity_event')::bigint
+  ),
+  'VM readiness emits a private Database Broadcast wake-up signal'
+);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
+select extensions.is(
+  (
+    select activity.activity_kind::text || '/' || activity.is_cleared::text
+    from public.list_my_activity(null, 50) as activity
+    where activity.event_id = current_setting('delivery.activity_event')::bigint
+  ),
+  'vm_ready/false',
+  'the owning learner sees the uncleared VM-ready activity'
+);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
+select extensions.is(
+  (
+    select count(*)::integer
+    from public.list_my_activity(null, 50) as activity
+    where activity.event_id = current_setting('delivery.activity_event')::bigint
+  ),
+  0,
+  'another learner cannot read the activity event'
+);
+select extensions.throws_ok(
+  $$select public.clear_my_activity(current_setting('delivery.activity_event')::bigint)$$,
+  'PT404', 'activity_not_found',
+  'another learner cannot clear the activity event'
+);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
+select extensions.is(
+  public.clear_my_activity(current_setting('delivery.activity_event')::bigint),
+  current_setting('delivery.activity_event')::bigint,
+  'the owning learner advances the durable clear cursor'
+);
+select extensions.ok(
+  (
+    select activity.is_cleared
+    from public.list_my_activity(null, 50) as activity
+    where activity.event_id = current_setting('delivery.activity_event')::bigint
+  ),
+  'clearing hides the notification without deleting activity history'
+);
+select extensions.is(
+  public.clear_my_activity(current_setting('delivery.activity_event')::bigint),
+  current_setting('delivery.activity_event')::bigint,
+  'clearing the same cursor is idempotent'
+);
+select pg_temp.test_reset_authentication();
 update private.assignment_vm_instances
 set expires_at = clock_timestamp()
 where instance_id = current_setting('delivery.instance')::uuid;
@@ -172,34 +237,34 @@ from private.claim_assignment_vm_cleanup(
   current_setting('delivery.expiry_control')::uuid,
   '71000000-0000-0000-0000-000000000103'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is((select state::text from private.assignment_vm_instances
   where instance_id = current_setting('delivery.instance')::uuid), 'cleanup_pending',
   'a due delayed cleanup event atomically starts cleanup');
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is((select count(*)::integer from public.get_my_assignment_outputs(current_setting('delivery.assignment')::uuid)),
   2, 'owner can list committed outputs after readiness');
 select extensions.ok((select bool_and(not (to_jsonb(output) ? 'object_ref'))
   from public.get_my_assignment_outputs(current_setting('delivery.assignment')::uuid) as output), 'learner API never exposes storage locators');
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseB')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
 select extensions.throws_ok($$select public.get_my_assignment_outputs(current_setting('delivery.assignment')::uuid)$$,
   'PT404', 'assignment_not_found', 'nonmember cannot read these outputs');
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config('delivery.stop', (select control_operation_id::text from public.request_assignment_instance_stop(
   current_setting('delivery.instance')::uuid, 'delivery-stop')), true);
-reset role;
+select pg_temp.test_reset_authentication();
 set local role ainigma_vm_worker;
 select set_config('delivery.cleanup_token', claim->>'lease_token', true)
 from private.claim_next_assignment_work('71000000-0000-0000-0000-000000000103', 'cleanup_vm');
 select private.complete_assignment_vm_cleanup(current_setting('delivery.stop')::uuid,
   current_setting('delivery.cleanup_token')::uuid, current_setting('delivery.instance')::uuid,
   current_setting('delivery.incarnation')::uuid);
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is((select count(*)::integer from pgmq.a_cleanup_vm
   where message->>'control_operation_id' = current_setting('delivery.stop')), 1, 'cleanup completion archives host-scoped work');
 
 -- Real limiter behavior: no resets between these calls or across regeneration.
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select public.request_assignment_generation(current_setting('delivery.static')::uuid, '1.0.0', 'rate-one');
 select public.submit_assignment_answer(current_setting('delivery.static')::uuid, 'wrong', 'answer-one');
 select public.submit_assignment_answer(current_setting('delivery.static')::uuid, 'wrong', 'answer-two');
@@ -208,22 +273,20 @@ select extensions.throws_ok($$select public.submit_assignment_answer(current_set
   'wrong', 'answer-three')$$, 'PT429', 'assignment_request_rate_limited', 'regeneration cannot reset the two-per-minute submission budget');
 select extensions.lives_ok($$select public.submit_assignment_answer(current_setting('delivery.static')::uuid,
   'wrong', 'answer-one')$$, 'matching replay succeeds while rate limited');
-reset role;
+select pg_temp.test_reset_authentication();
 update private.assignment_request_limits set recent_requests = array[clock_timestamp() - interval '2 minutes']
 where scope_key = 'submission:' || current_setting('delivery.static');
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.lives_ok($$select public.submit_assignment_answer(current_setting('delivery.static')::uuid,
   'wrong', 'answer-three')$$, 'submission budget recovers after its rolling window');
-reset role;
+select pg_temp.test_reset_authentication();
 delete from private.assignment_request_limits where scope_key = 'generation';
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select public.request_assignment_generation(current_setting('delivery.static')::uuid, '1.0.0', 'six-start-' || n)
 from generate_series(1,6) as n;
 select extensions.throws_ok($$select public.request_assignment_generation(current_setting('delivery.other')::uuid,
   '1.0.0', 'seven-start')$$, 'PT429', 'assignment_request_rate_limited', 'six-per-hour generation budget spans assignments');
 select extensions.lives_ok($$select public.request_assignment_generation(current_setting('delivery.static')::uuid,
   '1.0.0', 'six-start-1')$$, 'generation replay does not consume another start');
-reset role;
-
 select * from extensions.finish();
 rollback;

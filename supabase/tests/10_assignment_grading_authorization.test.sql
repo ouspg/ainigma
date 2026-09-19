@@ -246,7 +246,7 @@ select set_config(
   )::text,
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 set local role ainigma_publisher;
 select set_config(
@@ -377,7 +377,7 @@ select extensions.is(
   1,
   'publisher maps the grading version into the release'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select extensions.is(
   private.publish_course_offering_assignments(
@@ -391,7 +391,7 @@ select extensions.is(
   1,
   'publisher creates the offering-specific grading assignment'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 select set_config(
   'ainigma_grading_test.assignment_id',
@@ -439,8 +439,7 @@ select set_config(
   true
 );
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config(
   'ainigma_grading_test.generation_id',
   (
@@ -531,7 +530,7 @@ select extensions.is(
   1,
   'the first submission receives attempt one'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.ok(
   not exists (
     select 1
@@ -553,7 +552,7 @@ select extensions.is(
   1,
   'the first idempotent key creates one durable submission'
 );
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select pg_temp.reset_submission_window();
 select extensions.is(
   (
@@ -636,7 +635,7 @@ select extensions.is(
   2,
   'the correct retry after one wrong answer receives attempt two'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (
     select submitted_answer
@@ -678,7 +677,7 @@ select extensions.is(
   '1/1',
   'successful verification creates full-credit progress'
 );
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 
 select extensions.is(
   (
@@ -694,7 +693,7 @@ select extensions.is(
   true,
   'learners can explicitly complete a bookmark subpart'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.ok(
   not exists (
     select 1
@@ -705,7 +704,7 @@ select extensions.ok(
   ),
   'bookmark completion does not lock generation'
 );
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
   (
     select completed
@@ -775,7 +774,7 @@ select extensions.is(
   1,
   'optional completion does not count toward required progress'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.ok(
   not exists (
     select 1
@@ -786,7 +785,7 @@ select extensions.ok(
   ),
   'optional completion does not lock generation'
 );
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 
 select set_config(
   'ainigma_grading_test.zero_submission_id',
@@ -829,7 +828,7 @@ select extensions.is(
   '0/1',
   'correct zero-point answers award zero points'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (
     select count(*)::integer
@@ -864,7 +863,7 @@ select extensions.ok(
   ),
   'all required answer subparts lock future generation replacement'
 );
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.throws_ok(
   $$select * from public.request_assignment_generation(
     current_setting('ainigma_grading_test.assignment_id')::uuid,
@@ -996,7 +995,7 @@ select extensions.is(
   'course progress counts the locked assignment once'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.throws_ok(
   $$update private.assignment_submissions
   set points_awarded_numerator = points_awarded_numerator + 1
@@ -1014,8 +1013,7 @@ select extensions.throws_ok(
   'grading award evidence is append-only'
 );
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseB')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
 select extensions.throws_ok(
   $$select * from public.get_my_assignment_progress('test-course-a-local', 'grading-one')$$,
   'PT404',
@@ -1035,7 +1033,7 @@ select extensions.throws_ok(
   'a learner in another offering cannot submit to the assignment'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 set role ainigma_maintenance;
 select private.transition_course_membership(
   current_setting('ainigma_grading_test.course_id')::uuid,
@@ -1045,9 +1043,7 @@ select private.transition_course_membership(
   current_setting('ainigma_grading_test.owner_profile_id')::uuid,
   'grading authorization test revoke'
 );
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.throws_ok(
   $$select * from public.get_my_course_progress('test-course-a-local')$$,
   'PT404',
@@ -1067,6 +1063,5 @@ select extensions.throws_ok(
   'revoked learners cannot create or replay submissions'
 );
 
-reset role;
 select * from extensions.finish();
 rollback;

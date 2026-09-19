@@ -7,7 +7,7 @@ grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance,
 grant ainigma_maintenance to postgres;
 grant ainigma_artifact_builder to postgres;
 
-select extensions.plan(54);
+select extensions.plan(58);
 
 select extensions.has_table(
   'private',
@@ -91,7 +91,7 @@ select extensions.ok(
     ),
   'worker SemVer compatibility handles exact cores, ranges, and build metadata'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 select set_config(
   'ainigma_builder_test.vault_secret_id',
@@ -111,7 +111,7 @@ select set_config(
   )::text,
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 set local role ainigma_publisher;
 select set_config(
@@ -216,7 +216,7 @@ select extensions.is(
   2,
   'publisher creates both offering-specific generation identities'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 select set_config(
   'ainigma_builder_test.artifact_assignment_id',
@@ -229,8 +229,7 @@ select set_config(
   true
 );
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config(
   'ainigma_builder_test.artifact_generation_id',
   (
@@ -253,7 +252,7 @@ select extensions.is(
   'pending',
   'artifact generation starts as a pending candidate'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 select set_config(
   'ainigma_builder_test.artifact_operation_id',
@@ -297,7 +296,7 @@ select extensions.throws_ok(
   'worker_host_not_registered',
   'an unregistered session-bound worker cannot claim work'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 -- The psql test harness cannot change session_user to a disposable LOGIN role
 -- inside one connection. First verify that the operator registration RPC still
@@ -316,7 +315,7 @@ select extensions.throws_ok(
   'worker_login_role_not_eligible',
   'worker registration rejects the privileged bootstrap login'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 set local role ainigma_function_owner;
 insert into private.worker_hosts (
   worker_host_id,
@@ -362,7 +361,7 @@ select extensions.is(
   2,
   'the builder host advertises separate artifact and VM backend compatibility'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 set local role ainigma_artifact_builder;
 select extensions.is(
@@ -392,12 +391,12 @@ select set_config(
   ),
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.ok(
   current_setting('ainigma_builder_test.artifact_lease_token') <> '',
   'a compatible active builder claims the operation with a lease token'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (
     select attempt_count::integer
@@ -451,7 +450,7 @@ select set_config(
   ),
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.ok(
   exists (
     select 1
@@ -487,7 +486,7 @@ select extensions.throws_ok(
   'generated_verifier_conflict',
   'a generated subpart cannot be rebound to a different answer'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 select extensions.ok(
   not exists (
@@ -501,6 +500,29 @@ select extensions.ok(
 );
 
 set local role ainigma_artifact_builder;
+select extensions.throws_ok(
+  $$select * from private.complete_assignment_artifact_build(
+    current_setting('ainigma_builder_test.artifact_operation_id')::uuid,
+    current_setting('ainigma_builder_test.artifact_lease_token')::uuid,
+    'artifact://builder-artifact-one/1.2.3+build-7',
+    repeat('a', 64)
+  )$$,
+  'PT409',
+  'assignment_download_output_required',
+  'an artifact generation cannot become download-ready without a download output'
+);
+select extensions.ok(
+  private.register_assignment_generation_output(
+    current_setting('ainigma_builder_test.artifact_operation_id')::uuid,
+    current_setting('ainigma_builder_test.artifact_lease_token')::uuid,
+    'assignment',
+    'download',
+    'private-object://builder-artifact-one.tar.gz',
+    repeat('d', 64),
+    1024
+  ) is not null,
+  'the builder registers immutable download metadata before readiness'
+);
 select extensions.is(
   (
     select operation_status || '/' || generation_status || '/' || slot
@@ -514,7 +536,7 @@ select extensions.is(
   'completed/ready/current',
   'artifact completion commits provenance and promotes a ready current generation'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (
     select status::text
@@ -541,6 +563,15 @@ select extensions.ok(
     ),
   'the promoted generation retains exact artifact provenance'
 );
+select extensions.is(
+  (
+    select count(*)::text || '/' || min(activity.event_kind::text)
+    from private.learner_activity_events as activity
+    where activity.generation_id = current_setting('ainigma_builder_test.artifact_generation_id')::uuid
+  ),
+  '1/artifact_ready',
+  'artifact promotion records one durable learner activity event'
+);
 set local role ainigma_artifact_builder;
 select extensions.is(
   (
@@ -555,6 +586,17 @@ select extensions.is(
   'completed/ready/current',
   'a matching completion retry returns the recorded artifact outcome'
 );
+select pg_temp.test_reset_authentication();
+select extensions.is(
+  (
+    select count(*)::integer
+    from private.learner_activity_events as activity
+    where activity.generation_id = current_setting('ainigma_builder_test.artifact_generation_id')::uuid
+  ),
+  1,
+  'an idempotent completion retry does not duplicate learner activity'
+);
+set local role ainigma_artifact_builder;
 select extensions.throws_ok(
   $$select * from private.complete_assignment_artifact_build(
     current_setting('ainigma_builder_test.artifact_operation_id')::uuid,
@@ -566,10 +608,9 @@ select extensions.throws_ok(
   'artifact_completion_conflict',
   'a completed operation cannot be replayed with different provenance'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config(
   'ainigma_builder_test.failed_generation_id',
   (
@@ -582,7 +623,7 @@ select set_config(
   ),
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select set_config(
   'ainigma_builder_test.failed_operation_id',
   (
@@ -616,7 +657,7 @@ select extensions.throws_ok(
   'PT409', 'generated_answer_reused',
   'a replacement cannot reuse a normalized flag from an earlier generation'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select set_config('ainigma_builder_test.rotated_pepper_key_id',
   private.register_assignment_verifier_pepper(
     vault.create_secret('rotated-builder-test-pepper', null, 'Test pepper rotation', null)
@@ -644,7 +685,7 @@ select extensions.is(
   'failed/failed',
   'builder failure fences the pending candidate without changing the current generation'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.ok(
   exists (
     select 1
@@ -680,10 +721,9 @@ select extensions.is(
   'failed/failed',
   'a matching failure retry is idempotent'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config(
   'ainigma_builder_test.vm_generation_id',
   (
@@ -696,7 +736,7 @@ select set_config(
   ),
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select set_config(
   'ainigma_builder_test.vm_operation_id',
   (
@@ -754,7 +794,7 @@ select extensions.is(
   'completed/pending/pending',
   'builder completion never makes a VM generation ready'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (
     select status::text
@@ -795,15 +835,13 @@ select extensions.ok(
   'the VM candidate remains pending for the later VM-worker readiness transaction'
 );
 
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config('ainigma_builder_test.replacement_generation_id', generation_id::text, true)
 from public.request_assignment_generation(
   current_setting('ainigma_builder_test.artifact_assignment_id')::uuid,
   '1.2.3+build-7', 'builder-artifact-generation-3'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select set_config('ainigma_builder_test.replacement_operation_id', operation_id::text, true)
 from private.assignment_generation_operations
 where generation_id = current_setting('ainigma_builder_test.replacement_generation_id')::uuid
@@ -820,13 +858,17 @@ select private.register_generated_assignment_verifier(
   'answer', 'new-generation-answer',
   current_setting('ainigma_builder_test.rotated_pepper_key_id')::uuid
 );
+select private.register_assignment_generation_output(
+  current_setting('ainigma_builder_test.replacement_operation_id')::uuid,
+  current_setting('ainigma_builder_test.replacement_token')::uuid,
+  'assignment', 'download', 'private-object://replacement.tar.gz', repeat('e', 64), 2048
+);
 select * from private.complete_assignment_artifact_build(
   current_setting('ainigma_builder_test.replacement_operation_id')::uuid,
   current_setting('ainigma_builder_test.replacement_token')::uuid,
   'artifact://replacement', repeat('f', 64)
 );
-reset role;
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
   (select verdict from public.submit_assignment_answer(
     current_setting('ainigma_builder_test.artifact_assignment_id')::uuid,
@@ -839,6 +881,5 @@ select extensions.is(
     'new-generation-answer', 'new-flag-after-promotion', 'answer'
   )), 'correct', 'only the successfully promoted generation flag passes'
 );
-reset role;
 select * from extensions.finish();
 rollback;

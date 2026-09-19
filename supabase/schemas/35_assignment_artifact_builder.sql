@@ -709,6 +709,20 @@ begin
     raise sqlstate 'PT409' using message = 'assignment_verifiers_incomplete';
   end if;
 
+  if v_generation.backend = 'artifact'
+    and not exists (
+      select 1
+      from private.assignment_generation_outputs as output
+      where output.generation_id = v_generation.generation_id
+        and output.profile_id = v_generation.profile_id
+        and output.assignment_id = v_generation.assignment_id
+        and output.course_id = v_generation.course_id
+        and output.output_kind = 'download'
+    )
+  then
+    raise sqlstate 'PT409' using message = 'assignment_download_output_required';
+  end if;
+
   insert into private.assignment_generation_artifacts (
     generation_id,
     profile_id,

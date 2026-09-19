@@ -75,7 +75,7 @@ select set_config(
   )::text,
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 set local role ainigma_publisher;
 select set_config(
@@ -139,7 +139,7 @@ select extensions.is(
   1,
   'staff-review version is pinned into the course release'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select extensions.is(
   private.publish_course_offering_assignments(
@@ -153,7 +153,7 @@ select extensions.is(
   1,
   'staff-review assignment is published into one offering'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 select set_config(
   'ainigma_staff_test.assignment_id',
@@ -201,8 +201,7 @@ select set_config(
   true
 );
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select public.request_assignment_generation(
   current_setting('ainigma_staff_test.assignment_id')::uuid,
   '1.0.0',
@@ -234,7 +233,7 @@ select extensions.is(
   'correct',
   'staff review fixture records a successful attempt'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select set_config(
   'ainigma_staff_test.award_event_id',
   (
@@ -245,8 +244,7 @@ select set_config(
   true
 );
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.is(
   (
     select count(*)::integer
@@ -399,7 +397,7 @@ select extensions.throws_ok(
   'staff submission review enforces a bounded page size'
 );
 
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.is(
   (
     select count(*)::integer
@@ -428,7 +426,7 @@ select extensions.is(
   'an instructor can review submissions in the same offering'
 );
 
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_grades(
     'test-course-a-local', 'staff-review-one', null, 10
@@ -445,7 +443,7 @@ select extensions.throws_ok(
   'course_not_found',
   'learners cannot use the staff submission review boundary'
 );
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseB')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_grades(
     'test-course-a-local', 'staff-review-one', null, 10
@@ -455,7 +453,7 @@ select extensions.throws_ok(
   'staff review cannot cross an offering boundary'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 set role ainigma_maintenance;
 select private.transition_course_membership(
   current_setting('ainigma_staff_test.course_id')::uuid,
@@ -465,9 +463,7 @@ select private.transition_course_membership(
   current_setting('ainigma_staff_test.owner_profile_id')::uuid,
   'staff review authorization test revoke'
 );
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_grades(
     'test-course-a-local', 'staff-review-one', null, 10
@@ -477,6 +473,5 @@ select extensions.throws_ok(
   'revoked staff membership cannot continue reviewing grades'
 );
 
-reset role;
 select * from extensions.finish();
 rollback;

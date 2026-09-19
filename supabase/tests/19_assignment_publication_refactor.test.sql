@@ -111,19 +111,18 @@ select extensions.is(private.publish_assignment_release('test-course-a-local', c
 select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
   pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a-local')),
   0, 'complete publication replay is idempotent');
-reset role;
+select pg_temp.test_reset_authentication();
 select set_config('publication.assignment', (select id::text from private.assignments where assignment_key='publication-task'), true);
 select extensions.is((select count(*)::integer from private.assignment_version_subparts
   where assignment_key='publication-task'), 2, 'retries do not duplicate subparts');
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config('publication.generation', (select generation_id::text from public.request_assignment_generation(
   current_setting('publication.assignment')::uuid, '1.0.0', 'publication-generation-one')), true);
 select extensions.is((select points_awarded_numerator || '/' || points_awarded_denominator
   from public.submit_assignment_answer(
   current_setting('publication.assignment')::uuid, 'first-answer', 'publication-answer-one', 'answer')), '5/1',
   'published shared verifier grades independently');
-reset role;
+select pg_temp.test_reset_authentication();
 
 set local role ainigma_publisher;
 select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r2')::uuid,
@@ -132,13 +131,13 @@ select extensions.is(private.publish_assignment_release('test-course-a-local', c
 select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
   pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a-local'))$$,
   'PT409', 'course_release_changed', 'delayed publication retry cannot roll back a newer offering');
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is((select course_definition_release_id from private.assignment_generations
   where generation_id=current_setting('publication.generation')::uuid), current_setting('publication.r1')::uuid,
   'publication leaves existing generation provenance pinned');
 select extensions.is((select sum(points_awarded_numerator)::integer from private.assignment_grading_events
   where assignment_id=current_setting('publication.assignment')::uuid), 5, 'historical award retains five points');
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
   from public.get_my_course_progress('test-course-a-local')),
@@ -148,26 +147,24 @@ select extensions.is((select earned_points_total_numerator || '/' || earned_poin
   '8/11', 'assignment and course scoring projections agree exactly');
 select extensions.ok((select not generation_locked from public.get_my_assignment_progress('test-course-a-local','publication-task') limit 1),
   'new required part unlocks generation without discarding completion');
-reset role;
+select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select extensions.is(private.publish_assignment_release(
   'test-course-a-local', current_setting('publication.r1')::uuid,
   pg_temp.publication_manifest('1.0.0', 5), current_setting('publication.r2')::uuid
 ), 0, 'an explicitly fenced rollback reuses the immutable older release');
-reset role;
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
   from public.get_my_course_progress('test-course-a-local')),
   '5/1:5/1', 'rollback restores the exact older scoring contract');
-reset role;
+select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select extensions.is(private.publish_assignment_release(
   'test-course-a-local', current_setting('publication.r2')::uuid,
   pg_temp.publication_manifest('1.1.0', 8, true), current_setting('publication.r1')::uuid
 ), 0, 'the offering can advance again after an explicit rollback');
-reset role;
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
   from public.get_my_course_progress('test-course-a-local')),
@@ -182,7 +179,7 @@ select extensions.is((select earned_points_total_numerator || '/' || earned_poin
   '1/1', 'weighted fractions sum exactly to the assignment total');
 select extensions.is((select progress_status from public.get_my_course_progress('test-course-a-local')),
   'completed', 'shared progress status follows the complete required set');
-reset role;
+select pg_temp.test_reset_authentication();
 
 -- A late conflict must roll back new versions, release mappings and live pointers.
 set local role ainigma_publisher;
@@ -196,7 +193,7 @@ select extensions.throws_ok($$select private.publish_assignment_release('test-co
   jsonb_set(pg_temp.publication_manifest('1.1.0', 8), '{0,points,numerator}', '1'),
   current_setting('publication.r1')::uuid)$$,
   'PT409', 'assignment_subpart_set_mismatch', 'a subset cannot masquerade as an identical version replay');
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is((select count(*)::integer from private.assignment_versions where assignment_key='publication-task' and assignment_version='1.2.0'),
   0, 'failed publication leaves no partial version');
 select extensions.is((select count(*)::integer from private.course_release_assignments where course_definition_release_id=current_setting('publication.r3')::uuid),
@@ -222,6 +219,5 @@ select extensions.throws_ok($$select private.publish_assignment_release('test-co
     '[{"subpart_key":"read","subpart_type":"bookmark","weight":0,"is_required":true},{"subpart_key":"read","subpart_type":"bookmark","weight":0,"is_required":true}]'),
   current_setting('publication.r2')::uuid)$$,
   'PT400', 'duplicate_assignment_subpart', 'duplicate subpart keys cannot create ambiguous contracts');
-reset role;
 select * from extensions.finish();
 rollback;

@@ -143,7 +143,7 @@ select private.branch_course_offering(
   'ACCESS-TEST',
   current_setting('ainigma_access_test.owner_profile_id')::uuid
 );
-reset role;
+select pg_temp.test_reset_authentication();
 update public.courses
 set status = 'published'
 where offering_key = 'access-gate-course-test';
@@ -165,7 +165,7 @@ select private.branch_course_offering(
   'ACCESS-AUTO-TEST',
   current_setting('ainigma_access_test.owner_profile_id')::uuid
 );
-reset role;
+select pg_temp.test_reset_authentication();
 update public.courses
 set status = 'published', enrollment_mode = 'allowlist_auto'
 where offering_key = 'access-gate-auto-course-test';
@@ -176,7 +176,7 @@ select set_config(
 );
 
 -- Identity fixture setup uses the schema administrator; maintenance is not an identity issuer.
-reset role;
+select pg_temp.test_reset_authentication();
 select private.upsert_verified_identifier(
   current_setting('ainigma_access_test.email_requester_profile_id')::uuid,
   'email',
@@ -218,13 +218,12 @@ values (
   'email-requester@student.oulu.fi',
   'test auto email roster'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000001', true);
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 
-reset role;
+select pg_temp.test_reset_authentication();
 set local role anon;
 select extensions.is(
   (select count(*)::bigint
@@ -233,11 +232,11 @@ select extensions.is(
   1::bigint,
   'anonymous users can discover a published offering through the catalog RPC'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 update public.courses
 set status = 'draft'
 where offering_key = 'access-gate-auto-course-test';
-set local role authenticated;
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
   (select count(*)::bigint
    from public.list_available_courses()
@@ -252,11 +251,11 @@ select extensions.is(
   0::bigint,
   'the course catalog excludes draft offerings'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 update public.courses
 set status = 'archived'
 where offering_key = 'access-gate-auto-course-test';
-set local role authenticated;
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
   (select count(*)::bigint
    from public.list_available_courses()
@@ -264,12 +263,11 @@ select extensions.is(
   0::bigint,
   'the course catalog excludes archived offerings'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 update public.courses
 set status = 'published'
 where offering_key = 'access-gate-auto-course-test';
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000001', true);
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 
 select extensions.is(
   (select public.request_course_access('access-gate-course-test', 'I am enrolled in the university course.')->>'state'),
@@ -305,9 +303,7 @@ select extensions.throws_ok(
   'a learner cannot reject access requests'
 );
 
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 
 select extensions.is(
   (select count(*)::bigint
@@ -327,9 +323,7 @@ select extensions.is(
   'the owner can approve all pending requests'
 );
 
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000001', true);
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
   (select external_access_state::text
    from public.list_my_course_access_requests()
@@ -349,7 +343,7 @@ select extensions.throws_ok(
   'repository provisioning cannot be requested before GitHub access is active'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 grant ainigma_maintenance to postgres;
 set role ainigma_maintenance;
 select extensions.throws_ok(
@@ -428,9 +422,9 @@ select private.record_external_course_access_invitation(
   'requester@student.oulu.fi',
   '98000001'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
-set local role authenticated;
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
   (select external_access_state::text
    from public.list_my_course_access_requests()
@@ -438,7 +432,7 @@ select extensions.is(
   'invitation_pending'::text,
   'the trusted integration can record that an invitation is pending'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 grant ainigma_maintenance to postgres;
 select extensions.is(
   (select invitation_method::text
@@ -516,11 +510,10 @@ select private.confirm_external_course_access(
   '97000001',
   'requester-test'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000001', true);
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
   (select jsonb_array_length(public.list_my_courses()->'courses')),
   1,
@@ -536,7 +529,7 @@ select extensions.is(
   'not_requested',
   'course access activation does not automatically request a repository'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 grant ainigma_maintenance to postgres;
 select extensions.is(
   (select external_user_handle
@@ -554,10 +547,9 @@ select extensions.is(
   0::bigint,
   'GitHub confirmation leaves repository provisioning unrequested'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000001', true);
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
   (select public.request_my_course_repository('access-gate-course-test')->>'state'),
   'queued'::text,
@@ -568,7 +560,7 @@ select extensions.is(
   'queued'::text,
   'repeating the repository request returns the existing job'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 grant ainigma_maintenance to postgres;
 select extensions.is(
   (select state::text
@@ -605,7 +597,7 @@ select set_config(
    )),
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (select repository_name
    from private.course_repository_provisioning
@@ -622,7 +614,7 @@ select private.record_course_repository_provisioning_failure(
   'repository_create_http_500',
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (select state::text
    from private.course_repository_provisioning
@@ -651,7 +643,7 @@ select set_config(
    )),
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (select repository_name
    from private.course_repository_provisioning
@@ -669,7 +661,7 @@ select private.complete_course_repository_provisioning(
   'submissions-access-gate-course-test-requester-test',
   'https://github.example.test/access-gate-course-test-requester-test'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (select state::text
    from private.course_repository_provisioning
@@ -687,7 +679,7 @@ select private.complete_course_repository_provisioning(
   'submissions-access-gate-course-test-requester-test',
   'https://github.example.test/access-gate-course-test-requester-test'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (select count(*)::bigint
    from private.course_repository_provisioning
@@ -696,16 +688,15 @@ select extensions.is(
   1::bigint,
   'repeating repository completion does not create a duplicate job'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000001', true);
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
   (select public.get_my_course_repository('access-gate-course-test')->>'state'),
   'ready'::text,
   'the learner can read the completed repository state'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 grant ainigma_maintenance to postgres;
 select extensions.throws_ok(
   $$
@@ -719,7 +710,7 @@ select extensions.throws_ok(
   'a repository job cannot be connected to a different GitHub organization'
 );
 revoke ainigma_maintenance from postgres;
-set local role authenticated;
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
   (select (public.request_course_access('access-gate-auto-course-test', null)->>'state')),
   'awaiting_external_access',
@@ -731,7 +722,7 @@ select extensions.is(
   'automatic approval alone does not grant the second course'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 grant ainigma_maintenance to postgres;
 set role ainigma_maintenance;
 select private.record_external_course_access_invitation(
@@ -750,9 +741,9 @@ select private.confirm_external_course_access(
   '97000001',
   'requester-test'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
-set local role authenticated;
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
   (select jsonb_array_length(public.list_my_courses()->'courses')),
   2,
@@ -761,9 +752,7 @@ select extensions.is(
 
 -- An approved request can start an email invitation before the profile has a
 -- linked GitHub identity. Acceptance binds the provider identity atomically.
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000002', true);
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000002');
 select set_config(
   'ainigma_access_test.email_request_id',
   (select public.request_course_access('access-gate-course-test', 'email invitation identity binding')->>'request_id'),
@@ -779,9 +768,7 @@ select extensions.throws_ok(
   'PT403', 'external_identity_not_provisioned',
   'an email allowlist does not implicitly select email invitation dispatch'
 );
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.throws_ok(
   $$select public.approve_course_access_requests(
     'access-gate-course-test',
@@ -790,7 +777,7 @@ select extensions.throws_ok(
   'PT403', 'external_identity_not_provisioned',
   'ordinary approval requires a stable external identity'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 -- Explicit administrator-selected email flow. Normal approval never creates it.
 update private.course_access_requests set status = 'approved', decided_at = clock_timestamp(),
   decided_by = current_setting('ainigma_access_test.owner_profile_id')::uuid
@@ -849,16 +836,14 @@ select extensions.is(
   '97000002'::text,
   'accepted email invitation binds the provider user ID'
 );
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000002', true);
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000002');
 select extensions.is(
   (select jsonb_array_length(public.list_my_courses()->'courses')),
   1,
   'accepted email invitation activates the provisional profile'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 grant ainigma_maintenance to postgres;
 set role ainigma_maintenance;
 select private.record_external_course_access_check_failure(
@@ -866,7 +851,7 @@ select private.record_external_course_access_check_failure(
   current_setting('ainigma_access_test.requester_profile_id')::uuid,
   'external_request_failed'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (select state
    from private.external_course_access
@@ -885,7 +870,7 @@ select private.confirm_external_course_access(
   '97000001',
   'requester-test'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   private.record_external_course_access_membership_absence(
     current_setting('ainigma_access_test.auto_course_id')::uuid,
@@ -911,8 +896,7 @@ select extensions.is(
   'three consecutive missing snapshots revoke offering access'
 );
 revoke ainigma_maintenance from postgres;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000001', true);
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
   (select jsonb_array_length(public.list_my_courses()->'courses')),
   1,
@@ -926,9 +910,7 @@ select extensions.is(
 
 -- Owner-managed allowlist entries are offering-scoped and can approve matching
 -- pending requests when allowlist_auto is enabled. A learner cannot mutate it.
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000001', true);
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.throws_ok(
   $$select public.add_course_roster_allowlist_entry(
     'access-gate-auto-course-test', 'external_user_id', '97000001'
@@ -938,7 +920,7 @@ select extensions.throws_ok(
   'a learner cannot modify an offering allowlist'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 grant ainigma_maintenance to postgres;
 set role ainigma_maintenance;
 with inserted as (
@@ -963,9 +945,7 @@ select set_config(
   (select id::text from inserted),
   true
 );
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select set_config(
   'ainigma_access_test.allowlist_result',
   public.add_course_roster_allowlist_entry(
@@ -980,7 +960,7 @@ select extensions.is(
   '1',
   'an owner allowlist update auto-approves a matching pending request'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (select request_row.status::text
    from private.course_access_requests request_row
@@ -1016,7 +996,7 @@ select extensions.is(
 );
 revoke ainigma_maintenance from postgres;
 
-reset role;
+select pg_temp.test_reset_authentication();
 with mismatched_request as (
   insert into private.course_access_requests (
     course_id,

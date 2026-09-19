@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select extensions.plan(31);
+select extensions.plan(32);
 
 -- The capability role is not itself a connection identity or an escalation
 -- path. Deployment supplies a separate restricted LOGIN role as its member.
@@ -103,6 +103,14 @@ select extensions.ok(not has_function_privilege('ainigma_external_provisioning_w
 select extensions.ok(not has_function_privilege('ainigma_external_provisioning_worker', 'private.purge_external_platform_webhook_events(interval)', 'EXECUTE'), 'worker cannot purge webhook history');
 select extensions.ok(not has_function_privilege('ainigma_external_provisioning_worker', 'private.send_work(text,jsonb,integer)', 'EXECUTE'), 'worker cannot inject generic queue work');
 select extensions.ok(not has_function_privilege('ainigma_external_provisioning_worker', 'public.receive_external_platform_webhook(private.external_provider_kind,private.external_webhook_delivery_id,private.external_webhook_event_name,private.external_webhook_action,jsonb)', 'EXECUTE'), 'worker cannot receive webhook ingress');
+
+grant ainigma_maintenance to postgres;
+set local role ainigma_maintenance;
+select extensions.lives_ok(
+  $$select private.purge_external_platform_webhook_events(interval '7 days')$$,
+  'maintenance can purge webhook history through the constrained function owner'
+);
+reset role;
 
 select * from extensions.finish();
 rollback;

@@ -36,6 +36,8 @@ alter table private.external_course_access enable row level security;
 alter table private.external_course_access force row level security;
 alter table private.course_repository_provisioning enable row level security;
 alter table private.course_repository_provisioning force row level security;
+alter table private.course_announcements enable row level security;
+alter table private.course_announcements force row level security;
 alter table private.external_platform_webhook_events enable row level security;
 alter table private.external_platform_webhook_events force row level security;
 alter table private.assignment_definitions enable row level security;
@@ -68,6 +70,10 @@ alter table private.assignment_generation_artifacts enable row level security;
 alter table private.assignment_generation_artifacts force row level security;
 alter table private.assignment_generation_outputs enable row level security;
 alter table private.assignment_generation_outputs force row level security;
+alter table private.learner_activity_events enable row level security;
+alter table private.learner_activity_events force row level security;
+alter table private.learner_activity_inbox_states enable row level security;
+alter table private.learner_activity_inbox_states force row level security;
 alter table private.assignment_request_limits enable row level security;
 alter table private.assignment_request_limits force row level security;
 alter table private.assignment_vm_capacity enable row level security;
@@ -149,6 +155,10 @@ create policy course_repository_provisioning_function_access
 on private.course_repository_provisioning
 for all to ainigma_function_owner, ainigma_maintenance
 using (true) with check (true);
+create policy course_announcements_function_access
+on private.course_announcements
+for select to ainigma_function_owner
+using (true);
 create policy external_platform_webhook_function_access
 on private.external_platform_webhook_events
 for all to ainigma_function_owner, ainigma_maintenance
@@ -224,6 +234,16 @@ on private.assignment_generation_artifacts
 for all to ainigma_function_owner
 using (true) with check (true);
 
+create policy learner_activity_events_function_access
+on private.learner_activity_events
+for all to ainigma_function_owner
+using (true) with check (true);
+
+create policy learner_activity_inbox_states_function_access
+on private.learner_activity_inbox_states
+for all to ainigma_function_owner
+using (true) with check (true);
+
 create policy assignment_vm_capacity_function_access
 on private.assignment_vm_capacity
 for all to ainigma_function_owner
@@ -274,6 +294,18 @@ on private.assignment_subpart_progress
 for all to ainigma_function_owner
 using (true) with check (true);
 
+-- Clients may receive only database-originated Broadcast messages on their
+-- own Auth-user topic. No INSERT policy is granted, so browser clients cannot
+-- publish on these channels.
+create policy learner_activity_broadcast_receive
+on realtime.messages
+for select
+to authenticated
+using (
+  extension = 'broadcast'
+  and (select realtime.topic()) = 'user:' || (select auth.uid())::text
+);
+
 
 -- ============================================================================
 -- FUNCTION OWNER RELATION ACCESS
@@ -293,7 +325,9 @@ grant select, insert, update on private.course_access_requests to ainigma_functi
 grant select, insert, update on private.course_roster_allowlist to ainigma_function_owner, ainigma_maintenance;
 grant select, insert, update on private.external_course_access to ainigma_function_owner, ainigma_maintenance;
 grant select, insert, update on private.course_repository_provisioning to ainigma_function_owner;
-grant select, insert, update on private.external_platform_webhook_events to ainigma_function_owner, ainigma_maintenance;
+grant select on private.course_announcements to ainigma_function_owner;
+grant select, insert, update, delete on private.external_platform_webhook_events to ainigma_function_owner;
+grant select, insert, update on private.external_platform_webhook_events to ainigma_maintenance;
 grant select, insert on private.assignment_definitions to ainigma_function_owner;
 grant select, insert on private.assignment_versions to ainigma_function_owner;
 grant select, insert on private.assignment_version_subparts to ainigma_function_owner;
@@ -308,6 +342,8 @@ grant select, insert, update on private.assignment_learner_states to ainigma_fun
 grant select, insert, update on private.assignment_generations to ainigma_function_owner;
 grant select, insert, update on private.assignment_generation_operations to ainigma_function_owner;
 grant select, insert on private.assignment_generation_artifacts to ainigma_function_owner;
+grant select, insert on private.learner_activity_events to ainigma_function_owner;
+grant select, insert, update on private.learner_activity_inbox_states to ainigma_function_owner;
 grant select, insert, update on private.assignment_vm_capacity to ainigma_function_owner;
 grant select, insert, update on private.assignment_vm_instances to ainigma_function_owner;
 grant select, insert, update on private.assignment_vm_control_operations to ainigma_function_owner;
@@ -321,6 +357,7 @@ grant select, insert on private.assignment_grading_events to ainigma_function_ow
 grant select, insert, update, delete on private.assignment_subpart_progress to ainigma_function_owner;
 grant usage, select on sequence private.assignment_group_deadline_events_id_seq to ainigma_function_owner;
 grant usage, select on sequence private.assignment_grading_events_grading_event_id_seq to ainigma_function_owner;
+grant usage, select on sequence private.learner_activity_events_event_id_seq to ainigma_function_owner;
 grant usage on schema vault to ainigma_function_owner;
 grant select (id, decrypted_secret) on vault.decrypted_secrets to ainigma_function_owner;
 grant execute on function vault._crypto_aead_det_decrypt(bytea, bytea, bigint, bytea, bytea)
@@ -380,6 +417,13 @@ alter function private.claim_external_platform_webhook(private.external_provider
 alter function private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid) owner to ainigma_function_owner;
 alter function public.list_available_courses() owner to ainigma_function_owner;
 alter function public.list_my_courses() owner to ainigma_function_owner;
+-- This adapter alone needs the schema-installer owner's access to the
+-- Supabase-managed Realtime schema. It exposes no data and remains private.
+alter function private.send_learner_activity_broadcast(uuid, bigint) owner to postgres;
+alter function private.record_ready_assignment_activity() owner to ainigma_function_owner;
+alter function public.list_my_activity(bigint, integer) owner to ainigma_function_owner;
+alter function public.clear_my_activity(bigint) owner to ainigma_function_owner;
+alter function public.get_my_learning_workspace() owner to ainigma_function_owner;
 alter function public.list_course_roster(text) owner to ainigma_function_owner;
 alter function public.add_course_roster_allowlist_entry(text, text, text) owner to ainigma_function_owner;
 alter function private.confirm_external_course_access(uuid, uuid, text, text, text, text, text) owner to ainigma_function_owner;
@@ -530,6 +574,7 @@ alter function private.renew_assignment_artifact_build(uuid, uuid, integer) owne
 alter function private.register_generated_assignment_verifier(uuid, uuid, text, text, uuid) owner to ainigma_function_owner;
 alter function private.complete_assignment_artifact_build(uuid, uuid, text, text) owner to ainigma_function_owner;
 alter function private.fail_assignment_artifact_build(uuid, uuid, text) owner to ainigma_function_owner;
+alter function private.purge_external_platform_webhook_events(interval) owner to ainigma_function_owner;
 
 -- ============================================================================
 -- DEFAULT FUNCTION LOCKDOWN
@@ -575,6 +620,11 @@ revoke all on function
   public.get_my_profile(),
   public.update_my_profile(text),
   public.list_my_courses(),
+  private.send_learner_activity_broadcast(uuid, bigint),
+  private.record_ready_assignment_activity(),
+  public.list_my_activity(bigint, integer),
+  public.clear_my_activity(bigint),
+  public.get_my_learning_workspace(),
   public.list_course_roster(text),
   public.add_course_roster_allowlist_entry(text, text, text),
   private.confirm_external_course_access(uuid, uuid, text, text, text, text, text),
@@ -652,6 +702,11 @@ from public, anon, authenticated, service_role, ainigma_maintenance,
 -- ============================================================================
 -- AUTHENTICATED BROWSER API
 grant execute on function private.request_auth_user_id() to ainigma_function_owner;
+-- This narrowly scoped, non-returning adapter retains the schema-installer
+-- owner because the external Realtime schema is not granted to the general
+-- application function owner.
+grant execute on function private.send_learner_activity_broadcast(uuid, bigint)
+  to ainigma_function_owner;
 grant execute on function private.current_profile_id() to authenticated;
 grant execute on function private.has_course_role(uuid, private.course_membership_role[]) to authenticated;
 grant execute on function private.can_view_profile(uuid) to authenticated;
@@ -783,6 +838,9 @@ grant execute on function
   public.update_my_profile(text),
   public.list_available_courses(),
   public.list_my_courses(),
+  public.list_my_activity(bigint, integer),
+  public.clear_my_activity(bigint),
+  public.get_my_learning_workspace(),
   public.list_course_roster(text),
   public.request_course_access(text, text),
   public.get_my_course_repository(text),
@@ -914,6 +972,7 @@ revoke all on private.auth_users,
   private.course_roster_allowlist,
   private.external_course_access,
   private.course_repository_provisioning,
+  private.course_announcements,
   private.assignment_definitions,
   private.assignment_versions,
   private.assignment_version_subparts,
@@ -928,6 +987,8 @@ revoke all on private.auth_users,
   private.assignment_generations,
   private.assignment_generation_operations,
   private.assignment_generation_artifacts,
+  private.learner_activity_events,
+  private.learner_activity_inbox_states,
   private.assignment_vm_capacity,
   private.assignment_vm_instances,
   private.assignment_vm_control_operations,
@@ -944,6 +1005,8 @@ revoke all on sequence private.course_membership_events_id_seq
 revoke all on sequence private.assignment_group_deadline_events_id_seq
   from public, anon, authenticated, service_role;
 revoke all on sequence private.assignment_grading_events_grading_event_id_seq
+  from public, anon, authenticated, service_role;
+revoke all on sequence private.learner_activity_events_event_id_seq
   from public, anon, authenticated, service_role;
 
 -- Vault is provisioned by an operator, while application roles can use only

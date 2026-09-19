@@ -47,17 +47,18 @@
     "memberships": [{ "offeringKey": "test-course-b-local", "role": "learner" }]
   },
   {
-    "key": "memberBothCourses",
-    "label": "Member · both courses",
-    "description": "Has active learner access to test courses A and B.",
-    "email": "learner-both@local.ainigma",
+    "key": "multiCourseLearner",
+    "label": "Multi-course learner",
+    "description": "Has active learner access to multiple seeded courses, including hardware security.",
+    "email": "learner-multi@local.ainigma",
     "userId": "50000000-0000-0000-0000-000000000007",
     "identityId": "51000000-0000-0000-0000-000000000007",
     "providerId": "90000007",
-    "profileLabel": "Ainoa · Both Courses",
+    "profileLabel": "Ainoa · Multiple Courses",
     "memberships": [
       { "offeringKey": "test-course-a-local", "role": "learner" },
-      { "offeringKey": "test-course-b-local", "role": "learner" }
+      { "offeringKey": "test-course-b-local", "role": "learner" },
+      { "offeringKey": "hardware-security-course-local", "role": "learner" }
     ]
   },
   {

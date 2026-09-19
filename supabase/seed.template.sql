@@ -164,8 +164,42 @@ select private.branch_course_offering(
 );
 
 update public.courses
-set status = 'published'
+set status = 'published',
+    starts_at = '2026-08-24 00:00:00+03'::timestamptz,
+    ends_at = '2026-12-13 23:59:59+02'::timestamptz
 where offering_key in ('test-course-a-local', 'test-course-b-local', 'hardware-security-course-local');
+
+insert into private.course_announcements (
+  id,
+  course_id,
+  announcement_key,
+  title,
+  published_at
+)
+select
+  announcement.id,
+  course.id,
+  announcement.announcement_key,
+  announcement.title,
+  announcement.published_at
+from (
+  values
+    (
+      '53000000-0000-4000-8000-000000000001'::uuid,
+      'test-course-a-local',
+      'lab-maintenance',
+      'Lab environment maintenance on Tuesday',
+      '2026-08-24 13:00:00+03'::timestamptz
+    ),
+    (
+      '53000000-0000-4000-8000-000000000002'::uuid,
+      'test-course-a-local',
+      'office-hours',
+      'This week''s office hours move to TS135',
+      '2026-08-23 12:00:00+03'::timestamptz
+    )
+) as announcement(id, offering_key, announcement_key, title, published_at)
+join public.courses as course on course.offering_key = announcement.offering_key;
 
 select set_config(
   'ainigma_seed.offering_ids',

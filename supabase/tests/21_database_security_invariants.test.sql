@@ -2,7 +2,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(13);
+select extensions.plan(18);
 
 select extensions.is_empty(
   $$
@@ -94,6 +94,30 @@ select extensions.is_empty(
     select
       namespace.nspname,
       procedure.proname,
+      pg_catalog.pg_get_function_identity_arguments(procedure.oid) as arguments,
+      pg_catalog.pg_get_userbyid(procedure.proowner) as owner
+    from pg_catalog.pg_proc as procedure
+    join pg_catalog.pg_namespace as namespace on namespace.oid = procedure.pronamespace
+    where namespace.nspname in ('public', 'private')
+      and procedure.prosecdef
+      and pg_catalog.pg_get_userbyid(procedure.proowner) <> 'ainigma_function_owner'
+      and procedure.oid not in (
+        'private.send_learner_activity_broadcast(uuid,bigint)'::regprocedure,
+        'private.send_work(text,jsonb,integer)'::regprocedure,
+        'private.read_work(text,jsonb)'::regprocedure,
+        'private.lock_work(text,bigint,integer)'::regprocedure,
+        'private.finish_work(text,bigint,integer,integer)'::regprocedure,
+        'private.assignment_queue_delivery(text,uuid,text,integer)'::regprocedure
+      )
+  $$,
+  'only reviewed infrastructure adapters retain their schema-installer owner'
+);
+
+select extensions.is_empty(
+  $$
+    select
+      namespace.nspname,
+      procedure.proname,
       pg_catalog.pg_get_function_identity_arguments(procedure.oid) as arguments
     from pg_catalog.pg_proc as procedure
     join pg_catalog.pg_namespace as namespace on namespace.oid = procedure.pronamespace
@@ -105,6 +129,41 @@ select extensions.is_empty(
       and function_acl.privilege_type = 'EXECUTE'
   $$,
   'application functions are never executable through PUBLIC defaults'
+);
+
+select extensions.is_empty(
+  $$
+    select role_row.rolname, procedure.oid::regprocedure::text as function_name
+    from pg_catalog.pg_roles as role_row
+    cross join pg_catalog.pg_proc as procedure
+    join pg_catalog.pg_namespace as namespace on namespace.oid = procedure.pronamespace
+    where role_row.rolname in ('anon', 'authenticated', 'service_role')
+      and namespace.nspname = 'private'
+      and has_function_privilege(role_row.oid, procedure.oid, 'EXECUTE')
+      and not (
+        role_row.rolname = 'authenticated'
+        and procedure.oid in (
+          'private.current_profile_id()'::regprocedure,
+          'private.has_course_role(uuid,private.course_membership_role[])'::regprocedure,
+          'private.can_view_profile(uuid)'::regprocedure
+        )
+      )
+  $$,
+  'Data API roles have only reviewed private helper execution grants'
+);
+
+select extensions.is_empty(
+  $$
+    select role_row.rolname, procedure.oid::regprocedure::text as function_name
+    from pg_catalog.pg_roles as role_row
+    cross join pg_catalog.pg_proc as procedure
+    join pg_catalog.pg_namespace as namespace on namespace.oid = procedure.pronamespace
+    where role_row.rolname like 'ainigma\_%' escape '\'
+      and role_row.rolname <> 'ainigma_function_owner'
+      and namespace.nspname = 'public'
+      and has_function_privilege(role_row.oid, procedure.oid, 'EXECUTE')
+  $$,
+  'capability roles cannot invoke browser-facing RPCs'
 );
 
 select extensions.is_empty(
@@ -233,6 +292,34 @@ select extensions.is_empty(
       )
   $$,
   'application object owners do not auto-grant access to Data API roles'
+);
+
+select extensions.ok(
+  exists (
+    select 1
+    from pg_catalog.pg_policy as policy
+    where policy.polrelid = 'realtime.messages'::regclass
+      and policy.polname = 'learner_activity_broadcast_receive'
+      and policy.polcmd = 'r'
+      and (select oid from pg_catalog.pg_roles where rolname = 'authenticated') = any(policy.polroles)
+      and pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) like '%realtime.topic()%'
+      and pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) like '%auth.uid()%'
+  ),
+  'authenticated clients may receive Broadcast only through the reviewed user-topic policy'
+);
+
+select extensions.ok(
+  not exists (
+    select 1
+    from pg_catalog.pg_policy as policy
+    where policy.polrelid = 'realtime.messages'::regclass
+      and policy.polcmd in ('a', '*')
+      and (
+        0 = any(policy.polroles)
+        or (select oid from pg_catalog.pg_roles where rolname = 'authenticated') = any(policy.polroles)
+      )
+  ),
+  'authenticated browser clients cannot publish Realtime Broadcast messages'
 );
 
 select * from extensions.finish();

@@ -44,12 +44,11 @@ select extensions.is(
   0::bigint,
   'a member without an access request is not returned for reconciliation'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 -- A pending request creates neither external access nor local membership.
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('pendingLearner')::text, true);
-reset role;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('pendingLearner'));
+select pg_temp.test_reset_authentication();
 select extensions.throws_ok(
   $$select private.record_external_course_access_invitation(
     (select id from public.courses where offering_key = 'test-course-a-local'),
@@ -81,22 +80,19 @@ select extensions.is(
   0::bigint,
   'a pending request has no local membership'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 -- Approval for a non-member starts invitation provisioning, but does not
 -- activate local access yet. The empty learner is the non-member fixture.
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('emptyLearner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('emptyLearner'));
 select public.request_course_access('test-course-a-local', 'external platform test');
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.is(
   public.approve_course_access_requests('test-course-a-local'),
   2,
   'the owner approves both pending requests'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (select count(*)::bigint
    from private.list_external_course_access_to_reconcile() access_row
@@ -138,7 +134,7 @@ select extensions.throws_ok(
   'external_invitation_mismatch',
   'an invitation-backed access row cannot be confirmed without its invitation ID'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 select set_config(
   'ainigma_external_platform_test.pending_request_id',
@@ -151,8 +147,7 @@ select set_config(
   ),
   true
 );
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.is(
   public.approve_course_access_requests(
     'test-course-a-local',
@@ -161,11 +156,11 @@ select extensions.is(
   0,
   'already approved requests are not approved twice'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 -- Approval for an existing organization member can confirm access without an
 -- invitation identifier. The seeded pending learner represents that member.
-reset role;
+select pg_temp.test_reset_authentication();
 select private.confirm_external_course_access(
   (select id from public.courses where offering_key = 'test-course-a-local'),
   (select profile_id from private.auth_user_links
@@ -272,25 +267,22 @@ select extensions.is(
   1::bigint,
   'repeated confirmation does not create a duplicate membership event'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 -- A rejected request never creates external access or local membership.
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseB')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
 select extensions.is(
   (public.request_course_access('test-course-a-local', 'rejection test') ->> 'state'),
   'pending',
   'a learner can submit a request that will be rejected'
 );
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.is(
   public.reject_course_access_requests('test-course-a-local'),
   1,
   'the owner can reject a pending request'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (select status::text from private.course_access_requests request_row
    join private.auth_user_links link on link.profile_id = request_row.requester_profile_id
@@ -315,7 +307,7 @@ select extensions.is(
   0::bigint,
   'a rejected request has no local membership'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 -- Three consecutive complete snapshots without the member revoke access.
 select extensions.is(
@@ -397,14 +389,13 @@ update public.courses
 set membership_verification = 'approval_only'
 where offering_key = 'test-course-b-local';
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('emptyLearner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('emptyLearner'));
 select extensions.is(
   (public.request_course_access('test-course-b-local', 'direct SSO request')->>'state'),
   'pending',
   'approval-only access still requires an access request'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (select count(*)::bigint
    from private.external_course_access access_row
@@ -414,14 +405,13 @@ select extensions.is(
   0::bigint,
   'approval-only requests do not create external access records'
 );
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.is(
   public.approve_course_access_requests('test-course-b-local'),
   1,
   'owner approval activates an approval-only learner'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (select status::text
    from public.course_memberships membership
@@ -458,14 +448,13 @@ select extensions.throws_ok(
   'external invitations cannot bypass approval-only course access'
 );
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('emptyLearner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('emptyLearner'));
 select extensions.is(
   (public.request_my_course_repository('test-course-b-local')->>'state'),
   'queued',
   'an approval-only learner can request a repository'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 -- A stale external-access row must not become the identity source for an
 -- approval-only repository. The profile identifier remains authoritative.
@@ -571,14 +560,13 @@ join private.auth_user_links link on link.profile_id = identifier.profile_id
 where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
   and identifier.kind = 'email'
   and identifier.revoked_at is null;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('pendingLearner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('pendingLearner'));
 select extensions.is(
   (public.request_course_access('test-course-b-local', 'allowlist direct SSO request')->>'state'),
   'active',
   'allowlisted approval-only access activates immediately after the request'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (select count(*)::bigint
    from private.external_course_access access_row

@@ -76,7 +76,7 @@ select set_config(
   )::text,
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 set local role ainigma_publisher;
 select extensions.is(
@@ -125,7 +125,7 @@ select extensions.is(
   2,
   'one publication transaction accepts manual and automatic assignments'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 select set_config(
   'ainigma_manual_review.manual_assignment_id',
@@ -183,8 +183,7 @@ select extensions.is(
   'manual assignments do not create verifier material'
 );
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select public.request_assignment_generation(
   current_setting('ainigma_manual_review.manual_assignment_id')::uuid,
   '1.0.0',
@@ -249,10 +248,9 @@ select extensions.throws_ok(
   'course_not_found',
   'learners cannot review their own offering submissions'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.is(
   (
     select submitted_answer
@@ -339,10 +337,9 @@ select extensions.throws_ok(
   'assignment_review_idempotency_conflict',
   'a changed review retry is rejected'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.is(
   (
     select points_awarded_numerator || '/' || points_awarded_denominator
@@ -359,10 +356,9 @@ select extensions.is(
   '9/1',
   'the owner can append a later score override'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
   (
     select current_points_awarded_numerator || '/' || current_points_awarded_denominator
@@ -406,10 +402,9 @@ select extensions.is(
   '5/1',
   'automatic grading initially awards the published points'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.is(
   (
     select points_awarded_numerator || '/' || points_awarded_denominator || ':'
@@ -427,10 +422,9 @@ select extensions.is(
   '10/3:2/3',
   'staff can override an automatically graded answer with exact fractional credit'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
   (
     select earned_points_numerator || '/' || earned_points_denominator
@@ -477,10 +471,9 @@ select extensions.is(
   '10/3',
   'the staff override remains authoritative after an automatic retry'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.throws_ok(
   format(
     'select * from public.review_assignment_submission(%L, %L::uuid, false, 1, 1, null, %L)',
@@ -501,7 +494,7 @@ select public.review_assignment_submission(
   'Please revise and resubmit.',
   'automatic-review-incomplete'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (
     select count(*)::integer
@@ -529,8 +522,7 @@ select extensions.ok(
 );
 -- A second learner supplies an unreviewed manual answer for retention and
 -- archived-offering checks without disturbing the first learner's review trail.
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberBothCourses')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('multiCourseLearner'));
 select public.request_assignment_generation(
   current_setting('ainigma_manual_review.manual_assignment_id')::uuid,
   '1.0.0',
@@ -549,7 +541,7 @@ select set_config(
   ),
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 alter table private.assignment_submissions disable trigger assignment_submissions_reject_mutation;
 update private.assignment_submissions
@@ -566,7 +558,7 @@ select extensions.is(
   0,
   'retention preserves unreviewed manual work and recently reviewed answers'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (
     select count(*)::integer
@@ -594,8 +586,7 @@ update public.courses
 set status = 'archived'
 where offering_key = 'test-course-a-local';
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.throws_ok(
   format(
     'select * from public.review_assignment_submission(%L, %L::uuid, true, 6, 1, null, %L)',
@@ -634,7 +625,7 @@ select extensions.is(
   'This answer still needs a human review.',
   'archived offerings remain readable to their active staff'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 set local role ainigma_maintenance;
 select private.transition_course_membership(
@@ -645,10 +636,9 @@ select private.transition_course_membership(
   current_setting('ainigma_manual_review.owner_profile_id')::uuid,
   'manual review authorization regression'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.throws_ok(
   format(
     'select * from public.get_course_assignment_submission(%L, %L::uuid)',
@@ -659,7 +649,5 @@ select extensions.throws_ok(
   'course_not_found',
   'revoked instructors immediately lose review and answer access'
 );
-reset role;
-
 select * from extensions.finish();
 rollback;

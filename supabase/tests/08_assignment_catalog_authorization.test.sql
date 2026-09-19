@@ -206,7 +206,7 @@ select extensions.is(
   'offering publication retries are idempotent'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 select set_config(
   'ainigma_assignment_test.owner_profile_id',
   (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('owner')),
@@ -229,7 +229,7 @@ select private.branch_course_offering(
   'TEST-A2',
   current_setting('ainigma_assignment_test.owner_profile_id')::uuid
 );
-reset role;
+select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select set_config(
   'ainigma_assignment_test.second_offering_count',
@@ -243,7 +243,7 @@ select set_config(
   )::text,
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   current_setting('ainigma_assignment_test.second_offering_count')::integer,
   1,
@@ -259,9 +259,7 @@ select extensions.is(
   'reused definitions keep offering-specific assignment identities'
 );
 
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select set_config(
   'ainigma_assignment_test.global_event_id',
   (
@@ -288,7 +286,7 @@ select extensions.is(
   current_setting('ainigma_assignment_test.global_event_id'),
   'a matching deadline-extension replay returns the original event'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (
     select count(*)::integer
@@ -298,7 +296,7 @@ select extensions.is(
   1,
   'a deadline-extension replay creates no second audit event'
 );
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.throws_ok(
   $$select * from public.extend_assignment_group_deadline(
     'test-course-a-local', 'week-1', '2099-01-03T00:00:00Z',
@@ -309,9 +307,7 @@ select extensions.throws_ok(
   'reusing a deadline-extension key with different input is rejected'
 );
 
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.is(
   (
     select effective_deadline
@@ -335,9 +331,7 @@ select extensions.throws_ok(
   'staff cannot extend a profile outside the offering'
 );
 
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.throws_ok(
   $$select * from public.extend_assignment_group_deadline(
     'test-course-a-local', 'week-1', '2099-01-05T00:00:00Z',
@@ -348,7 +342,7 @@ select extensions.throws_ok(
   'learners cannot call staff deadline extension RPCs'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 select set_config(
   'ainigma_assignment_test.course_id',
   (select course.id::text from public.courses as course where course.offering_key = 'test-course-a-local'),
@@ -363,9 +357,7 @@ select private.transition_course_membership(
   current_setting('ainigma_assignment_test.owner_profile_id')::uuid,
   'assignment deadline security test'
 );
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('instructor')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.throws_ok(
   $$select * from public.extend_assignment_group_deadline(
       'test-course-a-local', 'week-1', '2099-01-06T00:00:00Z',
@@ -377,14 +369,12 @@ select extensions.throws_ok(
   'staff cannot extend a revoked learner'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.throws_ok(
   $$update private.assignment_group_deadline_events set reason = 'tampered'$$,
   '55000',
   null,
   'deadline extension audit events are append-only'
 );
-reset role;
-
 select * from extensions.finish();
 rollback;

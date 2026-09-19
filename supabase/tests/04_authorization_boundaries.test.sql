@@ -5,8 +5,7 @@ create extension if not exists pgtap with schema extensions;
 
 select extensions.plan(2);
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('pendingLearner')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('pendingLearner'));
 select extensions.is(
   (
     select count(*)::bigint
@@ -17,9 +16,7 @@ select extensions.is(
   'a learner can see their own access request'
 );
 
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
   (
     select count(*)::bigint

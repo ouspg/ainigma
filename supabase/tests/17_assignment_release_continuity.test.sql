@@ -33,11 +33,10 @@ select extensions.throws_ok($$select private.register_assignment_version_subpart
 select extensions.lives_ok($$select private.register_assignment_version_subpart(
   current_setting('release_test.v1')::uuid, 'answer', 'learner_answer', 5, true,
   'trim-v1', 'shared', 128)$$, 'identical published registration is idempotent');
-reset role;
+select pg_temp.test_reset_authentication();
 select set_config('release_test.assignment', (select id::text from private.assignments
   where assignment_key = 'release-continuity'), true);
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config('release_test.g1', (select generation_id::text from public.request_assignment_generation(
   current_setting('release_test.assignment')::uuid, '1.0.0', 'release-generation-one')), true);
 select pg_temp.reset_submission_window();
@@ -48,14 +47,10 @@ select public.set_my_assignment_bookmark('test-course-a-local', 'release-continu
 select extensions.is((select earned_points_numerator || '/' || earned_points_denominator
   from public.get_my_course_progress('test-course-a-local')),
   '5/1', 'original offering total is five');
-reset role;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select public.extend_assignment_group_deadline('test-course-a-local', 'release-week',
   '2100-01-01T00:00:00Z', 'publication continuity test', 'release-deadline-extension');
-reset role;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
-
+select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select set_config('release_test.v2', private.register_assignment_version(
   current_setting('release_test.definition')::uuid, '1.1.0', 'static', 8)::text, true);
@@ -81,10 +76,10 @@ set local role ainigma_publisher;
 select extensions.is(private.publish_course_offering_assignments('test-course-a-local',
   '[{"assignment_key":"release-continuity","group_key":"release-week"}]'),
   0, 'republishing the advanced offering keeps the assignment identity');
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is((select submission_deadline from private.assignment_groups where group_key = 'release-week'),
   '2100-01-01T00:00:00Z'::timestamptz, 'release publication preserves staff-managed deadlines');
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
   from public.get_my_course_progress('test-course-a-local')), '8/1:8/1',
@@ -104,7 +99,7 @@ select extensions.is((select verdict || '/' || points_awarded_numerator || '/' |
   from public.submit_assignment_answer(
   current_setting('release_test.assignment')::uuid, 'answer-v1', 'release-old-current', 'answer')),
   'correct/0/1', 'old current generation remains usable without a second award');
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is((select count(*)::integer from private.assignment_grading_events
   where assignment_id = current_setting('release_test.assignment')::uuid), 1,
   'point changes leave one immutable original award');
@@ -130,8 +125,7 @@ select private.publish_course_release_assignments(current_setting('release_test.
   '[{"assignment_key":"release-continuity","assignment_version":"1.2.0"}]');
 set local role ainigma_maintenance;
 select private.advance_open_course_offerings_to_release(current_setting('release_test.r3')::uuid);
-reset role;
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.ok(not (select generation_locked from public.get_my_assignment_progress(
   'test-course-a-local', 'release-continuity') where subpart_key = 'answer'),
   'new unfinished required answer parts unlock generation');
@@ -159,15 +153,14 @@ select extensions.is((select points_awarded_numerator || '/' || points_awarded_d
 select extensions.is((select earned_points_numerator || '/' || earned_points_denominator
   from public.get_my_course_progress('test-course-a-local')),
   '11/1', 'all current published points can be earned');
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is((select sum(points_awarded_numerator)::integer from private.assignment_grading_events
   where assignment_id = current_setting('release_test.assignment')::uuid), 8,
   'audit awards retain the original five plus the new three');
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('owner')::text, true);
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.is((select sum(earned_points_numerator::numeric)::integer from public.list_course_assignment_grades(
   'test-course-a-local', 'release-continuity')), 11, 'staff and learner current grades agree');
-reset role;
+select pg_temp.test_reset_authentication();
 
 set local role ainigma_publisher;
 set local role ainigma_maintenance;
@@ -176,14 +169,12 @@ select set_config('release_test.r4', private.register_course_definition_release(
 set local role ainigma_publisher;
 set local role ainigma_maintenance;
 select private.advance_open_course_offerings_to_release(current_setting('release_test.r4')::uuid);
-reset role;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
   from public.get_my_course_progress('test-course-a-local')), '11/1:11/1',
   'omitting an assignment from a later release does not erase offering availability or totals');
-reset role;
+select pg_temp.test_reset_authentication();
 
 set local role ainigma_publisher;
 select set_config('release_test.new_definition',
@@ -217,8 +208,7 @@ set local role ainigma_publisher;
 select extensions.is(private.publish_course_offering_assignments('test-course-a-local',
   '[{"assignment_key":"release-added","group_key":"release-week"}]'),
   1, 'new assignments are added using publication RPCs only');
-reset role;
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
   from public.get_my_course_progress('test-course-a-local')), '7/1:9/1',
@@ -229,6 +219,5 @@ select extensions.lives_ok($$select public.set_my_assignment_bookmark(
 select extensions.ok(not (select bookmarked from public.get_my_assignment_progress(
   'test-course-a-local', 'release-continuity') where subpart_key = 'bookmark'),
   'bookmark changes update the same stable completion key');
-reset role;
 select * from extensions.finish();
 rollback;

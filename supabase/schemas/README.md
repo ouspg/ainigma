@@ -17,6 +17,7 @@ These ordered files are the declarative source of truth for the application data
 - `21_course_access_requests.sql` — learner access requests and trusted roster allowlists.
 - `22_external_course_access.sql` — provider invitations, membership reconciliation, and access activation.
 - `23_course_repository_provisioning.sql` — durable, explicitly requested repository jobs.
+- `24_course_announcements.sql` — append-only, offering-scoped operational announcements.
 - `24_course_offering_operations.sql` — compiler-controlled release and offering lifecycle operations.
 - `25_course_member_api.sql` — published-course discovery plus authenticated course, roster, access, and repository self-service RPCs.
 - `26_course_staff_api.sql` — authenticated access-request administration RPCs.
@@ -31,6 +32,9 @@ These ordered files are the declarative source of truth for the application data
 - `36_assignment_vm_orchestration.sql` — VM capacity reservations, instance incarnations, and fenced one-time readiness RPCs.
 - `37_assignment_vm_lifecycle.sql` — learner stop/restart intent, delayed expiry cleanup events, and fenced cleanup confirmation.
 - `39_assignment_worker_delivery.sql` — capability-filtered PGMQ delivery that claims one artifact, provision, or cleanup event at a time.
+- `40_assignment_generation_outputs.sql` — immutable learner-visible output metadata for ready generations.
+- `41_learner_activity.sql` — durable readiness history, clear cursor, bounded RPCs, and private Broadcast signals.
+- `43_learning_workspace_api.sql` — bounded authenticated enrollment, progress, and announcement projection for the web app.
 - `30_cron_jobs.sql` — scheduled terminal-webhook retention.
 - `99_application_permissions.sql` — final ownership, grants, RLS policies, and table restrictions.
 

@@ -1,4 +1,5 @@
 begin;
+\ir fixtures/auth_context.inc
 
 create extension if not exists pgtap with schema extensions;
 
@@ -99,7 +100,7 @@ select extensions.is(
 grant ainigma_maintenance to postgres;
 set role ainigma_maintenance;
 select private.ensure_auth_user_profile('10000000-0000-0000-0000-000000000001');
-reset role;
+select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 
 select extensions.is(
@@ -137,7 +138,7 @@ values (
 grant ainigma_maintenance to postgres;
 set role ainigma_maintenance;
 select private.sync_auth_identity('20000000-0000-0000-0000-000000000001');
-reset role;
+select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 
 select extensions.is(
@@ -273,7 +274,7 @@ where id = '20000000-0000-0000-0000-000000000001';
 grant ainigma_maintenance to postgres;
 set role ainigma_maintenance;
 select private.sync_auth_identity('20000000-0000-0000-0000-000000000001');
-reset role;
+select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 
 select extensions.is(
@@ -334,7 +335,7 @@ where id = '10000000-0000-0000-0000-000000000001';
 grant ainigma_maintenance to postgres;
 set role ainigma_maintenance;
 select private.sync_auth_identity('20000000-0000-0000-0000-000000000001');
-reset role;
+select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 
 select extensions.is(
@@ -620,16 +621,16 @@ select extensions.is(
   'authenticated access is explicitly granted to every public application RPC'
 );
 
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', null, true);
+select pg_temp.test_authenticate_without_subject();
 select extensions.throws_ok(
   $$select * from public.get_my_profile()$$,
   'PT401',
   'authentication_required',
   'an authenticated database role without a JWT cannot access profile data'
 );
-select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000099', true);
+select pg_temp.test_authenticate_as_unprovisioned(
+  '10000000-0000-0000-0000-000000000099'
+);
 select extensions.throws_ok(
   $$select * from public.get_my_profile()$$,
   'PT403',

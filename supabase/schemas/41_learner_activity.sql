@@ -1,0 +1,265 @@
+-- Durable learner activity is authoritative; Realtime Broadcast is only a
+-- best-effort signal telling connected clients to refetch this state.
+
+create type private.learner_activity_kind as enum (
+  'artifact_ready',
+  'vm_ready'
+);
+
+create table private.learner_activity_events (
+  event_id bigint generated always as identity,
+  profile_id uuid not null,
+  assignment_id uuid not null,
+  course_id uuid not null,
+  generation_id uuid not null,
+  event_kind private.learner_activity_kind not null,
+  occurred_at timestamptz not null,
+  created_at timestamptz not null default clock_timestamp(),
+  constraint learner_activity_events_pkey primary key (event_id),
+  constraint learner_activity_events_generation_key unique (generation_id),
+  constraint learner_activity_events_profile_event_key unique (profile_id, event_id),
+  constraint learner_activity_events_generation_fkey foreign key (
+    generation_id,
+    profile_id,
+    assignment_id,
+    course_id
+  ) references private.assignment_generations (
+    generation_id,
+    profile_id,
+    assignment_id,
+    course_id
+  ) on delete restrict,
+  constraint learner_activity_events_time_check check (created_at >= occurred_at)
+);
+
+create trigger learner_activity_events_immutable
+before update or delete on private.learner_activity_events
+for each row execute function private.reject_mutation();
+
+create table private.learner_activity_inbox_states (
+  profile_id uuid primary key references public.profiles (id) on delete restrict,
+  cleared_through_event_id bigint not null,
+  created_at timestamptz not null default clock_timestamp(),
+  updated_at timestamptz not null default clock_timestamp(),
+  constraint learner_activity_inbox_states_cursor_fkey foreign key (
+    profile_id,
+    cleared_through_event_id
+  ) references private.learner_activity_events (
+    profile_id,
+    event_id
+  ) on delete restrict
+);
+
+create trigger learner_activity_inbox_states_set_updated_at
+before update on private.learner_activity_inbox_states
+for each row execute function private.set_updated_at();
+
+-- Broadcast failure must not roll back a successfully completed assignment.
+-- The durable event remains available through the learner RPC after reconnect.
+create function private.send_learner_activity_broadcast(
+  p_profile_id uuid,
+  p_event_id bigint
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_auth_user_id uuid;
+begin
+  for v_auth_user_id in
+    select link.auth_user_id
+    from private.auth_user_links as link
+    where link.profile_id = p_profile_id
+    order by link.auth_user_id
+  loop
+    begin
+      perform realtime.send(
+        jsonb_build_object('event_id', p_event_id),
+        'activity_changed',
+        'user:' || v_auth_user_id::text,
+        true
+      );
+    exception
+      when others then
+        raise warning 'best-effort learner activity broadcast failed for event %: %',
+          p_event_id,
+          sqlerrm;
+    end;
+  end loop;
+end
+$function$;
+
+create function private.record_ready_assignment_activity()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_event_id bigint;
+  v_event_kind private.learner_activity_kind;
+begin
+  v_event_kind := case new.backend
+    when 'artifact' then 'artifact_ready'::private.learner_activity_kind
+    when 'vm' then 'vm_ready'::private.learner_activity_kind
+  end;
+
+  insert into private.learner_activity_events (
+    profile_id,
+    assignment_id,
+    course_id,
+    generation_id,
+    event_kind,
+    occurred_at
+  )
+  values (
+    new.profile_id,
+    new.assignment_id,
+    new.course_id,
+    new.generation_id,
+    v_event_kind,
+    new.ready_at
+  )
+  on conflict on constraint learner_activity_events_generation_key do nothing
+  returning event_id into v_event_id;
+
+  if v_event_id is not null then
+    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+  end if;
+
+  return new;
+end
+$function$;
+
+create trigger assignment_generations_record_ready_activity
+after update of status on private.assignment_generations
+for each row
+when (
+  old.status = 'pending'
+  and new.status = 'ready'
+  and new.backend in ('artifact', 'vm')
+)
+execute function private.record_ready_assignment_activity();
+
+create function public.list_my_activity(
+  p_before_event_id bigint default null,
+  p_limit integer default 50
+)
+returns table (
+  event_id bigint,
+  offering_key text,
+  assignment_id uuid,
+  assignment_key text,
+  activity_kind private.learner_activity_kind,
+  occurred_at timestamptz,
+  is_cleared boolean
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+begin
+  if p_limit is null or p_limit not between 1 and 100 then
+    raise sqlstate 'PT400' using message = 'invalid_activity_page_size';
+  end if;
+
+  if p_before_event_id is not null and p_before_event_id <= 0 then
+    raise sqlstate 'PT400' using message = 'invalid_activity_cursor';
+  end if;
+
+  return query
+  select
+    activity.event_id,
+    course.offering_key,
+    activity.assignment_id,
+    generation.assignment_key::text,
+    activity.event_kind,
+    activity.occurred_at,
+    activity.event_id <= coalesce(inbox.cleared_through_event_id, 0)
+  from private.learner_activity_events as activity
+  join private.assignment_generations as generation
+    on generation.generation_id = activity.generation_id
+   and generation.profile_id = activity.profile_id
+   and generation.assignment_id = activity.assignment_id
+   and generation.course_id = activity.course_id
+  join public.courses as course
+    on course.id = activity.course_id
+  join public.course_memberships as membership
+    on membership.course_id = activity.course_id
+   and membership.profile_id = activity.profile_id
+   and membership.role = 'learner'
+   and membership.status = 'active'
+  left join private.learner_activity_inbox_states as inbox
+    on inbox.profile_id = activity.profile_id
+  where activity.profile_id = v_profile_id
+    and (p_before_event_id is null or activity.event_id < p_before_event_id)
+  order by activity.event_id desc
+  limit p_limit;
+end
+$function$;
+
+create function public.clear_my_activity(p_through_event_id bigint)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+  v_cleared_through_event_id bigint;
+begin
+  if p_through_event_id is null or p_through_event_id <= 0 then
+    raise sqlstate 'PT400' using message = 'invalid_activity_cursor';
+  end if;
+
+  perform 1
+  from private.learner_activity_events as activity
+  where activity.profile_id = v_profile_id
+    and activity.event_id = p_through_event_id;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'activity_not_found';
+  end if;
+
+  insert into private.learner_activity_inbox_states as inbox (
+    profile_id,
+    cleared_through_event_id
+  )
+  values (v_profile_id, p_through_event_id)
+  on conflict (profile_id) do update
+  set cleared_through_event_id = greatest(
+    inbox.cleared_through_event_id,
+    excluded.cleared_through_event_id
+  )
+  where inbox.cleared_through_event_id < excluded.cleared_through_event_id
+  returning inbox.cleared_through_event_id into v_cleared_through_event_id;
+
+  if found then
+    perform private.send_learner_activity_broadcast(
+      v_profile_id,
+      v_cleared_through_event_id
+    );
+  else
+    select inbox.cleared_through_event_id
+    into strict v_cleared_through_event_id
+    from private.learner_activity_inbox_states as inbox
+    where inbox.profile_id = v_profile_id;
+  end if;
+
+  return v_cleared_through_event_id;
+end
+$function$;
+
+comment on table private.learner_activity_events is
+  'Immutable learner-visible assignment readiness history; Broadcast is derived delivery only.';
+comment on table private.learner_activity_inbox_states is
+  'One monotonic per-profile cursor hiding recent notifications without deleting activity history.';
+comment on function public.list_my_activity(bigint, integer) is
+  'Return one bounded keyset page of the authenticated learner activity history.';
+comment on function public.clear_my_activity(bigint) is
+  'Advance the authenticated learner clear cursor through one owned activity event.';

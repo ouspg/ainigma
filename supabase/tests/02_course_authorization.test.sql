@@ -1,4 +1,5 @@
 begin;
+\ir fixtures/auth_context.inc
 
 create extension if not exists pgtap with schema extensions;
 
@@ -181,7 +182,7 @@ select private.branch_course_offering(
   null,
   'approval_only'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 select extensions.is(
   (
@@ -224,7 +225,7 @@ select set_config(
   )::text,
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 select extensions.is(
   current_setting('ainigma_test.advanced_offering_count')::integer,
@@ -272,11 +273,10 @@ select private.add_course_membership(
   current_setting('ainigma_test.owner_profile_id')::uuid,
   'test learner'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '30000000-0000-0000-0000-000000000001', true);
+select pg_temp.test_authenticate_as('30000000-0000-0000-0000-000000000001');
 
 select extensions.is(
   (
@@ -309,13 +309,12 @@ select extensions.ok(
   'the profile RPC has no target profile argument'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 update public.courses
 set status = 'published'
 where offering_key = 'security-fundamentals-2026-test';
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '30000000-0000-0000-0000-000000000003', true);
+select pg_temp.test_authenticate_as('30000000-0000-0000-0000-000000000003');
 
 select extensions.is(
   (select jsonb_array_length(public.list_my_courses()->'courses')),
@@ -340,9 +339,7 @@ select extensions.is(
   'a learner updates their own display name'
 );
 
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '30000000-0000-0000-0000-000000000004', true);
+select pg_temp.test_authenticate_as('30000000-0000-0000-0000-000000000004');
 select extensions.is(
   (
     select count(*)::bigint
@@ -370,9 +367,7 @@ select extensions.is(
   'a member retains access to an archived offering at its retained release'
 );
 
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '30000000-0000-0000-0000-000000000002', true);
+select pg_temp.test_authenticate_as('30000000-0000-0000-0000-000000000002');
 select extensions.is(
   (
     select count(*)::bigint
@@ -388,7 +383,7 @@ select extensions.throws_ok(
   'an instructor cannot administer the owner-only access-request queue'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 grant ainigma_maintenance to postgres;
 set role ainigma_maintenance;
 select private.transition_course_membership(
@@ -399,11 +394,10 @@ select private.transition_course_membership(
   current_setting('ainigma_test.owner_profile_id')::uuid,
   'test suspension'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '30000000-0000-0000-0000-000000000002', true);
+select pg_temp.test_authenticate_as('30000000-0000-0000-0000-000000000002');
 select extensions.is(
   (select jsonb_array_length(public.list_my_courses()->'courses')),
   0,
@@ -425,7 +419,7 @@ select extensions.throws_ok(
   'a suspended instructor loses roster profile access'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 grant ainigma_maintenance to postgres;
 set role ainigma_maintenance;
 do $final_owner_guard$
@@ -445,7 +439,7 @@ begin
   end;
 end
 $final_owner_guard$;
-reset role;
+select pg_temp.test_reset_authentication();
 
 select extensions.is(
   current_setting('ainigma_test.final_owner_guard', true),
@@ -470,7 +464,7 @@ begin
   end;
 end
 $direct_owner_guard$;
-reset role;
+select pg_temp.test_reset_authentication();
 
 select extensions.is(
   current_setting('ainigma_test.direct_owner_guard', true),
@@ -528,7 +522,7 @@ begin
 end
 $former_owner_guard$;
 
-reset role;
+select pg_temp.test_reset_authentication();
 
 select extensions.is(
   (

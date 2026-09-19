@@ -81,7 +81,7 @@ select set_config(
   )::text,
   true
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 set local role ainigma_publisher;
 select set_config(
@@ -130,7 +130,7 @@ select extensions.is(
   1,
   'retention fixture is pinned to the current course release'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select private.publish_course_offering_assignments(
   'test-course-a-local',
@@ -140,7 +140,7 @@ select private.publish_course_offering_assignments(
     'submission_deadline', '2099-01-01T00:00:00Z'
   ))
 );
-reset role;
+select pg_temp.test_reset_authentication();
 
 select set_config(
   'ainigma_retention_test.assignment_id',
@@ -161,8 +161,7 @@ select set_config(
   true
 );
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select public.request_assignment_generation(
   current_setting('ainigma_retention_test.assignment_id')::uuid,
   '1.0.0',
@@ -195,7 +194,7 @@ select extensions.is(
   'retention fixture has a successful submission'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 -- Make only this fixture eligible for purge without weakening the production
 -- append-only trigger in the resulting schema.
 alter table private.assignment_submissions disable trigger assignment_submissions_reject_mutation;
@@ -215,7 +214,7 @@ select extensions.is(
   0,
   'a repeated retention purge is idempotent'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (
     select count(*)::integer
@@ -255,7 +254,7 @@ select extensions.is(
   'verified progress survives answer purge'
 );
 
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
   (
     select submission_id::text
@@ -269,12 +268,12 @@ select extensions.is(
   current_setting('ainigma_retention_test.submission_id'),
   'idempotent replay works after the raw answer has been purged'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 update private.assignment_verifier_peppers
 set status = 'retired',
     retired_at = clock_timestamp()
 where pepper_key_id = current_setting('ainigma_retention_test.pepper_key_id')::uuid;
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
   (
     select submission_id::text
@@ -299,7 +298,7 @@ select extensions.throws_ok(
   'submission_fingerprint_unavailable',
   'new submissions require an active fingerprint pepper'
 );
-reset role;
+select pg_temp.test_reset_authentication();
 set role ainigma_maintenance;
 select extensions.throws_ok(
   $$select private.purge_assignment_submission_answers(0)$$,
@@ -307,7 +306,5 @@ select extensions.throws_ok(
   'invalid_retention_batch_size',
   'retention batches reject an invalid size'
 );
-reset role;
-
 select * from extensions.finish();
 rollback;

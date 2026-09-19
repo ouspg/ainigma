@@ -84,9 +84,9 @@ personas:
 - `pendingLearner` — a pending request for `test-course-a-local`
 - `memberCourseA` — active learner membership for `test-course-a-local` only
 - `memberCourseB` — active learner membership for `test-course-b-local` only
-- `memberBothCourses` — active learner membership for both test courses
+- `multiCourseLearner` — active learner membership for both test courses and the hardware security course
 - `instructor` — instructor membership for `test-course-a-local`
-- `owner` — owner of both seeded test courses
+- `owner` — owner of all three seeded courses
 
 The picker does not accept arbitrary user IDs or email addresses. The server maps the fixed persona
 key to a seeded user, asks Supabase Auth Admin for a one-time magic-link token, and immediately
@@ -103,11 +103,12 @@ the endpoint and Admin client are absent from the production route manifest and 
 endpoint also only responds on loopback hosts.
 
 After a first login, `/desk/` verifies the session and should open. Published course MDX routes are
-publicly readable, while the webapp uses `public.list_my_courses()` and
-`public.list_my_course_access_requests()` to decide whether interactive controls are available for
-the exact `offering_key`. The returned `course_definition_key` selects the shared MDX definition
-and `course_definition_release_id` identifies its exact compiler release for accepted members.
-Login by itself intentionally grants no course access.
+publicly readable. Authenticated pages use `public.get_my_learning_workspace()` for one validated
+enrollment/progress/announcement projection and `public.list_my_course_access_requests()` for
+pending enrollment state. Narrow challenge endpoints use `public.list_my_courses()` when they need
+membership without the full workspace. The returned `course_definition_key` selects the shared MDX
+definition and `course_definition_release_id` identifies its exact compiler release for accepted
+members. Login by itself intentionally grants no course access.
 
 `db reset` recreates the local database, applies every migration in order, runs `seed.sql`, and
 loads the custom roles from `roles.sql`. The generated seed is produced from the schema-aware
@@ -250,6 +251,12 @@ The inventory is intentionally comprehensive and does not decide whether a grant
 `tests/21_database_security_invariants.test.sql` is the enforcing counterpart: it discovers
 application tables and roles from the catalogs and fails `vp run supabase:test:db` when the
 deny-by-default, RLS, role-attribute, function-hardening, or capability-role invariants drift.
+
+Authorization tests load `tests/fixtures/auth_context.inc` directly or through
+`tests/fixtures/seed_identities.inc`. Use `pg_temp.test_authenticate_as(uuid)` instead of setting
+the `authenticated` role and JWT claims separately, and call
+`pg_temp.test_reset_authentication()` before privileged fixture setup. The helpers validate normal
+identities and keep the database role and both Supabase JWT claim forms synchronized.
 
 The current API exposure is configured in `config.toml`: `public` and `graphql_public` are
 exposed; `private` is not. Public functions with effective `EXECUTE` access are candidates for

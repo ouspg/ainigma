@@ -132,12 +132,12 @@ select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000007
 select public.request_assignment_generation(
   current_setting('ainigma_seed.flag_assignment_id')::uuid,
   '1.0.0',
-  'seed-memberBothCourses-flag'
+  'seed-multiCourseLearner-flag'
 );
 select public.request_assignment_generation(
   current_setting('ainigma_seed.packet_assignment_id')::uuid,
   '1.0.0',
-  'seed-memberBothCourses-packet'
+  'seed-multiCourseLearner-packet'
 );
 reset role;
 

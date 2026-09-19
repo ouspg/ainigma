@@ -1,6 +1,8 @@
 -- Resolve generated development fixtures by semantic identity. Tests should
 -- not copy UUID implementation details from dev-personas.json or seed.sql.
 -- These helpers live only in pg_temp and disappear with the test transaction.
+\ir auth_context.inc
+
 create or replace function pg_temp.test_auth_user_id(p_persona_key text)
 returns uuid
 language sql

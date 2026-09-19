@@ -284,7 +284,7 @@ select extensions.is(
   'publisher maps every generation backend fixture into the release'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select extensions.is(
   private.publish_course_offering_assignments(
@@ -316,7 +316,7 @@ select extensions.is(
   'publisher creates four offering-specific assignments'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 select set_config(
   'ainigma_generation_test.static_assignment_id',
   (select assignment.id::text from private.assignments as assignment where assignment.assignment_key = 'static-one'),
@@ -358,8 +358,7 @@ select set_config(
   true
 );
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config(
   'ainigma_generation_test.static_generation_id',
   (
@@ -475,7 +474,7 @@ select extensions.is(
   'a completed static replacement is promoted atomically'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (
     select count(*)::integer
@@ -499,7 +498,7 @@ select extensions.is(
   'database uniqueness leaves one current generation'
 );
 
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config(
   'ainigma_generation_test.artifact_generation_id',
   (
@@ -576,14 +575,13 @@ select extensions.throws_ok(
   'generation requests use the effective database deadline'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 set role ainigma_function_owner;
 update private.assignment_learner_states as state
 set generation_locked_at = clock_timestamp()
 where state.profile_id = current_setting('ainigma_generation_test.member_a_profile_id')::uuid
   and state.assignment_id = current_setting('ainigma_generation_test.static_assignment_id')::uuid;
-reset role;
-set local role authenticated;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.throws_ok(
   $$select * from public.request_assignment_generation(
     current_setting('ainigma_generation_test.static_assignment_id')::uuid,
@@ -607,7 +605,7 @@ select extensions.is(
   'matching replay remains available after generation lock'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 set role ainigma_function_owner;
 select extensions.throws_ok(
   $$insert into private.assignment_bookmarks (
@@ -631,9 +629,7 @@ select extensions.throws_ok(
   'bookmark_subpart_required',
   'the database trigger rejects answer rows masquerading as bookmarks'
 );
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
   (
     select completed
@@ -671,7 +667,7 @@ select extensions.throws_ok(
   'answer subparts are not accepted by the bookmark API'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 select extensions.is(
   (
     select count(*)::integer
@@ -693,8 +689,7 @@ select extensions.is(
   'the durable bookmark projection reflects the latest toggle'
 );
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseB')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
 select extensions.throws_ok(
   $$select * from public.set_my_assignment_bookmark(
     'test-course-a-local', 'static-one', '1.0.0', 'bookmark', true
@@ -712,7 +707,7 @@ select extensions.throws_ok(
   'a learner in another offering cannot read this generation'
 );
 
-reset role;
+select pg_temp.test_reset_authentication();
 set role ainigma_maintenance;
 select private.transition_course_membership(
   current_setting('ainigma_generation_test.course_id')::uuid,
@@ -722,9 +717,7 @@ select private.transition_course_membership(
   current_setting('ainigma_generation_test.owner_profile_id')::uuid,
   'generation authorization test'
 );
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.throws_ok(
   $$select * from public.request_assignment_generation(
     current_setting('ainigma_generation_test.static_assignment_id')::uuid,
@@ -744,9 +737,7 @@ select extensions.throws_ok(
   'revoked learners cannot change bookmarks'
 );
 
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', pg_temp.test_auth_user_id('memberCourseA')::text, true);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 
 select * from extensions.finish();
 rollback;

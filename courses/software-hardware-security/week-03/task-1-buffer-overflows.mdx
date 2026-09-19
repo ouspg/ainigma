@@ -1,0 +1,203 @@
+---
+kind: assignment
+order: 1
+title: "Task 1: Basics of buffer overflows"
+navLabel: "Task 1 · Buffer overflows"
+summary: "Analyze a buffer overflow and redirect execution to a hidden function."
+estimatedMinutes: 120
+points: 1
+files:
+  - id: overflow-source
+    path: assets/src/vuln_progs/overflow.c
+    language: C
+    preview: true
+  - id: overflow-makefile
+    path: assets/src/vuln_progs/Makefile
+    language: Makefile
+    preview: true
+  - id: task-1-binary
+    label: task1
+    path: assets/prog_bins/task1
+    preview: false
+---
+
+import Callout from "@course-components/Callout.astro";
+import ChallengeConnection from "@course-components/ChallengeConnection.astro";
+
+<Callout status="info" title="Note">
+  You will need Python and the `pwntools` [^14] dependency for the later parts
+  of this task.
+</Callout>
+
+<ChallengeConnection assignmentKey="task-1-buffer-overflows" />
+
+Let's examine this in a real-world scenario.
+
+In this initial task, we are using a simple program with a buffer overflow vulnerability.
+With specifically crafted input we will change the behavior to something unintended for the program, but intended for us.
+
+We have the following code (also located in [src/vuln_progs/overflow.c](/course-assets/software-hardware-security/week-03/src/vuln_progs/overflow.c)):
+
+```c line-numbers
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+void stackoverflow(char* string) {
+    char buffer[20];
+    strcpy(buffer, string);
+    printf("%s\n", buffer);
+}
+
+int main(int argc, char** argv) {
+    printf("Starting very vulnerable program...\n");
+    printf("Printing arguments of the program: \n");
+    stackoverflow(argv[1]);
+    return 0;
+}
+```
+
+Build it optionally with the `Makefile` next to it as 32-bit program. `TASK` parameter selects the compiler flags each task needs:
+
+```bash
+cd src/vuln_progs
+make TASK=1
+```
+
+To get a better understanding of how the stack works, we need to use a debugger.
+
+Go through the tutorial [here](../readings/gdb-tutorial/) to get started.
+
+We want to understand the very basics of what happens to the stack and to the machine's registers at the moment when a stack overflow occurs.
+
+Try it out by yourself.
+It is not necessary if you are already very familiar with the topic and are able to answer the bolded questions.
+
+### A) Using a program with improper input validation and analyzing the overflow.
+
+What makes the `rip` register so interesting? What does the `ret` instruction have to do with the `rip` register in most cases of buffer overflow?
+
+The answers lead to the conclusion that we usually need to place the buffer overflow in an external function. In this lab it is recommended to do so, so that things do not get too hard.
+
+You can do this task in 32-bit or 64-bit versions.
+By default, the program is compiled as 64-bit.
+
+Stack canaries can cause problems if you are using a modern distribution; disable them.
+
+> _**1. Explain briefly the role of the `rip` register and `ret` instruction, and why we are interested in them.**_
+
+> _**2. Explain what is causing the overflow in the [example program.](/course-assets/software-hardware-security/week-03/src/vuln_progs/overflow.c)**_
+
+> _**3. Next, analyze this program with `gdb` and try to find a suitable size for the overflow (padding size) at which your input starts to fill up the instruction pointer register.**_
+> **Provide a screenshot when the overflow occurs and one byte from your input reaches the instruction pointer register.**
+
+### B) Adding hidden (non-used) function to the previous program. (And still executing it)
+
+Let's add a new function to the previously used program, but never actually use it.
+
+We are going to execute this function by overflowing the program with specifically crafted input (in other words, with our payload).
+
+In this payload a specific memory address is used, which you should be able to identify from the information in Section A.
+To hit that address precisely with the buffer overflow, you need the right amount of padding.
+
+By overflowing the buffer with the right amount of padding and inserting the correct memory address, you can redirect the program's execution flow to the memory location you chose.
+Adjust the padding bit by bit to fine-tune this process.
+
+**The example below is written for Python 3. In Python 3 you must write the bytes explicitly instead of just using `print`. Note that Python 2 is end-of-life, so the Python 3 form shown below is the one to use.**
+
+```shell
+python -c 'import sys; sys.stdout.buffer.write(b"data")'
+```
+
+An example scenario would be something like this.
+The function which is never actually called, is printing something and opening the shell:
+
+```shell
+# ./Overflow $(python3 -c 'import sys; sys.stdout.buffer.write(b"A" * 10)')
+AAAAAAAAAA
+# ./Overflow $(python3 -c 'import sys; sys.stdout.buffer.write(b"A" * 20 + b"\x11\x11\x11\x11")')
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGUUUUAccidental shell access appeared
+# exit
+exit
+Illegal instruction
+#
+
+```
+
+The script above expects the program to take its input as a command-line argument. The padding sizes shown are only illustrative — yours will depend on the binary.
+Also, the way the memory address is passed as input is not straightforward. (Is your system little- or big-endian?)
+
+_**Use `gdb` or a similar program to analyze your program; disassembling might help. Find a suitable address, figure out what needs to be overflowed with it and how to get the correct values in there, and finally execute the function this way.**_
+
+> _**1. Return your whole program with new function as code snippet!**_
+
+> _**2. Return the command you used for running the function. How did you execute function by just overflowing the input?**_
+
+> _**3. Take a screenshot when you manage to execute the function.**_
+
+Tip: If your hidden function prints something, end the string with a newline.
+Otherwise you may see no output at all, because the output buffer needs to be flushed.
+
+### C) Reproduce the previous with `pwntools`
+
+Install `pwntools`, if you haven't already [^14].
+
+```bash
+# Create virtual environment
+python -m venv venv
+# Activate it
+source venv/bin/activate
+pip install --upgrade pip
+pip install pwntools
+```
+
+At this point we move outside of `gdb`.
+When `gdb` runs a program, it disables `ASLR` for it by default, so the addresses you saw under the debugger are not the ones you get in a normal run.
+That is why the same address does not work once you exit the debugger.
+Either disable `ASLR` globally, or bypass it in your exploit.
+
+In general, only _a small address change is required for it to work outside of `gdb`_, and that change can be brute forced.
+
+This time we will account for the address change with the help of `pwntools`, instead of brute forcing it.
+It is a library meant specifically for writing exploits.
+Use the following `pwntools` template to overflow the program outside of `gdb`.
+This works because the binary is non-PIE: the code addresses, including the address of the hidden function, are fixed and are the same in every run.
+
+You only need to replace the parts marked with `'?'` for it to work!
+In the example, the program is compiled as 32-bit.
+In this case you must compile it with the `-no-pie` option.
+
+```python line-numbers
+from pwn import *
+context.update(arch='i386', os='linux', endian='little', word_size=32)
+context.binary="./overflow"
+
+def main():
+    # Our beloved target binary
+    # ELF() parses the binary and gives us its symbols and their addresses
+    task_bin = ELF('./overflow')
+    # Payload to be passed into the program
+    PADDING_SIZE = '?'
+    payload = b"A" * PADDING_SIZE
+    # Get address of the function automatically!
+    # What are symbols of the compiled program?
+    secret = task_bin.symbols['?']
+    # 'I' means unsigned int; it converts the integer to bytes with the correct alignment
+    payload += struct.pack('I', secret)
+    print(f'Secret address {hex(secret)}')
+    p = task_bin.process(argv=[payload])
+    print(p.recvall().decode("utf-8", "ignore"))
+    # p.interactive() # if your function spawns a shell
+
+if __name__ == "__main__":
+    main()
+```
+
+Getting used to `pwntools` now will help with the following tasks.
+
+> _**Return a screenshot when you manage to execute the "secret" function by using `pwntools` and also return your Python source code.**_
+
+> [!NOTE]
+> The external grading system grades this whole task automatically. It uses the container targets that [docker/README.md](../readings/remote-targets/) describes. You can build the same targets and test your exploit locally before you submit it. Each target is a network service, and it prints the flag when your exploit succeeds. You can prepare with those containers before the external system becomes public. The 1C part on the remote target gives one point, and leaks you the binary's base address. The exploit logic should be based on this address leak.
+
+[^14]: [pwntools - CTF toolkit](https://github.com/Gallopsled/pwntools)

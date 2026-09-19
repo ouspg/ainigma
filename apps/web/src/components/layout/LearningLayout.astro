@@ -23,7 +23,7 @@ const { workspace } = frame;
     courses={frame.navigationCourses}
     {currentPath}
     {locale}
-    {...(workspace ? { profile: workspace.profile, term: workspace.term } : {})}
+    {...(workspace ? { profile: workspace.profile } : {})}
   >
     <slot />
   </PageFrame>

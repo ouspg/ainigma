@@ -2,7 +2,7 @@
 import { ChevronDown, UserRound } from "lucide-react";
 import { features } from "../../lib/features";
 import { getMessages, getOtherLocale, type Locale } from "../../lib/i18n";
-import type { AcademicTerm, StudentProfile } from "../../lib/learning/types";
+import type { StudentProfile } from "../../lib/learning/types";
 import { localizedPath, routes, type AppPath } from "../../lib/routes";
 import HeaderPopover from "./HeaderPopover.astro";
 
@@ -10,15 +10,13 @@ interface Props {
   currentPath: AppPath;
   locale: Locale;
   profile: StudentProfile;
-  term?: AcademicTerm;
 }
 
-const { currentPath, locale, profile, term } = Astro.props;
+const { currentPath, locale, profile } = Astro.props;
 const messages = getMessages(locale);
 const copy = messages.navigation;
 const otherLocale = getOtherLocale(locale);
 const languageOption = messages.languageSwitcher.options[otherLocale];
-const supportPath = `${localizedPath(locale, routes.desk.path())}#announcements`;
 const returnTo = localizedPath(locale, routes.home.path());
 ---
 
@@ -34,11 +32,15 @@ const returnTo = localizedPath(locale, routes.home.path());
     />
   </Fragment>
 
-  <p class="account-menu-meta">
-    {term ? `${term.label} · ${copy.student}` : copy.student}
-  </p>
+  <p class="account-menu-meta">{copy.student}</p>
   <hr data-popover-divider />
-  <a class="account-menu-action" href={supportPath}>{copy.support}</a>
+  <span
+    class="account-menu-action account-menu-action-disabled"
+    aria-disabled="true"
+    title={copy.connectionTicketUnavailable}
+  >
+    {copy.connectionTicket}
+  </span>
   {features.finnish ? (
     <a
       class="account-menu-action"
@@ -66,6 +68,7 @@ const returnTo = localizedPath(locale, routes.home.path());
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: var(--font-size-sm);
   }
 
   .account-menu-chevron {
@@ -98,6 +101,15 @@ const returnTo = localizedPath(locale, routes.home.path());
 
   .account-menu-action:hover {
     background: var(--color-background-muted);
+  }
+
+  .account-menu-action-disabled {
+    color: var(--color-text-secondary);
+    cursor: not-allowed;
+  }
+
+  .account-menu-action-disabled:hover {
+    background: transparent;
   }
 
   .account-menu-action:focus-visible {

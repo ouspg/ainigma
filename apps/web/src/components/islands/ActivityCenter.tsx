@@ -8,8 +8,15 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { Popover } from "@astryxdesign/core/Popover";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import { Bell, CheckCircle2, ChevronRight, ClipboardCheck, Download, Server } from "lucide-react";
+import { RealtimeClient, type RealtimeChannel } from "@supabase/realtime-js";
+import { Bell, ChevronRight, Download, Server } from "lucide-react";
 import { getMessages, type Locale } from "../../lib/i18n";
+import { buildLearnerActivity, formatActivityTimestamp } from "../../lib/learning/activity";
+import {
+  clearActivityFeed,
+  loadActivityFeed,
+  loadActivityRealtimeSession,
+} from "../../lib/learning/activity-client";
 import type { CourseInfo, LearnerActivity } from "../../lib/learning/types";
 import { localizedPath, routes } from "../../lib/routes";
 import AstryxIntlProvider from "../shell/AstryxIntlProvider";
@@ -20,58 +27,149 @@ interface Props {
   locale: Locale;
 }
 
-const dismissedStorageKey = "ainigma.recent-activity.dismissed.v1";
-
 const activityIcons = {
-  attempt: CheckCircle2,
-  grading: ClipboardCheck,
   artifact: Download,
   instance: Server,
 } as const;
 
-function readDismissedIds(): Set<string> {
-  try {
-    const stored = window.localStorage.getItem(dismissedStorageKey);
-    if (!stored) return new Set();
-    const parsed: unknown = JSON.parse(stored);
-    return new Set(
-      Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [],
-    );
-  } catch {
-    return new Set();
-  }
-}
-
 function ActivityCenterContent({ activities, courses, locale }: Props) {
   const copy = getMessages(locale).activity;
-  const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
+  const [currentActivities, setCurrentActivities] = useState(activities);
+  const [activityError, setActivityError] = useState<string | null>(null);
   const courseByOfferingKey = useMemo(
     () => new Map(courses.map((course) => [course.offeringKey, course])),
     [courses],
   );
 
   useEffect(() => {
-    setDismissedIds(readDismissedIds());
-  }, []);
+    setCurrentActivities(activities);
+  }, [activities]);
 
-  const recentActivities = activities.filter(
-    (activity) => activity.isRecent && !dismissedIds.has(activity.id),
-  );
-  const unreadCount = recentActivities.filter((activity) => activity.isUnread).length;
+  useEffect(() => {
+    let cancelled = false;
+    let realtime: RealtimeClient | null = null;
+    let channel: RealtimeChannel | null = null;
+    let refreshRunning = false;
+    let refreshQueued = false;
+
+    const refreshActivity = async () => {
+      if (refreshRunning) {
+        refreshQueued = true;
+        return;
+      }
+
+      refreshRunning = true;
+      try {
+        do {
+          refreshQueued = false;
+          try {
+            const snapshots = await loadActivityFeed();
+            if (!cancelled) {
+              setCurrentActivities(buildLearnerActivity(snapshots, courses));
+              setActivityError(null);
+            }
+          } catch (error) {
+            if (!cancelled) {
+              console.error("[ainigma activity] refresh failed", error);
+              setActivityError(copy.syncError);
+            }
+            break;
+          }
+        } while (refreshQueued && !cancelled);
+      } finally {
+        refreshRunning = false;
+      }
+    };
+
+    const subscribe = async () => {
+      let session = await loadActivityRealtimeSession();
+      if (cancelled) return;
+
+      const initialTopic = session.topic;
+      realtime = new RealtimeClient(session.realtimeUrl, {
+        params: { apikey: session.publishableKey },
+        timeout: 10_000,
+        accessToken: async () => {
+          if (session.expiresAt * 1000 <= Date.now() + 60_000) {
+            const refreshed = await loadActivityRealtimeSession();
+            if (refreshed.topic !== initialTopic) return null;
+            session = refreshed;
+          }
+          return session.accessToken;
+        },
+      });
+      await realtime.setAuth(session.accessToken);
+      if (cancelled) {
+        await realtime.disconnect();
+        return;
+      }
+
+      channel = realtime
+        .channel(initialTopic, { config: { private: true } })
+        .on("broadcast", { event: "activity_changed" }, () => {
+          // Broadcast is only a wake-up signal. The authenticated RPC remains
+          // authoritative, so no payload data is trusted or rendered.
+          void refreshActivity();
+        })
+        .subscribe((status) => {
+          if (cancelled) return;
+          if (status === "SUBSCRIBED") {
+            // Close the gap between server rendering and channel subscription.
+            void refreshActivity();
+          } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+            setActivityError(copy.syncError);
+          }
+        });
+    };
+
+    void subscribe().catch((error: unknown) => {
+      if (!cancelled) {
+        console.error("[ainigma activity] subscription failed", error);
+        setActivityError(copy.syncError);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      const activeRealtime = realtime;
+      const activeChannel = channel;
+      if (activeRealtime) {
+        void (async () => {
+          if (activeChannel) await activeRealtime.removeChannel(activeChannel);
+          await activeRealtime.disconnect();
+        })().catch((error: unknown) => {
+          // Teardown is best-effort after unmount, but must not leave an
+          // unhandled rejection if the socket has already failed.
+          console.debug("[ainigma activity] subscription cleanup failed", error);
+        });
+      }
+    };
+  }, [copy.syncError, courses]);
+
+  const recentActivities = currentActivities.filter((activity) => !activity.isCleared);
+  const unreadCount = recentActivities.length;
   const triggerLabel =
     unreadCount > 0 ? copy.triggerUnread.replace("{count}", String(unreadCount)) : copy.trigger;
 
-  const clearRecent = () => {
-    setDismissedIds((current) => {
-      const next = new Set(current);
-      recentActivities.forEach((activity) => next.add(activity.id));
-      try {
-        window.localStorage.setItem(dismissedStorageKey, JSON.stringify([...next]));
-      } catch {
-        // The panel still clears for this session when storage is unavailable.
-      }
-      return next;
-    });
+  const clearRecent = async () => {
+    const throughEventId = recentActivities.reduce(
+      (latest, activity) => Math.max(latest, activity.eventId),
+      0,
+    );
+    if (throughEventId === 0) return;
+
+    setActivityError(null);
+    try {
+      const clearedThroughEventId = await clearActivityFeed(throughEventId);
+      setCurrentActivities((current) =>
+        current.map((activity) =>
+          activity.eventId <= clearedThroughEventId ? { ...activity, isCleared: true } : activity,
+        ),
+      );
+    } catch (error) {
+      console.error("[ainigma activity] clear failed", error);
+      setActivityError(copy.clearError);
+    }
   };
 
   return (
@@ -96,11 +194,17 @@ function ActivityCenterContent({ activities, courses, locale }: Props) {
             <Button
               isDisabled={recentActivities.length === 0}
               label={copy.clear}
-              onClick={clearRecent}
+              clickAction={clearRecent}
               size="sm"
               variant="ghost"
             />
           </HStack>
+
+          {activityError ? (
+            <Text role="alert" type="supporting" color="secondary">
+              {activityError}
+            </Text>
+          ) : null}
 
           <Divider />
 
@@ -119,10 +223,13 @@ function ActivityCenterContent({ activities, courses, locale }: Props) {
                     description={
                       <VStack gap={0.5}>
                         <Text type="supporting" color="secondary" maxLines={2}>
-                          {activity.description}
+                          {copy.description[activity.kind].replace(
+                            "{assignment}",
+                            activity.assignmentKey,
+                          )}
                         </Text>
                         <Text type="supporting" color="secondary">
-                          {course?.code} · {activity.timeLabel}
+                          {course?.code} · {formatActivityTimestamp(activity.occurredAt, locale)}
                         </Text>
                       </VStack>
                     }
@@ -131,7 +238,7 @@ function ActivityCenterContent({ activities, courses, locale }: Props) {
                     key={activity.id}
                     label={
                       <Text type="body" weight="medium" maxLines={2}>
-                        {activity.title}
+                        {copy.kind[activity.kind]}
                       </Text>
                     }
                     startContent={

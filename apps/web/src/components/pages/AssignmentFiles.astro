@@ -51,7 +51,7 @@ function dialogId(file: CourseFile): string {
         </div>
         {file.previewHtml !== undefined ? (
           <button
-            class="assignment-file-preview-trigger"
+            class="assignment-file-action assignment-file-preview-trigger"
             type="button"
             data-file-preview={dialogId(file)}
             aria-haspopup="dialog"
@@ -60,7 +60,7 @@ function dialogId(file: CourseFile): string {
             {previewLabel}
           </button>
         ) : (
-          <a class="assignment-file-download" href={file.url} download={file.name}>
+          <a class="assignment-file-action assignment-file-download" href={file.url} download={file.name}>
             {downloadLabel}
           </a>
         )}
@@ -97,7 +97,11 @@ function dialogId(file: CourseFile): string {
           >
             {copyLabel}
           </button>
-          <a class="assignment-file-dialog-download" href={file.url} download={file.name}>
+          <a
+            class="assignment-file-action assignment-file-dialog-download"
+            href={file.url}
+            download={file.name}
+          >
             {downloadLabel}
           </a>
         </div>

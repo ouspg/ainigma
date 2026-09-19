@@ -3,7 +3,6 @@ import { Button } from "@astryxdesign/core/Button";
 import { HStack } from "@astryxdesign/core/Stack";
 import { getMessages, type Locale } from "../../lib/i18n";
 import type {
-  AcademicTerm,
   CourseInfo,
   LearnerActivity,
   StudentProfile,
@@ -26,7 +25,6 @@ interface Props {
   profile?: StudentProfile;
   showMobileNav: boolean;
   showSignIn: boolean;
-  term?: AcademicTerm;
 }
 
 const {
@@ -39,7 +37,6 @@ const {
   profile,
   showMobileNav,
   showSignIn,
-  term,
 } = Astro.props;
 const messages = getMessages(locale);
 ---
@@ -53,7 +50,6 @@ const messages = getMessages(locale);
       {currentPath}
       {locale}
       {profile}
-      {...(term ? { term } : {})}
     />
   ) : showSignIn ? (
     <Button

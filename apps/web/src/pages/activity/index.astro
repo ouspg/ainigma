@@ -1,9 +1,15 @@
 ---
 import ActivityHistory from "../../components/pages/ActivityHistory.astro";
 import LearningLayout from "../../components/layout/LearningLayout.astro";
+import { buildLearnerActivity } from "../../lib/learning/activity";
 import { loadLearningPageContext } from "../../lib/learning/page-data";
+import {
+  loadLearnerActivity,
+  type LearningActivitySnapshot,
+} from "../../lib/learning/repository";
 import { requireRouteContext } from "../../lib/middleware/request-state";
-import { routes } from "../../lib/routes";
+import { localizedPath, routes } from "../../lib/routes";
+import { createServerSupabaseClient } from "../../lib/supabase/server";
 
 export const prerender = false;
 
@@ -13,6 +19,47 @@ const { copy, locale, shell, workspace } = await loadLearningPageContext(
   Astro.currentLocale,
 );
 const { metadata } = copy;
+const activityPath = localizedPath(locale, routes.activity.path());
+const beforeParameter = Astro.url.searchParams.get("before");
+let beforeEventId: number | null = null;
+
+if (beforeParameter !== null) {
+  const parsed = Number(beforeParameter);
+  if (!/^[1-9]\d*$/.test(beforeParameter) || !Number.isSafeInteger(parsed)) {
+    return Astro.redirect(activityPath);
+  }
+  beforeEventId = parsed;
+}
+
+const pageSize = 50;
+let activitySnapshots: LearningActivitySnapshot[];
+try {
+  activitySnapshots = await loadLearnerActivity(
+    createServerSupabaseClient(Astro),
+    beforeEventId,
+    pageSize + 1,
+  );
+} catch (error) {
+  console.error("[ainigma supabase]", {
+    event: "supabase.rpc.list_my_activity.error",
+    trace_id: Astro.locals.traceId,
+    error,
+  });
+  return Astro.rewrite(new URL(routes.status.path({ code: "503" }), Astro.url));
+}
+
+if (beforeEventId !== null && activitySnapshots.length === 0) {
+  return Astro.redirect(activityPath);
+}
+
+const hasOlderActivity = activitySnapshots.length > pageSize;
+const visibleSnapshots = activitySnapshots.slice(0, pageSize);
+const activities = buildLearnerActivity(visibleSnapshots, workspace.courses);
+const oldestVisibleEventId = visibleSnapshots.at(-1)?.eventId;
+const olderHref =
+  hasOlderActivity && oldestVisibleEventId
+    ? `${activityPath}?before=${oldestVisibleEventId}`
+    : undefined;
 ---
 
 <LearningLayout
@@ -22,5 +69,5 @@ const { metadata } = copy;
   frame={shell}
   {locale}
 >
-  <ActivityHistory activities={workspace.activity} courses={workspace.courses} {locale} />
+  <ActivityHistory {activities} courses={workspace.courses} {locale} {olderHref} />
 </LearningLayout>

@@ -26,11 +26,9 @@ export const en = {
     loginTitle: "Sign in | Ainigma",
     loginDescription: "Sign in to your Ainigma learning space.",
     deskTitle: "My learning | Ainigma",
-    deskDescription:
-      "Your courses, weekly study plan, and learning progress in Ainigma.",
+    deskDescription: "Your courses, weekly study plan, and learning progress in Ainigma.",
     activityTitle: "Activity history | Ainigma",
-    activityDescription:
-      "Announcements, generated artifacts, and lab instance events.",
+    activityDescription: "Generated assignment files and lab instance readiness events.",
     aboutTitle: "About | Ainigma",
     aboutDescription: "Information about the Ainigma learning environment.",
     privacyTitle: "Privacy policy | Ainigma",
@@ -75,14 +73,11 @@ export const en = {
   },
   errors: {
     notFoundTitle: "Page not found",
-    notFoundMessage:
-      "The page may have moved, or the address may be incorrect.",
+    notFoundMessage: "The page may have moved, or the address may be incorrect.",
     accessDeniedTitle: "Course access required",
-    accessDeniedMessage:
-      "Your account does not currently have access to this course.",
+    accessDeniedMessage: "Your account does not currently have access to this course.",
     unavailableTitle: "Temporarily unavailable",
-    unavailableMessage:
-      "We could not verify your access right now. Please try again shortly.",
+    unavailableMessage: "We could not verify your access right now. Please try again shortly.",
     serverErrorTitle: "Something went wrong",
     serverErrorMessage: "An unexpected error occurred. Please try again later.",
     returnHome: "Return to the front page",
@@ -114,7 +109,8 @@ export const en = {
     availableCoursesTitle: "Available courses",
     activeCourses: "active courses",
     availableCourses: "available courses",
-    support: "Learning support",
+    connectionTicket: "Connection ticket",
+    connectionTicketUnavailable: "Connection ticket is not available yet",
     colorMode: "Color mode",
     toggleColorMode: "Toggle light and dark mode",
     signOut: "Sign out",
@@ -126,22 +122,28 @@ export const en = {
     trigger: "Activity",
     triggerUnread: "Activity, {count} unread items",
     recent: "Recent activity",
-    recentDescription:
-      "Task attempts, grading, artifacts, and lab events that may need your attention.",
+    recentDescription: "Generated files and lab instances that are ready for you.",
     clear: "Clear recent",
+    clearError: "Recent activity could not be cleared. Try again.",
+    syncError: "New activity could not be checked. Refresh the page to try again.",
     close: "Close activity",
     historyLink: "View activity history",
     emptyTitle: "Recent activity cleared",
     emptyDescription: "These events remain available in your activity history.",
     historyTitle: "Activity history",
     historyDescription:
-      "A lasting record of assignment attempts, grading, generated artifacts, and lab instance events across your courses.",
+      "A lasting record of generated assignment files and lab instances across your courses.",
+    historyEmptyTitle: "No activity yet",
+    historyEmptyDescription: "Ready assignment files and lab instances will appear here.",
+    older: "Older activity",
     eventList: "Learner activity",
     kind: {
-      attempt: "Task attempt",
-      grading: "Grading",
       artifact: "Artifact ready",
-      instance: "Lab instance",
+      instance: "Lab instance ready",
+    },
+    description: {
+      artifact: "Generated files for {assignment} are ready to download.",
+      instance: "The lab instance for {assignment} is ready to use.",
     },
   },
   course: {
@@ -171,8 +173,7 @@ export const en = {
     pointsUnit: "points",
     overviewShort: "overview",
     map: "Course map",
-    mapDescription:
-      "Follow the suggested order, or return to any available week.",
+    mapDescription: "Follow the suggested order, or return to any available week.",
     week: "Week",
     activity: "activity",
     activities: "activities",
@@ -183,15 +184,13 @@ export const en = {
       anonymous: {
         eyebrow: "Interactive activity",
         title: "Sign in required",
-        description:
-          "Sign in with your university account to use this interactive activity.",
+        description: "Sign in with your university account to use this interactive activity.",
         action: "Sign in to continue",
       },
       empty: {
         eyebrow: "Interactive activity",
         title: "Course access required",
-        description:
-          "Request access to this course before starting its interactive activities.",
+        description: "Request access to this course before starting its interactive activities.",
         action: "Request course access",
       },
       pending: {
@@ -241,8 +240,7 @@ export const en = {
     activeCoursesSource: "From your active courses",
     courseUpdates: "Course updates",
     welcome: "Welcome back,",
-    welcomeText:
-      "Continue where you left off or review what needs attention this week.",
+    welcomeText: "Continue where you left off or review what needs attention this week.",
     continueLearning: "Continue learning",
     thisWeek: "This week",
     weeklyPlan: "A plan across all enrolled courses",

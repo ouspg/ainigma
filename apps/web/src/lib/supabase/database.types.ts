@@ -143,6 +143,10 @@ export type Database = {
         Args: { p_offering_key: string; p_request_ids?: string[] }
         Returns: number
       }
+      clear_my_activity: {
+        Args: { p_through_event_id: number }
+        Returns: number
+      }
       extend_assignment_group_deadline: {
         Args: {
           p_group_key: string
@@ -475,6 +479,18 @@ export type Database = {
           role: "owner" | "instructor" | "learner"
           status: "active" | "suspended" | "revoked"
           suspended_at: string
+        }[]
+      }
+      list_my_activity: {
+        Args: { p_before_event_id?: number; p_limit?: number }
+        Returns: {
+          activity_kind: "artifact_ready" | "vm_ready"
+          assignment_id: string
+          assignment_key: string
+          event_id: number
+          is_cleared: boolean
+          occurred_at: string
+          offering_key: string
         }[]
       }
       list_my_assignment_instances: {

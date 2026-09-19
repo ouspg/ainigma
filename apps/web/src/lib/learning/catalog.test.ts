@@ -11,7 +11,11 @@ import {
   parseCourseDefinitionReleaseId,
   parseCourseOfferingKey,
 } from "./identifiers";
-import type { CourseOfferingSnapshot, LearningSnapshot } from "./repository";
+import type {
+  CourseOfferingSnapshot,
+  LearningActivitySnapshot,
+  LearningSnapshot,
+} from "./repository";
 
 const courseAOfferingKey = parseCourseOfferingKey("test-course-a-local");
 const courseADefinitionKey = parseCourseDefinitionKey("test-course-a");
@@ -39,11 +43,13 @@ function courseSnapshot(
 
 function learningSnapshot(
   courseOfferings: readonly CourseOfferingSnapshot[] = [],
+  activity: readonly LearningActivitySnapshot[] = [],
 ): LearningSnapshot {
   return {
     asOf: "2026-09-18T12:00:00+00:00",
     courseOfferings,
     announcements: [],
+    activity,
   };
 }
 
@@ -148,6 +154,40 @@ describe("getLearningWorkspace", () => {
     expect(new Set(matchingOfferings.map((course) => course.courseDefinitionReleaseId))).toEqual(
       new Set([originalOffering.courseDefinitionReleaseId]),
     );
+  });
+
+  it("maps durable readiness events into course activity", () => {
+    const workspace = getLearningWorkspace(
+      profile,
+      learningSnapshot(
+        [courseSnapshot()],
+        [
+          {
+            eventId: 42,
+            offeringKey: courseAOfferingKey,
+            assignmentId: "90000000-0000-4000-8000-000000000001",
+            assignmentKey: "investigation-flag",
+            kind: "artifact_ready",
+            occurredAt: "2026-09-18T11:55:00+00:00",
+            isCleared: false,
+          },
+        ],
+      ),
+    );
+
+    expect(workspace.activity).toEqual([
+      {
+        id: "42",
+        eventId: 42,
+        offeringKey: courseAOfferingKey,
+        assignmentId: "90000000-0000-4000-8000-000000000001",
+        assignmentKey: "investigation-flag",
+        kind: "artifact",
+        occurredAt: "2026-09-18T11:55:00+00:00",
+        href: "/courses/test-course-a-local/",
+        isCleared: false,
+      },
+    ]);
   });
 
   it("rejects content state from a different compiler release", () => {

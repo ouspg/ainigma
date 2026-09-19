@@ -107,6 +107,7 @@ const learning = {
     },
   ],
   announcements: [],
+  activity: [],
 } satisfies LearningSnapshot;
 const assignmentProgress = {
   assignmentId: "90000000-0000-0000-0000-000000000001",

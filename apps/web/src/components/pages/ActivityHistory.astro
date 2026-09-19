@@ -1,9 +1,12 @@
 ---
+import { Button } from "@astryxdesign/core/Button";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { CheckCircle2, ChevronRight, ClipboardCheck, Download, Server } from "lucide-react";
+import { Bell, ChevronRight, Download, Server } from "lucide-react";
 import { getMessages, type Locale } from "../../lib/i18n";
+import { formatActivityTimestamp } from "../../lib/learning/activity";
 import type { CourseInfo, LearnerActivity } from "../../lib/learning/types";
 import { localizedPath } from "../../lib/routes";
 import HistoryPageLayout from "./HistoryPageLayout.astro";
@@ -12,63 +15,84 @@ interface Props {
   activities: LearnerActivity[];
   courses: CourseInfo[];
   locale: Locale;
+  olderHref: string | undefined;
 }
 
 const activityIcons = {
-  attempt: CheckCircle2,
-  grading: ClipboardCheck,
   artifact: Download,
   instance: Server,
 } as const;
 
-const { activities, courses, locale } = Astro.props;
+const { activities, courses, locale, olderHref } = Astro.props;
 const copy = getMessages(locale).activity;
 const courseByOfferingKey = new Map(courses.map((course) => [course.offeringKey, course]));
 ---
 
 <HistoryPageLayout title={copy.historyTitle} description={copy.historyDescription}>
-  <List className="activity-history-list" density="spacious" hasDividers>
-    <Text slot="header" className="visually-hidden">{copy.eventList}</Text>
-    {activities.map((activity) => {
-      const ActivityIcon = activityIcons[activity.kind];
-      const course = courseByOfferingKey.get(activity.offeringKey);
-      return (
-        <ListItem href={localizedPath(locale, activity.href)} label={activity.title}>
-          <VStack slot="description" gap={1}>
-            <Text type="body" color="secondary">
-              {activity.description}
-            </Text>
-            <Text type="supporting" color="secondary">
-              {course?.code} · {course?.title}
-            </Text>
-            <Text
-              className="activity-history-mobile-meta"
-              type="supporting"
-              color="secondary"
+  {activities.length > 0 ? (
+    <VStack gap={4} hAlign="stretch">
+      <List className="activity-history-list" density="spacious" hasDividers>
+        <Text slot="header" className="visually-hidden">{copy.eventList}</Text>
+        {activities.map((activity) => {
+          const ActivityIcon = activityIcons[activity.kind];
+          const course = courseByOfferingKey.get(activity.offeringKey);
+          const timestamp = formatActivityTimestamp(activity.occurredAt, locale);
+          return (
+            <ListItem
+              href={localizedPath(locale, activity.href)}
+              label={copy.kind[activity.kind]}
             >
-              {copy.kind[activity.kind]} ·{" "}
-              <time datetime={activity.occurredAt}>{activity.timeLabel}</time>
-            </Text>
-          </VStack>
-          <HStack slot="endContent" className="activity-history-meta" gap={3} vAlign="center">
-            <VStack gap={0.5} hAlign="end">
-              <Text type="supporting" weight="medium">
+              <VStack slot="description" gap={1}>
+                <Text type="body" color="secondary">
+                  {copy.description[activity.kind].replace(
+                    "{assignment}",
+                    activity.assignmentKey,
+                  )}
+                </Text>
+                <Text type="supporting" color="secondary">
+                  {course?.code} · {course?.title}
+                </Text>
+                <Text
+                  className="activity-history-mobile-meta"
+                  type="supporting"
+                  color="secondary"
+                >
+                  <time datetime={activity.occurredAt}>{timestamp}</time>
+                </Text>
+              </VStack>
+              <HStack
+                slot="endContent"
+                className="activity-history-meta"
+                gap={3}
+                vAlign="center"
+              >
+                <Text type="supporting" color="secondary">
+                  <time datetime={activity.occurredAt}>{timestamp}</time>
+                </Text>
+                <ChevronRight size={17} aria-hidden="true" />
+              </HStack>
+              <Text slot="label" type="large" weight="semibold">
                 {copy.kind[activity.kind]}
               </Text>
-              <Text type="supporting" color="secondary">
-                <time datetime={activity.occurredAt}>{activity.timeLabel}</time>
-              </Text>
-            </VStack>
-            <ChevronRight size={17} aria-hidden="true" />
-          </HStack>
-          <Text slot="label" type="large" weight="semibold">
-            {activity.title}
-          </Text>
-          <span slot="startContent" class={`activity-kind-icon history kind-${activity.kind}`}>
-            <ActivityIcon size={18} aria-hidden="true" />
-          </span>
-        </ListItem>
-      );
-    })}
-  </List>
+              <span slot="startContent" class={`activity-kind-icon history kind-${activity.kind}`}>
+                <ActivityIcon size={18} aria-hidden="true" />
+              </span>
+            </ListItem>
+          );
+        })}
+      </List>
+      {olderHref ? (
+        <HStack hAlign="end">
+          <Button href={olderHref} label={copy.older} variant="secondary" />
+        </HStack>
+      ) : null}
+    </VStack>
+  ) : (
+    <EmptyState
+      title={copy.historyEmptyTitle}
+      description={copy.historyEmptyDescription}
+      headingLevel={2}
+      icon={<Bell size={22} />}
+    />
+  )}
 </HistoryPageLayout>

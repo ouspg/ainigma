@@ -2,12 +2,7 @@
 import HeaderControls from "./HeaderControls.astro";
 import LearningNavigation from "./LearningNavigation";
 import PageFrameCore from "./PageFrameCore";
-import type {
-  AcademicTerm,
-  CourseInfo,
-  LearnerActivity,
-  StudentProfile,
-} from "../../lib/learning/types";
+import type { CourseInfo, LearnerActivity, StudentProfile } from "../../lib/learning/types";
 import type { Locale } from "../../lib/i18n";
 import { readRequestAppearance } from "../../lib/appearance";
 import { loadAstryxMessages } from "../../lib/i18n/astryx";
@@ -19,7 +14,6 @@ interface Props {
   currentPath: AppPath;
   locale: Locale;
   profile?: StudentProfile;
-  term?: AcademicTerm;
 }
 
 const {
@@ -28,7 +22,6 @@ const {
   currentPath,
   locale,
   profile,
-  term,
 } = Astro.props;
 const hasNavigation = courses !== undefined;
 const isAuthenticated = Boolean(profile);
@@ -57,7 +50,6 @@ const astryxMessages = await loadAstryxMessages(locale);
       {...(profile ? { profile } : {})}
       showMobileNav={hasNavigation}
       showSignIn={isHome || (hasNavigation && !isAuthenticated)}
-      {...(term ? { term } : {})}
     />
   </Fragment>
   {hasNavigation ? (

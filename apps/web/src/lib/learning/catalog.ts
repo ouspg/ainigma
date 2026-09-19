@@ -13,6 +13,7 @@ import type {
   LearningAnnouncementSnapshot,
   LearningSnapshot,
 } from "./repository";
+import { buildLearnerActivity } from "./activity";
 import { COURSE_DEFINITION_BY_KEY, type PublishedCourseDefinition } from "./course-manifest";
 import type {
   AvailableCourseOffering,
@@ -305,7 +306,7 @@ function buildWorkspace(
         href: announcementPage?.href ?? course.href,
       };
     }),
-    activity: [],
+    activity: buildLearnerActivity(learning.activity, courses),
   };
 }
 

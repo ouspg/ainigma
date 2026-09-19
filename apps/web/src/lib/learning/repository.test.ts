@@ -29,7 +29,17 @@ const response = {
     },
   ],
   agenda: [],
-  activity: [],
+  activity: [
+    {
+      event_id: 42,
+      offering_key: "test-course-a-local",
+      assignment_id: "90000000-0000-4000-8000-000000000001",
+      assignment_key: "investigation-flag",
+      activity_kind: "artifact_ready",
+      occurred_at: "2026-09-18T11:55:00+00:00",
+      is_cleared: false,
+    },
+  ],
 };
 
 describe("learning workspace repository", () => {
@@ -42,6 +52,15 @@ describe("learning workspace repository", () => {
       status: "in-progress",
     });
     expect(snapshot.announcements[0]).toMatchObject({ title: "Welcome" });
+    expect(snapshot.activity[0]).toEqual({
+      eventId: 42,
+      offeringKey: "test-course-a-local",
+      assignmentId: "90000000-0000-4000-8000-000000000001",
+      assignmentKey: "investigation-flag",
+      kind: "artifact_ready",
+      occurredAt: "2026-09-18T11:55:00+00:00",
+      isCleared: false,
+    });
   });
 
   it("rejects a malformed database contract", () => {

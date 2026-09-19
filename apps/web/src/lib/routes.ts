@@ -16,6 +16,8 @@ type PageRouteProfile =
   | "errorPage";
 type EndpointRouteProfile =
   | "authProtocol"
+  | "authenticatedLearnerQuery"
+  | "authenticatedLearnerMutation"
   | "authenticatedCourseMutation"
   | "authenticatedCourseQuery"
   | "publicCourseAsset";
@@ -29,6 +31,8 @@ const profilePolicies = {
   accountAwareHome: { cache: "privateNoStore", shell: "none" },
   guestOnly: { cache: "privateNoStore", shell: "none" },
   authProtocol: { cache: "privateNoStore", shell: "none" },
+  authenticatedLearnerQuery: { cache: "privateNoStore", shell: "none" },
+  authenticatedLearnerMutation: { cache: "privateNoStore", shell: "none" },
   authenticatedLearner: { cache: "privateNoStore", shell: "learner" },
   publicCourse: { cache: "privateNoStore", shell: "learner" },
   authenticatedCourseMutation: { cache: "privateNoStore", shell: "none" },
@@ -315,6 +319,27 @@ export const routes = {
         `/courses/${encodeSegment(offeringKey)}/${encodeSegment(week)}/${encodeSubpath(content)}/`,
       ),
     parseParams: courseWeekContentParams,
+  }),
+  activityFeed: defineRoute({
+    kind: "endpoint",
+    pattern: "/api/activity",
+    methods: { GET: routePolicy("authenticatedLearnerQuery") },
+    path: () => asAppPath("/api/activity"),
+    parseParams: noParams,
+  }),
+  activityClear: defineRoute({
+    kind: "endpoint",
+    pattern: "/api/activity/clear",
+    methods: { POST: routePolicy("authenticatedLearnerMutation") },
+    path: () => asAppPath("/api/activity/clear"),
+    parseParams: noParams,
+  }),
+  activityRealtimeSession: defineRoute({
+    kind: "endpoint",
+    pattern: "/api/activity/realtime-session",
+    methods: { POST: routePolicy("authenticatedLearnerMutation") },
+    path: () => asAppPath("/api/activity/realtime-session"),
+    parseParams: noParams,
   }),
   courseAccessRequest: defineRoute({
     kind: "endpoint",

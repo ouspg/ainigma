@@ -71,6 +71,7 @@ describe("application route contract", () => {
     expect(routes.courseChallenge.path({ offeringKey })).toBe(
       "/api/courses/security-fundamentals-2026-spring/challenge",
     );
+    expect(routes.activityFeed.path()).toBe("/api/activity");
     expect(courseWeekContentSubpath({ kind: "reading", slug: "part 1" })).toBe("readings/part 1");
     expect(parseCourseWeekContentSubpath("readings/part 1")).toEqual({
       kind: "reading",
@@ -120,6 +121,21 @@ describe("application route contract", () => {
         resolveAppRoute(routes.courseChallenge.pattern, { offering: offeringKey }, "POST"),
       ),
     ).toMatchObject({ method: "POST", profile: "authenticatedCourseMutation" });
+    expect(matchedRoute(resolveAppRoute(routes.activityFeed.pattern, {}, "GET"))).toMatchObject({
+      method: "GET",
+      profile: "authenticatedLearnerQuery",
+    });
+    expect(matchedRoute(resolveAppRoute(routes.activityClear.pattern, {}, "POST"))).toMatchObject({
+      method: "POST",
+      profile: "authenticatedLearnerMutation",
+    });
+    expect(
+      matchedRoute(resolveAppRoute(routes.activityRealtimeSession.pattern, {}, "POST")),
+    ).toMatchObject({
+      method: "POST",
+      profile: "authenticatedLearnerMutation",
+      cache: "privateNoStore",
+    });
     expect(matchedRoute(resolveAppRoute(routes.authSignOut.pattern, {}, "POST"))).toMatchObject({
       method: "POST",
       profile: "authProtocol",

@@ -1,0 +1,83 @@
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+  clearActivityFeed,
+  loadActivityFeed,
+  loadActivityRealtimeSession,
+} from "./activity-client";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("learner activity browser API", () => {
+  it("validates activity events returned by the same-origin endpoint", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          activity: [
+            {
+              eventId: 42,
+              offeringKey: "test-course-a-local",
+              assignmentId: "90000000-0000-4000-8000-000000000001",
+              assignmentKey: "investigation-flag",
+              kind: "artifact_ready",
+              occurredAt: "2026-09-18T11:55:00+00:00",
+              isCleared: false,
+            },
+          ],
+        }),
+      ),
+    );
+
+    await expect(loadActivityFeed()).resolves.toMatchObject([
+      { eventId: 42, kind: "artifact_ready", isCleared: false },
+    ]);
+  });
+
+  it("rejects malformed endpoint data", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(jsonResponse({ activity: [{ eventId: "42" }] })),
+    );
+
+    await expect(loadActivityFeed()).rejects.toThrow("invalid event");
+  });
+
+  it("posts a bounded clear cursor and validates the response", async () => {
+    const fetch = vi.fn().mockResolvedValue(jsonResponse({ clearedThroughEventId: 42 }));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(clearActivityFeed(42)).resolves.toBe(42);
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/activity/clear",
+      expect.objectContaining({ method: "POST", body: '{"eventId":42}' }),
+    );
+  });
+
+  it("accepts only a private user-topic Realtime session", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          accessToken: "header.payload.signature",
+          expiresAt: 2_000_000_000,
+          publishableKey: "publishable-key",
+          realtimeUrl: "https://example.supabase.co/realtime/v1",
+          topic: "user:50000000-0000-0000-0000-000000000001",
+        }),
+      ),
+    );
+
+    await expect(loadActivityRealtimeSession()).resolves.toMatchObject({
+      topic: "user:50000000-0000-0000-0000-000000000001",
+    });
+  });
+});

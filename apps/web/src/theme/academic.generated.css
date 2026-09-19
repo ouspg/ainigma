@@ -504,10 +504,10 @@
   }
 
   .astryx-banner[data-status="info"] {
-    --color-accent-muted: var(--astryx-theme-neutral-color-status-muted-accent);
-    --color-text-primary: var(--color-text-blue);
-    --color-text-secondary: var(--color-text-blue);
-    --color-accent: var(--color-text-blue);
+    --color-accent-muted: color-mix(in srgb, var(--color-text-accent) 16%, transparent);
+    --color-text-primary: var(--color-text-accent);
+    --color-text-secondary: var(--color-text-accent);
+    --color-accent: var(--color-text-accent);
   }
 
   .astryx-banner[data-status="success"] {

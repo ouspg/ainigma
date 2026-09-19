@@ -648,6 +648,182 @@ a {
   overflow: visible !important;
 }
 
+.reading-resource-panel > .astryx-stack {
+  min-width: 0;
+}
+
+.reading-resource-panel {
+  position: sticky;
+  inset-block-start: calc(var(--spacing-12) + var(--spacing-6));
+  align-self: flex-start;
+  max-height: calc(100dvh - var(--spacing-12) - var(--spacing-8));
+  overflow-y: auto !important;
+  scrollbar-gutter: stable;
+}
+
+.assignment-files {
+  min-width: 0;
+}
+
+.assignment-files-mobile {
+  display: none;
+  margin-block-start: var(--spacing-8);
+}
+
+.assignment-files-title {
+  margin: 0 0 var(--spacing-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.02em;
+}
+
+.assignment-files-list {
+  display: grid;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assignment-file-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  padding-block: var(--spacing-1);
+}
+
+.assignment-file-trigger,
+.assignment-file-name-static {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  text-align: start;
+}
+
+.assignment-file-trigger {
+  margin: calc(var(--spacing-1) * -1);
+  padding: var(--spacing-1);
+  border: 0;
+  border-radius: var(--radius-element);
+  background: transparent;
+  cursor: pointer;
+}
+
+.assignment-file-trigger:hover {
+  background: var(--color-background-muted);
+  color: var(--color-text-accent);
+}
+
+.assignment-file-trigger:focus-visible,
+.assignment-file-download:focus-visible,
+.assignment-file-dialog-close:focus-visible,
+.assignment-file-dialog-download:focus-visible {
+  outline: var(--spacing-0-5) solid var(--color-accent);
+  outline-offset: var(--spacing-0-5);
+}
+
+.assignment-file-name {
+  display: block;
+}
+
+.assignment-file-language {
+  display: block;
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-xs);
+}
+
+.assignment-file-download,
+.assignment-file-dialog-download {
+  color: var(--color-text-accent);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.assignment-file-download:hover,
+.assignment-file-dialog-download:hover {
+  color: var(--color-text-primary);
+}
+
+.assignment-file-dialog {
+  width: min(56rem, calc(100vw - 2 * var(--spacing-6)));
+  max-width: none;
+  max-height: calc(100dvh - 2 * var(--spacing-6));
+  padding: var(--spacing-5);
+  border: var(--border-width) solid var(--color-border-emphasized);
+  border-radius: var(--radius-container);
+  background: var(--color-background-popover);
+  color: var(--color-text-primary);
+}
+
+.assignment-file-dialog::backdrop {
+  background: var(--color-overlay);
+}
+
+.assignment-file-dialog-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--spacing-4);
+  margin-block-end: var(--spacing-4);
+}
+
+.assignment-file-dialog-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-lg);
+  line-height: var(--line-height-tight);
+}
+
+.assignment-file-dialog-close {
+  padding: var(--spacing-1) var(--spacing-2);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-element);
+  background: transparent;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.assignment-file-dialog-close:hover {
+  background: var(--color-background-muted);
+}
+
+.assignment-file-dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-3);
+}
+
+.assignment-file-preview {
+  max-height: min(70dvh, 42rem);
+  margin: 0 0 var(--spacing-4);
+  overflow: auto;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-element);
+  background: var(--color-background-card);
+}
+
+.assignment-file-preview > .shiki {
+  min-width: max-content;
+  margin: 0;
+  padding: var(--spacing-4);
+  border: 0;
+  border-radius: 0;
+  background-color: var(--color-background-card) !important;
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  white-space: pre;
+}
+
 .course-map {
   border-block-start: var(--border-width) solid var(--color-border);
 }
@@ -836,27 +1012,36 @@ a {
 
 .course-prose pre.astro-code,
 .reading-prose pre.astro-code,
+.assignment-file-preview > .shiki,
 .course-prose pre.astro-code span,
-.reading-prose pre.astro-code span {
+.reading-prose pre.astro-code span,
+.assignment-file-preview > .shiki span {
   color: var(--shiki-academic-light);
 }
 
 html[data-astryx-theme="ainigma-terminal"] .course-prose pre.astro-code,
 html[data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code,
+html[data-astryx-theme="ainigma-terminal"] .assignment-file-preview > .shiki,
 html[data-astryx-theme="ainigma-terminal"] .course-prose pre.astro-code span,
-html[data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code span {
+html[data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code span,
+html[data-astryx-theme="ainigma-terminal"] .assignment-file-preview > .shiki span {
   color: var(--shiki-terminal-light);
 }
 
 html[data-color-mode="dark"] .course-prose pre.astro-code,
 html[data-color-mode="dark"] .reading-prose pre.astro-code,
+html[data-color-mode="dark"] .assignment-file-preview > .shiki,
 html[data-color-mode="dark"] .course-prose pre.astro-code span,
-html[data-color-mode="dark"] .reading-prose pre.astro-code span {
+html[data-color-mode="dark"] .reading-prose pre.astro-code span,
+html[data-color-mode="dark"] .assignment-file-preview > .shiki span {
   color: var(--shiki-academic-dark);
 }
 
 html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"] .course-prose pre.astro-code,
 html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code,
+html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
+  .assignment-file-preview
+  > .shiki,
 html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
   .course-prose
   pre.astro-code
@@ -864,6 +1049,10 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
 html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
   .reading-prose
   pre.astro-code
+  span,
+html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
+  .assignment-file-preview
+  > .shiki
   span {
   color: var(--shiki-terminal-dark);
 }
@@ -871,13 +1060,18 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
 @media (prefers-color-scheme: dark) {
   html:not([data-color-mode]) .course-prose pre.astro-code,
   html:not([data-color-mode]) .reading-prose pre.astro-code,
+  html:not([data-color-mode]) .assignment-file-preview > .shiki,
   html:not([data-color-mode]) .course-prose pre.astro-code span,
-  html:not([data-color-mode]) .reading-prose pre.astro-code span {
+  html:not([data-color-mode]) .reading-prose pre.astro-code span,
+  html:not([data-color-mode]) .assignment-file-preview > .shiki span {
     color: var(--shiki-academic-dark);
   }
 
   html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"] .course-prose pre.astro-code,
   html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code,
+  html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"]
+    .assignment-file-preview
+    > .shiki,
   html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"]
     .course-prose
     pre.astro-code
@@ -885,6 +1079,10 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
   html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"]
     .reading-prose
     pre.astro-code
+    span,
+  html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"]
+    .assignment-file-preview
+    > .shiki
     span {
     color: var(--shiki-terminal-dark);
   }
@@ -964,8 +1162,7 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
 }
 
 .outline-nav {
-  position: sticky;
-  inset-block-start: calc(var(--spacing-12) + var(--spacing-6));
+  min-width: 0;
 }
 
 .outline-link {
@@ -1072,6 +1269,10 @@ html[data-appearance-theme="terminal"] .login-title {
   .course-overview-panel,
   .reading-outline-panel {
     display: none !important;
+  }
+
+  .assignment-files-mobile {
+    display: block;
   }
 }
 

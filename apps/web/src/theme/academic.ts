@@ -37,6 +37,14 @@ export const academicTheme = createTheme({
         color: "var(--color-text-accent)",
       },
     },
+    banner: {
+      "status:info": {
+        "--color-accent-muted": "color-mix(in srgb, var(--color-text-accent) 16%, transparent)",
+        "--color-text-primary": "var(--color-text-accent)",
+        "--color-text-secondary": "var(--color-text-accent)",
+        "--color-accent": "var(--color-text-accent)",
+      },
+    },
     progressbar: {
       "variant:accent": {
         "--color-accent": "var(--color-text-accent)",

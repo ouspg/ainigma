@@ -10,6 +10,11 @@ use crate::{
     AssignmentId, DEFAULT_LIFETIME, ImageRef, JsonFileManifestStore, ResourceSpec, ServiceSpec,
     SupervisorConfig, VmEvent, VmSpec, VmState, VmSupervisor,
 };
+use ainigma_ingress_worker::relay::{RelayAuthorization, RelayMeter, RelayReport};
+use ainigma_ingress_worker::{
+    relay::{RelayCloseReason, relay_buffered_metered},
+    worker_protocol::{read_session_prelude, write_worker_error, write_worker_ready},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{
@@ -17,11 +22,15 @@ use sqlx::{
     postgres::{PgListener, PgPoolOptions},
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File, OpenOptions},
     io::Write,
     net::IpAddr,
     os::fd::AsRawFd,
+    os::unix::{
+        fs::{FileTypeExt, MetadataExt, PermissionsExt},
+        net::UnixListener as StdUnixListener,
+    },
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -32,7 +41,10 @@ use std::{
     time::Duration,
 };
 use thiserror::Error;
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    net::{TcpStream, UnixListener, UnixStream},
+    sync::{Semaphore, mpsc, oneshot, watch},
+};
 use uuid::Uuid;
 
 /// A short, trusted payload is emitted when durable assignment work becomes
@@ -43,6 +55,8 @@ const DEFAULT_LEASE_SECONDS: i32 = 300;
 const DEFAULT_IDLE_POLL_SECONDS: u64 = 30;
 const DEFAULT_INGRESS_PORT: u16 = 31_337;
 const DEFAULT_GUEST_PORT: u16 = 31_337;
+const DEFAULT_MAX_INGRESS_SESSIONS: usize = 1_024;
+const CHALLENGE_DATABASE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Configuration for the production database bridge.
 ///
@@ -50,7 +64,7 @@ const DEFAULT_GUEST_PORT: u16 = 31_337;
 /// login registered in `private.worker_hosts`.  It must be a direct or
 /// session-pooled PostgreSQL connection: transaction pooling cannot retain a
 /// `LISTEN` subscription.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct DatabaseWorkerConfig {
     database_url: String,
     artifact_root: Option<PathBuf>,
@@ -60,6 +74,9 @@ pub struct DatabaseWorkerConfig {
     lease_seconds: i32,
     idle_poll_interval: Duration,
     max_inflight_provisions: usize,
+    challenge_socket_path: Option<PathBuf>,
+    expected_ingress_uid: Option<u32>,
+    max_ingress_sessions: usize,
     resources: ResourceSpec,
     bindings_path: PathBuf,
     supervisor: SupervisorConfig,
@@ -69,8 +86,31 @@ impl DatabaseWorkerConfig {
     /// Read strict production configuration.  A missing database identity,
     /// or public ingress endpoint is a startup error rather
     /// than a silently idle worker.
-    pub fn from_env(supervisor: SupervisorConfig) -> Result<Self, DatabaseWorkerError> {
+    pub fn from_env(mut supervisor: SupervisorConfig) -> Result<Self, DatabaseWorkerError> {
         let database_url = required_env("AINIGMA_VM_WORKER_DATABASE_URL")?;
+        supervisor.capacity.max_vms = env_usize("AINIGMA_VM_MAX_VMS", supervisor.capacity.max_vms)?;
+        supervisor.capacity.max_memory_mib = env_u32(
+            "AINIGMA_VM_MAX_MEMORY_MIB",
+            supervisor.capacity.max_memory_mib,
+        )?;
+        supervisor.capacity.max_cpus = env_u8("AINIGMA_VM_MAX_CPUS", supervisor.capacity.max_cpus)?;
+        supervisor.capacity.max_storage_gib = env_u64(
+            "AINIGMA_VM_MAX_STORAGE_GIB",
+            supervisor.capacity.max_storage_gib,
+        )?;
+        supervisor.capacity.total_memory_mib = env_u32(
+            "AINIGMA_VM_TOTAL_MEMORY_MIB",
+            supervisor.capacity.total_memory_mib,
+        )?;
+        supervisor.capacity.total_cpus =
+            env_u8("AINIGMA_VM_TOTAL_CPUS", supervisor.capacity.total_cpus)?;
+        supervisor.capacity.total_storage_gib = env_u64(
+            "AINIGMA_VM_TOTAL_STORAGE_GIB",
+            supervisor.capacity.total_storage_gib,
+        )?;
+        supervisor.capacity.validate().map_err(|error| {
+            DatabaseWorkerError::Config(format!("invalid VM host capacity: {error}"))
+        })?;
         let artifact_root = std::env::var("AINIGMA_VM_ARTIFACT_ROOT")
             .ok()
             .map(|path| {
@@ -115,6 +155,63 @@ impl DatabaseWorkerConfig {
             ));
         }
 
+        let challenge_socket_path =
+            std::env::var_os("AINIGMA_VM_CHALLENGE_SOCKET").map(PathBuf::from);
+        if let Some(path) = &challenge_socket_path
+            && (!path.is_absolute()
+                || path.as_os_str().as_encoded_bytes().len() > 100
+                || path.as_os_str().as_encoded_bytes().contains(&0))
+        {
+            return Err(DatabaseWorkerError::Config(
+                "AINIGMA_VM_CHALLENGE_SOCKET must be a bounded absolute Unix socket path"
+                    .to_string(),
+            ));
+        }
+        let expected_ingress_uid = match std::env::var("AINIGMA_VM_EXPECTED_INGRESS_UID") {
+            Ok(value) => Some(value.parse().map_err(|_| {
+                DatabaseWorkerError::Config(
+                    "AINIGMA_VM_EXPECTED_INGRESS_UID must be an unsigned integer".to_string(),
+                )
+            })?),
+            Err(_) if challenge_socket_path.is_some() => {
+                return Err(DatabaseWorkerError::Config(
+                    "AINIGMA_VM_EXPECTED_INGRESS_UID is required when the challenge socket is enabled"
+                        .to_string(),
+                ));
+            }
+            Err(_) => None,
+        };
+        let max_ingress_sessions = env_usize(
+            "AINIGMA_VM_MAX_INGRESS_SESSIONS",
+            DEFAULT_MAX_INGRESS_SESSIONS,
+        )?;
+        if !(1..=65_536).contains(&max_ingress_sessions) {
+            return Err(DatabaseWorkerError::Config(
+                "AINIGMA_VM_MAX_INGRESS_SESSIONS must be between one and 65536".to_string(),
+            ));
+        }
+        supervisor.port_range_start = env_u16(
+            "AINIGMA_VM_PORT_RANGE_START",
+            crate::config::PORT_RANGE_START,
+        )?;
+        supervisor.port_range_size =
+            env_u16("AINIGMA_VM_PORT_RANGE_SIZE", crate::config::PORT_RANGE_SIZE)?;
+        if supervisor.port_range_size == 0
+            || supervisor
+                .port_range_start
+                .checked_add(supervisor.port_range_size - 1)
+                .is_none()
+        {
+            return Err(DatabaseWorkerError::Config(
+                "AINIGMA_VM_PORT_RANGE_START and AINIGMA_VM_PORT_RANGE_SIZE must describe a non-empty valid TCP port range".to_string(),
+            ));
+        }
+        if usize::from(supervisor.port_range_size) < supervisor.capacity.max_vms {
+            return Err(DatabaseWorkerError::Config(
+                "AINIGMA_VM_PORT_RANGE_SIZE must cover AINIGMA_VM_MAX_VMS".to_string(),
+            ));
+        }
+
         // This is a worker-host profile, not artifact-controlled input. Until
         // the committed artifact service contract carries resource limits, an
         // operator chooses a fixed, auditable profile for this worker host.
@@ -146,6 +243,9 @@ impl DatabaseWorkerConfig {
             lease_seconds,
             idle_poll_interval: Duration::from_secs(idle_poll_seconds),
             max_inflight_provisions,
+            challenge_socket_path,
+            expected_ingress_uid,
+            max_ingress_sessions,
             resources,
             bindings_path,
             supervisor,
@@ -163,6 +263,9 @@ impl DatabaseWorkerConfig {
             lease_seconds: DEFAULT_LEASE_SECONDS,
             idle_poll_interval: Duration::from_secs(1),
             max_inflight_provisions: 1,
+            challenge_socket_path: None,
+            expected_ingress_uid: None,
+            max_ingress_sessions: 8,
             resources: ResourceSpec::default(),
             bindings_path,
             supervisor: SupervisorConfig::default(),
@@ -202,7 +305,7 @@ fn validate_resource_profile(
     let capacity = &supervisor.capacity;
     if resources.cpus > capacity.max_cpus
         || resources.memory_mib > capacity.max_memory_mib
-        || resources.storage_gib > capacity.max_storage_gib
+        || resources.storage_gib.saturating_add(resources.overlay_gib) > capacity.max_storage_gib
     {
         return Err(DatabaseWorkerError::Config(
             "VM resource profile exceeds this host's per-VM capacity".to_string(),
@@ -217,6 +320,8 @@ pub enum DatabaseWorkerError {
     Config(String),
     #[error("database worker database error: {0}")]
     Database(#[from] sqlx::Error),
+    #[error("challenge session database operation timed out")]
+    ChallengeDatabaseTimeout,
     #[error("database worker local state error: {0}")]
     LocalState(String),
     #[error("database worker supervisor error: {0}")]
@@ -309,10 +414,42 @@ pub async fn run_database_worker(
         .max_connections(4)
         .acquire_timeout(Duration::from_secs(10))
         .connect_lazy(&config.database_url)?;
-    let database = Database::new(pool, Uuid::new_v4(), config.lease_seconds);
+    let challenge_pool = PgPoolOptions::new()
+        .max_connections(4)
+        .acquire_timeout(CHALLENGE_DATABASE_TIMEOUT)
+        .connect_lazy(&config.database_url)?;
+    let database = Database::new(pool, challenge_pool, Uuid::new_v4(), config.lease_seconds);
 
     start_process_with_retry(&database, &shutdown).await?;
     let mut listener = listener_with_retry(&config.database_url, &shutdown).await?;
+    let (challenge_failure_tx, mut challenge_failure_rx) = mpsc::channel(1);
+    let challenge_task = if let (Some(socket_path), Some(expected_uid)) = (
+        config.challenge_socket_path.clone(),
+        config.expected_ingress_uid,
+    ) {
+        let listener = bind_challenge_socket(&socket_path)?;
+        let database = database.clone();
+        let supervisor = supervisor.clone();
+        let shutdown = Arc::clone(&shutdown);
+        let max_sessions = config.max_ingress_sessions;
+        Some(tokio::spawn(async move {
+            let _guard = ChallengeSocketGuard(socket_path);
+            if let Err(error) = run_challenge_socket(
+                listener,
+                expected_uid,
+                max_sessions,
+                database,
+                supervisor,
+                shutdown,
+            )
+            .await
+            {
+                let _ = challenge_failure_tx.send(error).await;
+            }
+        }))
+    } else {
+        None
+    };
 
     tracing::info!(
         process_generation = %database.process_generation,
@@ -400,6 +537,9 @@ pub async fn run_database_worker(
                     break Ok(());
                 }
             }
+            Some(error) = challenge_failure_rx.recv(), if challenge_task.is_some() => {
+                break Err(error);
+            }
         }
     };
 
@@ -408,7 +548,341 @@ pub async fn run_database_worker(
         let _ = supervisor.stop_all().await;
     }
     let _ = supervisor.shutdown().await;
+    if let Some(task) = challenge_task {
+        task.abort();
+        let _ = task.await;
+    }
     result
+}
+
+struct ChallengeSocketGuard(PathBuf);
+
+impl Drop for ChallengeSocketGuard {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_file(&self.0)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(path = %self.0.display(), %error, "could not remove owned challenge socket");
+        }
+    }
+}
+
+fn bind_challenge_socket(path: &Path) -> Result<UnixListener, DatabaseWorkerError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| {
+            DatabaseWorkerError::Config("challenge socket path has no parent directory".to_string())
+        })?;
+    match fs::symlink_metadata(parent) {
+        Ok(metadata) => {
+            let mode = metadata.permissions().mode() & 0o777;
+            let expected_uid = unsafe { libc::geteuid() };
+            let expected_gid = unsafe { libc::getegid() };
+            if !metadata.is_dir()
+                || metadata.file_type().is_symlink()
+                || metadata.uid() != expected_uid
+                || metadata.gid() != expected_gid
+                || !matches!(mode, 0o700 | 0o750)
+            {
+                return Err(DatabaseWorkerError::Config(
+                    "challenge socket parent must be an owned 0700 or 0750 directory".to_string(),
+                ));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(parent).map_err(|error| {
+                DatabaseWorkerError::LocalState(format!(
+                    "cannot create challenge socket directory {}: {error}",
+                    parent.display()
+                ))
+            })?;
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o750)).map_err(|error| {
+                DatabaseWorkerError::LocalState(format!(
+                    "cannot protect challenge socket directory {}: {error}",
+                    parent.display()
+                ))
+            })?;
+        }
+        Err(error) => {
+            return Err(DatabaseWorkerError::LocalState(format!(
+                "cannot inspect challenge socket directory {}: {error}",
+                parent.display()
+            )));
+        }
+    }
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if !metadata.file_type().is_socket() {
+                return Err(DatabaseWorkerError::LocalState(format!(
+                    "refusing to replace non-socket path {}",
+                    path.display()
+                )));
+            }
+            if std::os::unix::net::UnixStream::connect(path).is_ok() {
+                return Err(DatabaseWorkerError::LocalState(format!(
+                    "challenge socket {} is already serving",
+                    path.display()
+                )));
+            }
+            fs::remove_file(path).map_err(|error| {
+                DatabaseWorkerError::LocalState(format!(
+                    "cannot remove stale challenge socket {}: {error}",
+                    path.display()
+                ))
+            })?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(DatabaseWorkerError::LocalState(format!(
+                "cannot inspect challenge socket {}: {error}",
+                path.display()
+            )));
+        }
+    }
+    let listener = StdUnixListener::bind(path).map_err(|error| {
+        DatabaseWorkerError::LocalState(format!(
+            "cannot bind challenge socket {}: {error}",
+            path.display()
+        ))
+    })?;
+    // The VM worker owns the socket while the dedicated challenge group lets
+    // the separately-identified ingress user connect. SO_PEERCRED checks on
+    // both sides remain authoritative after this filesystem gate.
+    fs::set_permissions(path, fs::Permissions::from_mode(0o660)).map_err(|error| {
+        DatabaseWorkerError::LocalState(format!(
+            "cannot protect challenge socket {}: {error}",
+            path.display()
+        ))
+    })?;
+    listener.set_nonblocking(true).map_err(|error| {
+        DatabaseWorkerError::LocalState(format!(
+            "cannot make challenge socket nonblocking: {error}"
+        ))
+    })?;
+    UnixListener::from_std(listener).map_err(|error| {
+        DatabaseWorkerError::LocalState(format!(
+            "cannot register challenge socket with Tokio: {error}"
+        ))
+    })
+}
+
+async fn run_challenge_socket(
+    listener: UnixListener,
+    expected_ingress_uid: u32,
+    max_sessions: usize,
+    database: Database,
+    supervisor: SupervisorThread,
+    shutdown: Arc<AtomicBool>,
+) -> Result<(), DatabaseWorkerError> {
+    let sessions = Arc::new(Semaphore::new(max_sessions));
+    let mut shutdown_check = tokio::time::interval(Duration::from_secs(1));
+    shutdown_check.tick().await;
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let (mut stream, _) = accepted.map_err(|error| {
+                    DatabaseWorkerError::LocalState(format!("challenge socket accept failed: {error}"))
+                })?;
+                let Ok(permit) = Arc::clone(&sessions).try_acquire_owned() else {
+                    let _ = write_worker_error(&mut stream).await;
+                    continue;
+                };
+                let database = database.clone();
+                let supervisor = supervisor.clone();
+                tokio::spawn(async move {
+                    if let Err(error) = handle_challenge_stream(
+                        &mut stream,
+                        expected_ingress_uid,
+                        &database,
+                        &supervisor,
+                    ).await {
+                        tracing::debug!(%error, "worker challenge stream closed before relay completion");
+                    }
+                    drop(permit);
+                });
+            }
+            _ = shutdown_check.tick() => {
+                if shutdown.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+async fn handle_challenge_stream(
+    stream: &mut UnixStream,
+    configured_ingress_uid: u32,
+    database: &Database,
+    supervisor: &SupervisorThread,
+) -> Result<(), DatabaseWorkerError> {
+    let peer_uid = stream
+        .peer_cred()
+        .map_err(|error| {
+            DatabaseWorkerError::LocalState(format!("cannot authenticate ingress peer: {error}"))
+        })?
+        .uid();
+    if peer_uid != configured_ingress_uid {
+        let _ = write_worker_error(stream).await;
+        return Err(DatabaseWorkerError::LocalState(
+            "challenge socket peer identity mismatch".to_string(),
+        ));
+    }
+    let session_id = read_session_prelude(stream).await.map_err(|error| {
+        DatabaseWorkerError::LocalState(format!("invalid worker session prelude: {error}"))
+    })?;
+    let session = match database.claim_challenge_session(session_id).await {
+        Ok(session) => session,
+        Err(error) => {
+            let _ = write_worker_error(stream).await;
+            return Err(error);
+        }
+    };
+    if session.expected_ingress_uid != configured_ingress_uid
+        || session.expected_ingress_uid != peer_uid
+    {
+        close_failed_worker_session(database, session_id, "ingress peer binding mismatch").await;
+        let _ = write_worker_error(stream).await;
+        return Err(DatabaseWorkerError::LocalState(
+            "database ingress peer identity did not match the local endpoint".to_string(),
+        ));
+    }
+    let mut pinned = match supervisor
+        .pin_challenge_backend(session.instance_id, session.instance_incarnation)
+        .await
+    {
+        Ok(pinned) => pinned,
+        Err(error) => {
+            close_failed_worker_session(database, session_id, "local incarnation unavailable")
+                .await;
+            let _ = write_worker_error(stream).await;
+            return Err(error);
+        }
+    };
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], pinned.local_host_port));
+    let mut backend = tokio::select! {
+        connected = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(address)) => {
+            match connected {
+                Ok(Ok(stream)) => stream,
+                _ => {
+                    close_failed_worker_session(database, session_id, "loopback service unavailable").await;
+                    let _ = write_worker_error(stream).await;
+                    return Err(DatabaseWorkerError::LocalState(
+                        "authorized loopback service could not be opened".to_string()
+                    ));
+                }
+            }
+        }
+        changed = pinned.cancellation.changed() => {
+            let _ = changed;
+            close_failed_worker_session(database, session_id, "VM cleanup began during opening").await;
+            let _ = write_worker_error(stream).await;
+            return Ok(());
+        }
+    };
+    if *pinned.cancellation.borrow() {
+        close_failed_worker_session(database, session_id, "VM cleanup began during opening").await;
+        let _ = write_worker_error(stream).await;
+        return Ok(());
+    }
+    write_worker_ready(stream).await.map_err(|error| {
+        DatabaseWorkerError::LocalState(format!("cannot confirm worker readiness: {error}"))
+    })?;
+    let (authorization_tx, authorization_rx) = watch::channel(session.authorization);
+    let meter = RelayMeter::default();
+    let report = {
+        let renewal = renew_worker_challenge_session(
+            database,
+            session.session_id,
+            authorization_tx,
+            &mut pinned.cancellation,
+            &meter,
+        );
+        let relay = relay_buffered_metered(stream, &mut backend, &[], authorization_rx, &meter);
+        tokio::pin!(renewal, relay);
+        tokio::select! {
+            result = &mut relay => worker_relay_report(result),
+            () = &mut renewal => worker_relay_report(relay.as_mut().await),
+        }
+    };
+    if let Err(error) = database
+        .close_challenge_session(session.session_id, report, report.reason.outcome())
+        .await
+    {
+        tracing::warn!(%error, "worker challenge session close report failed");
+    }
+    drop(pinned);
+    Ok(())
+}
+
+fn worker_relay_report(
+    result: Result<RelayReport, ainigma_ingress_worker::relay::RelayError>,
+) -> RelayReport {
+    result.unwrap_or(RelayReport {
+        input_bytes: 0,
+        output_bytes: 0,
+        reason: RelayCloseReason::PeerError,
+    })
+}
+
+async fn renew_worker_challenge_session(
+    database: &Database,
+    session_id: Uuid,
+    authorization: watch::Sender<RelayAuthorization>,
+    cleanup: &mut watch::Receiver<bool>,
+    meter: &RelayMeter,
+) {
+    let mut interval = tokio::time::interval(Duration::from_secs(10));
+    interval.tick().await;
+    loop {
+        tokio::select! {
+            changed = cleanup.changed() => {
+                if changed.is_err() || *cleanup.borrow() {
+                    let mut revoked = *authorization.borrow();
+                    revoked.authorized = false;
+                    let _ = authorization.send(revoked);
+                    return;
+                }
+            }
+            _ = interval.tick() => {
+                let (input_bytes, output_bytes) = meter.snapshot();
+                match database.renew_challenge_session(session_id, input_bytes, output_bytes).await {
+                    Ok(Some(updated)) => {
+                        if authorization.send(updated).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(None) => {
+                        let mut revoked = *authorization.borrow();
+                        revoked.authorized = false;
+                        let _ = authorization.send(revoked);
+                        return;
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error, "worker session renewal failed; retaining current lease");
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn close_failed_worker_session(database: &Database, session_id: Uuid, reason: &str) {
+    if let Err(error) = database
+        .close_challenge_session(
+            session_id,
+            RelayReport {
+                input_bytes: 0,
+                output_bytes: 0,
+                reason: RelayCloseReason::PeerError,
+            },
+            reason,
+        )
+        .await
+    {
+        tracing::warn!(%error, "worker backend failure could not be reported");
+    }
 }
 
 async fn start_process_with_retry(
@@ -459,14 +933,21 @@ async fn listener_with_retry(
 #[derive(Clone)]
 struct Database {
     pool: PgPool,
+    challenge_pool: PgPool,
     process_generation: Uuid,
     lease_seconds: i32,
 }
 
 impl Database {
-    fn new(pool: PgPool, process_generation: Uuid, lease_seconds: i32) -> Self {
+    fn new(
+        pool: PgPool,
+        challenge_pool: PgPool,
+        process_generation: Uuid,
+        lease_seconds: i32,
+    ) -> Self {
         Self {
             pool,
+            challenge_pool,
             process_generation,
             lease_seconds,
         }
@@ -607,6 +1088,213 @@ impl Database {
             .await?;
         Ok(())
     }
+
+    async fn claim_challenge_session(
+        &self,
+        session_id: Uuid,
+    ) -> Result<WorkerChallengeSession, DatabaseWorkerError> {
+        let request_started = tokio::time::Instant::now();
+        let row = self
+            .challenge_timed(
+                sqlx::query(
+                    "select claimed, result_code, instance_id, instance_incarnation, service_name, \
+             greatest(0, floor(extract(epoch from (hard_deadline_at - clock_timestamp())) * 1000))::bigint as hard_ms, \
+             idle_timeout_seconds, max_input_bytes, max_output_bytes, \
+             greatest(0, floor(extract(epoch from (worker_lease_expires_at - clock_timestamp())) * 1000))::bigint as lease_ms, \
+             expected_ingress_peer_uid \
+             from private.claim_worker_challenge_session($1, $2)",
+                )
+                .bind(session_id)
+                .bind(self.process_generation)
+                .fetch_one(&self.challenge_pool),
+            )
+            .await?;
+        if !row.try_get::<bool, _>("claimed")? {
+            return Err(DatabaseWorkerError::LocalState(format!(
+                "challenge claim denied: {}",
+                row.try_get::<String, _>("result_code")?
+            )));
+        }
+        let service_name: String = required_row(&row, "service_name")?;
+        if service_name != "main" {
+            return Err(DatabaseWorkerError::LocalState(
+                "challenge claim selected an unsupported service".to_string(),
+            ));
+        }
+        let hard_ms: i64 = required_row(&row, "hard_ms")?;
+        let lease_ms: i64 = required_row(&row, "lease_ms")?;
+        let idle_seconds: i32 = required_row(&row, "idle_timeout_seconds")?;
+        let max_input: i64 = required_row(&row, "max_input_bytes")?;
+        let max_output: i64 = required_row(&row, "max_output_bytes")?;
+        let expected_uid: i64 = required_row(&row, "expected_ingress_peer_uid")?;
+        let hard_duration = duration_from_millis(hard_ms)?;
+        let hard_deadline = request_started + hard_duration;
+        Ok(WorkerChallengeSession {
+            session_id,
+            instance_id: required_row(&row, "instance_id")?,
+            instance_incarnation: required_row(&row, "instance_incarnation")?,
+            expected_ingress_uid: u32::try_from(expected_uid).map_err(|_| {
+                DatabaseWorkerError::LocalState(
+                    "challenge claim contained an invalid ingress peer UID".to_string(),
+                )
+            })?,
+            authorization: RelayAuthorization {
+                authorized: hard_deadline > tokio::time::Instant::now(),
+                lease_deadline: request_started
+                    + duration_from_millis(lease_ms)?.min(hard_duration),
+                hard_deadline,
+                idle_timeout: Duration::from_secs(u64::try_from(idle_seconds).map_err(|_| {
+                    DatabaseWorkerError::LocalState(
+                        "challenge claim contained an invalid idle timeout".to_string(),
+                    )
+                })?),
+                max_input_bytes: u64::try_from(max_input).map_err(|_| {
+                    DatabaseWorkerError::LocalState(
+                        "challenge claim contained an invalid input limit".to_string(),
+                    )
+                })?,
+                max_output_bytes: u64::try_from(max_output).map_err(|_| {
+                    DatabaseWorkerError::LocalState(
+                        "challenge claim contained an invalid output limit".to_string(),
+                    )
+                })?,
+            },
+        })
+    }
+
+    async fn renew_challenge_session(
+        &self,
+        session_id: Uuid,
+        input_bytes: u64,
+        output_bytes: u64,
+    ) -> Result<Option<RelayAuthorization>, DatabaseWorkerError> {
+        let request_started = tokio::time::Instant::now();
+        let reports = serde_json::json!([{
+            "session_id": session_id,
+            "input_bytes": input_bytes,
+            "output_bytes": output_bytes
+        }]);
+        let row = self
+            .challenge_timed(
+                sqlx::query(
+                    "select renewed, \
+             greatest(0, floor(extract(epoch from (lease_expires_at - clock_timestamp())) * 1000))::bigint as lease_ms, \
+             greatest(0, floor(extract(epoch from (hard_deadline_at - clock_timestamp())) * 1000))::bigint as hard_ms, \
+             idle_timeout_seconds, max_input_bytes, max_output_bytes \
+             from private.renew_challenge_sessions($1, $2)",
+                )
+                .bind(self.process_generation)
+                .bind(reports)
+                .fetch_one(&self.challenge_pool),
+            )
+            .await?;
+        if !row.try_get::<bool, _>("renewed")? {
+            return Ok(None);
+        }
+        let hard_duration = duration_from_millis(required_row(&row, "hard_ms")?)?;
+        let hard_deadline = request_started + hard_duration;
+        Ok(Some(RelayAuthorization {
+            authorized: hard_deadline > tokio::time::Instant::now(),
+            lease_deadline: request_started
+                + duration_from_millis(required_row(&row, "lease_ms")?)?.min(hard_duration),
+            hard_deadline,
+            idle_timeout: Duration::from_secs(
+                u64::try_from(required_row::<i32>(&row, "idle_timeout_seconds")?).map_err(
+                    |_| {
+                        DatabaseWorkerError::LocalState(
+                            "challenge renewal contained an invalid idle timeout".to_string(),
+                        )
+                    },
+                )?,
+            ),
+            max_input_bytes: u64::try_from(required_row::<i64>(&row, "max_input_bytes")?).map_err(
+                |_| {
+                    DatabaseWorkerError::LocalState(
+                        "challenge renewal contained an invalid input limit".to_string(),
+                    )
+                },
+            )?,
+            max_output_bytes: u64::try_from(required_row::<i64>(&row, "max_output_bytes")?)
+                .map_err(|_| {
+                    DatabaseWorkerError::LocalState(
+                        "challenge renewal contained an invalid output limit".to_string(),
+                    )
+                })?,
+        }))
+    }
+
+    async fn close_challenge_session(
+        &self,
+        session_id: Uuid,
+        report: RelayReport,
+        reason: &str,
+    ) -> Result<(), DatabaseWorkerError> {
+        let reason = bounded_utf8(reason, 255);
+        let reports = serde_json::json!([{
+            "session_id": session_id,
+            "input_bytes": report.input_bytes,
+            "output_bytes": report.output_bytes,
+            "outcome": report.reason.outcome(),
+            "reason": reason
+        }]);
+        self.challenge_timed(
+            sqlx::query("select * from private.close_challenge_sessions($1, $2)")
+                .bind(self.process_generation)
+                .bind(reports)
+                .execute(&self.challenge_pool),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn challenge_timed<F, T>(&self, future: F) -> Result<T, DatabaseWorkerError>
+    where
+        F: std::future::Future<Output = Result<T, sqlx::Error>>,
+    {
+        tokio::time::timeout(CHALLENGE_DATABASE_TIMEOUT, future)
+            .await
+            .map_err(|_| DatabaseWorkerError::ChallengeDatabaseTimeout)?
+            .map_err(DatabaseWorkerError::Database)
+    }
+}
+
+fn required_row<T>(
+    row: &sqlx::postgres::PgRow,
+    name: &'static str,
+) -> Result<T, DatabaseWorkerError>
+where
+    T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
+{
+    row.try_get::<Option<T>, _>(name)?.ok_or_else(|| {
+        DatabaseWorkerError::LocalState(format!("challenge database result omitted {name}"))
+    })
+}
+
+fn duration_from_millis(value: i64) -> Result<Duration, DatabaseWorkerError> {
+    Ok(Duration::from_millis(u64::try_from(value).map_err(
+        |_| {
+            DatabaseWorkerError::LocalState(
+                "challenge database result contained a negative deadline".to_string(),
+            )
+        },
+    )?))
+}
+
+fn bounded_utf8(value: &str, maximum: usize) -> &str {
+    let mut boundary = maximum.min(value.len());
+    while !value.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
+    &value[..boundary]
+}
+
+#[derive(Debug)]
+struct WorkerChallengeSession {
+    session_id: Uuid,
+    instance_id: Uuid,
+    instance_incarnation: Uuid,
+    expected_ingress_uid: u32,
+    authorization: RelayAuthorization,
 }
 
 #[derive(Clone, Debug)]
@@ -1176,6 +1864,7 @@ fn is_fence_loss(error: &DatabaseWorkerError) -> bool {
 // Single-owner synchronous supervisor thread
 // -------------------------------------------------------------------------
 
+#[derive(Clone)]
 struct SupervisorThread {
     commands: std_mpsc::Sender<SupervisorCommand>,
 }
@@ -1260,6 +1949,38 @@ impl SupervisorThread {
         .into_ack()
     }
 
+    async fn pin_challenge_backend(
+        &self,
+        instance_id: Uuid,
+        instance_incarnation: Uuid,
+    ) -> Result<PinnedBackend, DatabaseWorkerError> {
+        let reply = self
+            .request(|reply| SupervisorCommand::PinChallengeBackend {
+                instance_id,
+                instance_incarnation,
+                reply,
+            })
+            .await?;
+        match reply {
+            SupervisorReply::Pinned {
+                pin_id,
+                local_host_port,
+                cancellation,
+            } => Ok(PinnedBackend {
+                pin_id,
+                local_host_port,
+                cancellation,
+                commands: self.commands.clone(),
+            }),
+            SupervisorReply::Transient(detail) | SupervisorReply::Terminal(detail) => {
+                Err(DatabaseWorkerError::LocalState(detail))
+            }
+            other => Err(DatabaseWorkerError::LocalState(format!(
+                "unexpected challenge pin response: {other:?}"
+            ))),
+        }
+    }
+
     async fn stop_all(&self) -> Result<(), DatabaseWorkerError> {
         self.request(|reply| SupervisorCommand::StopAll { reply })
             .await?
@@ -1308,6 +2029,14 @@ enum SupervisorCommand {
         local_instance_id: String,
         reply: oneshot::Sender<SupervisorReply>,
     },
+    PinChallengeBackend {
+        instance_id: Uuid,
+        instance_incarnation: Uuid,
+        reply: oneshot::Sender<SupervisorReply>,
+    },
+    UnpinChallengeBackend {
+        pin_id: Uuid,
+    },
     StopAll {
         reply: oneshot::Sender<SupervisorReply>,
     },
@@ -1324,6 +2053,11 @@ enum SupervisorReply {
     Terminal(String),
     Transient(String),
     Ack,
+    Pinned {
+        pin_id: Uuid,
+        local_host_port: u16,
+        cancellation: watch::Receiver<bool>,
+    },
 }
 
 impl SupervisorReply {
@@ -1344,6 +2078,54 @@ enum SupervisorSignal {
     Event(VmEvent),
 }
 
+struct ChallengePin {
+    local_instance_id: String,
+    cancellation: watch::Sender<bool>,
+}
+
+#[derive(Default)]
+struct ChallengePins {
+    pins: HashMap<Uuid, ChallengePin>,
+    draining: HashSet<String>,
+}
+
+impl ChallengePins {
+    fn cancel_instance(&mut self, local_instance_id: &str) -> usize {
+        self.draining.insert(local_instance_id.to_string());
+        let mut count = 0;
+        for pin in self.pins.values() {
+            if pin.local_instance_id == local_instance_id {
+                let _ = pin.cancellation.send(true);
+                count += 1;
+            }
+        }
+        count
+    }
+
+    fn cancel_all(&mut self) {
+        for pin in self.pins.values() {
+            let _ = pin.cancellation.send(true);
+        }
+    }
+}
+
+struct PinnedBackend {
+    pin_id: Uuid,
+    local_host_port: u16,
+    cancellation: watch::Receiver<bool>,
+    commands: std_mpsc::Sender<SupervisorCommand>,
+}
+
+impl Drop for PinnedBackend {
+    fn drop(&mut self) {
+        let _ = self
+            .commands
+            .send(SupervisorCommand::UnpinChallengeBackend {
+                pin_id: self.pin_id,
+            });
+    }
+}
+
 fn supervisor_thread_loop(
     mut supervisor: VmSupervisor,
     mut bindings: BindingStore,
@@ -1352,10 +2134,16 @@ fn supervisor_thread_loop(
     shutdown: Arc<AtomicBool>,
 ) {
     let mut running = true;
+    let mut challenge_pins = ChallengePins::default();
     while running {
         match commands.recv_timeout(Duration::from_millis(100)) {
             Ok(command) => {
-                running = handle_supervisor_command(&mut supervisor, &mut bindings, command);
+                running = handle_supervisor_command(
+                    &mut supervisor,
+                    &mut bindings,
+                    &mut challenge_pins,
+                    command,
+                );
             }
             Err(std_mpsc::RecvTimeoutError::Timeout) => {}
             Err(std_mpsc::RecvTimeoutError::Disconnected) => break,
@@ -1373,6 +2161,7 @@ fn supervisor_thread_loop(
 fn handle_supervisor_command(
     supervisor: &mut VmSupervisor,
     bindings: &mut BindingStore,
+    challenge_pins: &mut ChallengePins,
     command: SupervisorCommand,
 ) -> bool {
     match command {
@@ -1386,7 +2175,25 @@ fn handle_supervisor_command(
             true
         }
         SupervisorCommand::Cleanup { claim, reply } => {
-            let response = cleanup_on_supervisor(supervisor, bindings, claim);
+            let local_instance_id = claim.local_instance_id();
+            let response = match bindings.get(&local_instance_id) {
+                Some(binding)
+                    if binding.instance_id == claim.instance_id
+                        && binding.instance_incarnation == claim.instance_incarnation =>
+                {
+                    if challenge_pins.cancel_instance(&local_instance_id) > 0 {
+                        match bindings.set_cleanup(&local_instance_id, &claim) {
+                            Ok(()) => SupervisorReply::Pending,
+                            Err(error) => SupervisorReply::Transient(error.to_string()),
+                        }
+                    } else {
+                        cleanup_on_supervisor(supervisor, bindings, claim)
+                    }
+                }
+                _ => SupervisorReply::Transient(
+                    "cleanup targets a different local incarnation".to_string(),
+                ),
+            };
             let _ = reply.send(response);
             true
         }
@@ -1417,6 +2224,7 @@ fn handle_supervisor_command(
             local_instance_id,
             reply,
         } => {
+            challenge_pins.draining.remove(&local_instance_id);
             let response = match bindings.remove(&local_instance_id) {
                 Ok(()) => SupervisorReply::Ack,
                 Err(error) => SupervisorReply::Transient(error.to_string()),
@@ -1424,7 +2232,61 @@ fn handle_supervisor_command(
             let _ = reply.send(response);
             true
         }
+        SupervisorCommand::PinChallengeBackend {
+            instance_id,
+            instance_incarnation,
+            reply,
+        } => {
+            let local_instance_id = format!("vm-{}", instance_id.simple());
+            let response = if challenge_pins.draining.contains(&local_instance_id) {
+                SupervisorReply::Transient("local VM is draining".to_string())
+            } else {
+                let binding = bindings.get(&local_instance_id);
+                let info = supervisor.info(&local_instance_id.clone().into());
+                match (binding, info) {
+                    (Some(binding), Some(info))
+                        if binding.instance_id == instance_id
+                            && binding.instance_incarnation == instance_incarnation
+                            && matches!(binding.state, BindingState::Ready)
+                            && info.alive
+                            && matches!(info.record.state, VmState::Running) =>
+                    {
+                        match binding.local_host_port {
+                            Some(local_host_port) => {
+                                let pin_id = Uuid::new_v4();
+                                let (cancellation, receiver) = watch::channel(false);
+                                challenge_pins.pins.insert(
+                                    pin_id,
+                                    ChallengePin {
+                                        local_instance_id,
+                                        cancellation,
+                                    },
+                                );
+                                SupervisorReply::Pinned {
+                                    pin_id,
+                                    local_host_port,
+                                    cancellation: receiver,
+                                }
+                            }
+                            None => SupervisorReply::Transient(
+                                "ready local VM has no loopback service".to_string(),
+                            ),
+                        }
+                    }
+                    _ => SupervisorReply::Transient(
+                        "authorized VM incarnation is not locally ready".to_string(),
+                    ),
+                }
+            };
+            let _ = reply.send(response);
+            true
+        }
+        SupervisorCommand::UnpinChallengeBackend { pin_id } => {
+            challenge_pins.pins.remove(&pin_id);
+            true
+        }
         SupervisorCommand::StopAll { reply } => {
+            challenge_pins.cancel_all();
             supervisor.shutdown_all();
             let deadline = std::time::Instant::now() + Duration::from_secs(30);
             while std::time::Instant::now() < deadline {
@@ -1443,6 +2305,7 @@ fn handle_supervisor_command(
             true
         }
         SupervisorCommand::Shutdown { reply } => {
+            challenge_pins.cancel_all();
             let _ = reply.send(SupervisorReply::Ack);
             false
         }
@@ -1828,6 +2691,9 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
+    #[cfg(target_os = "linux")]
+    use std::{os::unix::process::CommandExt, process::Command};
+
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
     fn temporary_dir(label: &str) -> PathBuf {
@@ -1959,6 +2825,103 @@ mod tests {
         assert!(validate_ingress_host("192.0.2.10").is_ok());
     }
 
+    #[tokio::test]
+    async fn challenge_socket_matches_the_shared_group_permission_contract() {
+        let root = temporary_dir("challenge-socket");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o750))
+            .expect("protect shared socket directory");
+        let socket = root.join("worker.sock");
+        let listener = bind_challenge_socket(&socket).expect("bind challenge socket");
+        let metadata = fs::symlink_metadata(&socket).expect("socket metadata");
+        assert!(metadata.file_type().is_socket());
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o660);
+        drop(listener);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn challenge_socket_rejects_an_overexposed_parent() {
+        let root = temporary_dir("challenge-socket-open");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o770))
+            .expect("set unsafe directory mode");
+        let error = bind_challenge_socket(&root.join("worker.sock"))
+            .expect_err("group-writable socket directory must fail closed");
+        assert!(error.to_string().contains("owned 0700 or 0750"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn challenge_socket_permission_client_helper() {
+        let Some(path) = std::env::var_os("AINIGMA_SOCKET_PERMISSION_TEST_PATH") else {
+            return;
+        };
+        let result = std::os::unix::net::UnixStream::connect(path);
+        if std::env::var_os("AINIGMA_SOCKET_PERMISSION_TEST_DENIED").is_some() {
+            assert_eq!(
+                result
+                    .expect_err("unrelated identity must be denied")
+                    .kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+        } else {
+            result.expect("shared-group ingress identity must connect");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn challenge_socket_allows_only_the_shared_group_identity() {
+        if unsafe { libc::geteuid() } != 0 {
+            // The Linux container verification runs this as root so it can
+            // exercise two real UIDs. Ordinary developer tests still cover
+            // the exact directory and socket modes above.
+            return;
+        }
+        let root = temporary_dir("challenge-socket-identities");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o750))
+            .expect("protect shared socket directory");
+        let socket = root.join("worker.sock");
+        let listener = bind_challenge_socket(&socket).expect("bind challenge socket");
+        let test_binary = std::env::current_exe().expect("current test binary");
+        let worker_gid = unsafe { libc::getegid() };
+
+        let allowed = Command::new(&test_binary)
+            .args([
+                "--exact",
+                "database_worker::tests::challenge_socket_permission_client_helper",
+                "--nocapture",
+            ])
+            .env("AINIGMA_SOCKET_PERMISSION_TEST_PATH", &socket)
+            .uid(620)
+            .gid(worker_gid)
+            .status()
+            .expect("run shared-group client");
+        assert!(allowed.success());
+        tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .expect("shared-group client was not accepted")
+            .expect("accept shared-group client");
+
+        let unrelated_gid = if worker_gid == 65_534 { 65_533 } else { 65_534 };
+        let denied = Command::new(test_binary)
+            .args([
+                "--exact",
+                "database_worker::tests::challenge_socket_permission_client_helper",
+                "--nocapture",
+            ])
+            .env("AINIGMA_SOCKET_PERMISSION_TEST_PATH", &socket)
+            .env("AINIGMA_SOCKET_PERMISSION_TEST_DENIED", "1")
+            .uid(621)
+            .gid(unrelated_gid)
+            .status()
+            .expect("run unrelated client");
+        assert!(denied.success());
+
+        drop(listener);
+        fs::remove_dir_all(root).ok();
+    }
+
     #[test]
     fn resource_profile_must_fit_the_host_per_vm_capacity() {
         let supervisor = SupervisorConfig::default();
@@ -1969,5 +2932,12 @@ mod tests {
             ..ResourceSpec::default()
         };
         assert!(validate_resource_profile(oversized, &supervisor).is_err());
+
+        let overlay_oversized = ResourceSpec {
+            storage_gib: supervisor.capacity.max_storage_gib,
+            overlay_gib: 1,
+            ..ResourceSpec::default()
+        };
+        assert!(validate_resource_profile(overlay_oversized, &supervisor).is_err());
     }
 }

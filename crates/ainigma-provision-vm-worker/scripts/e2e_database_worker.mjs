@@ -1,6 +1,6 @@
 // Run manually after applying the local declarative schema migration:
 //
-//   node crates/ainigma-provision-vm-worker/scripts/e2e_database_worker.mjs
+//   vp exec node crates/ainigma-provision-vm-worker/scripts/e2e_database_worker.mjs
 //
 // This is intentionally outside `supabase/tests/`: it boots real SmolVMs and
 // needs the host virtualization entitlement. It clones the local Supabase
@@ -228,7 +228,8 @@ try {
   loginCreated = true;
   sql(`
     select private.register_worker_host(
-      '${workerHostId}', '${workerLogin}', 'vm_worker', 'e2e-${run}'
+      '${workerHostId}', '${workerLogin}', 'vm_worker', 'e2e-${run}',
+      (select id from public.courses where offering_key = 'test-course-a-local')
     );
     select private.register_worker_assignment_support(
       '${workerHostId}', 'vm', '1.0.0'

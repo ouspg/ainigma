@@ -86,6 +86,23 @@ impl CapacityBudget {
     /// Validate the budget: a per-VM cap must not exceed the aggregate
     /// total (otherwise no VM could ever be admitted).
     pub fn validate(&self) -> Result<()> {
+        if self.max_vms == 0
+            || self.max_memory_mib == 0
+            || self.max_cpus == 0
+            || self.max_storage_gib == 0
+            || self.total_memory_mib == 0
+            || self.total_cpus == 0
+            || self.total_storage_gib == 0
+        {
+            return Err(WorkerError::InvalidSpec(
+                "capacity: counts and resource limits must be non-zero".to_string(),
+            ));
+        }
+        if self.max_vms > u16::MAX as usize {
+            return Err(WorkerError::InvalidSpec(
+                "capacity: max_vms exceeds the available TCP port range".to_string(),
+            ));
+        }
         if self.max_memory_mib > self.total_memory_mib {
             return Err(WorkerError::InvalidSpec(
                 "capacity: max_memory_mib exceeds total_memory_mib".to_string(),
@@ -139,6 +156,11 @@ pub struct SupervisorConfig {
     /// authoritative for the initial lifetime and the extension quantum;
     /// this is the worker's policy.
     pub max_lifetime: Duration,
+    /// First worker-owned loopback port. Infrastructure assigns disjoint
+    /// ranges when multiple VM workers share one host.
+    pub port_range_start: u16,
+    /// Number of loopback ports reserved for this worker process.
+    pub port_range_size: u16,
 }
 
 impl Default for SupervisorConfig {
@@ -150,6 +172,8 @@ impl Default for SupervisorConfig {
             stop_policy: StopPolicy::default(),
             capacity: CapacityBudget::default(),
             max_lifetime: DEFAULT_MAX_LIFETIME,
+            port_range_start: crate::config::PORT_RANGE_START,
+            port_range_size: crate::config::PORT_RANGE_SIZE,
         }
     }
 }
@@ -233,6 +257,16 @@ impl VmSupervisor {
         store: Box<dyn ManifestStore>,
     ) -> Result<Self> {
         config.capacity.validate()?;
+        if config.port_range_size == 0
+            || config
+                .port_range_start
+                .checked_add(config.port_range_size - 1)
+                .is_none()
+        {
+            return Err(WorkerError::InvalidSpec(
+                "worker port range must be non-empty and fit within TCP ports".to_string(),
+            ));
+        }
         let (ops_tx, ops_rx) = std::sync::mpsc::channel();
         let (registry, events) = match store.load() {
             Ok(records) => (
@@ -251,7 +285,7 @@ impl VmSupervisor {
         };
         // Rebuild the port allocator from the loaded records (a port is
         // held by every record that counts toward capacity).
-        let mut ports = PortAllocator::default();
+        let mut ports = PortAllocator::with_range(config.port_range_start, config.port_range_size);
         for record in registry.values() {
             if record.counts_toward_capacity()
                 && let Some(port) = record.host_port()
@@ -1687,7 +1721,11 @@ impl VmSupervisor {
         if spec.resources.cpus > budget.max_cpus {
             return refuse("per-VM CPU cap exceeded");
         }
-        if spec.resources.storage_gib > budget.max_storage_gib {
+        let requested_storage = spec
+            .resources
+            .storage_gib
+            .saturating_add(spec.resources.overlay_gib);
+        if requested_storage > budget.max_storage_gib {
             return refuse("per-VM storage cap exceeded");
         }
         let memory: u64 = reserved.iter().fold(0, |sum, record| {
@@ -1703,9 +1741,15 @@ impl VmSupervisor {
             return refuse("aggregate host CPU budget exceeded");
         }
         let storage: u64 = reserved.iter().fold(0, |sum, record| {
-            sum.saturating_add(record.spec.resources.storage_gib)
+            sum.saturating_add(
+                record
+                    .spec
+                    .resources
+                    .storage_gib
+                    .saturating_add(record.spec.resources.overlay_gib),
+            )
         });
-        if storage + spec.resources.storage_gib > budget.total_storage_gib {
+        if storage.saturating_add(requested_storage) > budget.total_storage_gib {
             return refuse("aggregate host storage budget exceeded");
         }
         Ok(())
@@ -2123,6 +2167,8 @@ mod tests {
             },
             capacity: CapacityBudget::default(),
             max_lifetime: Duration::from_secs(3 * 3600),
+            port_range_start: crate::config::PORT_RANGE_START,
+            port_range_size: crate::config::PORT_RANGE_SIZE,
         });
         let supervisor = VmSupervisor::new(backend, guards.clone(), config, Box::new(store))
             .expect("a valid config");
@@ -2547,6 +2593,30 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir_a).ok();
         std::fs::remove_dir_all(&dir_b).ok();
+    }
+
+    #[test]
+    fn storage_capacity_includes_the_writable_overlay() {
+        let (backend, _world, _calls) = WorldFakeBackend::new();
+        let config = SupervisorConfig {
+            capacity: CapacityBudget {
+                max_storage_gib: 3,
+                total_storage_gib: 3,
+                ..CapacityBudget::default()
+            },
+            ..SupervisorConfig::default()
+        };
+        let (mut supervisor, _guards) = make_supervisor(backend, Some(config));
+        let (spec, dir) = make_spec("vm-storage-overlay", "assign-a");
+
+        let error = supervisor
+            .start(spec)
+            .expect_err("the 2 GiB disk plus 2 GiB overlay exceed a 3 GiB cap");
+        assert!(
+            matches!(error, WorkerError::CapacityExceeded { .. }),
+            "{error}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -3369,6 +3439,8 @@ mod tests {
             },
             capacity: CapacityBudget::default(),
             max_lifetime: Duration::from_secs(3 * 3600),
+            port_range_start: crate::config::PORT_RANGE_START,
+            port_range_size: crate::config::PORT_RANGE_SIZE,
         };
 
         // The "previous worker": start a VM, extend it, note activity.
@@ -3621,6 +3693,8 @@ mod tests {
                 },
                 capacity: CapacityBudget::default(),
                 max_lifetime: Duration::from_secs(3 * 3600),
+                port_range_start: crate::config::PORT_RANGE_START,
+                port_range_size: crate::config::PORT_RANGE_SIZE,
             },
             Box::new(store),
         )
@@ -3661,6 +3735,8 @@ mod tests {
                 },
                 capacity: CapacityBudget::default(),
                 max_lifetime: Duration::from_secs(3 * 3600),
+                port_range_start: crate::config::PORT_RANGE_START,
+                port_range_size: crate::config::PORT_RANGE_SIZE,
             },
             Box::new(FlakyManifestStore::new(2)),
         )
@@ -3717,6 +3793,8 @@ mod tests {
                 },
                 capacity: CapacityBudget::default(),
                 max_lifetime: Duration::from_secs(3 * 3600),
+                port_range_start: crate::config::PORT_RANGE_START,
+                port_range_size: crate::config::PORT_RANGE_SIZE,
             },
             Box::new(FlakyManifestStore::new(0)),
         )
@@ -3759,6 +3837,8 @@ mod tests {
             },
             capacity: CapacityBudget::default(),
             max_lifetime: Duration::from_secs(3 * 3600),
+            port_range_start: crate::config::PORT_RANGE_START,
+            port_range_size: crate::config::PORT_RANGE_SIZE,
         };
 
         // The "previous worker": start, then issue a stop and die before
@@ -4053,6 +4133,29 @@ mod tests {
                 assert!(matches!(error, WorkerError::InvalidSpec(_)), "{error}");
             }
             Ok(_) => panic!("an invalid budget must be rejected at construction"),
+        }
+    }
+
+    #[test]
+    fn capacity_budget_rejects_zero_capacity() {
+        for capacity in [
+            CapacityBudget {
+                max_vms: 0,
+                ..CapacityBudget::default()
+            },
+            CapacityBudget {
+                total_memory_mib: 0,
+                ..CapacityBudget::default()
+            },
+            CapacityBudget {
+                max_vms: u16::MAX as usize + 1,
+                ..CapacityBudget::default()
+            },
+        ] {
+            let error = capacity
+                .validate()
+                .expect_err("zero capacity must fail closed");
+            assert!(matches!(error, WorkerError::InvalidSpec(_)), "{error}");
         }
     }
 

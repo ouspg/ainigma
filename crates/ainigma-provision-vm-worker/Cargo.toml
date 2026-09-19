@@ -9,6 +9,7 @@ name = "ainigma-provision-vm-worker"
 path = "src/main.rs"
 
 [dependencies]
+ainigma-ingress-worker = { path = "../ainigma-ingress-worker" }
 clap = { version = "4.6", features = ["derive"] }
 ctrlc = { version = "3.5", features = ["termination"] }
 libc = "0.2"
@@ -29,7 +30,7 @@ smolvm-protocol = { git = "https://github.com/smol-machines/smolvm.git", tag = "
 
 thiserror = "2.0"
 tempfile = "3"
-tokio = { version = "1.53", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.53", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v4"] }

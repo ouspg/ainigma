@@ -1,0 +1,42 @@
+[package]
+name = "ainigma-ingress-worker"
+version = "0.1.0"
+edition = "2024"
+description = "Bounded challenge ingress and shared plaintext relay for Ainigma"
+
+[features]
+default = []
+splice-prototype = ["dep:rustix"]
+
+[dependencies]
+base64.workspace = true
+clap = { version = "4.6", features = ["derive"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+sqlx = { version = "0.9.0", default-features = false, features = [
+  "json",
+  "postgres",
+  "runtime-tokio",
+  "tls-rustls",
+  "uuid",
+] }
+thiserror.workspace = true
+tokio = { version = "1.53", features = [
+  "io-util",
+  "macros",
+  "net",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["serde", "v4"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", optional = true, features = ["pipe", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.53", features = ["test-util"] }

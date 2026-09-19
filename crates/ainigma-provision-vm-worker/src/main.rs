@@ -78,8 +78,12 @@ async fn run() -> Result<()> {
 
 /// Service mode: the worker's main loop.
 async fn service() -> Result<()> {
-    let config = WorkerConfig::from_env();
-    let database = DatabaseWorkerConfig::from_env(config.supervisor.clone()).map_err(|error| {
+    let WorkerConfig {
+        host_id,
+        supervisor,
+        ..
+    } = WorkerConfig::from_env();
+    let database = DatabaseWorkerConfig::from_env(supervisor).map_err(|error| {
         WorkerError::DatabaseWorker {
             detail: error.to_string(),
         }
@@ -93,7 +97,7 @@ async fn service() -> Result<()> {
     .map_err(|error| ainigma_provision_vm_worker::WorkerError::SignalHandler(error.to_string()))?;
     println!(
         "worker {id} up; PostgreSQL LISTEN is the primary wake-up, with a durable fallback claim pass; SIGINT/SIGTERM preserves running VMs for recovery",
-        id = config.host_id,
+        id = host_id,
     );
     run_database_worker(database, shutdown)
         .await

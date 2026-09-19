@@ -1,5 +1,5 @@
-//! Worker-owned loopback port allocation over the reserved range
-//! (`40000`–`40099`). One port per running VM's declared service.
+//! Worker-owned loopback port allocation. One port per running VM's declared
+//! service; infrastructure may assign disjoint ranges to colocated workers.
 
 use std::collections::BTreeSet;
 
@@ -26,7 +26,7 @@ impl PortAllocator {
         )
     }
 
-    /// An allocator over an explicit range (tests).
+    /// An allocator over an explicit infrastructure-assigned range.
     pub fn with_range(start: u16, size: u16) -> Self {
         Self {
             start,

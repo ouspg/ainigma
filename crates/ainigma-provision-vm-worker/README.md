@@ -136,10 +136,37 @@ Useful optional settings are `AINIGMA_VM_INGRESS_PORT` (default `31337`),
 `AINIGMA_VM_MAX_INFLIGHT_PROVISIONS` defaults to the host's VM capacity and
 cannot exceed it. It is a VM-admission concurrency limit, not a database pool
 limit.
+`AINIGMA_VM_PORT_RANGE_START` and `AINIGMA_VM_PORT_RANGE_SIZE` select the
+worker-owned loopback range (defaults `40000` and `100`). Infrastructure must
+assign disjoint ranges to worker processes sharing a host.
+
+Host capacity is independently bounded by `AINIGMA_VM_MAX_VMS`, the per-VM
+ceilings `AINIGMA_VM_MAX_CPUS`, `AINIGMA_VM_MAX_MEMORY_MIB`, and
+`AINIGMA_VM_MAX_STORAGE_GIB`, and the aggregate ceilings
+`AINIGMA_VM_TOTAL_CPUS`, `AINIGMA_VM_TOTAL_MEMORY_MIB`, and
+`AINIGMA_VM_TOTAL_STORAGE_GIB`. Deployment configuration must derive these
+from capacity left after host headroom; the built-in library defaults are not a
+claim about any particular host.
 
 `AINIGMA_VM_ARTIFACT_ROOT` is optional: setting it enables the legacy,
 digest-checked `file:///absolute/path.tar` channel below that directory.
 OCI inputs do not need it.
+
+Challenge relay serving is disabled unless `AINIGMA_VM_CHALLENGE_SOCKET` names
+a bounded absolute Unix socket path. When enabled,
+`AINIGMA_VM_EXPECTED_INGRESS_UID` is required and must identify the colocated
+ingress service user; the database registration must contain the same trusted
+peer UID. The socket parent must be owned by the VM worker with exact mode
+`0700` or shared-group mode `0750`; the socket is created as `0660`. The
+ingress and VM worker use the dedicated shared group only for filesystem
+traversal and still authenticate reciprocal process UIDs with Unix peer
+credentials. On macOS, direct developer processes share one account UID, so
+the distinct-UID contract must be verified on Linux.
+`AINIGMA_VM_MAX_INGRESS_SESSIONS` bounds concurrent claimed sessions (default
+`1024`). Challenge claim, renewal, and closure RPCs use a separate bounded
+SQLx pool so ordinary provisioning cannot starve their 30-second authorization
+leases. Cleanup first cancels and drains pinned relay sessions before the VM's
+loopback port can be released or reused.
 
 Normal SIGINT/SIGTERM preserves detached VMs and bindings for a replacement
 worker to recover. Losing the database process-generation fence stops local
@@ -198,7 +225,7 @@ durable cleanup event, and removes its test resources:
     codesign --force --sign - \
       --entitlements vendor/smolvm/smolvm.entitlements \
       target/debug/ainigma-provision-vm-worker
-    node crates/ainigma-provision-vm-worker/scripts/e2e_database_worker.mjs
+    vp exec node crates/ainigma-provision-vm-worker/scripts/e2e_database_worker.mjs
 
 For a database-free local VM check, build the raw-TCP echo image and run the
 example rather than the production worker binary:

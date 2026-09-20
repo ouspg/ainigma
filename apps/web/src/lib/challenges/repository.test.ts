@@ -10,7 +10,8 @@ describe("challenge repository", () => {
   it("keeps course challenge metadata complete, used, and answer-free", () => {
     const courses = new URL("../../../../../courses/", import.meta.url);
     const referenced = new Set<string>();
-    const referencePattern = /\bassignmentKey=["']([^"']+)["']/g;
+    const referencePattern =
+      /<(?:FlagChallenge|MultipartLab)\b[^>]*\bassignmentKey=["']([^"']+)["']/g;
 
     for (const sourcePath of globSync("**/*.mdx", { cwd: courses })) {
       const source = readFileSync(new URL(sourcePath, courses), "utf8");

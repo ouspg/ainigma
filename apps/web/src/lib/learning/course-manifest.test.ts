@@ -130,6 +130,7 @@ describe("course manifest", () => {
     ];
     expect(files?.[0]?.previewHtml).toContain("stackoverflow");
     expect(files?.[0]?.previewHtml).toContain('class="shiki');
+    expect(files?.[0]?.previewHtml).toContain('data-line-numbers="on"');
     expect(files?.[0]?.previewHtml).toContain("--shiki-academic-light");
     expect(files?.[0]?.previewHtml).toContain("&#x3C;");
     expect(files?.[0]?.previewHtml).not.toContain("<script");

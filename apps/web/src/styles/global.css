@@ -480,9 +480,23 @@ a {
 }
 
 .agenda-list,
-.course-list {
+.course-list,
+.course-updates-list {
   border-block-start: var(--border-width) solid var(--color-border);
   border-block-end: var(--border-width) solid var(--color-border);
+}
+
+.course-updates-list > .astryx-list-item {
+  border-block-end: var(--border-width) solid var(--color-border);
+  transition: background-color var(--motion-duration-fast) var(--motion-easing-standard);
+}
+
+.course-updates-list > .astryx-list-item:last-child {
+  border-block-end: 0;
+}
+
+.course-updates-list > .astryx-list-item:hover {
+  background: var(--color-background-muted);
 }
 
 .agenda-icon {
@@ -1010,7 +1024,8 @@ a {
 }
 
 .course-prose pre.astro-code,
-.reading-prose pre.astro-code {
+.reading-prose pre.astro-code,
+.assignment-file-preview > .shiki {
   --code-gutter-width: 2ch;
   --code-gutter-before-divider: var(--spacing-3);
   --code-gutter-after-divider: var(--spacing-4);
@@ -1102,7 +1117,8 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
 /* Keep the divider continuous, like Astryx CodeBlock, instead of repeating it
  * on every highlighted line. */
 .course-prose pre.astro-code::after,
-.reading-prose pre.astro-code::after {
+.reading-prose pre.astro-code::after,
+.assignment-file-preview > .shiki::after {
   display: none;
   position: absolute;
   inset-block: 0;
@@ -1115,17 +1131,20 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
 }
 
 .course-prose pre.astro-code[data-line-numbers="on"]::after,
-.reading-prose pre.astro-code[data-line-numbers="on"]::after {
+.reading-prose pre.astro-code[data-line-numbers="on"]::after,
+.assignment-file-preview > .shiki[data-line-numbers="on"]::after {
   display: block;
 }
 
 .course-prose pre.astro-code .line,
-.reading-prose pre.astro-code .line {
+.reading-prose pre.astro-code .line,
+.assignment-file-preview > .shiki .line {
   counter-increment: code-line;
 }
 
 .course-prose pre.astro-code .line::before,
-.reading-prose pre.astro-code .line::before {
+.reading-prose pre.astro-code .line::before,
+.assignment-file-preview > .shiki .line::before {
   display: none;
   width: var(--code-gutter-width);
   margin-inline-end: calc(
@@ -1138,7 +1157,8 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
 }
 
 .course-prose pre.astro-code[data-line-numbers="on"] .line::before,
-.reading-prose pre.astro-code[data-line-numbers="on"] .line::before {
+.reading-prose pre.astro-code[data-line-numbers="on"] .line::before,
+.assignment-file-preview > .shiki[data-line-numbers="on"] .line::before {
   display: inline-block;
 }
 
@@ -1201,6 +1221,23 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
 
 .assignment-island {
   margin-block: var(--spacing-6);
+}
+
+.challenge-ticket-value,
+.challenge-connection-command {
+  overflow-x: auto;
+  max-width: 100%;
+  padding: var(--spacing-3);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-element);
+  background: var(--color-background-muted);
+  font-family: var(--font-family-code);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.challenge-connection-command {
+  margin: 0;
 }
 
 .course-access-gate {

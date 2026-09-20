@@ -23,7 +23,7 @@ const dateFormatter = new Intl.DateTimeFormat(locale === "fi" ? "fi-FI" : "en-GB
 });
 ---
 
-<List density="compact" hasDividers>
+<List className="course-updates-list" density="compact" hasDividers>
   <Text slot="header" className="visually-hidden">{copy.courseUpdates}</Text>
   {announcements.map((announcement) => {
     const course = courseByOfferingKey.get(announcement.offeringKey);

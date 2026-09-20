@@ -4,6 +4,7 @@ import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
+import { createElement } from "react";
 import { Bell, ChevronRight, Download, Server } from "lucide-react";
 import { getMessages, type Locale } from "../../lib/i18n";
 import { formatActivityTimestamp } from "../../lib/learning/activity";
@@ -26,6 +27,7 @@ const activityIcons = {
 const { activities, courses, locale, olderHref } = Astro.props;
 const copy = getMessages(locale).activity;
 const courseByOfferingKey = new Map(courses.map((course) => [course.offeringKey, course]));
+const emptyStateIcon = createElement(Bell, { size: 22 });
 ---
 
 <HistoryPageLayout title={copy.historyTitle} description={copy.historyDescription}>
@@ -92,7 +94,7 @@ const courseByOfferingKey = new Map(courses.map((course) => [course.offeringKey,
       title={copy.historyEmptyTitle}
       description={copy.historyEmptyDescription}
       headingLevel={2}
-      icon={<Bell size={22} />}
+      icon={emptyStateIcon}
     />
   )}
 </HistoryPageLayout>

@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vite-plus/test";
+import { parseCourseOfferingKey } from "../learning/identifiers";
+import { loadChallengeConnection, revealChallengeTicket, rotateChallengeTicket } from "./client";
+import { challengeConnectionExamples } from "./examples";
+
+const offeringKey = parseCourseOfferingKey("test-course-a-local");
+const assignmentKey = "packet-triage";
+const status = {
+  assignmentId: "70000000-0000-4000-8000-000000000001",
+  assignmentKey,
+  vmState: "ready" as const,
+  connectionHost: "challenge.example.test",
+  connectionPort: 31_337,
+  challengeEnabled: true,
+  maxConcurrentSessions: 2,
+  remainingAdmissions: 5,
+  retryAt: null,
+  sessionDurationSeconds: 900,
+  idleTimeoutSeconds: 120,
+  maxInputBytes: 1_048_576,
+  maxOutputBytes: 1_048_576,
+  lastOutcome: null,
+  lastOutcomeAt: null,
+};
+const ticket = {
+  ticket: `ain1_${"A".repeat(43)}`,
+  generation: 4,
+  createdAt: "2026-09-19T10:00:00Z",
+  rotatedAt: "2026-09-19T11:00:00Z",
+};
+
+function jsonResponse(body: unknown, statusCode = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status: statusCode,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("challenge connection client", () => {
+  it("loads non-secret status through the assignment-scoped endpoint", async () => {
+    let requested = "";
+    const result = await loadChallengeConnection(offeringKey, assignmentKey, async (input) => {
+      requested =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      return jsonResponse({ status });
+    });
+    expect(requested).toBe(
+      "/api/courses/test-course-a-local/challenge-connection?assignmentKey=packet-triage",
+    );
+    expect(result).toEqual({ status });
+  });
+
+  it("reveals and rotates only through explicit same-origin JSON mutations", async () => {
+    const bodies: unknown[] = [];
+    const fetcher = async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (typeof init?.body !== "string") throw new Error("expected a JSON request body");
+      bodies.push(JSON.parse(init.body));
+      return jsonResponse({ ticket });
+    };
+    await expect(revealChallengeTicket(offeringKey, assignmentKey, fetcher)).resolves.toEqual(
+      ticket,
+    );
+    await expect(rotateChallengeTicket(offeringKey, assignmentKey, 4, fetcher)).resolves.toEqual(
+      ticket,
+    );
+    expect(bodies).toEqual([
+      { action: "reveal", assignmentKey },
+      { action: "rotate", assignmentKey, expectedGeneration: 4 },
+    ]);
+  });
+
+  it("keeps ticket material out of every generated command", () => {
+    const commands = challengeConnectionExamples("challenge.example.test", 31_337);
+    for (const example of commands) {
+      expect(example.command).not.toContain(ticket.ticket);
+      expect(example.command).toContain("AINIGMA_TICKET");
+    }
+    expect(commands.find((example) => example.label.startsWith("curl"))?.note).toContain(
+      "backend itself speaks TLS",
+    );
+  });
+});

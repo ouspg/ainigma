@@ -26,7 +26,8 @@ export const fi = {
     loginTitle: "Kirjautuminen | Ainigma",
     loginDescription: "Kirjaudu Ainigma-oppimistilaan.",
     deskTitle: "Oma oppiminen | Ainigma",
-    deskDescription: "Kurssisi, viikoittainen opiskelusuunnitelma ja edistymisesi Ainigmaassa.",
+    deskDescription:
+      "Kurssisi, viikoittainen opiskelusuunnitelma ja edistymisesi Ainigmaassa.",
     activityTitle: "Tapahtumahistoria | Ainigma",
     activityDescription:
       "Luotujen tehtävätiedostojen ja laboratorioympäristöjen valmistumistapahtumat.",
@@ -39,7 +40,8 @@ export const fi = {
   publicHome: {
     signIn: "Kirjaudu",
     unit: "Oulun yliopiston Secure Programming Group (OUSPG)",
-    title: "Kyberturvallisuuden kurssit ja interaktiiviset laboratoriot Oulun yliopistossa",
+    title:
+      "Kyberturvallisuuden kurssit ja interaktiiviset laboratoriot Oulun yliopistossa",
     intro:
       "Tämä sivusto sisältää osallistuvien kyberturvallisuuskurssien kurssimateriaaleja ja interaktiivisia harjoituksia. Henkilökohtaiset tehtävät ja edistyminen ovat ilmoittautuneiden opiskelijoiden käytettävissä kirjautumisen jälkeen.",
     alphaLabel: "Alphaversio",
@@ -77,11 +79,14 @@ export const fi = {
     notFoundTitle: "Sivua ei löytynyt",
     notFoundMessage: "Sivu on ehkä siirretty tai osoite on virheellinen.",
     accessDeniedTitle: "Kurssin käyttöoikeus vaaditaan",
-    accessDeniedMessage: "Tililläsi ei tällä hetkellä ole käyttöoikeutta tälle kurssille.",
+    accessDeniedMessage:
+      "Tililläsi ei tällä hetkellä ole käyttöoikeutta tälle kurssille.",
     unavailableTitle: "Palvelu on tilapäisesti poissa käytöstä",
-    unavailableMessage: "Käyttöoikeuttasi ei voitu tarkistaa. Yritä hetken kuluttua uudelleen.",
+    unavailableMessage:
+      "Käyttöoikeuttasi ei voitu tarkistaa. Yritä hetken kuluttua uudelleen.",
     serverErrorTitle: "Jokin meni vikaan",
-    serverErrorMessage: "Tapahtui odottamaton virhe. Yritä myöhemmin uudelleen.",
+    serverErrorMessage:
+      "Tapahtui odottamaton virhe. Yritä myöhemmin uudelleen.",
     returnHome: "Palaa etusivulle",
   },
   login: {
@@ -91,11 +96,13 @@ export const fi = {
     continue: "Jatka GitHubilla",
     note: "Ainigma käyttää vahvistettua GitHub-identiteettiä kurssioikeuksien tarkistamiseen ja tehtävien yhdistämiseen oikeaan opiskelijaan.",
     localTitle: "Paikallisen kehityksen käyttäjät",
-    localDescription: "Testaa Supabaseen kylvettyä käyttäjää ilman GitHub OAuth -kirjautumista.",
+    localDescription:
+      "Testaa Supabaseen kylvettyä käyttäjää ilman GitHub OAuth -kirjautumista.",
     localNote: "Näkyy vain, kun paikallinen kirjautumistila on käytössä.",
     authError: "GitHub-kirjautumista ei voitu viimeistellä. Yritä uudelleen.",
     startError: "GitHub-kirjautumista ei voitu aloittaa. Yritä uudelleen.",
-    access: "Tarvitsetko käyttöoikeuden? Ota yhteyttä kurssin henkilökuntaan tai tutustu",
+    access:
+      "Tarvitsetko käyttöoikeuden? Ota yhteyttä kurssin henkilökuntaan tai tutustu",
     peppi: "Peppi-oppaaseen",
   },
   navigation: {
@@ -122,10 +129,12 @@ export const fi = {
     trigger: "Tapahtumat",
     triggerUnread: "Tapahtumat, {count} lukematonta kohdetta",
     recent: "Viimeisimmät tapahtumat",
-    recentDescription: "Valmistuneet tehtävätiedostot ja laboratorioympäristöt.",
+    recentDescription:
+      "Valmistuneet tehtävätiedostot ja laboratorioympäristöt.",
     clear: "Tyhjennä viimeisimmät",
     clearError: "Viimeisimpiä tapahtumia ei voitu tyhjentää. Yritä uudelleen.",
-    syncError: "Uusia tapahtumia ei voitu tarkistaa. Päivitä sivu ja yritä uudelleen.",
+    syncError:
+      "Uusia tapahtumia ei voitu tarkistaa. Päivitä sivu ja yritä uudelleen.",
     close: "Sulje tapahtumat",
     historyLink: "Näytä tapahtumahistoria",
     emptyTitle: "Viimeisimmät tapahtumat tyhjennetty",
@@ -186,19 +195,22 @@ export const fi = {
       anonymous: {
         eyebrow: "Interaktiivinen tehtävä",
         title: "Kirjautuminen vaaditaan",
-        description: "Kirjaudu yliopistotunnuksellasi käyttääksesi tätä interaktiivista tehtävää.",
+        description:
+          "Kirjaudu yliopistotunnuksellasi käyttääksesi tätä interaktiivista tehtävää.",
         action: "Kirjaudu jatkaaksesi",
       },
       empty: {
         eyebrow: "Interaktiivinen tehtävä",
         title: "Kurssin käyttöoikeus vaaditaan",
-        description: "Pyydä kurssin käyttöoikeutta ennen interaktiivisten tehtävien aloittamista.",
+        description:
+          "Pyydä kurssin käyttöoikeutta ennen interaktiivisten tehtävien aloittamista.",
         action: "Pyydä kurssin käyttöoikeutta",
       },
       pending: {
         eyebrow: "Interaktiivinen tehtävä",
         title: "Käyttöoikeuspyyntö odottaa",
-        description: "Kurssin henkilökunnan on hyväksyttävä pyyntösi ennen tehtävän avaamista.",
+        description:
+          "Kurssin henkilökunnan on hyväksyttävä pyyntösi ennen tehtävän avaamista.",
         action: "Pyyntö odottaa",
       },
       accepted: {
@@ -213,7 +225,7 @@ export const fi = {
     onThisPage: "Tällä sivulla",
     material: "Oppimateriaali",
     navigation: "Edellinen ja seuraava oppimateriaali",
-    files: "Yhteiset tehtävän tiedostot",
+    files: "Yleiset tehtävän tiedostot",
     closeFile: "Sulje",
     copyFile: "Kopioi koodi",
     copiedFile: "Kopioitu",

@@ -328,6 +328,35 @@ export type Database = {
             | "submitted_for_review"
         }[]
       }
+      get_my_challenge_connection_status: {
+        Args: never
+        Returns: {
+          assignment_id: string
+          assignment_key: string
+          challenge_enabled: boolean
+          connection_host: string
+          connection_port: number
+          idle_timeout_seconds: number
+          last_outcome: string
+          last_outcome_at: string
+          max_concurrent_sessions: number
+          max_input_bytes: number
+          max_output_bytes: number
+          remaining_admissions: number
+          retry_at: string
+          session_duration_seconds: number
+          vm_state: "provisioning" | "ready" | "cleanup_pending" | "stopped"
+        }[]
+      }
+      get_my_challenge_ticket: {
+        Args: never
+        Returns: {
+          created_at: string
+          generation: number
+          rotated_at: string
+          ticket: string
+        }[]
+      }
       get_my_course_progress: {
         Args: { p_offering_key: string }
         Returns: {
@@ -689,6 +718,22 @@ export type Database = {
           submission_id: string
           subpart_key: string
         }[]
+      }
+      rotate_my_challenge_ticket: {
+        Args: { p_expected_generation: number }
+        Returns: {
+          created_at: string
+          generation: number
+          rotated_at: string
+          ticket: string
+        }[]
+      }
+      set_course_enrollment_mode: {
+        Args: {
+          p_enrollment_mode: "approval_required" | "allowlist_auto" | "closed"
+          p_offering_key: string
+        }
+        Returns: "approval_required" | "allowlist_auto" | "closed"
       }
       set_my_assignment_bookmark: {
         Args: {

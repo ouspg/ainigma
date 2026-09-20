@@ -353,6 +353,7 @@ export async function buildCourseFileManifest(
             lang: normalizeShikiLanguage(file.language),
             themes: shikiThemes,
             defaultColor: false,
+            meta: { "data-line-numbers": "on" },
           })
         : undefined;
       const displayLanguage = file.language ?? "Binary";

@@ -360,6 +360,17 @@ export const routes = {
       asAppPath(`/api/courses/${encodeSegment(offeringKey)}/challenge`),
     parseParams: courseOfferingParams,
   }),
+  courseChallengeConnection: defineRoute({
+    kind: "endpoint",
+    pattern: "/api/courses/[offering]/challenge-connection",
+    methods: {
+      GET: routePolicy("authenticatedCourseQuery"),
+      POST: routePolicy("authenticatedCourseMutation"),
+    },
+    path: ({ offeringKey }: { offeringKey: CourseOfferingKey }) =>
+      asAppPath(`/api/courses/${encodeSegment(offeringKey)}/challenge-connection`),
+    parseParams: courseOfferingParams,
+  }),
   courseAsset: defineRoute({
     kind: "endpoint",
     pattern: "/course-assets/[...path]",

@@ -89,6 +89,8 @@ const appearance = readRequestAppearance(Astro.isPrerendered, Astro.cookies);
         applyAppearance(event.newDocument.documentElement);
       });
     </script>
+    <!-- Deferred until the app-wide keyboard shortcut policy is finalized. -->
+    <!-- <script src="../scripts/keybindings.ts" /> -->
     <!-- Disposable font prototype; remove this line and src/scripts/font-prototype.ts. -->
     <script src="../scripts/font-prototype.ts" />
     <meta name="description" content={description} />

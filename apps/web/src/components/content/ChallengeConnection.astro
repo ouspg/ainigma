@@ -1,0 +1,22 @@
+---
+import ChallengeConnectionIsland from "../islands/ChallengeConnectionIsland";
+import CourseInteraction from "./CourseInteraction.astro";
+import { requireRouteContext } from "../../lib/middleware/request-state";
+
+interface Props {
+  assignmentKey: string;
+}
+
+const { assignmentKey } = Astro.props;
+const { offering } = requireRouteContext(Astro.locals.routeContext, "course");
+---
+
+<section class="assignment-island-anchor" data-assignment-key={assignmentKey}>
+  <CourseInteraction offeringKey={offering.offeringKey}>
+    <ChallengeConnectionIsland
+      client:idle
+      {assignmentKey}
+      offeringKey={offering.offeringKey}
+    />
+  </CourseInteraction>
+</section>

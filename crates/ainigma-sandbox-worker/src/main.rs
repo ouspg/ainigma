@@ -1,33 +1,32 @@
-//! The provision-vm worker production entry.
+//! The sandbox worker production entry.
 //!
 //! Service mode (the default): boot → direct PostgreSQL coordinator → one
-//! synchronous `VmSupervisor` thread.  PostgreSQL notifications wake the
+//! synchronous `SandboxSupervisor` thread.  PostgreSQL notifications wake the
 //! coordinator, while fenced RPCs and PGMQ remain the durable authority.
 //!
 //! Read-only subcommands: `list`, `info <instance-id>` (the production
 //! mutation path is the database coordinator; the CLI never mutates).
 //!
 //! The first check in `main` is the `_boot-vm` re-exec delegation — the
-//! boot subprocess is a re-exec of this binary; without it every VM boot
+//! boot subprocess is a re-exec of this binary; without it every sandbox boot
 //! breaks.
 
-use ainigma_provision_vm_worker::{
-    DatabaseWorkerConfig, Result, VmSupervisor, WorkerConfig, WorkerError, run_database_worker,
+use ainigma_sandbox_worker::{
+    DatabaseWorkerConfig, Result, SandboxSupervisor, WorkerConfig, WorkerError, run_database_worker,
 };
 use clap::Parser;
-use std::path::PathBuf;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 
-const ABOUT: &str = "The provision-vm capability worker (service mode)";
+const ABOUT: &str = "The sandbox capability worker (service mode)";
 
 #[derive(Debug, clap::Subcommand)]
 enum Command {
-    /// List the managed VMs (manifest state + a bounded liveness probe).
+    /// List the managed sandboxes (manifest state + a bounded liveness probe).
     List,
-    /// Show one managed VM (record + a bounded liveness probe).
+    /// Show one managed sandbox (record + a bounded liveness probe).
     Info {
         /// The instance id.
         instance_id: String,
@@ -35,7 +34,7 @@ enum Command {
 }
 
 #[derive(Debug, clap::Parser)]
-#[command(name = "ainigma-provision-vm-worker", about = ABOUT)]
+#[command(name = "ainigma-sandbox-worker", about = ABOUT)]
 struct Arguments {
     #[command(subcommand)]
     command: Option<Command>,
@@ -46,9 +45,9 @@ fn main() {
     // SmolVM `_boot-vm` child is the dedicated VMM process; constructing a
     // runtime first can leave extra threads in that process before libkrun
     // enters the hypervisor.
-    if is_boot_subprocess() {
+    if ainigma_sandbox_worker::sandbox::smolvm::is_boot_subprocess() {
         init_logging();
-        if let Err(error) = run_boot_subprocess() {
+        if let Err(error) = ainigma_sandbox_worker::sandbox::smolvm::run_boot_subprocess() {
             eprintln!("Error: {error}");
             std::process::exit(1);
         }
@@ -58,7 +57,7 @@ fn main() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .expect("create Tokio runtime for the VM worker service");
+        .expect("create Tokio runtime for the sandbox worker service");
     if let Err(error) = runtime.block_on(run()) {
         eprintln!("error: {error}");
         std::process::exit(1);
@@ -66,7 +65,9 @@ fn main() {
 }
 
 async fn run() -> Result<()> {
-    smolvm::process::apply_system_data_root(false);
+    if std::env::var("AINIGMA_SANDBOX_RUNTIME").as_deref() != Ok("podman") {
+        ainigma_sandbox_worker::sandbox::smolvm::initialize_process_data_root();
+    }
     init_logging();
     let arguments = Arguments::parse();
     match arguments.command {
@@ -94,9 +95,9 @@ async fn service() -> Result<()> {
     ctrlc::set_handler(move || {
         shutdown_for_handler.store(true, Ordering::SeqCst);
     })
-    .map_err(|error| ainigma_provision_vm_worker::WorkerError::SignalHandler(error.to_string()))?;
+    .map_err(|error| ainigma_sandbox_worker::WorkerError::SignalHandler(error.to_string()))?;
     println!(
-        "worker {id} up; PostgreSQL LISTEN is the primary wake-up, with a durable fallback claim pass; SIGINT/SIGTERM preserves running VMs for recovery",
+        "worker {id} up; PostgreSQL LISTEN is the primary wake-up, with a durable fallback claim pass; SIGINT/SIGTERM preserves running sandboxes for recovery",
         id = host_id,
     );
     run_database_worker(database, shutdown)
@@ -104,16 +105,16 @@ async fn service() -> Result<()> {
         .map_err(|error| WorkerError::DatabaseWorker {
             detail: error.to_string(),
         })?;
-    println!("worker stopped; detached VMs remain recoverable by the next worker process");
+    println!("worker stopped; detached sandboxes remain recoverable by the next worker process");
     Ok(())
 }
 
 /// Read-only: the manifest state + a bounded liveness probe per record.
 fn list() -> Result<()> {
-    let supervisor = VmSupervisor::production()?;
+    let supervisor = SandboxSupervisor::production()?;
     let records = supervisor.list();
     if records.is_empty() {
-        println!("no managed VMs");
+        println!("no managed sandboxes");
         return Ok(());
     }
     for record in &records {
@@ -138,10 +139,10 @@ fn list() -> Result<()> {
 
 /// Read-only: one record + a bounded liveness probe.
 fn info(instance_id: &str) -> Result<()> {
-    let supervisor = VmSupervisor::production()?;
-    let id = ainigma_provision_vm_worker::InstanceId::from(instance_id);
+    let supervisor = SandboxSupervisor::production()?;
+    let id = ainigma_sandbox_worker::InstanceId::from(instance_id);
     let Some(info) = supervisor.info(&id) else {
-        eprintln!("VM {id} was not found in the fleet registry");
+        eprintln!("sandbox {id} was not found in the fleet registry");
         std::process::exit(1);
     };
     let record = &info.record;
@@ -160,17 +161,6 @@ fn info(instance_id: &str) -> Result<()> {
         .unwrap_or_else(|_| "passed".to_string());
     println!("deadline:   {remaining}");
     Ok(())
-}
-
-fn is_boot_subprocess() -> bool {
-    std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("_boot-vm"))
-}
-
-fn run_boot_subprocess() -> smolvm::Result<()> {
-    let config = std::env::args_os()
-        .nth(2)
-        .ok_or_else(|| smolvm::Error::config("boot VM", "missing boot configuration path"))?;
-    smolvm::internal_boot::run(PathBuf::from(config))
 }
 
 fn init_logging() {

@@ -1,9 +1,9 @@
-//! Stop guards (tombstones) for confirmed VM termination.
+//! Stop guards (tombstones) for confirmed sandbox termination.
 //!
 //! After a `stop`/`destroy` is *confirmed* (process dead, loopback port
 //! closed), the worker writes a per-`instance_id` guard file. While the guard
-//! exists, `ProvisionedVm::start` for the same `instance_id` is blocked: a
-//! delayed or duplicate start must not silently recreate a VM that was
+//! exists, `ProvisionedSandbox::start` for the same `instance_id` is blocked: a
+//! delayed or duplicate start must not silently recreate a sandbox that was
 //! intentionally stopped. The guard is removed only by an explicit `clear`
 //! (e.g. a deliberate restart).
 //!
@@ -21,13 +21,13 @@ use std::time::SystemTime;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopGuardReason {
-    /// A confirmed `stop`: the VM is gone, its storage is intact.
+    /// A confirmed `stop`: the sandbox is gone, its storage is intact.
     Stopped,
-    /// A confirmed `destroy`: the VM is gone and its storage was wiped.
+    /// A confirmed `destroy`: the sandbox is gone and its storage was wiped.
     Destroyed,
 }
 
-/// A tombstone recording that a named VM was confirmed stopped/destroyed.
+/// A tombstone recording that a named sandbox was confirmed stopped/destroyed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StopGuard {
     pub instance_id: crate::config::InstanceId,
@@ -47,15 +47,10 @@ pub struct StopGuardStore {
 }
 
 impl Default for StopGuardStore {
-    /// The default store: a worker-owned subdirectory beside SmolVM's VM data
-    /// (`<smolvm cache>/ainigma-vm-worker/stop-guards`). Deliberately outside
-    /// any VM's data directory, so a `destroy`'s storage wipe cannot remove
-    /// the tombstone.
+    /// A worker-owned runtime-neutral directory. Deliberately outside any
+    /// individual sandbox's storage so destroy cannot remove its tombstone.
     fn default() -> Self {
-        let dir = smolvm::agent::vm_cache_root()
-            .parent()
-            .map(|smolvm_root| smolvm_root.join("ainigma-vm-worker").join("stop-guards"))
-            .unwrap_or_else(|| PathBuf::from("/tmp/ainigma-vm-worker/stop-guards"));
+        let dir = crate::sandbox::state_dir().join("stop-guards");
         Self { dir }
     }
 }
@@ -132,7 +127,7 @@ impl StopGuardStore {
 }
 
 /// Guard file names are derived from `instance_id`; reject anything that could
-/// escape the guard directory. `VmSpec::validate` already restricts instance
+/// escape the guard directory. `SandboxSpec::validate` already restricts instance
 /// ids to `[A-Za-z0-9-]`; this is defense in depth for direct store use.
 fn validate_guard_name(instance_id: &str) -> Result<(), io::Error> {
     let valid = !instance_id.is_empty()

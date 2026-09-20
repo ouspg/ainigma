@@ -1,7 +1,7 @@
-use ainigma_provision_vm_worker::{
+use ainigma_sandbox_worker::{
     DEFAULT_CPUS, DEFAULT_LIFETIME, DEFAULT_MEMORY_MIB, DEFAULT_OVERLAY_GIB, DEFAULT_STORAGE_GIB,
-    DEFAULT_WARN_AHEAD, ImageRef, ProvisionedVm, ResourceSpec, Result, ServiceSpec, VmSpec,
-    WorkerError,
+    DEFAULT_WARN_AHEAD, ImageRef, ProvisionedSandbox, ResourceSpec, Result, SandboxSpec,
+    ServiceSpec, WorkerError,
 };
 use clap::Parser;
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "ainigma-provision-vm-worker",
+    name = "ainigma-sandbox-worker",
     about = "Start a named SmolVM from a digest-pinned OCI image or local tar/rootfs"
 )]
 struct Arguments {
@@ -86,9 +86,11 @@ fn run() -> Result<()> {
         .map(parse_service)
         .transpose()?;
 
-    let spec = VmSpec {
-        instance_id: ainigma_provision_vm_worker::InstanceId::new(arguments.instance_id),
-        assignment_id: ainigma_provision_vm_worker::AssignmentId::new(arguments.assignment_id),
+    let spec = SandboxSpec {
+        instance_id: ainigma_sandbox_worker::InstanceId::new(arguments.instance_id),
+        assignment_id: ainigma_sandbox_worker::AssignmentId::new(arguments.assignment_id),
+        runtime: ainigma_sandbox_worker::SandboxRuntime::SmolVm,
+        isolation: ainigma_sandbox_worker::IsolationProfile::Standard,
         image: parse_image_ref(&arguments.image),
         resources: ResourceSpec {
             cpus: arguments.cpus,
@@ -102,12 +104,12 @@ fn run() -> Result<()> {
         warn_ahead: DEFAULT_WARN_AHEAD,
     };
 
-    let vm = ProvisionedVm::start(spec)?;
+    let vm = ProvisionedSandbox::start(spec)?;
     println!("VM {} is ready.", vm.instance_id());
     if let Some(host_port) = vm.host_port() {
         println!("Guest service mapped to loopback 127.0.0.1:{host_port}");
     }
-    if vm.reused_existing_vm() {
+    if vm.reused_existing_sandbox() {
         println!("The existing named VM was reused.");
     }
 
@@ -122,7 +124,7 @@ fn run() -> Result<()> {
     ctrlc::set_handler(move || {
         interrupted_for_handler.store(true, Ordering::SeqCst);
     })
-    .map_err(|error| ainigma_provision_vm_worker::WorkerError::SignalHandler(error.to_string()))?;
+    .map_err(|error| ainigma_sandbox_worker::WorkerError::SignalHandler(error.to_string()))?;
 
     let deadline = Instant::now() + lifetime;
     while !interrupted.load(Ordering::SeqCst) && Instant::now() < deadline {
@@ -173,7 +175,7 @@ fn parse_image_ref(image: &str) -> ImageRef {
 }
 
 /// Parse a `--service GUEST_PORT:HOST_PORT` value into a `ServiceSpec`. The
-/// host-port range is enforced by `VmSpec::validate`, not here.
+/// host-port range is enforced by `SandboxSpec::validate`, not here.
 fn parse_service(spec: &str) -> Result<ServiceSpec> {
     let (guest, host) = spec.split_once(':').ok_or_else(|| {
         WorkerError::InvalidSpec(format!(
@@ -230,7 +232,7 @@ mod tests {
 
     #[test]
     fn parse_service_rejects_out_of_range_host_port_at_spec_level() {
-        // Parsing accepts any u16; the reserved-range check lives in VmSpec::validate.
+        // Parsing accepts any u16; the reserved-range check lives in SandboxSpec::validate.
         let spec = parse_service("31337:9999").expect("parse accepts any u16");
         assert_eq!(spec.host_port, Some(9999));
     }

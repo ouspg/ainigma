@@ -3,7 +3,7 @@
 /// and a transparent serde representation (a plain string on the wire, so
 /// the manifest/pgmq payload shape is unchanged). The wrapper does not
 /// validate; validation stays at the fail-closed point (e.g.
-/// `VmSpec::validate` → smolvm's name check). One macro so every string
+/// `SandboxSpec::validate` → smolvm's name check). One macro so every string
 /// identity has identical behavior and cannot drift.
 macro_rules! string_newtype {
     ($name:ident, $doc:expr) => {
@@ -54,6 +54,7 @@ mod image;
 mod lifecycle;
 mod manifest;
 mod port_allocator;
+pub mod sandbox;
 mod stop_guard;
 mod supervisor;
 mod worker;
@@ -61,8 +62,8 @@ mod worker;
 pub use config::{
     AssignmentId, DEFAULT_CPUS, DEFAULT_LIFETIME, DEFAULT_MAX_LIFETIME, DEFAULT_MEMORY_MIB,
     DEFAULT_OVERLAY_GIB, DEFAULT_STORAGE_GIB, DEFAULT_WARN_AHEAD, ImageRef, InstanceId,
-    PORT_RANGE_SIZE, PORT_RANGE_START, ResolvedImage, ResourceSpec, ServiceSpec, VmSpec,
-    is_in_port_range,
+    IsolationProfile, PORT_RANGE_SIZE, PORT_RANGE_START, ResourceSpec, SandboxRuntime, SandboxSpec,
+    ServiceSpec, is_in_port_range,
 };
 pub use database_worker::{
     ASSIGNMENT_WORK_NOTIFICATION_CHANNEL, DatabaseWorkerConfig, DatabaseWorkerError,
@@ -70,17 +71,17 @@ pub use database_worker::{
 };
 pub use error::{Result, WorkerError};
 pub use fleet::{
-    CleanupState, RecoveryReport, StopReason, StoppingInfo, VmEvent, VmInfo, VmRecord, VmState,
+    CleanupState, RecoveryReport, SandboxEvent, SandboxInfo, SandboxRecord, SandboxState,
+    StopReason, StoppingInfo,
 };
-pub use image::ImageLaunch;
 pub use lifecycle::{
-    ProvisionedVm, SmolVmBackend, StopPolicy, VmBackend, VmClient, VmInstance, confirm_stop,
-    confirm_termination, is_pid_alive, kill_pid,
+    ProvisionedSandbox, StopPolicy, confirm_stop, confirm_termination, is_pid_alive, kill_pid,
 };
 pub use manifest::{JsonFileManifestStore, ManifestStore};
 pub use port_allocator::PortAllocator;
+pub use sandbox::{PodmanBackend, SandboxBackend, SandboxInstance, SmolVmBackend, backend_for};
 pub use stop_guard::{StopGuard, StopGuardReason, StopGuardStore};
-pub use supervisor::{CapacityBudget, SupervisorConfig, VmSupervisor};
+pub use supervisor::{CapacityBudget, SandboxSupervisor, SupervisorConfig};
 pub use worker::{
     CommandId, CommandOutcome, CommandSource, HostId, InMemoryCommandSource, NoCommandSource,
     NoopStateSink, ReceivedCommand, StateSink, WorkerCommand, WorkerConfig, drain_shutdown,

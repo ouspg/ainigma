@@ -1,25 +1,25 @@
 //! The fleet data model: records, states, events, and the recovery report.
 //!
 //! Execution state (running/stopped/died/failed) is tracked **separately**
-//! from cleanup state (storage removed), per the plan: a stopped VM with
+//! from cleanup state (storage removed), per the plan: a stopped sandbox with
 //! intact storage can be restarted in place; a destroyed one cannot.
 
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime};
 
-/// The execution state of a VM resource.
+/// The execution state of a sandbox resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum VmState {
+pub enum SandboxState {
     /// A start is in flight (the provisioning thread is running).
     Starting,
-    /// The VM is running and (if a service is declared) was verified ready.
+    /// The sandbox is running and (if a service is declared) was verified ready.
     Running,
     /// A stop is in flight (the stop thread is killing/confirming).
     Stopping,
     /// Stopped by a confirmed `stop` (or `tick`/`shutdown`). Storage intact.
     Stopped,
-    /// The VM process died (VMM crash / external kill). Kept reserved.
+    /// The sandbox process died (VMM crash / external kill). Kept reserved.
     Died,
     /// A start failed (provisioning timeout, boot failure, ...).
     Failed,
@@ -32,7 +32,7 @@ pub enum VmState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoppingInfo {
     /// The state the stop was issued from (`Running` or `Died`).
-    pub from: VmState,
+    pub from: SandboxState,
     /// When the stop op was issued.
     pub issued_at: SystemTime,
     /// Why the stop was issued (the event reason; also decides whether the
@@ -42,18 +42,18 @@ pub struct StoppingInfo {
     pub wipe: bool,
 }
 
-/// The cleanup state of a VM resource — tracked separately from the
+/// The cleanup state of a sandbox resource — tracked separately from the
 /// execution state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CleanupState {
-    /// The VM's storage (data directory) is intact.
+    /// The sandbox's storage (data directory) is intact.
     Intact,
-    /// The VM's storage was wiped by a confirmed `destroy`.
+    /// The sandbox's storage was wiped by a confirmed `destroy`.
     Removed,
 }
 
-/// Why a VM left the running state.
+/// Why a sandbox left the running state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
@@ -61,13 +61,13 @@ pub enum StopReason {
     Stopped,
     /// An explicit `destroy`.
     Destroyed,
-    /// The per-VM lifetime bound expired (`tick`).
+    /// The per-sandbox lifetime bound expired (`tick`).
     LifetimeExpired,
     /// The inactivity bound expired (`tick`).
     Inactive,
     /// Assignment-wide teardown (`terminate_assignment`).
     AssignmentTerminated,
-    /// The VM process died.
+    /// The sandbox process died.
     Died,
     /// A start failed.
     Failed,
@@ -75,22 +75,22 @@ pub enum StopReason {
     ShutdownAll,
 }
 
-/// A fleet-registry entry: one managed VM resource.
+/// A fleet-registry entry: one managed sandbox resource.
 ///
-/// The full `VmSpec` is retained so the supervisor can re-attach by name
+/// The full `SandboxSpec` is retained so the supervisor can re-attach by name
 /// (stop/destroy/probe) without any other state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VmRecord {
-    /// The spec the VM was started with (identity, image, resources, service,
+pub struct SandboxRecord {
+    /// The spec the sandbox was started with (identity, image, resources, service,
     /// lifetime).
-    pub spec: crate::config::VmSpec,
+    pub spec: crate::config::SandboxSpec,
     /// Resource incarnation: 1 for the first start, incremented by each
     /// `restart`, so old cleanup can never target a replacement.
     pub incarnation: u64,
-    pub state: VmState,
+    pub state: SandboxState,
     /// Set while a stop op is in flight (the pre-stop state + issue time).
     pub stopping: Option<StoppingInfo>,
-    /// Set when the VM left the running state.
+    /// Set when the sandbox left the running state.
     pub stop_reason: Option<StopReason>,
     pub cleanup: CleanupState,
     /// When this incarnation was started.
@@ -101,7 +101,7 @@ pub struct VmRecord {
     /// the boot is spawned; cleared when the start resolves). A worker
     /// restart mid-provisioning orphans the boot (it survives the worker's
     /// death, reparented to init, and may still be booting) — `recover()`
-    /// kills it so a late boot cannot start an untracked VM on a released
+    /// kills it so a late boot cannot start an untracked sandbox on a released
     /// port.
     #[serde(default)]
     pub boot_pid: Option<u32>,
@@ -116,14 +116,14 @@ pub struct VmRecord {
     pub warned_for: Option<SystemTime>,
 }
 
-impl VmRecord {
-    /// A fresh record for a just-started (ready) VM.
-    pub fn new_running(spec: crate::config::VmSpec, incarnation: u64) -> Self {
+impl SandboxRecord {
+    /// A fresh record for a just-started (ready) sandbox.
+    pub fn new_running(spec: crate::config::SandboxSpec, incarnation: u64) -> Self {
         let now = SystemTime::now();
         Self {
             spec,
             incarnation,
-            state: VmState::Running,
+            state: SandboxState::Running,
             stopping: None,
             stop_reason: None,
             cleanup: CleanupState::Intact,
@@ -151,7 +151,7 @@ impl VmRecord {
             .and_then(|service| service.host_port)
     }
 
-    /// The per-VM lifetime bound.
+    /// The per-sandbox lifetime bound.
     pub fn lifetime(&self) -> Duration {
         self.spec.lifetime
     }
@@ -166,29 +166,32 @@ impl VmRecord {
     }
 
     /// Whether this record counts against the host capacity budget:
-    /// running VMs, in-flight starts/stops, and dead-but-not-cleaned-up
-    /// VMs (kept reserved).
+    /// running sandboxes, in-flight starts/stops, and dead-but-not-cleaned-up
+    /// sandboxes (kept reserved).
     pub fn counts_toward_capacity(&self) -> bool {
         matches!(
             self.state,
-            VmState::Starting | VmState::Running | VmState::Stopping | VmState::Died
+            SandboxState::Starting
+                | SandboxState::Running
+                | SandboxState::Stopping
+                | SandboxState::Died
         )
     }
 }
 
 /// A registry entry plus a live liveness probe.
 #[derive(Debug, Clone)]
-pub struct VmInfo {
-    pub record: VmRecord,
-    /// Whether the VM's process is alive (the pid file's process, after
+pub struct SandboxInfo {
+    pub record: SandboxRecord,
+    /// Whether the sandbox's process is alive (the pid file's process, after
     /// reaping — even if the guest agent is busy/unreachable).
     pub alive: bool,
 }
 
 /// Fleet events, emitted by control operations and `tick()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum VmEvent {
-    /// A start completed and the VM is ready.
+pub enum SandboxEvent {
+    /// A start completed and the sandbox is ready.
     Started {
         instance_id: crate::config::InstanceId,
         incarnation: u64,
@@ -203,7 +206,7 @@ pub enum VmEvent {
         instance_id: crate::config::InstanceId,
         reason: StopReason,
     },
-    /// A dead VM was detected (liveness observation).
+    /// A dead sandbox was detected (liveness observation).
     Died {
         instance_id: crate::config::InstanceId,
     },
@@ -223,11 +226,11 @@ pub enum VmEvent {
         instance_id: crate::config::InstanceId,
         error: String,
     },
-    /// A `recover()` re-adopted a running VM that was in the registry.
+    /// A `recover()` re-adopted a running sandbox that was in the registry.
     Readopted {
         instance_id: crate::config::InstanceId,
     },
-    /// A `recover()` found a running VM not in the registry (quarantined:
+    /// A `recover()` found a running sandbox not in the registry (quarantined:
     /// reported, left untouched).
     Quarantined {
         instance_id: crate::config::InstanceId,
@@ -261,25 +264,27 @@ pub enum VmEvent {
 /// The outcome of `recover()`.
 #[derive(Debug, Clone, Default)]
 pub struct RecoveryReport {
-    /// Registry entries whose VM is running (re-adopted).
+    /// Registry entries whose sandbox is running (re-adopted).
     pub readopted: Vec<crate::config::InstanceId>,
-    /// VMs found running but not in the registry (quarantined — left
+    /// sandboxes found running but not in the registry (quarantined — left
     /// untouched, unrelated host resources included).
     pub quarantined: Vec<crate::config::InstanceId>,
-    /// Registry entries whose VM process is gone (confirmed, marked `Died`).
+    /// Registry entries whose sandbox process is gone (confirmed, marked `Died`).
     pub confirmed_gone: Vec<crate::config::InstanceId>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{ImageRef, ResourceSpec, VmSpec};
+    use crate::config::{ImageRef, ResourceSpec, SandboxSpec};
     use std::path::PathBuf;
 
-    fn spec(id: &str, assignment: &str) -> VmSpec {
-        VmSpec {
+    fn spec(id: &str, assignment: &str) -> SandboxSpec {
+        SandboxSpec {
             instance_id: crate::config::InstanceId::from(id),
             assignment_id: crate::config::AssignmentId::from(assignment),
+            runtime: crate::SandboxRuntime::SmolVm,
+            isolation: crate::IsolationProfile::Standard,
             image: ImageRef::RootfsDir(PathBuf::from("/tmp/rootfs")),
             resources: ResourceSpec::default(),
             service: None,
@@ -290,13 +295,13 @@ mod tests {
 
     #[test]
     fn record_serde_roundtrip() {
-        let record = VmRecord::new_running(spec("vm-serde", "assign-serde"), 2);
+        let record = SandboxRecord::new_running(spec("vm-serde", "assign-serde"), 2);
         let json = serde_json::to_string(&record).expect("serialize");
-        let back: VmRecord = serde_json::from_str(&json).expect("deserialize");
+        let back: SandboxRecord = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(back.instance_id().as_str(), "vm-serde");
         assert_eq!(back.assignment_id().as_str(), "assign-serde");
         assert_eq!(back.incarnation, 2);
-        assert_eq!(back.state, VmState::Running);
+        assert_eq!(back.state, SandboxState::Running);
         assert_eq!(back.cleanup, CleanupState::Intact);
         assert_eq!(back.stop_reason, None);
         assert_eq!(back.lifetime(), Duration::from_secs(60));
@@ -304,23 +309,23 @@ mod tests {
 
     #[test]
     fn capacity_counting_per_state() {
-        let mut record = VmRecord::new_running(spec("vm-cap", "assign-cap"), 1);
+        let mut record = SandboxRecord::new_running(spec("vm-cap", "assign-cap"), 1);
         assert!(record.counts_toward_capacity(), "running counts");
-        record.state = VmState::Starting;
+        record.state = SandboxState::Starting;
         assert!(
             record.counts_toward_capacity(),
             "starting counts (resources committed)"
         );
-        record.state = VmState::Stopping;
+        record.state = SandboxState::Stopping;
         assert!(
             record.counts_toward_capacity(),
             "stopping counts (still running until confirmed)"
         );
-        record.state = VmState::Died;
+        record.state = SandboxState::Died;
         assert!(record.counts_toward_capacity(), "died stays reserved");
-        record.state = VmState::Stopped;
+        record.state = SandboxState::Stopped;
         assert!(!record.counts_toward_capacity(), "stopped releases");
-        record.state = VmState::Failed;
+        record.state = SandboxState::Failed;
         assert!(!record.counts_toward_capacity(), "failed releases");
     }
 }

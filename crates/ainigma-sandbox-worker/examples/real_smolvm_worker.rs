@@ -1,4 +1,4 @@
-//! The real-VM worker pass (Phase 5): the worker's main loop with the
+//! The real-sandbox worker pass (Phase 5): the worker's main loop with the
 //! real backend, in two phases that simulate a worker crash.
 //!
 //! Phase `provision`: `run_worker` (the real loop) with an
@@ -14,12 +14,12 @@
 //! stop guards.
 //!
 //! Run:
-//!     real_vm_worker <image.tar> provision
-//!     real_vm_worker <image.tar> recover-drain
+//!     real_smolvm_worker <image.tar> provision
+//!     real_smolvm_worker <image.tar> recover-drain
 
-use ainigma_provision_vm_worker::{
-    InMemoryCommandSource, NoopStateSink, SupervisorConfig, VmBackend, VmSupervisor, WorkerCommand,
-    drain_shutdown, run_worker,
+use ainigma_sandbox_worker::{
+    InMemoryCommandSource, IsolationProfile, NoopStateSink, SandboxBackend, SandboxRuntime,
+    SandboxSupervisor, SupervisorConfig, WorkerCommand, drain_shutdown, run_worker,
 };
 use std::sync::{
     Arc,
@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let image = std::path::PathBuf::from(
         args.get(1)
             .cloned()
-            .unwrap_or_else(|| "crates/ainigma-provision-vm-worker/demo-image.tar".to_string()),
+            .unwrap_or_else(|| "crates/ainigma-sandbox-worker/demo-image.tar".to_string()),
     );
     let phase = args
         .get(2)
@@ -51,12 +51,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| "provision".to_string());
     assert!(image.exists(), "image not found: {}", image.display());
 
-    let spec = |id: &str, port: Option<u16>| ainigma_provision_vm_worker::VmSpec {
-        instance_id: ainigma_provision_vm_worker::InstanceId::from(id),
-        assignment_id: ainigma_provision_vm_worker::AssignmentId::from("worker-pass"),
-        image: ainigma_provision_vm_worker::ImageRef::Tar(image.clone()),
+    let spec = |id: &str, port: Option<u16>| ainigma_sandbox_worker::SandboxSpec {
+        instance_id: ainigma_sandbox_worker::InstanceId::from(id),
+        assignment_id: ainigma_sandbox_worker::AssignmentId::from("worker-pass"),
+        runtime: SandboxRuntime::SmolVm,
+        isolation: IsolationProfile::Standard,
+        image: ainigma_sandbox_worker::ImageRef::Tar(image.clone()),
         resources: Default::default(),
-        service: port.map(|host_port| ainigma_provision_vm_worker::ServiceSpec {
+        service: port.map(|host_port| ainigma_sandbox_worker::ServiceSpec {
             guest_port: 31337,
             host_port: Some(host_port),
         }),
@@ -67,9 +69,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match phase.as_str() {
         "provision" => {
             println!("phase 1: the worker loop provisions two real VMs ...");
-            let supervisor = VmSupervisor::new(
-                Arc::new(ainigma_provision_vm_worker::SmolVmBackend),
-                ainigma_provision_vm_worker::StopGuardStore::default(),
+            let supervisor = SandboxSupervisor::new(
+                Arc::new(ainigma_sandbox_worker::SmolVmBackend),
+                ainigma_sandbox_worker::StopGuardStore::default(),
                 SupervisorConfig {
                     // A cold boot of the demo image takes ~2 min on this
                     // host; the default 120 s backstop would fail a
@@ -78,8 +80,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     provisioning_timeout: Duration::from_secs(300),
                     ..SupervisorConfig::default()
                 },
-                Box::new(ainigma_provision_vm_worker::JsonFileManifestStore::new(
-                    ainigma_provision_vm_worker::JsonFileManifestStore::default_path(),
+                Box::new(ainigma_sandbox_worker::JsonFileManifestStore::new(
+                    ainigma_sandbox_worker::JsonFileManifestStore::default_path(),
                 )),
             )
             .expect("supervisor");
@@ -87,7 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             supervisor.recover().expect("recover");
 
             let source = InMemoryCommandSource::new();
-            let config = ainigma_provision_vm_worker::WorkerConfig {
+            let config = ainigma_sandbox_worker::WorkerConfig {
                 tick_interval: Duration::from_millis(200),
                 ..Default::default()
             };
@@ -114,7 +116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             // Wait for both to be Running (probe the host directly —
             // the host is the source of truth for what is running).
-            let backend = ainigma_provision_vm_worker::SmolVmBackend;
+            let backend = ainigma_sandbox_worker::SmolVmBackend;
             let deadline = Instant::now() + Duration::from_secs(300);
             loop {
                 let a = vm_alive(&backend, &spec("worker-a", Some(40000)));
@@ -137,20 +139,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         "recover-drain" => {
             println!("phase 2: worker restart — recover() + graceful drain ...");
-            let mut supervisor = VmSupervisor::new(
-                Arc::new(ainigma_provision_vm_worker::SmolVmBackend),
-                ainigma_provision_vm_worker::StopGuardStore::default(),
+            let mut supervisor = SandboxSupervisor::new(
+                Arc::new(ainigma_sandbox_worker::SmolVmBackend),
+                ainigma_sandbox_worker::StopGuardStore::default(),
                 SupervisorConfig {
                     provisioning_timeout: Duration::from_secs(300),
                     ..SupervisorConfig::default()
                 },
-                Box::new(ainigma_provision_vm_worker::JsonFileManifestStore::new(
-                    ainigma_provision_vm_worker::JsonFileManifestStore::default_path(),
+                Box::new(ainigma_sandbox_worker::JsonFileManifestStore::new(
+                    ainigma_sandbox_worker::JsonFileManifestStore::default_path(),
                 )),
             )
             .expect("supervisor");
             let report = supervisor.recover().expect("recover");
-            let id = |s: &str| ainigma_provision_vm_worker::InstanceId::from(s);
+            let id = |s: &str| ainigma_sandbox_worker::InstanceId::from(s);
             assert!(
                 report.readopted.contains(&id("worker-a"))
                     && report.readopted.contains(&id("worker-b")),
@@ -170,7 +172,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .expect("record");
                 assert_eq!(
                     record.state,
-                    ainigma_provision_vm_worker::VmState::Stopped,
+                    ainigma_sandbox_worker::SandboxState::Stopped,
                     "{id} drained to a confirmed stop"
                 );
             }
@@ -185,8 +187,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// Probe the host for a named VM (the host is the source of truth for
 /// what is running — not the manifest, which may lag the in-loop state).
 fn vm_alive(
-    backend: &ainigma_provision_vm_worker::SmolVmBackend,
-    spec: &ainigma_provision_vm_worker::VmSpec,
+    backend: &ainigma_sandbox_worker::SmolVmBackend,
+    spec: &ainigma_sandbox_worker::SandboxSpec,
 ) -> bool {
     match backend.attach(spec) {
         Ok(instance) => {

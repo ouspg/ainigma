@@ -1,15 +1,15 @@
-//! Manual real-VM verification of the `VmSupervisor` fleet manager.
+//! Manual real-VM verification of the `SandboxSupervisor` fleet manager.
 //!
 //! This is a verification tool, **not part of the production build** — it is
 //! an example, never shipped, and must be run explicitly. The binary must be
 //! codesigned with the Hypervisor entitlement first (see the crate README):
 //!
 //! ```sh
-//! cargo build -p ainigma-provision-vm-worker --example real_vm_fleet
+//! cargo build -p ainigma-sandbox-worker --example real_smolvm_fleet
 //! codesign --force --sign - --entitlements vendor/smolvm/smolvm.entitlements \
-//!     target/debug/real_vm_fleet
+//!     target/debug/real_smolvm_fleet
 //! SMOLVM_LIB_DIR=$PWD/vendor/smolvm/lib \
-//!     ./target/debug/real_vm_fleet crates/ainigma-provision-vm-worker/demo-image.tar
+//!     ./target/debug/real_smolvm_fleet crates/ainigma-sandbox-worker/demo-image.tar
 //! ```
 //!
 //! Scenario:
@@ -34,15 +34,18 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ainigma_provision_vm_worker::{
-    AssignmentId, ImageRef, InstanceId, JsonFileManifestStore, ResourceSpec, ServiceSpec,
-    SmolVmBackend, StopGuardStore, SupervisorConfig, VmSpec, VmState, VmSupervisor,
+use ainigma_sandbox_worker::{
+    AssignmentId, ImageRef, InstanceId, IsolationProfile, JsonFileManifestStore, ResourceSpec,
+    SandboxRuntime, SandboxSpec, SandboxState, SandboxSupervisor, ServiceSpec, SmolVmBackend,
+    StopGuardStore, SupervisorConfig,
 };
 
-fn spec(id: &str, image: &Path, host_port: u16) -> VmSpec {
-    VmSpec {
+fn spec(id: &str, image: &Path, host_port: u16) -> SandboxSpec {
+    SandboxSpec {
         instance_id: InstanceId::from(id),
         assignment_id: AssignmentId::from("fleet-demo"),
+        runtime: SandboxRuntime::SmolVm,
+        isolation: IsolationProfile::Standard,
         image: ImageRef::Tar(image.to_path_buf()),
         resources: ResourceSpec::default(),
         service: Some(ServiceSpec {
@@ -85,7 +88,7 @@ fn kill_vm_process(name: &str) -> Result<(), Box<dyn std::error::Error>> {
 /// equivalent of the test helper; the worker loop would call
 /// `poll_start_completions` continuously).
 fn wait_until_resolved(
-    supervisor: &mut VmSupervisor,
+    supervisor: &mut SandboxSupervisor,
     ids: &[&str],
 ) -> Result<(), Box<dyn std::error::Error>> {
     for _ in 0..600 {
@@ -96,8 +99,8 @@ fn wait_until_resolved(
                 .into_iter()
                 .find(|record| record.instance_id().as_str() == *id)
                 .map(|record| {
-                    record.state != VmState::Starting
-                        && record.state != ainigma_provision_vm_worker::VmState::Stopping
+                    record.state != SandboxState::Starting
+                        && record.state != ainigma_sandbox_worker::SandboxState::Stopping
                 })
                 .unwrap_or(false)
         });
@@ -124,13 +127,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let image = std::path::PathBuf::from(
         std::env::args()
             .nth(1)
-            .unwrap_or_else(|| "crates/ainigma-provision-vm-worker/demo-image.tar".to_string()),
+            .unwrap_or_else(|| "crates/ainigma-sandbox-worker/demo-image.tar".to_string()),
     );
     assert!(image.exists(), "image not found: {}", image.display());
 
     let guards = StopGuardStore::default();
-    let make_supervisor = || -> Result<VmSupervisor, ainigma_provision_vm_worker::WorkerError> {
-        VmSupervisor::new(
+    let make_supervisor = || -> Result<SandboxSupervisor, ainigma_sandbox_worker::WorkerError> {
+        SandboxSupervisor::new(
             Arc::new(SmolVmBackend),
             guards.clone(),
             SupervisorConfig::default(),
@@ -154,7 +157,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|record| record.state);
         if matches!(
             recorded,
-            Some(VmState::Stopped | VmState::Failed | VmState::Died)
+            Some(SandboxState::Stopped | SandboxState::Failed | SandboxState::Died)
         ) {
             let id = InstanceId::from(id);
             supervisor.restart(&id)?;
@@ -209,7 +212,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(
         events.iter().any(|event| matches!(
             event,
-            ainigma_provision_vm_worker::VmEvent::Died { instance_id }
+            ainigma_sandbox_worker::SandboxEvent::Died { instance_id }
                 if instance_id.as_str() == "fleet-b"
         )),
         "tick reports B dead: {events:?}"
@@ -219,7 +222,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .into_iter()
         .find(|record| record.instance_id().as_str() == "fleet-b")
         .unwrap();
-    assert_eq!(record.state, VmState::Died);
+    assert_eq!(record.state, SandboxState::Died);
     assert!(record.counts_toward_capacity(), "Died stays reserved");
     println!("   tick(): B = Died, kept reserved");
 
@@ -275,7 +278,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(
         matches!(
             error,
-            ainigma_provision_vm_worker::WorkerError::VmUnavailable { .. }
+            ainigma_sandbox_worker::WorkerError::SandboxUnavailable { .. }
         ),
         "{error}"
     );
@@ -320,7 +323,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(
         events.iter().any(|event| matches!(
             event,
-            ainigma_provision_vm_worker::VmEvent::Stopped { instance_id, .. }
+            ainigma_sandbox_worker::SandboxEvent::Stopped { instance_id, .. }
                 if instance_id.as_str() == "fleet-a"
         )),
         "shutdown_all stops A: {events:?}"

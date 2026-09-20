@@ -259,15 +259,6 @@ fn foreign_container_is_never_reused_or_removed() {
     assert_eq!(state.read_only.len(), 2);
 }
 
-#[test]
-fn command_timeout_kills_and_reaps_the_child() {
-    let mut command = Command::new("/bin/sleep");
-    command.arg("10");
-    let start = Instant::now();
-    assert!(run_command(command, Duration::from_millis(50)).is_err());
-    assert!(start.elapsed() < Duration::from_secs(2));
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires local Podman, mount privileges, and AINIGMA_PODMAN_TEST_IMAGE pinned by digest"]

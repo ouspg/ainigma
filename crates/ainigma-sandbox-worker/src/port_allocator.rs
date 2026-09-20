@@ -1,4 +1,4 @@
-//! Worker-owned loopback port allocation. One port per running VM's declared
+//! Worker-owned loopback port allocation. One port per running sandbox's declared
 //! service; infrastructure may assign disjoint ranges to colocated workers.
 
 use std::collections::BTreeSet;

@@ -2,7 +2,7 @@
 //!
 //! The manifest is **bookkeeping, not existence**: the host is the source of
 //! truth for what is running, and `recover()` reconciles. Its jobs:
-//! - a worker restart re-adopts running VMs *with full fidelity* (spec,
+//! - a worker restart re-adopts running sandboxes *with full fidelity* (spec,
 //!   incarnation, deadlines, last_activity, port) instead of quarantining
 //!   everything;
 //! - `recover()` resolves in-flight ops (`Starting`/`Stopping`) that their
@@ -21,7 +21,7 @@
 //! caller thread).
 
 use crate::error::{Result, WorkerError};
-use crate::fleet::VmRecord;
+use crate::fleet::SandboxRecord;
 use std::path::{Path, PathBuf};
 
 /// A durable store of the registry records.
@@ -29,9 +29,9 @@ pub trait ManifestStore: Send {
     /// Load all records. An absent store is a first boot: `Ok(vec![])`.
     /// A corrupt or unreadable store is `Err` (the caller falls back to an
     /// empty registry + `recover()` quarantine — never refuses to start).
-    fn load(&self) -> Result<Vec<VmRecord>>;
+    fn load(&self) -> Result<Vec<SandboxRecord>>;
     /// Persist all records atomically.
-    fn save(&self, records: &[VmRecord]) -> Result<()>;
+    fn save(&self, records: &[SandboxRecord]) -> Result<()>;
 }
 
 /// The JSON-file manifest (the Phase 4 implementation). One JSON array of
@@ -50,18 +50,14 @@ impl JsonFileManifestStore {
         &self.path
     }
 
-    /// The default location: beside the stop guards
-    /// (`<smolvm cache>/ainigma-vm-worker/manifest.json`).
+    /// The default location in the worker-owned runtime-neutral state root.
     pub fn default_path() -> PathBuf {
-        smolvm::agent::vm_cache_root()
-            .parent()
-            .map(|smolvm_root| smolvm_root.join("ainigma-vm-worker").join("manifest.json"))
-            .unwrap_or_else(|| PathBuf::from("/tmp/ainigma-vm-worker/manifest.json"))
+        crate::sandbox::state_dir().join("manifest.json")
     }
 }
 
 impl ManifestStore for JsonFileManifestStore {
-    fn load(&self) -> Result<Vec<VmRecord>> {
+    fn load(&self) -> Result<Vec<SandboxRecord>> {
         let content = match std::fs::read_to_string(&self.path) {
             Ok(content) => content,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -78,7 +74,7 @@ impl ManifestStore for JsonFileManifestStore {
         })
     }
 
-    fn save(&self, records: &[VmRecord]) -> Result<()> {
+    fn save(&self, records: &[SandboxRecord]) -> Result<()> {
         let parent = self.path.parent();
         if let Some(parent) = parent {
             std::fs::create_dir_all(parent)?;
@@ -117,7 +113,7 @@ fn fsync_dir(dir: Option<&Path>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{ImageRef, ResourceSpec, VmSpec};
+    use crate::config::{ImageRef, ResourceSpec, SandboxSpec};
     use std::time::Duration;
 
     static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -126,10 +122,12 @@ mod tests {
         TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn spec(id: &str) -> VmSpec {
-        VmSpec {
+    fn spec(id: &str) -> SandboxSpec {
+        SandboxSpec {
             instance_id: crate::config::InstanceId::from(id),
             assignment_id: crate::config::AssignmentId::from("assign-a"),
+            runtime: crate::SandboxRuntime::SmolVm,
+            isolation: crate::IsolationProfile::Standard,
             image: ImageRef::RootfsDir(PathBuf::from("/tmp/rootfs")),
             resources: ResourceSpec::default(),
             service: None,
@@ -160,8 +158,8 @@ mod tests {
     fn save_then_load_roundtrips_the_records() {
         let (store, dir) = store();
         let mut records = vec![
-            VmRecord::new_running(spec("vm-m1"), 1),
-            VmRecord::new_running(spec("vm-m2"), 3),
+            SandboxRecord::new_running(spec("vm-m1"), 1),
+            SandboxRecord::new_running(spec("vm-m2"), 3),
         ];
         records[0].incarnation = 7;
         store.save(&records).expect("save");
@@ -189,9 +187,9 @@ mod tests {
         // version; a failed save (e.g. a full disk) leaves the old version
         // intact. Here: save twice, the second wins, no temp file remains.
         let (store, dir) = store();
-        let first = vec![VmRecord::new_running(spec("vm-first"), 1)];
+        let first = vec![SandboxRecord::new_running(spec("vm-first"), 1)];
         store.save(&first).expect("first save");
-        let second = vec![VmRecord::new_running(spec("vm-second"), 1)];
+        let second = vec![SandboxRecord::new_running(spec("vm-second"), 1)];
         store.save(&second).expect("second save");
         let back = store.load().expect("load");
         assert_eq!(back[0].instance_id().as_str(), "vm-second");

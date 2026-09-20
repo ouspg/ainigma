@@ -1,14 +1,15 @@
-//! Direct-Postgres coordinator for the VM capability worker.
+//! Direct-Postgres coordinator for the sandbox capability worker.
 //!
 //! PostgreSQL owns durable work, leases, fencing and terminal transitions.
 //! `LISTEN`/`NOTIFY` only wakes this process quickly; a missed notification is
 //! harmless because startup and a bounded fallback pass always claim from the
-//! durable PGMQ-backed RPC.  The synchronous [`VmSupervisor`] remains owned by
+//! durable PGMQ-backed RPC.  The synchronous [`SandboxSupervisor`] remains owned by
 //! exactly one thread.  Tokio/SQLx never borrow it.
 
 use crate::{
-    AssignmentId, DEFAULT_LIFETIME, ImageRef, JsonFileManifestStore, ResourceSpec, ServiceSpec,
-    SupervisorConfig, VmEvent, VmSpec, VmState, VmSupervisor,
+    AssignmentId, DEFAULT_LIFETIME, ImageRef, IsolationProfile, JsonFileManifestStore,
+    ResourceSpec, SandboxEvent, SandboxRuntime, SandboxSpec, SandboxState, SandboxSupervisor,
+    ServiceSpec, SupervisorConfig,
 };
 use ainigma_ingress_worker::relay::{RelayAuthorization, RelayMeter, RelayReport};
 use ainigma_ingress_worker::{
@@ -60,7 +61,7 @@ const CHALLENGE_DATABASE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Configuration for the production database bridge.
 ///
-/// The database URL must authenticate as the dedicated, restricted VM-worker
+/// The database URL must authenticate as the dedicated, restricted sandbox-worker
 /// login registered in `private.worker_hosts`.  It must be a direct or
 /// session-pooled PostgreSQL connection: transaction pooling cannot retain a
 /// `LISTEN` subscription.
@@ -77,6 +78,7 @@ pub struct DatabaseWorkerConfig {
     challenge_socket_path: Option<PathBuf>,
     expected_ingress_uid: Option<u32>,
     max_ingress_sessions: usize,
+    isolation: IsolationProfile,
     resources: ResourceSpec,
     bindings_path: PathBuf,
     supervisor: SupervisorConfig,
@@ -87,115 +89,134 @@ impl DatabaseWorkerConfig {
     /// or public ingress endpoint is a startup error rather
     /// than a silently idle worker.
     pub fn from_env(mut supervisor: SupervisorConfig) -> Result<Self, DatabaseWorkerError> {
-        let database_url = required_env("AINIGMA_VM_WORKER_DATABASE_URL")?;
-        supervisor.capacity.max_vms = env_usize("AINIGMA_VM_MAX_VMS", supervisor.capacity.max_vms)?;
+        let database_url = required_env("AINIGMA_SANDBOX_WORKER_DATABASE_URL")?;
+        supervisor.runtime = std::env::var("AINIGMA_SANDBOX_RUNTIME")
+            .unwrap_or_else(|_| "smolvm".into())
+            .parse::<SandboxRuntime>()
+            .map_err(|error| DatabaseWorkerError::Config(error.to_string()))?;
+        let isolation = std::env::var("AINIGMA_SANDBOX_ISOLATION_PROFILE")
+            .unwrap_or_else(|_| "standard".into())
+            .parse::<IsolationProfile>()
+            .map_err(|error| DatabaseWorkerError::Config(error.to_string()))?;
+        supervisor.capacity.max_sandboxes = env_usize(
+            "AINIGMA_SANDBOX_MAX_SANDBOXES",
+            supervisor.capacity.max_sandboxes,
+        )?;
         supervisor.capacity.max_memory_mib = env_u32(
-            "AINIGMA_VM_MAX_MEMORY_MIB",
+            "AINIGMA_SANDBOX_MAX_MEMORY_MIB",
             supervisor.capacity.max_memory_mib,
         )?;
-        supervisor.capacity.max_cpus = env_u8("AINIGMA_VM_MAX_CPUS", supervisor.capacity.max_cpus)?;
+        supervisor.capacity.max_cpus =
+            env_u8("AINIGMA_SANDBOX_MAX_CPUS", supervisor.capacity.max_cpus)?;
         supervisor.capacity.max_storage_gib = env_u64(
-            "AINIGMA_VM_MAX_STORAGE_GIB",
+            "AINIGMA_SANDBOX_MAX_STORAGE_GIB",
             supervisor.capacity.max_storage_gib,
         )?;
         supervisor.capacity.total_memory_mib = env_u32(
-            "AINIGMA_VM_TOTAL_MEMORY_MIB",
+            "AINIGMA_SANDBOX_TOTAL_MEMORY_MIB",
             supervisor.capacity.total_memory_mib,
         )?;
         supervisor.capacity.total_cpus =
-            env_u8("AINIGMA_VM_TOTAL_CPUS", supervisor.capacity.total_cpus)?;
+            env_u8("AINIGMA_SANDBOX_TOTAL_CPUS", supervisor.capacity.total_cpus)?;
         supervisor.capacity.total_storage_gib = env_u64(
-            "AINIGMA_VM_TOTAL_STORAGE_GIB",
+            "AINIGMA_SANDBOX_TOTAL_STORAGE_GIB",
             supervisor.capacity.total_storage_gib,
         )?;
         supervisor.capacity.validate().map_err(|error| {
-            DatabaseWorkerError::Config(format!("invalid VM host capacity: {error}"))
+            DatabaseWorkerError::Config(format!("invalid sandbox host capacity: {error}"))
         })?;
-        let artifact_root = std::env::var("AINIGMA_VM_ARTIFACT_ROOT")
+        let artifact_root = std::env::var("AINIGMA_SANDBOX_ARTIFACT_ROOT")
             .ok()
             .map(|path| {
                 let root = fs::canonicalize(path).map_err(|error| {
                     DatabaseWorkerError::Config(format!(
-                        "AINIGMA_VM_ARTIFACT_ROOT must name an existing directory: {error}"
+                        "AINIGMA_SANDBOX_ARTIFACT_ROOT must name an existing directory: {error}"
                     ))
                 })?;
                 if !root.is_dir() {
                     return Err(DatabaseWorkerError::Config(
-                        "AINIGMA_VM_ARTIFACT_ROOT must be a directory".into(),
+                        "AINIGMA_SANDBOX_ARTIFACT_ROOT must be a directory".into(),
                     ));
                 }
                 Ok(root)
             })
             .transpose()?;
-        let ingress_host = required_env("AINIGMA_VM_INGRESS_HOST")?;
+        let ingress_host = required_env("AINIGMA_SANDBOX_INGRESS_HOST")?;
         validate_ingress_host(&ingress_host)?;
 
-        let ingress_port = env_u16("AINIGMA_VM_INGRESS_PORT", DEFAULT_INGRESS_PORT)?;
-        let guest_port = env_u16("AINIGMA_VM_GUEST_PORT", DEFAULT_GUEST_PORT)?;
-        let lease_seconds = env_i32("AINIGMA_VM_LEASE_SECONDS", DEFAULT_LEASE_SECONDS)?;
+        let ingress_port = env_u16("AINIGMA_SANDBOX_INGRESS_PORT", DEFAULT_INGRESS_PORT)?;
+        let guest_port = env_u16("AINIGMA_SANDBOX_GUEST_PORT", DEFAULT_GUEST_PORT)?;
+        let lease_seconds = env_i32("AINIGMA_SANDBOX_LEASE_SECONDS", DEFAULT_LEASE_SECONDS)?;
         if !(30..=3600).contains(&lease_seconds) {
             return Err(DatabaseWorkerError::Config(
-                "AINIGMA_VM_LEASE_SECONDS must be between 30 and 3600".to_string(),
+                "AINIGMA_SANDBOX_LEASE_SECONDS must be between 30 and 3600".to_string(),
             ));
         }
-        let idle_poll_seconds = env_u64("AINIGMA_VM_WORKER_POLL_SECS", DEFAULT_IDLE_POLL_SECONDS)?;
+        let idle_poll_seconds = env_u64(
+            "AINIGMA_SANDBOX_WORKER_POLL_SECS",
+            DEFAULT_IDLE_POLL_SECONDS,
+        )?;
         if !(1..=300).contains(&idle_poll_seconds) {
             return Err(DatabaseWorkerError::Config(
-                "AINIGMA_VM_WORKER_POLL_SECS must be between 1 and 300".to_string(),
+                "AINIGMA_SANDBOX_WORKER_POLL_SECS must be between 1 and 300".to_string(),
             ));
         }
         let max_inflight_provisions = env_usize(
-            "AINIGMA_VM_MAX_INFLIGHT_PROVISIONS",
-            supervisor.capacity.max_vms,
+            "AINIGMA_SANDBOX_MAX_INFLIGHT_PROVISIONS",
+            supervisor.capacity.max_sandboxes,
         )?;
-        if max_inflight_provisions == 0 || max_inflight_provisions > supervisor.capacity.max_vms {
+        if max_inflight_provisions == 0
+            || max_inflight_provisions > supervisor.capacity.max_sandboxes
+        {
             return Err(DatabaseWorkerError::Config(
-                "AINIGMA_VM_MAX_INFLIGHT_PROVISIONS must be between one and the host VM capacity"
+                "AINIGMA_SANDBOX_MAX_INFLIGHT_PROVISIONS must be between one and the host sandbox capacity"
                     .to_string(),
             ));
         }
 
         let challenge_socket_path =
-            std::env::var_os("AINIGMA_VM_CHALLENGE_SOCKET").map(PathBuf::from);
+            std::env::var_os("AINIGMA_SANDBOX_CHALLENGE_SOCKET").map(PathBuf::from);
         if let Some(path) = &challenge_socket_path
             && (!path.is_absolute()
                 || path.as_os_str().as_encoded_bytes().len() > 100
                 || path.as_os_str().as_encoded_bytes().contains(&0))
         {
             return Err(DatabaseWorkerError::Config(
-                "AINIGMA_VM_CHALLENGE_SOCKET must be a bounded absolute Unix socket path"
+                "AINIGMA_SANDBOX_CHALLENGE_SOCKET must be a bounded absolute Unix socket path"
                     .to_string(),
             ));
         }
-        let expected_ingress_uid = match std::env::var("AINIGMA_VM_EXPECTED_INGRESS_UID") {
+        let expected_ingress_uid = match std::env::var("AINIGMA_SANDBOX_EXPECTED_INGRESS_UID") {
             Ok(value) => Some(value.parse().map_err(|_| {
                 DatabaseWorkerError::Config(
-                    "AINIGMA_VM_EXPECTED_INGRESS_UID must be an unsigned integer".to_string(),
+                    "AINIGMA_SANDBOX_EXPECTED_INGRESS_UID must be an unsigned integer".to_string(),
                 )
             })?),
             Err(_) if challenge_socket_path.is_some() => {
                 return Err(DatabaseWorkerError::Config(
-                    "AINIGMA_VM_EXPECTED_INGRESS_UID is required when the challenge socket is enabled"
+                    "AINIGMA_SANDBOX_EXPECTED_INGRESS_UID is required when the challenge socket is enabled"
                         .to_string(),
                 ));
             }
             Err(_) => None,
         };
         let max_ingress_sessions = env_usize(
-            "AINIGMA_VM_MAX_INGRESS_SESSIONS",
+            "AINIGMA_SANDBOX_MAX_INGRESS_SESSIONS",
             DEFAULT_MAX_INGRESS_SESSIONS,
         )?;
         if !(1..=65_536).contains(&max_ingress_sessions) {
             return Err(DatabaseWorkerError::Config(
-                "AINIGMA_VM_MAX_INGRESS_SESSIONS must be between one and 65536".to_string(),
+                "AINIGMA_SANDBOX_MAX_INGRESS_SESSIONS must be between one and 65536".to_string(),
             ));
         }
         supervisor.port_range_start = env_u16(
-            "AINIGMA_VM_PORT_RANGE_START",
+            "AINIGMA_SANDBOX_PORT_RANGE_START",
             crate::config::PORT_RANGE_START,
         )?;
-        supervisor.port_range_size =
-            env_u16("AINIGMA_VM_PORT_RANGE_SIZE", crate::config::PORT_RANGE_SIZE)?;
+        supervisor.port_range_size = env_u16(
+            "AINIGMA_SANDBOX_PORT_RANGE_SIZE",
+            crate::config::PORT_RANGE_SIZE,
+        )?;
         if supervisor.port_range_size == 0
             || supervisor
                 .port_range_start
@@ -203,12 +224,13 @@ impl DatabaseWorkerConfig {
                 .is_none()
         {
             return Err(DatabaseWorkerError::Config(
-                "AINIGMA_VM_PORT_RANGE_START and AINIGMA_VM_PORT_RANGE_SIZE must describe a non-empty valid TCP port range".to_string(),
+                "AINIGMA_SANDBOX_PORT_RANGE_START and AINIGMA_SANDBOX_PORT_RANGE_SIZE must describe a non-empty valid TCP port range".to_string(),
             ));
         }
-        if usize::from(supervisor.port_range_size) < supervisor.capacity.max_vms {
+        if usize::from(supervisor.port_range_size) < supervisor.capacity.max_sandboxes {
             return Err(DatabaseWorkerError::Config(
-                "AINIGMA_VM_PORT_RANGE_SIZE must cover AINIGMA_VM_MAX_VMS".to_string(),
+                "AINIGMA_SANDBOX_PORT_RANGE_SIZE must cover AINIGMA_SANDBOX_MAX_SANDBOXES"
+                    .to_string(),
             ));
         }
 
@@ -217,20 +239,20 @@ impl DatabaseWorkerConfig {
         // operator chooses a fixed, auditable profile for this worker host.
         let defaults = ResourceSpec::default();
         let resources = ResourceSpec {
-            cpus: env_u8("AINIGMA_VM_CPUS", defaults.cpus)?,
-            memory_mib: env_u32("AINIGMA_VM_MEMORY_MIB", defaults.memory_mib)?,
+            cpus: env_u8("AINIGMA_SANDBOX_CPUS", defaults.cpus)?,
+            memory_mib: env_u32("AINIGMA_SANDBOX_MEMORY_MIB", defaults.memory_mib)?,
             network: false,
-            storage_gib: env_u64("AINIGMA_VM_STORAGE_GIB", defaults.storage_gib)?,
-            overlay_gib: env_u64("AINIGMA_VM_OVERLAY_GIB", defaults.overlay_gib)?,
+            storage_gib: env_u64("AINIGMA_SANDBOX_STORAGE_GIB", defaults.storage_gib)?,
+            overlay_gib: env_u64("AINIGMA_SANDBOX_OVERLAY_GIB", defaults.overlay_gib)?,
         };
         resources.validate().map_err(|error| {
-            DatabaseWorkerError::Config(format!("invalid VM resource profile: {error}"))
+            DatabaseWorkerError::Config(format!("invalid sandbox resource profile: {error}"))
         })?;
         validate_resource_profile(resources, &supervisor)?;
 
         let default_bindings =
             JsonFileManifestStore::default_path().with_file_name("bindings.json");
-        let bindings_path = std::env::var_os("AINIGMA_VM_WORKER_BINDINGS_PATH")
+        let bindings_path = std::env::var_os("AINIGMA_SANDBOX_WORKER_BINDINGS_PATH")
             .map(PathBuf::from)
             .unwrap_or(default_bindings);
 
@@ -246,6 +268,7 @@ impl DatabaseWorkerConfig {
             challenge_socket_path,
             expected_ingress_uid,
             max_ingress_sessions,
+            isolation,
             resources,
             bindings_path,
             supervisor,
@@ -266,6 +289,7 @@ impl DatabaseWorkerConfig {
             challenge_socket_path: None,
             expected_ingress_uid: None,
             max_ingress_sessions: 8,
+            isolation: IsolationProfile::Standard,
             resources: ResourceSpec::default(),
             bindings_path,
             supervisor: SupervisorConfig::default(),
@@ -279,20 +303,22 @@ fn validate_ingress_host(ingress_host: &str) -> Result<(), DatabaseWorkerError> 
         || ingress_host.chars().any(char::is_whitespace)
     {
         return Err(DatabaseWorkerError::Config(
-            "AINIGMA_VM_INGRESS_HOST must be a non-empty host name without whitespace".to_string(),
+            "AINIGMA_SANDBOX_INGRESS_HOST must be a non-empty host name without whitespace"
+                .to_string(),
         ));
     }
     let normalized = ingress_host.trim_end_matches('.');
     if normalized.eq_ignore_ascii_case("localhost") {
         return Err(DatabaseWorkerError::Config(
-            "AINIGMA_VM_INGRESS_HOST must be a reachable ingress, not localhost".to_string(),
+            "AINIGMA_SANDBOX_INGRESS_HOST must be a reachable ingress, not localhost".to_string(),
         ));
     }
     if let Ok(address) = normalized.parse::<IpAddr>()
         && (address.is_loopback() || address.is_unspecified())
     {
         return Err(DatabaseWorkerError::Config(
-            "AINIGMA_VM_INGRESS_HOST must not be a loopback or unspecified address".to_string(),
+            "AINIGMA_SANDBOX_INGRESS_HOST must not be a loopback or unspecified address"
+                .to_string(),
         ));
     }
     Ok(())
@@ -308,7 +334,7 @@ fn validate_resource_profile(
         || resources.storage_gib.saturating_add(resources.overlay_gib) > capacity.max_storage_gib
     {
         return Err(DatabaseWorkerError::Config(
-            "VM resource profile exceeds this host's per-VM capacity".to_string(),
+            "sandbox resource profile exceeds this host's per-sandbox capacity".to_string(),
         ));
     }
     Ok(())
@@ -388,9 +414,9 @@ fn env_usize(name: &str, default: usize) -> Result<usize, DatabaseWorkerError> {
     }
 }
 
-/// Run the durable, notification-driven VM worker until `shutdown` becomes
-/// true.  Normal shutdown leaves detached VMs running so a replacement worker
-/// can recover them; only an explicit database fence loss stops local VMs.
+/// Run the durable, notification-driven sandbox worker until `shutdown` becomes
+/// true.  Normal shutdown leaves detached sandboxes running so a replacement worker
+/// can recover them; only an explicit database fence loss stops local sandboxes.
 pub async fn run_database_worker(
     config: DatabaseWorkerConfig,
     shutdown: Arc<AtomicBool>,
@@ -454,7 +480,7 @@ pub async fn run_database_worker(
     tracing::info!(
         process_generation = %database.process_generation,
         max_inflight_provisions = config.max_inflight_provisions,
-        "database VM worker is listening for durable assignment work"
+        "database sandbox worker is listening for durable assignment work"
     );
 
     let mut active = HashMap::<String, ActiveWork>::new();
@@ -509,7 +535,7 @@ pub async fn run_database_worker(
                     if is_fence_loss(&error) {
                         break Err(DatabaseWorkerError::Fenced);
                     }
-                    tracing::warn!(%error, "retrying a terminal VM transition failed");
+                    tracing::warn!(%error, "retrying a terminal sandbox transition failed");
                 }
                 if let Err(error) = drain_work(&database, &config, &supervisor, &mut active).await {
                     if is_fence_loss(&error) {
@@ -529,7 +555,7 @@ pub async fn run_database_worker(
                     if is_fence_loss(&error) {
                         break Err(DatabaseWorkerError::Fenced);
                     }
-                    tracing::warn!(%error, "retrying a terminal VM transition failed");
+                    tracing::warn!(%error, "retrying a terminal sandbox transition failed");
                 }
             }
             _ = shutdown_check.tick() => {
@@ -544,7 +570,7 @@ pub async fn run_database_worker(
     };
 
     if matches!(result, Err(DatabaseWorkerError::Fenced)) {
-        tracing::error!("database fence lost; stopping local VMs before this process exits");
+        tracing::error!("database fence lost; stopping local sandboxes before this process exits");
         let _ = supervisor.stop_all().await;
     }
     let _ = supervisor.shutdown().await;
@@ -646,7 +672,7 @@ fn bind_challenge_socket(path: &Path) -> Result<UnixListener, DatabaseWorkerErro
             path.display()
         ))
     })?;
-    // The VM worker owns the socket while the dedicated challenge group lets
+    // The sandbox worker owns the socket while the dedicated challenge group lets
     // the separately-identified ingress user connect. SO_PEERCRED checks on
     // both sides remain authoritative after this filesystem gate.
     fs::set_permissions(path, fs::Permissions::from_mode(0o660)).map_err(|error| {
@@ -776,13 +802,14 @@ async fn handle_challenge_stream(
         }
         changed = pinned.cancellation.changed() => {
             let _ = changed;
-            close_failed_worker_session(database, session_id, "VM cleanup began during opening").await;
+            close_failed_worker_session(database, session_id, "sandbox cleanup began during opening").await;
             let _ = write_worker_error(stream).await;
             return Ok(());
         }
     };
     if *pinned.cancellation.borrow() {
-        close_failed_worker_session(database, session_id, "VM cleanup began during opening").await;
+        close_failed_worker_session(database, session_id, "sandbox cleanup began during opening")
+            .await;
         let _ = write_worker_error(stream).await;
         return Ok(());
     }
@@ -1007,12 +1034,14 @@ impl Database {
         let image_ref = row
             .try_get::<Option<String>, _>("image_ref")?
             .ok_or_else(|| {
-                DatabaseWorkerError::LocalState("VM work input omitted image_ref".to_string())
+                DatabaseWorkerError::LocalState("sandbox work input omitted image_ref".to_string())
             })?;
         let image_digest = row
             .try_get::<Option<String>, _>("image_digest")?
             .ok_or_else(|| {
-                DatabaseWorkerError::LocalState("VM work input omitted image_digest".to_string())
+                DatabaseWorkerError::LocalState(
+                    "sandbox work input omitted image_digest".to_string(),
+                )
             })?;
         Ok(WorkInput {
             image_ref,
@@ -1322,7 +1351,7 @@ impl ProvisionClaim {
     }
 
     fn local_instance_id(&self) -> String {
-        format!("vm-{}", self.instance_id.simple())
+        format!("sandbox-{}", self.instance_id.simple())
     }
 }
 
@@ -1347,7 +1376,7 @@ impl CleanupClaim {
     }
 
     fn local_instance_id(&self) -> String {
-        format!("vm-{}", self.instance_id.simple())
+        format!("sandbox-{}", self.instance_id.simple())
     }
 }
 
@@ -1372,14 +1401,15 @@ fn json_uuid(value: &serde_json::Value, key: &str) -> Result<Uuid, DatabaseWorke
 }
 
 /// OCI is the default channel. This only validates/pins the reference: Podman
-/// runs later on the per-VM start thread. Local archives remain opt-in.
+/// runs later on the per-sandbox start thread. Local archives remain opt-in.
 fn artifact_image(input: &WorkInput, artifact_root: Option<&Path>) -> Result<ImageRef, String> {
     let Some(path) = input.image_ref.strip_prefix("file://") else {
         return crate::image::committed_oci_reference(&input.image_ref, &input.image_digest)
             .map(ImageRef::Oci)
             .map_err(|e| e.to_string());
     };
-    let artifact_root = artifact_root.ok_or("local tar inputs require AINIGMA_VM_ARTIFACT_ROOT")?;
+    let artifact_root =
+        artifact_root.ok_or("local tar inputs require AINIGMA_SANDBOX_ARTIFACT_ROOT")?;
     if path.contains('%') {
         return Err("artifact_ref must not use percent-encoded file paths".to_string());
     }
@@ -1390,7 +1420,7 @@ fn artifact_image(input: &WorkInput, artifact_root: Option<&Path>) -> Result<Ima
     let path = fs::canonicalize(&path)
         .map_err(|error| format!("artifact file cannot be resolved: {error}"))?;
     if !path.starts_with(artifact_root) {
-        return Err("artifact file is outside AINIGMA_VM_ARTIFACT_ROOT".to_string());
+        return Err("artifact file is outside AINIGMA_SANDBOX_ARTIFACT_ROOT".to_string());
     }
     if !path.is_file() {
         return Err("artifact_ref must name a file, not a directory".to_string());
@@ -1434,11 +1464,13 @@ fn spec_from_claim(
     claim: &ProvisionClaim,
     input: &WorkInput,
     config: &DatabaseWorkerConfig,
-) -> Result<VmSpec, String> {
+) -> Result<SandboxSpec, String> {
     let image = artifact_image(input, config.artifact_root.as_deref())?;
-    Ok(VmSpec {
+    Ok(SandboxSpec {
         instance_id: claim.local_instance_id().into(),
         assignment_id: AssignmentId::new(format!("assignment-{}", claim.assignment_id.simple())),
+        runtime: config.supervisor.runtime,
+        isolation: config.isolation,
         image,
         // `ctf-tcp-v1` is intentionally a single fixed workload profile for
         // this bridge.  The committed artifact contract will replace this with
@@ -1472,7 +1504,7 @@ async fn drain_work(
             start_provision(database, config, supervisor, active, claim).await?;
         }
         // Cleanup has independent capacity.  A full provision semaphore must
-        // never prevent an expiry/revocation from releasing a real VM.
+        // never prevent an expiry/revocation from releasing a real sandbox.
         if let Some(claim) = database.claim_cleanup().await? {
             made_progress = true;
             start_cleanup(database, supervisor, active, claim).await?;
@@ -1501,39 +1533,39 @@ async fn start_provision(
     tracing::debug!(
         operation_id = %claim.operation_id,
         instance_id = %claim.instance_id,
-        "starting claimed VM provision"
+        "starting claimed sandbox provision"
     );
     let input = match database.work_input(&claim).await {
         Ok(input) => input,
         Err(error) if is_fence_loss(&error) => return Err(error),
         Err(error) => {
-            tracing::warn!(%error, operation_id = %claim.operation_id, "could not load claimed VM artifact; leaving delivery for retry");
+            tracing::warn!(%error, operation_id = %claim.operation_id, "could not load claimed sandbox artifact; leaving delivery for retry");
             return Ok(());
         }
     };
     tracing::debug!(
         operation_id = %claim.operation_id,
         instance_id = %claim.instance_id,
-        "loaded committed VM artifact input"
+        "loaded committed sandbox artifact input"
     );
     let spec = match spec_from_claim(&claim, &input, config) {
         Ok(spec) => spec,
         Err(reason) => {
-            // This is a committed input/content error, not a temporary VM or
+            // This is a committed input/content error, not a temporary sandbox or
             // database outage.  Its terminal DB outcome atomically archives
             // the provision delivery and creates any necessary cleanup event.
             supervisor
-                .record_unlaunched_binding(VmBinding::from_provision(&claim))
+                .record_unlaunched_binding(SandboxBinding::from_provision(&claim))
                 .await?;
             database.fail_provision(&claim, &reason).await?;
             return Ok(());
         }
     };
-    let binding = VmBinding::from_provision(&claim);
+    let binding = SandboxBinding::from_provision(&claim);
     tracing::debug!(
         operation_id = %claim.operation_id,
         instance_id = %claim.instance_id,
-        "handing VM provision to the single-owner supervisor"
+        "handing sandbox provision to the single-owner supervisor"
     );
     match supervisor.provision(binding, spec).await? {
         SupervisorReply::Ready => {
@@ -1577,14 +1609,14 @@ async fn start_cleanup(
     tracing::debug!(
         control_operation_id = %claim.control_operation_id,
         instance_id = %claim.instance_id,
-        "starting claimed VM cleanup"
+        "starting claimed sandbox cleanup"
     );
     let reply = supervisor.cleanup(claim.clone()).await?;
     tracing::debug!(
         control_operation_id = %claim.control_operation_id,
         instance_id = %claim.instance_id,
         reply = ?reply,
-        "supervisor accepted VM cleanup"
+        "supervisor accepted sandbox cleanup"
     );
     match reply {
         SupervisorReply::Gone => {
@@ -1649,24 +1681,24 @@ async fn handle_supervisor_signal(
     signal: SupervisorSignal,
 ) -> Result<(), DatabaseWorkerError> {
     let SupervisorSignal::Event(event) = signal;
-    tracing::debug!(event = ?event, "received local VM supervisor event");
+    tracing::debug!(event = ?event, "received local sandbox supervisor event");
     let local_instance_id = match &event {
-        VmEvent::Started { instance_id, .. }
-        | VmEvent::Stopped { instance_id, .. }
-        | VmEvent::Destroyed { instance_id, .. }
-        | VmEvent::Failed { instance_id, .. }
-        | VmEvent::StopFailed { instance_id, .. } => instance_id.as_str().to_string(),
+        SandboxEvent::Started { instance_id, .. }
+        | SandboxEvent::Stopped { instance_id, .. }
+        | SandboxEvent::Destroyed { instance_id, .. }
+        | SandboxEvent::Failed { instance_id, .. }
+        | SandboxEvent::StopFailed { instance_id, .. } => instance_id.as_str().to_string(),
         // Recovery/liveness events are intentionally not continuous DB health
         // reporting.  The startup/recovery binding will be claimed again if a
         // durable operation still needs a terminal result.
         _ => return Ok(()),
     };
 
-    let cleanup_stop_failed = matches!(&event, VmEvent::StopFailed { .. })
+    let cleanup_stop_failed = matches!(&event, SandboxEvent::StopFailed { .. })
         && release_cleanup_for_redelivery(active, &local_instance_id);
 
     match event {
-        VmEvent::Started { .. } => {
+        SandboxEvent::Started { .. } => {
             let provision_active = if let Some(ActiveWork::Provision { stage, .. }) =
                 active.get_mut(&local_instance_id)
             {
@@ -1679,7 +1711,7 @@ async fn handle_supervisor_signal(
                 commit_provision(database, config, supervisor, active, &local_instance_id).await?;
             }
         }
-        VmEvent::Destroyed { .. } | VmEvent::Stopped { .. } => {
+        SandboxEvent::Destroyed { .. } | SandboxEvent::Stopped { .. } => {
             let cleanup_active = if let Some(ActiveWork::Cleanup { stage, .. }) =
                 active.get_mut(&local_instance_id)
             {
@@ -1692,7 +1724,7 @@ async fn handle_supervisor_signal(
                 commit_cleanup(database, supervisor, active, &local_instance_id).await?;
             }
         }
-        VmEvent::Failed { error, .. } => {
+        SandboxEvent::Failed { error, .. } => {
             // Boot/provider failures are not blindly terminal.  Leave the
             // delivery uncompleted and stop renewing it; PGMQ redelivery
             // retries the content-addressed, idempotent operation.
@@ -1700,17 +1732,17 @@ async fn handle_supervisor_signal(
                 active.get(&local_instance_id),
                 Some(ActiveWork::Provision { .. })
             ) {
-                tracing::warn!(instance_id = %local_instance_id, %error, "VM start failed; allowing durable redelivery");
+                tracing::warn!(instance_id = %local_instance_id, %error, "sandbox start failed; allowing durable redelivery");
                 active.remove(&local_instance_id);
             }
         }
-        VmEvent::StopFailed { error, .. } if cleanup_stop_failed => {
-            // A failed local stop is not a terminal database result: the VM
+        SandboxEvent::StopFailed { error, .. } if cleanup_stop_failed => {
+            // A failed local stop is not a terminal database result: the sandbox
             // may still exist and a later idempotent cleanup attempt is the
             // only safe outcome.  Do not renew this claim forever, though.
             // Releasing it lets the domain lease and PGMQ visibility timeout
             // drive the next durable delivery.
-            tracing::warn!(instance_id = %local_instance_id, %error, "VM cleanup stop was not confirmed; allowing durable redelivery");
+            tracing::warn!(instance_id = %local_instance_id, %error, "sandbox cleanup stop was not confirmed; allowing durable redelivery");
         }
         _ => {}
     }
@@ -1756,7 +1788,7 @@ async fn commit_provision(
         provider_instance_ref = %format!("smolvm:{}", claim.instance_id),
         ingress_host = %config.ingress_host,
         ingress_port = config.ingress_port,
-        "VM readiness committed"
+        "sandbox readiness committed"
     );
     Ok(())
 }
@@ -1777,14 +1809,14 @@ async fn commit_cleanup(
     tracing::debug!(
         control_operation_id = %claim.control_operation_id,
         instance_id = %claim.instance_id,
-        "committing confirmed VM cleanup"
+        "committing confirmed sandbox cleanup"
     );
     database.complete_cleanup(&claim).await?;
     supervisor
         .clear_binding(local_instance_id.to_string())
         .await?;
     active.remove(local_instance_id);
-    tracing::info!(instance_id = %claim.instance_id, "VM cleanup committed");
+    tracing::info!(instance_id = %claim.instance_id, "sandbox cleanup committed");
     Ok(())
 }
 
@@ -1877,7 +1909,7 @@ impl SupervisorThread {
         shutdown: Arc<AtomicBool>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<SupervisorSignal>), DatabaseWorkerError> {
         let mut supervisor =
-            VmSupervisor::production_with_config_and_local_state(config, local_state_dir)
+            SandboxSupervisor::production_with_config_and_local_state(config, local_state_dir)
                 .map_err(|error| DatabaseWorkerError::Supervisor(error.to_string()))?;
         let report = supervisor
             .recover()
@@ -1890,13 +1922,13 @@ impl SupervisorThread {
                 readopted = report.readopted.len(),
                 quarantined = report.quarantined.len(),
                 confirmed_gone = report.confirmed_gone.len(),
-                "recovered local VM supervisor state"
+                "recovered local sandbox supervisor state"
             );
         }
         let (commands, command_rx) = std_mpsc::channel();
         let (events, event_rx) = mpsc::unbounded_channel();
         thread::Builder::new()
-            .name("ainigma-vm-supervisor".to_string())
+            .name("ainigma-sandbox-supervisor".to_string())
             .spawn(move || {
                 supervisor_thread_loop(supervisor, bindings, command_rx, events, shutdown)
             })
@@ -1906,8 +1938,8 @@ impl SupervisorThread {
 
     async fn provision(
         &self,
-        binding: VmBinding,
-        spec: VmSpec,
+        binding: SandboxBinding,
+        spec: SandboxSpec,
     ) -> Result<SupervisorReply, DatabaseWorkerError> {
         self.request(|reply| SupervisorCommand::Provision {
             binding,
@@ -1924,7 +1956,7 @@ impl SupervisorThread {
 
     async fn record_unlaunched_binding(
         &self,
-        binding: VmBinding,
+        binding: SandboxBinding,
     ) -> Result<(), DatabaseWorkerError> {
         self.request(|reply| SupervisorCommand::RecordUnlaunched { binding, reply })
             .await?
@@ -2009,8 +2041,8 @@ impl SupervisorThread {
 
 enum SupervisorCommand {
     Provision {
-        binding: VmBinding,
-        spec: VmSpec,
+        binding: SandboxBinding,
+        spec: SandboxSpec,
         reply: oneshot::Sender<SupervisorReply>,
     },
     Cleanup {
@@ -2018,7 +2050,7 @@ enum SupervisorCommand {
         reply: oneshot::Sender<SupervisorReply>,
     },
     RecordUnlaunched {
-        binding: VmBinding,
+        binding: SandboxBinding,
         reply: oneshot::Sender<SupervisorReply>,
     },
     MarkReady {
@@ -2075,7 +2107,7 @@ impl SupervisorReply {
 }
 
 enum SupervisorSignal {
-    Event(VmEvent),
+    Event(SandboxEvent),
 }
 
 struct ChallengePin {
@@ -2127,7 +2159,7 @@ impl Drop for PinnedBackend {
 }
 
 fn supervisor_thread_loop(
-    mut supervisor: VmSupervisor,
+    mut supervisor: SandboxSupervisor,
     mut bindings: BindingStore,
     commands: std_mpsc::Receiver<SupervisorCommand>,
     events: mpsc::UnboundedSender<SupervisorSignal>,
@@ -2152,14 +2184,14 @@ fn supervisor_thread_loop(
             let _ = events.send(SupervisorSignal::Event(event));
         }
         if shutdown.load(Ordering::SeqCst) {
-            // A normal restart must preserve detached VMs for recovery.
+            // A normal restart must preserve detached sandboxes for recovery.
             break;
         }
     }
 }
 
 fn handle_supervisor_command(
-    supervisor: &mut VmSupervisor,
+    supervisor: &mut SandboxSupervisor,
     bindings: &mut BindingStore,
     challenge_pins: &mut ChallengePins,
     command: SupervisorCommand,
@@ -2237,9 +2269,9 @@ fn handle_supervisor_command(
             instance_incarnation,
             reply,
         } => {
-            let local_instance_id = format!("vm-{}", instance_id.simple());
+            let local_instance_id = format!("sandbox-{}", instance_id.simple());
             let response = if challenge_pins.draining.contains(&local_instance_id) {
-                SupervisorReply::Transient("local VM is draining".to_string())
+                SupervisorReply::Transient("local sandbox is draining".to_string())
             } else {
                 let binding = bindings.get(&local_instance_id);
                 let info = supervisor.info(&local_instance_id.clone().into());
@@ -2249,7 +2281,7 @@ fn handle_supervisor_command(
                             && binding.instance_incarnation == instance_incarnation
                             && matches!(binding.state, BindingState::Ready)
                             && info.alive
-                            && matches!(info.record.state, VmState::Running) =>
+                            && matches!(info.record.state, SandboxState::Running) =>
                     {
                         match binding.local_host_port {
                             Some(local_host_port) => {
@@ -2269,12 +2301,12 @@ fn handle_supervisor_command(
                                 }
                             }
                             None => SupervisorReply::Transient(
-                                "ready local VM has no loopback service".to_string(),
+                                "ready local sandbox has no loopback service".to_string(),
                             ),
                         }
                     }
                     _ => SupervisorReply::Transient(
-                        "authorized VM incarnation is not locally ready".to_string(),
+                        "authorized sandbox incarnation is not locally ready".to_string(),
                     ),
                 }
             };
@@ -2294,7 +2326,7 @@ fn handle_supervisor_command(
                 if supervisor.list().iter().all(|record| {
                     !matches!(
                         record.state,
-                        VmState::Running | VmState::Died | VmState::Stopping
+                        SandboxState::Running | SandboxState::Died | SandboxState::Stopping
                     )
                 }) {
                     break;
@@ -2313,10 +2345,10 @@ fn handle_supervisor_command(
 }
 
 fn provision_on_supervisor(
-    supervisor: &mut VmSupervisor,
+    supervisor: &mut SandboxSupervisor,
     bindings: &mut BindingStore,
-    binding: VmBinding,
-    spec: VmSpec,
+    binding: SandboxBinding,
+    spec: SandboxSpec,
 ) -> SupervisorReply {
     let local_instance_id = binding.local_instance_id.clone();
     let existing = supervisor.info(&spec.instance_id);
@@ -2325,24 +2357,24 @@ fn provision_on_supervisor(
         .is_some_and(|info| info.record.spec != spec)
     {
         return SupervisorReply::Terminal(
-            "existing local VM has a different immutable specification".to_string(),
+            "existing local sandbox has a different immutable specification".to_string(),
         );
     }
     if let Err(error) = bindings.upsert_provision(binding) {
         return SupervisorReply::Transient(error.to_string());
     }
     match existing.as_ref().map(|info| info.record.state) {
-        Some(VmState::Running) if existing.is_some_and(|info| info.alive) => {
+        Some(SandboxState::Running) if existing.is_some_and(|info| info.alive) => {
             if let Err(error) = bindings.set_launch_intent(&local_instance_id, true) {
                 return SupervisorReply::Transient(error.to_string());
             }
             SupervisorReply::Ready
         }
-        Some(VmState::Starting) => SupervisorReply::Pending,
-        Some(VmState::Stopping) => {
-            SupervisorReply::Transient("a local VM stop is already in flight".to_string())
+        Some(SandboxState::Starting) => SupervisorReply::Pending,
+        Some(SandboxState::Stopping) => {
+            SupervisorReply::Transient("a local sandbox stop is already in flight".to_string())
         }
-        Some(VmState::Stopped | VmState::Failed | VmState::Died) => {
+        Some(SandboxState::Stopped | SandboxState::Failed | SandboxState::Died) => {
             if let Err(error) = bindings.set_launch_intent(&local_instance_id, true) {
                 return SupervisorReply::Transient(error.to_string());
             }
@@ -2356,13 +2388,13 @@ fn provision_on_supervisor(
                 return SupervisorReply::Transient(error.to_string());
             }
             match supervisor.start(spec) {
-                Ok(info) if info.record.state == VmState::Running && info.alive => {
+                Ok(info) if info.record.state == SandboxState::Running && info.alive => {
                     SupervisorReply::Ready
                 }
                 Ok(_) => SupervisorReply::Pending,
                 Err(crate::WorkerError::InvalidSpec(detail)) => {
                     let _ = bindings.set_launch_intent(&local_instance_id, false);
-                    SupervisorReply::Terminal(format!("invalid VM specification: {detail}"))
+                    SupervisorReply::Terminal(format!("invalid sandbox specification: {detail}"))
                 }
                 Err(error) => {
                     let _ = bindings.set_launch_intent(&local_instance_id, false);
@@ -2370,20 +2402,20 @@ fn provision_on_supervisor(
                 }
             }
         }
-        Some(VmState::Running) => {
-            SupervisorReply::Transient("local VM liveness could not be confirmed".to_string())
+        Some(SandboxState::Running) => {
+            SupervisorReply::Transient("local sandbox liveness could not be confirmed".to_string())
         }
     }
 }
 
 fn cleanup_on_supervisor(
-    supervisor: &mut VmSupervisor,
+    supervisor: &mut SandboxSupervisor,
     bindings: &mut BindingStore,
     claim: CleanupClaim,
 ) -> SupervisorReply {
     let local_instance_id = claim.local_instance_id();
     let Some(binding) = bindings.get(&local_instance_id).cloned() else {
-        // A missing DB binding is not proof that a VM disappeared.  Do not
+        // A missing DB binding is not proof that a sandbox disappeared.  Do not
         // complete cleanup and risk leaking a real microVM after manifest loss.
         return SupervisorReply::Transient("local DB binding is missing".to_string());
     };
@@ -2403,7 +2435,7 @@ fn cleanup_on_supervisor(
             instance_id = %local_instance_id,
             state = ?info.record.state,
             alive = info.alive,
-            "resolving local VM for cleanup"
+            "resolving local sandbox for cleanup"
         );
     }
     let image_cleanup_pending = info.as_ref().is_some_and(|info| {
@@ -2411,25 +2443,25 @@ fn cleanup_on_supervisor(
             && info.record.cleanup != crate::CleanupState::Removed
     });
     match info.map(|info| info.record.state) {
-        Some(VmState::Running | VmState::Died) => {
+        Some(SandboxState::Running | SandboxState::Died) => {
             match supervisor.destroy(&local_instance_id.clone().into()) {
                 Ok(()) => SupervisorReply::Pending,
                 Err(error) => SupervisorReply::Transient(error.to_string()),
             }
         }
-        Some(VmState::Starting | VmState::Stopping) => {
-            SupervisorReply::Transient("a local VM operation is already in flight".to_string())
+        Some(SandboxState::Starting | SandboxState::Stopping) => {
+            SupervisorReply::Transient("a local sandbox operation is already in flight".to_string())
         }
-        Some(VmState::Stopped | VmState::Failed) if image_cleanup_pending => {
+        Some(SandboxState::Stopped | SandboxState::Failed) if image_cleanup_pending => {
             match supervisor.destroy(&local_instance_id.clone().into()) {
                 Ok(()) => SupervisorReply::Pending,
                 Err(error) => SupervisorReply::Transient(error.to_string()),
             }
         }
-        Some(VmState::Stopped | VmState::Failed) => SupervisorReply::Gone,
+        Some(SandboxState::Stopped | SandboxState::Failed) => SupervisorReply::Gone,
         None if !binding.launch_intent => SupervisorReply::Gone,
         None => SupervisorReply::Transient(
-            "local VM record is absent after a launch intent; refusing unsafe cleanup completion"
+            "local sandbox record is absent after a launch intent; refusing unsafe cleanup completion"
                 .to_string(),
         ),
     }
@@ -2440,7 +2472,7 @@ fn cleanup_on_supervisor(
 // -------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct VmBinding {
+struct SandboxBinding {
     local_instance_id: String,
     instance_id: Uuid,
     instance_incarnation: Uuid,
@@ -2460,7 +2492,7 @@ struct VmBinding {
     cleanup: Option<StoredCleanupBinding>,
 }
 
-impl VmBinding {
+impl SandboxBinding {
     fn from_provision(claim: &ProvisionClaim) -> Self {
         Self {
             local_instance_id: claim.local_instance_id(),
@@ -2497,7 +2529,7 @@ struct BindingFile {
     #[serde(default = "binding_file_version")]
     version: u32,
     #[serde(default)]
-    bindings: BTreeMap<String, VmBinding>,
+    bindings: BTreeMap<String, SandboxBinding>,
 }
 
 fn binding_file_version() -> u32 {
@@ -2538,11 +2570,11 @@ impl BindingStore {
         Ok(Self { path, file })
     }
 
-    fn get(&self, local_instance_id: &str) -> Option<&VmBinding> {
+    fn get(&self, local_instance_id: &str) -> Option<&SandboxBinding> {
         self.file.bindings.get(local_instance_id)
     }
 
-    fn upsert_provision(&mut self, mut binding: VmBinding) -> Result<(), DatabaseWorkerError> {
+    fn upsert_provision(&mut self, mut binding: SandboxBinding) -> Result<(), DatabaseWorkerError> {
         if let Some(previous) = self.file.bindings.get(&binding.local_instance_id) {
             binding.launch_intent = previous.launch_intent;
         }
@@ -2672,7 +2704,7 @@ impl WorkerInstanceLock {
         let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if result != 0 {
             return Err(DatabaseWorkerError::LocalState(format!(
-                "another VM worker already owns local state ({})",
+                "another sandbox worker already owns local state ({})",
                 path.display()
             )));
         }
@@ -2759,7 +2791,7 @@ mod tests {
         let local_id = claim.local_instance_id();
         let mut store = BindingStore::load(path.clone()).expect("load");
         store
-            .upsert_provision(VmBinding::from_provision(&claim))
+            .upsert_provision(SandboxBinding::from_provision(&claim))
             .expect("persist binding");
         store
             .set_launch_intent(&local_id, true)

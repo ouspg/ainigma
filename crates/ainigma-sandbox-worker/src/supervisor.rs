@@ -1,32 +1,30 @@
 //! The fleet manager: many named microVMs under one supervisor.
 //!
-//! The registry (records) is the source of truth for state. VM handles are
-//! transient: `start` detaches the VM so it outlives the handle; `stop` /
+//! The registry (records) is the source of truth for state. sandbox handles are
+//! transient: `start` detaches the sandbox so it outlives the handle; `stop` /
 //! `destroy` / liveness probes re-attach by name. A re-attached manager is
-//! always `detach()`ed before drop so it can never stop a VM it did not
-//! start (SmolVM's drop cleanup only fires for managers that own the child
-//! process — and `try_connect_existing` gives a manager that ownership when
-//! the VM's PID verifies).
+//! always `detach()`ed before drop so no runtime handle can apply implicit
+//! cleanup to a sandbox owned by the durable registry.
 //!
 //! Guarantees (per the plan):
-//! - **Idempotent start:** an existing running VM is reconnected, never a
-//!   second VM; a stop guard blocks (fail-closed); the capacity budget
+//! - **Idempotent start:** an existing running sandbox is reconnected, never a
+//!   second sandbox; a stop guard blocks (fail-closed); the capacity budget
 //!   admits.
 //! - **Non-blocking start:** `start` returns immediately with `Starting`;
 //!   the provisioning thread runs in the background; a start stuck past
 //!   the provisioning timeout is `Failed` by the `tick()` backstop, and a
-//!   late completion stops the VM (fail-closed).
+//!   late completion stops the sandbox (fail-closed).
 //! - **Non-blocking stop:** `stop`/`destroy` return immediately with
 //!   `Stopping`; the stop thread runs the strong stop (kill + bounded
 //!   confirmation, no guard write); the confirmed stop is applied in
 //!   `poll_completions` (guard written, record `Stopped`, port released);
 //!   an unconfirmed stop reverts the record and emits `StopFailed` (the
 //!   resource stays reserved).
-//! - **`tick()`:** liveness observation (dead VM → `Died`, kept reserved —
-//!   the probe is the VM's *process*, not the guest agent's vsock
-//!   reachability: a VM with a busy agent is still alive, and a false
+//! - **`tick()`:** liveness observation (dead sandbox → `Died`, kept reserved —
+//!   the probe is the sandbox's *process*, not the guest agent's vsock
+//!   reachability: a sandbox with a busy agent is still alive, and a false
 //!   `Died` would let a `provision` command restart (kill) a running
-//!   VM), per-VM lifetime (effective deadline) and inactivity bounds
+//!   sandbox), per-sandbox lifetime (effective deadline) and inactivity bounds
 //!   (background destroy ops), the once-per-window lifetime warning,
 //!   in-flight start/stop backstops (lost threads). The
 //!   assignment-wide deadline is *not* scheduled here.
@@ -36,12 +34,12 @@
 //! - **Durable manifest:** the registry is persisted to a JSON manifest
 //!   (behind the `ManifestStore` trait); a corrupt/missing manifest
 //!   never bricks the worker (fail-open: empty registry + quarantine).
-//! - **`recover()`:** re-adopt running VMs in the registry, quarantine
-//!   running VMs not in the registry (left untouched), confirm the
-//!   absence of registry VMs that are gone, and resolve the in-flight
+//! - **`recover()`:** re-adopt running sandboxes in the registry, quarantine
+//!   running sandboxes not in the registry (left untouched), confirm the
+//!   absence of registry sandboxes that are gone, and resolve the in-flight
 //!   states a worker death leaves behind: an orphaned `Starting` is
-//!   re-adopted (the VM came up) or failed (the boot child is killed,
-//!   the VM confirmed gone); an orphaned `Stopping` uses the stop guard
+//!   re-adopted (the sandbox came up) or failed (the boot child is killed,
+//!   the sandbox confirmed gone); an orphaned `Stopping` uses the stop guard
 //!   as the tiebreaker (guard → stopped; no guard + alive → reverted;
 //!   no guard + dead → guard written now, stopped).
 //!
@@ -50,16 +48,16 @@
 //! single channel applied by `poll_completions` (the single point where
 //! in-flight records resolve).
 
-use crate::config::{DEFAULT_MAX_LIFETIME, VmSpec};
+use crate::config::{DEFAULT_MAX_LIFETIME, SandboxRuntime, SandboxSpec};
 use crate::error::{Result, WorkerError};
 use crate::fleet::{
-    CleanupState, RecoveryReport, StopReason, StoppingInfo, VmEvent, VmInfo, VmRecord, VmState,
+    CleanupState, RecoveryReport, SandboxEvent, SandboxInfo, SandboxRecord, SandboxState,
+    StopReason, StoppingInfo,
 };
-use crate::lifecycle::{
-    ProvisionedVm, SmolVmBackend, StopPolicy, VmBackend, VmInstance, confirm_termination,
-};
+use crate::lifecycle::{ProvisionedSandbox, StopPolicy, confirm_termination};
 use crate::manifest::{JsonFileManifestStore, ManifestStore};
 use crate::port_allocator::PortAllocator;
+use crate::sandbox::{SandboxBackend, SandboxInstance, backend_for};
 use crate::stop_guard::{StopGuard, StopGuardReason, StopGuardStore};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -69,13 +67,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// The host capacity budget (3.6).
 #[derive(Debug, Clone)]
 pub struct CapacityBudget {
-    /// Maximum number of VMs this host may run.
-    pub max_vms: usize,
-    /// Per-VM caps: a start requesting more is refused.
+    /// Maximum number of sandboxes this host may run.
+    pub max_sandboxes: usize,
+    /// Per-sandbox caps: a start requesting more is refused.
     pub max_memory_mib: u32,
     pub max_cpus: u8,
     pub max_storage_gib: u64,
-    /// Aggregate host capacity available for VMs (host headroom already
+    /// Aggregate host capacity available for sandboxes (host headroom already
     /// subtracted).
     pub total_memory_mib: u32,
     pub total_cpus: u8,
@@ -83,10 +81,10 @@ pub struct CapacityBudget {
 }
 
 impl CapacityBudget {
-    /// Validate the budget: a per-VM cap must not exceed the aggregate
-    /// total (otherwise no VM could ever be admitted).
+    /// Validate the budget: a per-sandbox cap must not exceed the aggregate
+    /// total (otherwise no sandbox could ever be admitted).
     pub fn validate(&self) -> Result<()> {
-        if self.max_vms == 0
+        if self.max_sandboxes == 0
             || self.max_memory_mib == 0
             || self.max_cpus == 0
             || self.max_storage_gib == 0
@@ -98,9 +96,9 @@ impl CapacityBudget {
                 "capacity: counts and resource limits must be non-zero".to_string(),
             ));
         }
-        if self.max_vms > u16::MAX as usize {
+        if self.max_sandboxes > u16::MAX as usize {
             return Err(WorkerError::InvalidSpec(
-                "capacity: max_vms exceeds the available TCP port range".to_string(),
+                "capacity: max_sandboxes exceeds the available TCP port range".to_string(),
             ));
         }
         if self.max_memory_mib > self.total_memory_mib {
@@ -125,7 +123,7 @@ impl CapacityBudget {
 impl Default for CapacityBudget {
     fn default() -> Self {
         Self {
-            max_vms: 20,
+            max_sandboxes: 20,
             max_memory_mib: 8192,
             max_cpus: 4,
             max_storage_gib: 10,
@@ -140,7 +138,9 @@ impl Default for CapacityBudget {
 /// Supervisor configuration.
 #[derive(Debug, Clone)]
 pub struct SupervisorConfig {
-    /// Per-VM inactivity bound (no `note_activity` this long → clean).
+    /// One runtime owns this worker's entire durable manifest.
+    pub runtime: SandboxRuntime,
+    /// Per-sandbox inactivity bound (no `note_activity` this long → clean).
     pub inactivity_timeout: Duration,
     /// Bounding timeout for a start: the `tick()` backstop fails a start
     /// stuck this long (a hung boot/pull is a failure), and a backstopped
@@ -157,7 +157,7 @@ pub struct SupervisorConfig {
     /// this is the worker's policy.
     pub max_lifetime: Duration,
     /// First worker-owned loopback port. Infrastructure assigns disjoint
-    /// ranges when multiple VM workers share one host.
+    /// ranges when multiple sandbox workers share one host.
     pub port_range_start: u16,
     /// Number of loopback ports reserved for this worker process.
     pub port_range_size: u16,
@@ -166,6 +166,7 @@ pub struct SupervisorConfig {
 impl Default for SupervisorConfig {
     fn default() -> Self {
         Self {
+            runtime: SandboxRuntime::SmolVm,
             inactivity_timeout: Duration::from_secs(30 * 60),
             // Include a cold Podman pull and a same-image preparation wait.
             provisioning_timeout: Duration::from_secs(15 * 60),
@@ -179,13 +180,13 @@ impl Default for SupervisorConfig {
 }
 
 /// The fleet manager.
-pub struct VmSupervisor {
-    backend: Arc<dyn VmBackend>,
+pub struct SandboxSupervisor {
+    backend: Arc<dyn SandboxBackend>,
     guards: StopGuardStore,
     config: SupervisorConfig,
     ports: PortAllocator,
-    registry: BTreeMap<crate::config::InstanceId, VmRecord>,
-    events: Vec<VmEvent>,
+    registry: BTreeMap<crate::config::InstanceId, SandboxRecord>,
+    events: Vec<SandboxEvent>,
     /// Completions of background op threads (start and stop). All
     /// in-flight `Starting`/`Stopping` transitions are applied in
     /// `poll_completions` — the single point where they resolve.
@@ -208,55 +209,62 @@ pub struct VmSupervisor {
 /// (each `start`/`stop`/`restart` spawns its own); all completions arrive
 /// on the single `ops_rx` channel.
 enum Completion {
-    /// A provisioning thread finished: the `ProvisionedVm` (if the start
+    /// A provisioning thread finished: the `ProvisionedSandbox` (if the start
     /// succeeded) plus the identity of the start it belongs to.
     Start {
         instance_id: crate::config::InstanceId,
         incarnation: u64,
-        result: std::result::Result<ProvisionedVm, WorkerError>,
+        result: std::result::Result<ProvisionedSandbox, WorkerError>,
     },
     /// The boot subprocess's pid, reported as soon as the boot is spawned
     /// (before the pull/ready phase). Persisted to the record so a worker
     /// restart mid-provisioning can kill the orphaned boot in `recover()`
-    /// (a late boot must not start an untracked VM on a released port).
+    /// (a late boot must not start an untracked sandbox on a released port).
     BootPid {
         instance_id: crate::config::InstanceId,
         incarnation: u64,
         pid: u32,
     },
     /// A stop thread finished. The attached instance is always returned
-    /// (on failure the VM may still be running — the supervisor detaches
-    /// it so the handle's drop never re-stops a tracked VM); `error`
+    /// (on failure the sandbox may still be running — the supervisor detaches
+    /// it so the handle's drop never re-stops a tracked sandbox); `error`
     /// is `None` when the termination was confirmed.
     Stop {
         instance_id: crate::config::InstanceId,
         incarnation: u64,
         /// The pre-stop state (for the revert on failure; also decides
         /// whether the thread killed/confirmed or skipped straight to the
-        /// restart chain for a known-gone VM).
-        from: VmState,
+        /// restart chain for a known-gone sandbox).
+        from: SandboxState,
         wipe: bool,
         restart: bool,
         reason: StopReason,
-        instance: Option<Arc<dyn VmInstance>>,
+        instance: Option<Box<dyn SandboxInstance>>,
         error: Option<WorkerError>,
     },
 }
 
-impl VmSupervisor {
+impl SandboxSupervisor {
     /// A supervisor over an explicit backend, guard store, config, and
-    /// manifest store. Fails on an invalid capacity budget (a per-VM cap
+    /// manifest store. Fails on an invalid capacity budget (a per-sandbox cap
     /// above the aggregate total). The manifest is loaded at construction:
     /// an absent store is a first boot (empty registry); a corrupt store is
     /// fail-open (empty registry + `ManifestLoadFailed` event + `recover()`
     /// quarantine — the manifest must never brick the worker).
     pub fn new(
-        backend: Arc<dyn VmBackend>,
+        backend: Arc<dyn SandboxBackend>,
         guards: StopGuardStore,
         config: SupervisorConfig,
         store: Box<dyn ManifestStore>,
     ) -> Result<Self> {
         config.capacity.validate()?;
+        if backend.runtime() != config.runtime {
+            return Err(WorkerError::InvalidSpec(format!(
+                "supervisor runtime {:?} does not match backend {:?}",
+                config.runtime,
+                backend.runtime()
+            )));
+        }
         if config.port_range_size == 0
             || config
                 .port_range_start
@@ -269,16 +277,27 @@ impl VmSupervisor {
         }
         let (ops_tx, ops_rx) = std::sync::mpsc::channel();
         let (registry, events) = match store.load() {
-            Ok(records) => (
-                records
-                    .into_iter()
-                    .map(|record| (record.spec.instance_id.clone(), record))
-                    .collect(),
-                Vec::new(),
-            ),
+            Ok(records) => {
+                if let Some(record) = records
+                    .iter()
+                    .find(|record| record.spec.runtime != config.runtime)
+                {
+                    return Err(WorkerError::InvalidSpec(format!(
+                        "manifest sandbox {} uses {:?}, but this worker is configured for {:?}",
+                        record.spec.instance_id, record.spec.runtime, config.runtime
+                    )));
+                }
+                (
+                    records
+                        .into_iter()
+                        .map(|record| (record.spec.instance_id.clone(), record))
+                        .collect(),
+                    Vec::new(),
+                )
+            }
             Err(error) => (
                 BTreeMap::new(),
-                vec![VmEvent::ManifestLoadFailed {
+                vec![SandboxEvent::ManifestLoadFailed {
                     detail: error.to_string(),
                 }],
             ),
@@ -308,13 +327,16 @@ impl VmSupervisor {
         })
     }
 
-    /// The production supervisor: SmolVM backend, default guard store,
-    /// default config, the default JSON manifest beside the guards.
+    /// The production supervisor using the runtime selected by its config.
     pub fn production() -> Result<Self> {
+        let mut config = SupervisorConfig::default();
+        if let Ok(runtime) = std::env::var("AINIGMA_SANDBOX_RUNTIME") {
+            config.runtime = runtime.parse()?;
+        }
         Self::new(
-            Arc::new(SmolVmBackend),
+            backend_for(config.runtime),
             StopGuardStore::default(),
-            SupervisorConfig::default(),
+            config,
             Box::new(JsonFileManifestStore::new(
                 JsonFileManifestStore::default_path(),
             )),
@@ -323,8 +345,9 @@ impl VmSupervisor {
 
     /// The production supervisor with an explicit config.
     pub fn production_with_config(config: SupervisorConfig) -> Result<Self> {
+        let backend = backend_for(config.runtime);
         Self::new(
-            Arc::new(SmolVmBackend),
+            backend,
             StopGuardStore::default(),
             config,
             Box::new(JsonFileManifestStore::new(
@@ -335,17 +358,18 @@ impl VmSupervisor {
 
     /// The production supervisor with explicit worker-local durable state.
     ///
-    /// VM data itself remains managed by SmolVM, but the Ainigma manifest and
-    /// stop tombstones belong to one worker installation. Keeping them under
+    /// Backend data remains runtime-owned, while the Ainigma manifest and stop
+    /// tombstones belong to one worker installation. Keeping them under
     /// the database bridge's local-state directory prevents a second worker
-    /// (or a disposable integration test) from recovering unrelated VMs.
+    /// (or a disposable integration test) from recovering unrelated sandboxes.
     pub fn production_with_config_and_local_state(
         config: SupervisorConfig,
         state_dir: impl AsRef<Path>,
     ) -> Result<Self> {
         let state_dir = state_dir.as_ref();
+        let backend = backend_for(config.runtime);
         Self::new(
-            Arc::new(SmolVmBackend),
+            backend,
             StopGuardStore::new(state_dir.join("stop-guards")),
             config,
             Box::new(JsonFileManifestStore::new(state_dir.join("manifest.json"))),
@@ -356,13 +380,16 @@ impl VmSupervisor {
     // Reads
     // ------------------------------------------------------------------
 
-    /// The records for all managed VMs.
-    pub fn list(&self) -> Vec<VmRecord> {
+    /// The records for all managed sandboxes.
+    pub fn list(&self) -> Vec<SandboxRecord> {
         self.registry.values().cloned().collect()
     }
 
     /// The records for one assignment.
-    pub fn list_by_assignment(&self, assignment_id: &crate::config::AssignmentId) -> Vec<VmRecord> {
+    pub fn list_by_assignment(
+        &self,
+        assignment_id: &crate::config::AssignmentId,
+    ) -> Vec<SandboxRecord> {
         self.registry
             .values()
             .filter(|record| record.assignment_id() == assignment_id)
@@ -371,16 +398,16 @@ impl VmSupervisor {
     }
 
     /// A record plus a live liveness probe.
-    pub fn info(&self, instance_id: &crate::config::InstanceId) -> Option<VmInfo> {
+    pub fn info(&self, instance_id: &crate::config::InstanceId) -> Option<SandboxInfo> {
         let record = self.registry.get(instance_id)?.clone();
-        Some(VmInfo {
+        Some(SandboxInfo {
             alive: self.probe_alive(&record.spec) == Some(true),
             record,
         })
     }
 
     /// The events produced so far (cleared on read).
-    pub fn drain_events(&mut self) -> Vec<VmEvent> {
+    pub fn drain_events(&mut self) -> Vec<SandboxEvent> {
         std::mem::take(&mut self.events)
     }
 
@@ -388,19 +415,25 @@ impl VmSupervisor {
     // Control
     // ------------------------------------------------------------------
 
-    /// Non-blocking, idempotent start: an existing running VM is
-    /// reconnected (never a second VM); an in-flight start is refused
-    /// ("starting; retry"); an existing non-running VM is refused (use
+    /// Non-blocking, idempotent start: an existing running sandbox is
+    /// reconnected (never a second sandbox); an in-flight start is refused
+    /// ("starting; retry"); an existing non-running sandbox is refused (use
     /// `restart`); an orphaned stop guard (no registry record) is cleared
     /// — its protection window ended with the previous worker process,
-    /// and the guard is proof the VM was confirmed absent; the capacity
+    /// and the guard is proof the sandbox was confirmed absent; the capacity
     /// budget admits. Returns immediately with the record in `Starting`;
     /// the ready signal is the `Started` event from
     /// [`poll_completions`](Self::poll_completions) (a start
     /// stuck past the provisioning timeout is `Failed` by the `tick()`
     /// backstop). (The standalone CLI path still blocks on any guard.)
-    pub fn start(&mut self, spec: VmSpec) -> Result<VmInfo> {
+    pub fn start(&mut self, spec: SandboxSpec) -> Result<SandboxInfo> {
         spec.validate()?;
+        if spec.runtime != self.config.runtime {
+            return Err(WorkerError::InvalidSpec(format!(
+                "sandbox specification selects {:?}, but this worker owns {:?}",
+                spec.runtime, self.config.runtime
+            )));
+        }
         if spec.lifetime > self.config.max_lifetime {
             return Err(WorkerError::InvalidSpec(format!(
                 "lifetime {}s exceeds the worker's max lifetime cap {}s",
@@ -413,9 +446,9 @@ impl VmSupervisor {
         // 1. Idempotency.
         if let Some(record) = self.registry.get(&id) {
             match record.state {
-                VmState::Running => match self.probe_alive(&record.spec) {
+                SandboxState::Running => match self.probe_alive(&record.spec) {
                     Some(true) => {
-                        return Ok(VmInfo {
+                        return Ok(SandboxInfo {
                             alive: true,
                             record: record.clone(),
                         });
@@ -423,32 +456,32 @@ impl VmSupervisor {
                     Some(false) => {
                         let event = self.mark_died(&id);
                         self.events.push(event);
-                        return Err(WorkerError::VmUnavailable {
+                        return Err(WorkerError::SandboxUnavailable {
                             instance_id: id,
-                            detail: "the VM process is gone; use restart".to_string(),
+                            detail: "the sandbox process is gone; use restart".to_string(),
                         });
                     }
                     None => {
-                        return Err(WorkerError::VmUnavailable {
+                        return Err(WorkerError::SandboxUnavailable {
                             instance_id: id,
                             detail: "liveness probe failed; retry".to_string(),
                         });
                     }
                 },
-                VmState::Starting => {
-                    return Err(WorkerError::VmUnavailable {
+                SandboxState::Starting => {
+                    return Err(WorkerError::SandboxUnavailable {
                         instance_id: id,
                         detail: "starting; retry".to_string(),
                     });
                 }
-                VmState::Stopping => {
-                    return Err(WorkerError::VmUnavailable {
+                SandboxState::Stopping => {
+                    return Err(WorkerError::SandboxUnavailable {
                         instance_id: id,
                         detail: "stopping; retry".to_string(),
                     });
                 }
                 other => {
-                    return Err(WorkerError::VmUnavailable {
+                    return Err(WorkerError::SandboxUnavailable {
                         instance_id: id,
                         detail: format!("state: {other:?}; use restart"),
                     });
@@ -460,8 +493,8 @@ impl VmSupervisor {
         // seen here has no registry record: it is orphaned. Its
         // protection window (blocking a delayed start from the previous
         // worker process) ended with that process, and the guard is proof
-        // the VM was confirmed absent — clear it and proceed, so a
-        // delayed queue start fulfils as a fresh VM. An unreadable guard
+        // the sandbox was confirmed absent — clear it and proceed, so a
+        // delayed queue start fulfils as a fresh sandbox. An unreadable guard
         // still blocks (fail-closed: it may be a valid guard that was
         // only half written).
         match self.guards.load(&id) {
@@ -492,29 +525,29 @@ impl VmSupervisor {
     /// stop reverts and never starts. Refused while a start or stop is
     /// in flight (a storage wipe during boot would race the
     /// provisioning thread).
-    pub fn restart(&mut self, instance_id: &crate::config::InstanceId) -> Result<VmInfo> {
+    pub fn restart(&mut self, instance_id: &crate::config::InstanceId) -> Result<SandboxInfo> {
         let record = self
             .registry
             .get(instance_id)
-            .ok_or_else(|| WorkerError::VmNotFound {
+            .ok_or_else(|| WorkerError::SandboxNotFound {
                 instance_id: instance_id.clone(),
             })?
             .clone();
         match record.state {
-            VmState::Starting => {
-                return Err(WorkerError::VmUnavailable {
+            SandboxState::Starting => {
+                return Err(WorkerError::SandboxUnavailable {
                     instance_id: instance_id.clone(),
                     detail: "starting; retry".to_string(),
                 });
             }
-            VmState::Stopping => {
-                return Err(WorkerError::VmUnavailable {
+            SandboxState::Stopping => {
+                return Err(WorkerError::SandboxUnavailable {
                     instance_id: instance_id.clone(),
                     detail: "stopping; retry".to_string(),
                 });
             }
             // Running / Died / Stopped / Failed: accepted. The stop phase
-            // kills + confirms for Running/Died; a known-gone VM
+            // kills + confirms for Running/Died; a known-gone sandbox
             // (Stopped/Failed) skips straight to the restart chain.
             _ => {}
         }
@@ -527,7 +560,7 @@ impl VmSupervisor {
         Ok(self
             .registry
             .get(instance_id)
-            .map(|record| VmInfo {
+            .map(|record| SandboxInfo {
                 alive: false,
                 record: record.clone(),
             })
@@ -567,36 +600,36 @@ impl VmSupervisor {
         let record = self
             .registry
             .get(instance_id)
-            .ok_or_else(|| WorkerError::VmNotFound {
+            .ok_or_else(|| WorkerError::SandboxNotFound {
                 instance_id: instance_id.clone(),
             })?
             .clone();
         let from = match record.state {
-            VmState::Running | VmState::Died => record.state,
+            SandboxState::Running | SandboxState::Died => record.state,
             // A `restart` from a known-gone record skips the stop phase's
             // kill/confirm (the record already proves the absence).
-            VmState::Stopped | VmState::Failed if restart || wipe => record.state,
-            VmState::Starting => {
-                return Err(WorkerError::VmUnavailable {
+            SandboxState::Stopped | SandboxState::Failed if restart || wipe => record.state,
+            SandboxState::Starting => {
+                return Err(WorkerError::SandboxUnavailable {
                     instance_id: instance_id.clone(),
                     detail: "starting; retry".to_string(),
                 });
             }
-            VmState::Stopping => {
-                return Err(WorkerError::VmUnavailable {
+            SandboxState::Stopping => {
+                return Err(WorkerError::SandboxUnavailable {
                     instance_id: instance_id.clone(),
                     detail: "stopping; retry".to_string(),
                 });
             }
             other => {
-                return Err(WorkerError::VmUnavailable {
+                return Err(WorkerError::SandboxUnavailable {
                     instance_id: instance_id.clone(),
                     detail: format!("state: {other:?}; use restart"),
                 });
             }
         };
         if self.start_backstops.contains_key(instance_id) {
-            return Err(WorkerError::VmUnavailable {
+            return Err(WorkerError::SandboxUnavailable {
                 instance_id: instance_id.clone(),
                 detail: "a timed-out start is still settling; retry".into(),
             });
@@ -606,7 +639,7 @@ impl VmSupervisor {
         let host_port = record.host_port();
         let policy = self.config.stop_policy;
         if let Some(record) = self.registry.get_mut(instance_id) {
-            record.state = VmState::Stopping;
+            record.state = SandboxState::Stopping;
             record.stopping = Some(StoppingInfo {
                 from,
                 issued_at: SystemTime::now(),
@@ -618,7 +651,7 @@ impl VmSupervisor {
         // Spawn the stop thread (one per op). It does only the blocking
         // backend work (attach + kill + confirmation); the guard write,
         // record transition, port release, and events happen in
-        // `apply_stop_resolution` (single writer). A known-gone VM
+        // `apply_stop_resolution` (single writer). A known-gone sandbox
         // (`Stopped`/`Failed` pre-state — the `restart` chain) skips the
         // kill/confirm: the record already proves the absence.
         let backend = Arc::clone(&self.backend);
@@ -628,7 +661,7 @@ impl VmSupervisor {
             let (instance, error) = match backend.attach(&spec) {
                 Ok(instance) => {
                     let error = match from {
-                        VmState::Running | VmState::Died => {
+                        SandboxState::Running | SandboxState::Died => {
                             confirm_termination(instance.as_ref(), &instance_id, host_port, policy)
                                 .err()
                         }
@@ -652,7 +685,7 @@ impl VmSupervisor {
         Ok(())
     }
 
-    /// Refresh the inactivity bound for a running VM.
+    /// Refresh the inactivity bound for a running sandbox.
     pub fn note_activity(&mut self, instance_id: &crate::config::InstanceId) -> Result<()> {
         self.require_running(instance_id)?;
         if let Some(record) = self.registry.get_mut(instance_id) {
@@ -662,7 +695,7 @@ impl VmSupervisor {
         Ok(())
     }
 
-    /// Extend a VM's lifetime by `duration` (the DB is authoritative for
+    /// Extend a sandbox's lifetime by `duration` (the DB is authoritative for
     /// the amount — it sends the quantum). The new effective deadline is
     /// `effective_deadline + duration`; a push past
     /// `created_at + max_lifetime` is **refused** (no clamping — the
@@ -675,15 +708,13 @@ impl VmSupervisor {
         instance_id: &crate::config::InstanceId,
         duration: Duration,
     ) -> Result<()> {
-        let record =
-            self.registry
-                .get(instance_id)
-                .cloned()
-                .ok_or_else(|| WorkerError::VmNotFound {
-                    instance_id: instance_id.clone(),
-                })?;
-        if !matches!(record.state, VmState::Running | VmState::Died) {
-            return Err(WorkerError::VmUnavailable {
+        let record = self.registry.get(instance_id).cloned().ok_or_else(|| {
+            WorkerError::SandboxNotFound {
+                instance_id: instance_id.clone(),
+            }
+        })?;
+        if !matches!(record.state, SandboxState::Running | SandboxState::Died) {
+            return Err(WorkerError::SandboxUnavailable {
                 instance_id: instance_id.clone(),
                 detail: format!("state: {:?}; extend only on reserved states", record.state),
             });
@@ -700,7 +731,7 @@ impl VmSupervisor {
                     .unwrap_or(0),
                 self.config.max_lifetime.as_secs()
             );
-            let event = VmEvent::LifetimeExtensionRefused {
+            let event = SandboxEvent::LifetimeExtensionRefused {
                 instance_id: instance_id.clone(),
                 detail: detail.clone(),
             };
@@ -715,7 +746,7 @@ impl VmSupervisor {
             // The warning re-arms automatically: `warned_for` holds the
             // old deadline, which no longer matches the new one.
         }
-        let event = VmEvent::Extended {
+        let event = SandboxEvent::Extended {
             instance_id: instance_id.clone(),
             deadline: new_deadline,
         };
@@ -725,10 +756,10 @@ impl VmSupervisor {
         Ok(())
     }
 
-    /// Assignment-wide teardown: destroy every resource-holding VM
+    /// Assignment-wide teardown: destroy every resource-holding sandbox
     /// (running or dead-but-uncleaned) labeled with `assignment_id`. The
     /// deadline *triggering* is external (assignment config / DB); this is
-    /// the public entry point that executes it. Non-blocking: each VM
+    /// the public entry point that executes it. Non-blocking: each sandbox
     /// gets a background destroy op; the `Destroyed` events arrive via
     /// `poll_completions`, unconfirmed stops revert (reserved, `StopFailed`).
     pub fn terminate_assignment(&mut self, assignment_id: &crate::config::AssignmentId) {
@@ -737,29 +768,29 @@ impl VmSupervisor {
             .values()
             .filter(|record| {
                 record.assignment_id() == assignment_id
-                    && matches!(record.state, VmState::Running | VmState::Died)
+                    && matches!(record.state, SandboxState::Running | SandboxState::Died)
             })
             .map(|record| record.spec.instance_id.clone())
             .collect();
         for id in ids {
-            // A VM already `Stopping` (a stop in flight) is skipped:
+            // A sandbox already `Stopping` (a stop in flight) is skipped:
             // the in-flight op owns it.
             let _ = self.stop_op(&id, StopReason::AssignmentTerminated, true, false);
         }
     }
 
-    /// Stop every existing VM (background; storage kept, guards written
+    /// Stop every existing sandbox (background; storage kept, guards written
     /// on confirmation). Non-blocking: the `Stopped` events arrive via
     /// `poll_completions`; the records are the source of truth for
     /// "shutdown complete" (nothing left `Running`/`Died`/`Stopping`).
     /// In-flight starts are not stopped here — the provisioning thread
-    /// dies with the process, and a VM it still boots is an orphan
+    /// dies with the process, and a sandbox it still boots is an orphan
     /// that the durable-manifest recovery (Phase 4) confirms stopped.
     pub fn shutdown_all(&mut self) {
         let ids: Vec<crate::config::InstanceId> = self
             .registry
             .values()
-            .filter(|record| matches!(record.state, VmState::Running | VmState::Died))
+            .filter(|record| matches!(record.state, SandboxState::Running | SandboxState::Died))
             .map(|record| record.spec.instance_id.clone())
             .collect();
         for id in ids {
@@ -768,7 +799,7 @@ impl VmSupervisor {
     }
 
     /// Periodic liveness observation + bound enforcement. For every running
-    /// VM: detect a dead VM (`Died`, kept reserved), enforce the per-VM
+    /// sandbox: detect a dead sandbox (`Died`, kept reserved), enforce the per-sandbox
     /// lifetime and inactivity bounds (background destroy op). For every
     /// in-flight start: a start stuck past the provisioning timeout (a
     /// lost thread) is `Failed`; its port is kept until a late completion
@@ -776,7 +807,7 @@ impl VmSupervisor {
     /// stuck past twice the confirmation timeout (a lost thread) reverts
     /// to its pre-stop state (`StopFailed`). The assignment-wide deadline
     /// is *not* scheduled here.
-    pub fn tick(&mut self) -> Vec<VmEvent> {
+    pub fn tick(&mut self) -> Vec<SandboxEvent> {
         let mut events = Vec::new();
         let now = SystemTime::now();
 
@@ -784,7 +815,7 @@ impl VmSupervisor {
         let starting_ids: Vec<crate::config::InstanceId> = self
             .registry
             .values()
-            .filter(|record| record.state == VmState::Starting)
+            .filter(|record| record.state == SandboxState::Starting)
             .map(|record| record.spec.instance_id.clone())
             .collect();
         for id in starting_ids {
@@ -795,14 +826,14 @@ impl VmSupervisor {
                 continue;
             }
             if let Some(record) = self.registry.get_mut(&id) {
-                record.state = VmState::Failed;
+                record.state = SandboxState::Failed;
                 record.stop_reason = Some(StopReason::Failed);
             }
             self.mark_dirty();
             // The port stays allocated: a late completion may still
-            // arrive (its VM must not collide with a re-allocated port).
+            // arrive (its sandbox must not collide with a re-allocated port).
             self.start_backstops.insert(id.clone(), now);
-            events.push(VmEvent::Failed {
+            events.push(SandboxEvent::Failed {
                 instance_id: id,
                 error: "provisioning timeout".to_string(),
             });
@@ -829,7 +860,7 @@ impl VmSupervisor {
         let stopping_ids: Vec<crate::config::InstanceId> = self
             .registry
             .values()
-            .filter(|record| record.state == VmState::Stopping)
+            .filter(|record| record.state == SandboxState::Stopping)
             .map(|record| record.spec.instance_id.clone())
             .collect();
         for id in stopping_ids {
@@ -844,7 +875,7 @@ impl VmSupervisor {
                 continue;
             }
             self.revert_stopping(&id);
-            events.push(VmEvent::StopFailed {
+            events.push(SandboxEvent::StopFailed {
                 instance_id: id,
                 error: "stop thread lost (confirmation timeout exceeded)".to_string(),
             });
@@ -853,14 +884,14 @@ impl VmSupervisor {
         let ids: Vec<crate::config::InstanceId> = self
             .registry
             .values()
-            .filter(|record| matches!(record.state, VmState::Running | VmState::Died))
+            .filter(|record| matches!(record.state, SandboxState::Running | SandboxState::Died))
             .map(|record| record.spec.instance_id.clone())
             .collect();
         for id in ids {
             let Some(record) = self.registry.get(&id).cloned() else {
                 continue;
             };
-            let running = record.state == VmState::Running;
+            let running = record.state == SandboxState::Running;
             // 1. Liveness (running records only). A probe error is
             //    "unknown": keep running.
             if running {
@@ -887,7 +918,7 @@ impl VmSupervisor {
                     record.warned_for = Some(deadline);
                 }
                 self.mark_dirty();
-                events.push(VmEvent::LifetimeWarning {
+                events.push(SandboxEvent::LifetimeWarning {
                     instance_id: id.clone(),
                     deadline,
                 });
@@ -899,7 +930,7 @@ impl VmSupervisor {
                 let _ = self.stop_op(&id, StopReason::LifetimeExpired, true, false);
                 continue;
             }
-            // 4. Inactivity bound (running records only; a dead VM is
+            // 4. Inactivity bound (running records only; a dead sandbox is
             //    cleaned by the lifetime bound).
             if !running || now <= record.last_activity + self.config.inactivity_timeout {
                 continue;
@@ -912,9 +943,9 @@ impl VmSupervisor {
         events
     }
 
-    /// Reconcile the registry with the host: re-adopt running VMs that are
-    /// in the registry, quarantine running VMs that are not (left
-    /// untouched), and confirm the absence of registry VMs that are gone.
+    /// Reconcile the registry with the host: re-adopt running sandboxes that are
+    /// in the registry, quarantine running sandboxes that are not (left
+    /// untouched), and confirm the absence of registry sandboxes that are gone.
     pub fn recover(&mut self) -> Result<RecoveryReport> {
         let running = self.backend.enumerate_running()?;
         let mut report = RecoveryReport::default();
@@ -925,16 +956,16 @@ impl VmSupervisor {
             let Some(record) = self.registry.get(&id).cloned() else {
                 continue;
             };
-            if record.state == VmState::Starting {
+            if record.state == SandboxState::Starting {
                 // Orphaned: the start thread died with the previous
                 // process. The boot subprocess survives the worker's
                 // death (reparented to init) and may still be booting —
-                // resolve it (adopt the running VM, or kill the boot +
+                // resolve it (adopt the running sandbox, or kill the boot +
                 // `Failed`).
                 self.resolve_orphaned_starting(&id, &mut report);
                 continue;
             }
-            if record.state == VmState::Stopping {
+            if record.state == SandboxState::Stopping {
                 // Orphaned: the stop thread died with the previous
                 // process. The guard is the tiebreaker (the write order
                 // guard → record → manifest means the manifest can only
@@ -944,19 +975,19 @@ impl VmSupervisor {
             }
             let in_enumeration = running.contains(&id);
             match record.state {
-                VmState::Running => {
+                SandboxState::Running => {
                     if in_enumeration {
                         report.readopted.push(id.clone());
-                        self.events.push(VmEvent::Readopted {
+                        self.events.push(SandboxEvent::Readopted {
                             instance_id: id.clone(),
                         });
                     } else {
-                        // Confirm the absence with a per-VM probe (the
-                        // enumeration may miss a VM transiently).
+                        // Confirm the absence with a per-sandbox probe (the
+                        // enumeration may miss a sandbox transiently).
                         match self.probe_alive(&record.spec) {
                             Some(true) => {
                                 report.readopted.push(id.clone());
-                                self.events.push(VmEvent::Readopted {
+                                self.events.push(SandboxEvent::Readopted {
                                     instance_id: id.clone(),
                                 });
                             }
@@ -969,14 +1000,14 @@ impl VmSupervisor {
                     }
                 }
                 _ => {
-                    // A non-running record but the VM is running: an
+                    // A non-running record but the sandbox is running: an
                     // out-of-band start (the guard should have blocked it).
-                    // Re-adopt: a running VM must be tracked.
+                    // Re-adopt: a running sandbox must be tracked.
                     if in_enumeration {
                         // The port was released when the record stopped:
-                        // re-claim it. If another tracked VM now holds it,
-                        // the out-of-band VM is a conflict — stop it
-                        // (fail-closed: two VMs must never share a port).
+                        // re-claim it. If another tracked sandbox now holds it,
+                        // the out-of-band sandbox is a conflict — stop it
+                        // (fail-closed: two sandboxes must never share a port).
                         let port = record
                             .spec
                             .service
@@ -987,7 +1018,7 @@ impl VmSupervisor {
                             Some(port) if !self.ports.allocate_specific(port)
                         );
                         if let Some(record) = self.registry.get_mut(&id) {
-                            record.state = VmState::Running;
+                            record.state = SandboxState::Running;
                             record.stop_reason = None;
                         }
                         if conflict {
@@ -997,7 +1028,7 @@ impl VmSupervisor {
                             let _ = self.stop_op(&id, StopReason::Failed, false, false);
                         } else {
                             report.readopted.push(id.clone());
-                            self.events.push(VmEvent::Readopted {
+                            self.events.push(SandboxEvent::Readopted {
                                 instance_id: id.clone(),
                             });
                         }
@@ -1011,7 +1042,7 @@ impl VmSupervisor {
         for name in &running {
             if !self.registry.contains_key(name) {
                 report.quarantined.push(name.clone());
-                self.events.push(VmEvent::Quarantined {
+                self.events.push(SandboxEvent::Quarantined {
                     instance_id: name.clone(),
                 });
             }
@@ -1025,8 +1056,8 @@ impl VmSupervisor {
     /// Resolve an orphaned `Starting` record (the provisioning thread died
     /// with the previous process). The boot subprocess survives the
     /// worker's death (reparented to init) and may still be booting: a
-    /// running VM is adopted with full fidelity; a dead one has its boot
-    /// killed (a late boot must not start an untracked VM on a released
+    /// running sandbox is adopted with full fidelity; a dead one has its boot
+    /// killed (a late boot must not start an untracked sandbox on a released
     /// port) and the record is `Failed`.
     fn resolve_orphaned_starting(
         &mut self,
@@ -1038,20 +1069,20 @@ impl VmSupervisor {
             None => return,
         };
         // 1. The boot completed: adopt with full fidelity. The boot
-        //    parent is now the VM's parent — it must not be killed.
+        //    parent is now the sandbox's parent — it must not be killed.
         if self.probe_alive(&record.spec) == Some(true) {
             if let Some(record) = self.registry.get_mut(instance_id) {
-                record.state = VmState::Running;
+                record.state = SandboxState::Running;
                 record.boot_pid = None;
             }
             self.mark_dirty();
             report.readopted.push(instance_id.clone());
-            self.events.push(VmEvent::Readopted {
+            self.events.push(SandboxEvent::Readopted {
                 instance_id: instance_id.clone(),
             });
             return;
         }
-        // 2. Dead (or unknown — the agent is not reachable: the VM is
+        // 2. Dead (or unknown — the agent is not reachable: the sandbox is
         //    dead or still booting, and killing the boot is correct in
         //    both cases): kill the boot subprocess (the record's pid,
         //    falling back to the backend's pid file — it is written as
@@ -1066,7 +1097,7 @@ impl VmSupervisor {
         }
         // 3. `Failed`, port released; a fresh start/restart re-provisions.
         if let Some(record) = self.registry.get_mut(instance_id) {
-            record.state = VmState::Failed;
+            record.state = SandboxState::Failed;
             record.stop_reason = Some(StopReason::Failed);
             record.boot_pid = None;
             if let Some(port) = record.host_port() {
@@ -1075,7 +1106,7 @@ impl VmSupervisor {
         }
         self.mark_dirty();
         report.confirmed_gone.push(instance_id.clone());
-        self.events.push(VmEvent::Failed {
+        self.events.push(SandboxEvent::Failed {
             instance_id: instance_id.clone(),
             error: "orphaned start (worker restart mid-provisioning)".to_string(),
         });
@@ -1106,7 +1137,7 @@ impl VmSupervisor {
             Err(_) => true,
         };
         let complete = |supervisor: &mut Self, report: &mut RecoveryReport| {
-            // A previous process may have died after VM termination but before
+            // A previous process may have died after sandbox termination but before
             // releasing its Podman mounts. Do not report cleanup complete on
             // failure; reverting lets the durable cleanup operation retry.
             if matches!(record.spec.image, crate::ImageRef::Oci(_)) {
@@ -1120,7 +1151,7 @@ impl VmSupervisor {
                     });
                 if let Err(error) = release {
                     supervisor.revert_stopping(instance_id);
-                    supervisor.events.push(VmEvent::StopFailed {
+                    supervisor.events.push(SandboxEvent::StopFailed {
                         instance_id: instance_id.clone(),
                         error: error.to_string(),
                     });
@@ -1132,22 +1163,29 @@ impl VmSupervisor {
             if stopping.wipe
                 && let Ok(instance) = supervisor.backend.attach(&record.spec)
             {
-                instance.cleanup_storage();
+                if let Err(error) = instance.cleanup_storage() {
+                    instance.detach();
+                    supervisor.events.push(SandboxEvent::StopFailed {
+                        instance_id: instance_id.clone(),
+                        error: error.to_string(),
+                    });
+                    return;
+                }
                 instance.detach();
             }
             let event = if stopping.wipe {
-                VmEvent::Destroyed {
+                SandboxEvent::Destroyed {
                     instance_id: instance_id.clone(),
                     reason: stopping.reason,
                 }
             } else {
-                VmEvent::Stopped {
+                SandboxEvent::Stopped {
                     instance_id: instance_id.clone(),
                     reason: stopping.reason,
                 }
             };
             if let Some(record) = supervisor.registry.get_mut(instance_id) {
-                record.state = VmState::Stopped;
+                record.state = SandboxState::Stopped;
                 record.stopping = None;
                 record.stop_reason = Some(stopping.reason);
                 if stopping.wipe {
@@ -1168,16 +1206,16 @@ impl VmSupervisor {
         }
         // No guard: the stop was not confirmed. Probe.
         if self.probe_alive(&record.spec) == Some(true) {
-            // The VM is alive: the stop is lost — the record goes back
+            // The sandbox is alive: the stop is lost — the record goes back
             // to `Running` (the caller can re-issue the stop).
             if let Some(record) = self.registry.get_mut(instance_id) {
-                record.state = VmState::Running;
+                record.state = SandboxState::Running;
                 record.stopping = None;
             }
             self.mark_dirty();
-            self.events.push(VmEvent::StopFailed {
+            self.events.push(SandboxEvent::StopFailed {
                 instance_id: instance_id.clone(),
-                error: "worker died mid-stop (the VM is still running)".to_string(),
+                error: "worker died mid-stop (the sandbox is still running)".to_string(),
             });
             return;
         }
@@ -1194,10 +1232,10 @@ impl VmSupervisor {
         };
         if let Err(error) = self.guards.write(&guard) {
             // Fail-closed: without the tombstone the stop is not clean —
-            // revert (the VM is dead; the record goes back to its
+            // revert (the sandbox is dead; the record goes back to its
             // pre-stop state, which stays reserved).
             self.revert_stopping(instance_id);
-            self.events.push(VmEvent::StopFailed {
+            self.events.push(SandboxEvent::StopFailed {
                 instance_id: instance_id.clone(),
                 error: format!("guard write failed: {error}"),
             });
@@ -1210,13 +1248,13 @@ impl VmSupervisor {
     // Internals
     // ------------------------------------------------------------------
 
-    fn require_running(&self, instance_id: &crate::config::InstanceId) -> Result<VmRecord> {
+    fn require_running(&self, instance_id: &crate::config::InstanceId) -> Result<SandboxRecord> {
         match self.registry.get(instance_id) {
-            None => Err(WorkerError::VmNotFound {
+            None => Err(WorkerError::SandboxNotFound {
                 instance_id: instance_id.clone(),
             }),
-            Some(record) if record.state == VmState::Running => Ok(record.clone()),
-            Some(record) => Err(WorkerError::VmUnavailable {
+            Some(record) if record.state == SandboxState::Running => Ok(record.clone()),
+            Some(record) => Err(WorkerError::SandboxUnavailable {
                 instance_id: instance_id.clone(),
                 detail: format!("state: {:?}", record.state),
             }),
@@ -1229,10 +1267,10 @@ impl VmSupervisor {
     /// capacity, holds the port), and spawns the provisioning thread.
     /// Returns immediately; the `Started`/`Failed` transition arrives via
     /// `poll_completions` (the tick backstop covers a lost thread).
-    fn start_pending(&mut self, spec: VmSpec, incarnation: u64) -> Result<VmInfo> {
+    fn start_pending(&mut self, spec: SandboxSpec, incarnation: u64) -> Result<SandboxInfo> {
         // Capacity admission.
         if let Err(error) = self.admit(&spec) {
-            self.events.push(VmEvent::CapacityRefused {
+            self.events.push(SandboxEvent::CapacityRefused {
                 instance_id: spec.instance_id.clone(),
             });
             return Err(error);
@@ -1268,17 +1306,17 @@ impl VmSupervisor {
         };
         // Record `Starting` (counts toward capacity, holds the port).
         let was_dirty_before = self.manifest_dirty;
-        let mut record = VmRecord::new_running(spec.clone(), incarnation);
-        record.state = VmState::Starting;
+        let mut record = SandboxRecord::new_running(spec.clone(), incarnation);
+        record.state = SandboxState::Starting;
         self.registry
             .insert(spec.instance_id.clone(), record.clone());
         self.mark_dirty();
-        // Flush the manifest *before* the VM boots: the `Starting` record
+        // Flush the manifest *before* the sandbox boots: the `Starting` record
         // must be durable before the boot child is spawned, so a crash
         // mid-provisioning is recoverable (`recover()` re-adopts the
         // `Starting` record, or kills the boot + `Failed`). A failed flush
-        // rolls back (no VM booted, port released, record removed, dirty
-        // flag restored) and fails the op — a running VM with no durable
+        // rolls back (no sandbox booted, port released, record removed, dirty
+        // flag restored) and fails the op — a running sandbox with no durable
         // record would be quarantined (orphaned) on a crash.
         if let Some(event) = self.flush_manifest() {
             self.registry.remove(&spec.instance_id);
@@ -1287,15 +1325,15 @@ impl VmSupervisor {
             }
             self.manifest_dirty = was_dirty_before;
             let detail = match &event {
-                VmEvent::ManifestSaveFailed { detail } => detail.clone(),
+                SandboxEvent::ManifestSaveFailed { detail } => detail.clone(),
                 _ => "manifest save failed".to_string(),
             };
             return Err(WorkerError::ManifestSaveFailed { detail });
         }
         // Spawn the provisioning thread. On success the thread detaches
         // nothing — the completion handler decides (a late completion must
-        // not adopt the VM). On failure the handle's drop stops any
-        // half-booted VM (the error path in `start_with_backend` already
+        // not adopt the sandbox). On failure the handle's drop stops any
+        // half-booted sandbox (the error path in `start_with_backend` already
         // cleaned up). The boot pid is reported as soon as the boot is
         // spawned (before the pull/ready phase) so the manifest has it
         // even if the process dies mid-provisioning.
@@ -1314,15 +1352,19 @@ impl VmSupervisor {
                     });
                 }
             };
-            let result =
-                ProvisionedVm::start_with_backend(spec, backend, guards, Some(Box::new(on_boot)));
+            let result = ProvisionedSandbox::start_with_backend(
+                spec,
+                backend,
+                guards,
+                Some(Box::new(on_boot)),
+            );
             let _ = tx.send(Completion::Start {
                 instance_id,
                 incarnation,
                 result,
             });
         });
-        Ok(VmInfo {
+        Ok(SandboxInfo {
             alive: false,
             record,
         })
@@ -1332,7 +1374,7 @@ impl VmSupervisor {
     /// single point where in-flight starts (`Starting`) and stops
     /// (`Stopping`) resolve. Call from the worker loop (and tests) as
     /// often as convenient; it never blocks.
-    pub fn poll_completions(&mut self) -> Vec<VmEvent> {
+    pub fn poll_completions(&mut self) -> Vec<SandboxEvent> {
         let mut events = Vec::new();
         while let Ok(completion) = self.ops_rx.try_recv() {
             match completion {
@@ -1376,7 +1418,7 @@ impl VmSupervisor {
         pid: u32,
     ) {
         let applicable = self.registry.get(&instance_id).is_some_and(|record| {
-            record.state == VmState::Starting && record.incarnation == incarnation
+            record.state == SandboxState::Starting && record.incarnation == incarnation
         });
         if applicable {
             if let Some(record) = self.registry.get_mut(&instance_id) {
@@ -1390,29 +1432,29 @@ impl VmSupervisor {
         &mut self,
         instance_id: crate::config::InstanceId,
         incarnation: u64,
-        result: std::result::Result<ProvisionedVm, WorkerError>,
-    ) -> Option<VmEvent> {
+        result: std::result::Result<ProvisionedSandbox, WorkerError>,
+    ) -> Option<SandboxEvent> {
         let still_starting = self.registry.get(&instance_id).is_some_and(|record| {
-            record.state == VmState::Starting && record.incarnation == incarnation
+            record.state == SandboxState::Starting && record.incarnation == incarnation
         });
         // A resolved start clears its backstop entry (if any).
         self.start_backstops.remove(&instance_id);
         match result {
             Ok(vm) => {
                 if still_starting {
-                    // Normal completion: the VM outlives the handle; the
+                    // Normal completion: the sandbox outlives the handle; the
                     // supervisor tracks it in the registry and re-attaches
                     // by name.
                     vm.detach();
                     if let Some(record) = self.registry.get_mut(&instance_id) {
-                        record.state = VmState::Running;
+                        record.state = SandboxState::Running;
                         record.last_activity = SystemTime::now();
-                        // The boot parent is now the VM's parent: it must
+                        // The boot parent is now the sandbox's parent: it must
                         // not be killed by a later recovery.
                         record.boot_pid = None;
                     }
                     self.mark_dirty();
-                    let event = VmEvent::Started {
+                    let event = SandboxEvent::Started {
                         instance_id,
                         incarnation,
                     };
@@ -1420,15 +1462,15 @@ impl VmSupervisor {
                     Some(event)
                 } else {
                     // Late completion: the record already resolved (the tick
-                    // backstop, or the record was replaced). The VM is
+                    // backstop, or the record was replaced). The sandbox is
                     // running but untracked — stop it explicitly
                     // (fail-closed; the handle's drop no longer kills, so
-                    // the kill is here), and release the port (a late VM
+                    // the kill is here), and release the port (a late sandbox
                     // must not collide with a re-allocated port).
                     if let Err(error) = vm.stop() {
                         tracing::warn!(
                             %error,
-                            "failed to stop the late start's VM; it may be running untracked"
+                            "failed to stop the late start's sandbox; it may be running untracked"
                         );
                     }
                     self.release_start_port(&instance_id);
@@ -1440,13 +1482,13 @@ impl VmSupervisor {
                     // The failed start's cleanup already ran inside
                     // `start_with_backend` (no handle to drop).
                     if let Some(record) = self.registry.get_mut(&instance_id) {
-                        record.state = VmState::Failed;
+                        record.state = SandboxState::Failed;
                         record.stop_reason = Some(StopReason::Failed);
                         record.boot_pid = None;
                     }
                     self.release_start_port(&instance_id);
                     self.mark_dirty();
-                    let event = VmEvent::Failed {
+                    let event = SandboxEvent::Failed {
                         instance_id,
                         error: error.to_string(),
                     };
@@ -1480,18 +1522,18 @@ impl VmSupervisor {
     /// Flush the manifest if dirty. A failed flush keeps the flag (the next
     /// flush retries) and emits `ManifestSaveFailed` (a disk problem is a
     /// loud, observable condition — the DB snapshot sees it).
-    fn flush_manifest(&mut self) -> Option<VmEvent> {
+    fn flush_manifest(&mut self) -> Option<SandboxEvent> {
         if !self.manifest_dirty {
             return None;
         }
-        let records: Vec<VmRecord> = self.registry.values().cloned().collect();
+        let records: Vec<SandboxRecord> = self.registry.values().cloned().collect();
         match self.store.save(&records) {
             Ok(()) => {
                 self.manifest_dirty = false;
                 None
             }
             Err(error) => {
-                let event = VmEvent::ManifestSaveFailed {
+                let event = SandboxEvent::ManifestSaveFailed {
                     detail: error.to_string(),
                 };
                 self.events.push(event.clone());
@@ -1504,12 +1546,12 @@ impl VmSupervisor {
     /// the thread) so "guard written" and "record says stopped" are
     /// established together. A confirmed stop on a record that already
     /// resolved (a late completion after the tick backstop reverted it)
-    /// is still applied — the stop is idempotent and the VM is confirmed
+    /// is still applied — the stop is idempotent and the sandbox is confirmed
     /// gone. A confirmed stop for a *replaced* record (a newer
-    /// incarnation is in flight) is dropped: the old VM is dead, the new
+    /// incarnation is in flight) is dropped: the old sandbox is dead, the new
     /// run is unrelated. A failed stop reverts the record to its
     /// pre-stop state (capacity and port kept) and emits `StopFailed`.
-    fn apply_stop_resolution(&mut self, completion: Completion) -> Option<VmEvent> {
+    fn apply_stop_resolution(&mut self, completion: Completion) -> Option<SandboxEvent> {
         let Completion::Stop {
             instance_id,
             incarnation,
@@ -1528,9 +1570,9 @@ impl VmSupervisor {
         // start (a late stop for the old incarnation must never clobber
         // a new run).
         let applicable = self.registry.get(&instance_id).is_some_and(|record| {
-            record.incarnation == incarnation && record.state != VmState::Starting
+            record.incarnation == incarnation && record.state != SandboxState::Starting
         });
-        let detach = |instance: &Option<Arc<dyn VmInstance>>| {
+        let detach = |instance: &Option<Box<dyn SandboxInstance>>| {
             if let Some(instance) = instance {
                 instance.detach();
             }
@@ -1541,14 +1583,14 @@ impl VmSupervisor {
                 // a guard write failure below is handled in the Ok arm).
                 if !applicable {
                     // Late failure for a replaced record: nothing to do
-                    // (the VM may still be running — detach so the handle
-                    // never re-stops a tracked VM).
+                    // (the sandbox may still be running — detach so the handle
+                    // never re-stops a tracked sandbox).
                     detach(&instance);
                     return None;
                 }
                 self.revert_stopping(&instance_id);
                 detach(&instance);
-                let event = VmEvent::StopFailed {
+                let event = SandboxEvent::StopFailed {
                     instance_id: instance_id.clone(),
                     error: error.to_string(),
                 };
@@ -1558,7 +1600,7 @@ impl VmSupervisor {
             None => {
                 // Confirmed termination.
                 if !applicable {
-                    // Late success for a replaced record: the old VM is
+                    // Late success for a replaced record: the old sandbox is
                     // confirmed gone; just release the handle.
                     detach(&instance);
                     return None;
@@ -1571,7 +1613,7 @@ impl VmSupervisor {
                         // start — treat as a failed stop.
                         self.revert_stopping(&instance_id);
                         detach(&instance);
-                        let event = VmEvent::StopFailed {
+                        let event = SandboxEvent::StopFailed {
                             instance_id: instance_id.clone(),
                             error: format!("guard clear failed: {error}"),
                         };
@@ -1591,10 +1633,10 @@ impl VmSupervisor {
                     };
                     if let Err(error) = self.guards.write(&guard) {
                         // Fail-closed: without the tombstone a delayed start
-                        // could race the stopped VM — treat as a failed stop.
+                        // could race the stopped sandbox — treat as a failed stop.
                         self.revert_stopping(&instance_id);
                         detach(&instance);
-                        let event = VmEvent::StopFailed {
+                        let event = SandboxEvent::StopFailed {
                             instance_id: instance_id.clone(),
                             error: format!("guard write failed: {error}"),
                         };
@@ -1603,25 +1645,45 @@ impl VmSupervisor {
                     }
                 }
                 // The wipe happens only after the confirmed stop.
-                if let Some(instance) = &instance
+                if let Some(sandbox) = &instance
                     && wipe
+                    && let Err(error) = sandbox.cleanup_storage()
                 {
-                    instance.cleanup_storage();
+                    // Termination and its guard are durable, but storage is
+                    // not gone. Record a retryable stopped state rather than
+                    // claiming destruction or reverting to Running.
+                    if let Some(record) = self.registry.get_mut(&instance_id) {
+                        record.state = SandboxState::Stopped;
+                        record.stopping = None;
+                        record.stop_reason = Some(reason);
+                        record.cleanup = CleanupState::Intact;
+                        if let Some(port) = record.host_port() {
+                            self.ports.free(port);
+                        }
+                    }
+                    self.mark_dirty();
+                    detach(&instance);
+                    let event = SandboxEvent::StopFailed {
+                        instance_id,
+                        error: format!("sandbox stopped but storage cleanup failed: {error}"),
+                    };
+                    self.events.push(event.clone());
+                    return Some(event);
                 }
                 detach(&instance);
                 let event = if wipe {
-                    VmEvent::Destroyed {
+                    SandboxEvent::Destroyed {
                         instance_id: instance_id.clone(),
                         reason,
                     }
                 } else {
-                    VmEvent::Stopped {
+                    SandboxEvent::Stopped {
                         instance_id: instance_id.clone(),
                         reason,
                     }
                 };
                 if let Some(record) = self.registry.get_mut(&instance_id) {
-                    record.state = VmState::Stopped;
+                    record.state = SandboxState::Stopped;
                     record.stopping = None;
                     record.stop_reason = Some(reason);
                     if wipe {
@@ -1636,7 +1698,7 @@ impl VmSupervisor {
                 // The restart chain: a fresh incarnation (the record was
                 // `Stopped` for an instant; `start_pending` overwrites it
                 // with `Starting` — the `Started` event is the ready
-                // signal). A refused fresh start (capacity) leaves the VM
+                // signal). A refused fresh start (capacity) leaves the sandbox
                 // stopped and clean; the refusal event was already pushed
                 // by `start_pending`.
                 if restart {
@@ -1661,47 +1723,47 @@ impl VmSupervisor {
             let from = record
                 .stopping
                 .map(|stopping| stopping.from)
-                .unwrap_or(VmState::Running);
+                .unwrap_or(SandboxState::Running);
             record.state = from;
             record.stopping = None;
         }
         self.mark_dirty();
     }
 
-    /// Mark a running VM dead (liveness-confirmed). The record stays in the
+    /// Mark a running sandbox dead (liveness-confirmed). The record stays in the
     /// registry — kept reserved, counted toward capacity — until a restart
-    /// or cleanup; the port slot is released (the dead VM no longer holds
+    /// or cleanup; the port slot is released (the dead sandbox no longer holds
     /// the OS port).
-    fn mark_died(&mut self, instance_id: &crate::config::InstanceId) -> VmEvent {
+    fn mark_died(&mut self, instance_id: &crate::config::InstanceId) -> SandboxEvent {
         if let Some(record) = self.registry.get_mut(instance_id) {
-            record.state = VmState::Died;
+            record.state = SandboxState::Died;
             record.stop_reason = Some(StopReason::Died);
             if let Some(port) = record.host_port() {
                 self.ports.free(port);
             }
         }
         self.mark_dirty();
-        VmEvent::Died {
+        SandboxEvent::Died {
             instance_id: instance_id.clone(),
         }
     }
 
     /// A live liveness probe: re-attach by name, ping the agent, and detach
     /// the manager before drop. `None` = probe error (unknown).
-    /// Liveness probe: whether the VM's process is alive (the pid file's
+    /// Liveness probe: whether the sandbox's process is alive (the pid file's
     /// process, after reaping). A vsock reachability probe would mark a
-    /// VM with a busy agent as dead — and a false `Died` would let a
-    /// `provision` command restart (kill) a running VM.
-    fn probe_alive(&self, spec: &VmSpec) -> Option<bool> {
+    /// sandbox with a busy agent as dead — and a false `Died` would let a
+    /// `provision` command restart (kill) a running sandbox.
+    fn probe_alive(&self, spec: &SandboxSpec) -> Option<bool> {
         self.backend.process_alive(&spec.instance_id)
     }
 
-    /// Capacity admission: per-VM caps and the aggregate host budget.
-    /// Running and dead-but-uncleaned VMs count toward the budget; an
+    /// Capacity admission: per-sandbox caps and the aggregate host budget.
+    /// Running and dead-but-uncleaned sandboxes count toward the budget; an
     /// unconfirmed stop keeps its reservation (the record stays `Running`).
-    fn admit(&self, spec: &VmSpec) -> Result<()> {
+    fn admit(&self, spec: &SandboxSpec) -> Result<()> {
         let budget = &self.config.capacity;
-        let reserved: Vec<&VmRecord> = self
+        let reserved: Vec<&SandboxRecord> = self
             .registry
             .values()
             .filter(|record| record.counts_toward_capacity())
@@ -1712,21 +1774,21 @@ impl VmSupervisor {
                 detail: detail.to_string(),
             })
         };
-        if reserved.len() >= budget.max_vms {
-            return refuse("VM count at the host ceiling");
+        if reserved.len() >= budget.max_sandboxes {
+            return refuse("sandbox count at the host ceiling");
         }
         if spec.resources.memory_mib > budget.max_memory_mib {
-            return refuse("per-VM memory cap exceeded");
+            return refuse("per-sandbox memory cap exceeded");
         }
         if spec.resources.cpus > budget.max_cpus {
-            return refuse("per-VM CPU cap exceeded");
+            return refuse("per-sandbox CPU cap exceeded");
         }
         let requested_storage = spec
             .resources
             .storage_gib
             .saturating_add(spec.resources.overlay_gib);
         if requested_storage > budget.max_storage_gib {
-            return refuse("per-VM storage cap exceeded");
+            return refuse("per-sandbox storage cap exceeded");
         }
         let memory: u64 = reserved.iter().fold(0, |sum, record| {
             sum.saturating_add(record.spec.resources.memory_mib as u64)
@@ -1759,14 +1821,13 @@ impl VmSupervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{ImageRef, ResourceSpec, ServiceSpec, VmSpec};
+    use crate::config::{ImageRef, ResourceSpec, SandboxSpec, ServiceSpec};
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     // ------------------------------------------------------------------
-    // World-based fake: per-VM state shared across attach (the supervisor
+    // World-based fake: per-sandbox state shared across attach (the supervisor
     // re-attaches by name, so the fake must be name-keyed).
     // ------------------------------------------------------------------
 
@@ -1785,7 +1846,7 @@ mod tests {
         /// `boot_pid()` — for the orphaned-`Starting` recovery tests).
         boot_pid: Option<u32>,
         /// The guest agent is busy/unreachable (the vsock probe fails
-        /// although the VM's process is alive).
+        /// although the sandbox's process is alive).
         agent_unreachable: bool,
     }
 
@@ -1816,16 +1877,14 @@ mod tests {
         name: crate::config::InstanceId,
         world: World,
         calls: Calls,
-        detached: Arc<AtomicBool>,
     }
 
-    struct WorldFakeClient {
-        calls: Calls,
-        name: crate::config::InstanceId,
-    }
+    impl SandboxBackend for WorldFakeBackend {
+        fn runtime(&self) -> SandboxRuntime {
+            SandboxRuntime::SmolVm
+        }
 
-    impl VmBackend for WorldFakeBackend {
-        fn attach(&self, spec: &VmSpec) -> Result<Arc<dyn VmInstance>> {
+        fn attach(&self, spec: &SandboxSpec) -> Result<Box<dyn SandboxInstance>> {
             let mut world = self.world.lock().unwrap();
             world.entry(spec.instance_id.clone()).or_default();
             drop(world);
@@ -1833,11 +1892,10 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("attach:{}", spec.instance_id));
-            Ok(Arc::new(WorldFakeInstance {
+            Ok(Box::new(WorldFakeInstance {
                 name: spec.instance_id.clone(),
                 world: Arc::clone(&self.world),
                 calls: Arc::clone(&self.calls),
-                detached: Arc::new(AtomicBool::new(false)),
             }))
         }
 
@@ -1852,7 +1910,7 @@ mod tests {
             Ok(names)
         }
 
-        fn boot_pid(&self, spec: &VmSpec) -> Option<u32> {
+        fn boot_pid(&self, spec: &SandboxSpec) -> Option<u32> {
             self.world
                 .lock()
                 .unwrap()
@@ -1869,28 +1927,8 @@ mod tests {
         }
     }
 
-    use crate::config::ResolvedImage;
-    use crate::lifecycle::{VmClient, VmInstance};
-    use smolvm::agent::{PortMapping, VmResources};
-
-    impl VmInstance for WorldFakeInstance {
-        fn release_image(&self) -> Result<()> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("release_image:{}", self.name));
-            let world = self.world.lock().unwrap();
-            let vm = &world[&self.name];
-            assert!(
-                !vm.running,
-                "image release must follow confirmed VM termination"
-            );
-            if vm.image_release_fails {
-                return Err(WorkerError::Image("test mount is still busy".into()));
-            }
-            Ok(())
-        }
-        fn prepare_image(&self, source: &ImageRef) -> Result<ResolvedImage> {
+    impl WorldFakeInstance {
+        fn prepare(&self) -> Result<()> {
             self.calls
                 .lock()
                 .unwrap()
@@ -1912,8 +1950,28 @@ mod tests {
                     return Err(WorkerError::Image("test preparation gate timed out".into()));
                 }
             }
-            source.resolve()
+            Ok(())
         }
+    }
+
+    impl SandboxInstance for WorldFakeInstance {
+        fn release_image(&self) -> Result<()> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("release_image:{}", self.name));
+            let world = self.world.lock().unwrap();
+            let vm = &world[&self.name];
+            assert!(
+                !vm.running,
+                "image release must follow confirmed termination"
+            );
+            if vm.image_release_fails {
+                return Err(WorkerError::Image("test mount is still busy".into()));
+            }
+            Ok(())
+        }
+
         fn try_connect_existing(&self) -> bool {
             self.calls
                 .lock()
@@ -1926,21 +1984,17 @@ mod tests {
                 .map(|vm| vm.running && !vm.agent_unreachable)
                 .unwrap_or(false)
         }
-        fn resources_match(&self, _resources: &VmResources) -> bool {
-            true
+
+        fn validate_reuse(&self, _spec: &SandboxSpec) -> Result<()> {
+            Ok(())
         }
-        fn mounts_match(&self) -> bool {
-            true
-        }
-        fn ports_match(&self, _ports: &[PortMapping]) -> bool {
-            true
-        }
-        fn start(
+
+        fn provision(
             &self,
-            _resources: &VmResources,
-            _ports: &[PortMapping],
-            _image: &ResolvedImage,
-        ) -> Result<Option<u32>> {
+            _spec: &SandboxSpec,
+            on_boot: Option<Box<dyn FnOnce(Option<u32>) + Send>>,
+        ) -> Result<()> {
+            self.prepare()?;
             self.world
                 .lock()
                 .unwrap()
@@ -1957,6 +2011,9 @@ mod tests {
                 .get(&self.name)
                 .map(|vm| (vm.start_hang_secs, vm.boot_pid))
                 .unwrap_or((0, None));
+            if let Some(on_boot) = on_boot {
+                on_boot(boot_pid);
+            }
             if hang > 0 {
                 std::thread::sleep(Duration::from_secs(hang));
             }
@@ -1966,14 +2023,22 @@ mod tests {
                 .get_mut(&self.name)
                 .unwrap()
                 .running = true;
-            Ok(boot_pid)
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("ready:{}", self.name));
+            Ok(())
         }
-        fn connect(&self) -> Result<Box<dyn VmClient>> {
-            Ok(Box::new(WorldFakeClient {
-                calls: Arc::clone(&self.calls),
-                name: self.name.clone(),
-            }))
+
+        fn reconnect(&self, _spec: &SandboxSpec) -> Result<()> {
+            self.prepare()?;
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("ready:{}", self.name));
+            Ok(())
         }
+
         fn stop(&self) -> Result<()> {
             self.calls
                 .lock()
@@ -1982,10 +2047,10 @@ mod tests {
             let mut world = self.world.lock().unwrap();
             let vm = world.entry(self.name.clone()).or_default();
             if vm.stop_fails {
-                return Err(WorkerError::SmolVm(smolvm::Error::agent(
-                    "stop (fake)",
-                    "simulated: process still alive after stop attempts",
-                )));
+                return Err(WorkerError::SandboxRuntime {
+                    runtime: "fake",
+                    detail: "simulated stop failure".into(),
+                });
             }
             let hang = vm.stop_hang_secs;
             drop(world);
@@ -1999,61 +2064,20 @@ mod tests {
             }
             Ok(())
         }
-        fn cleanup_storage(&self) {
+
+        fn cleanup_storage(&self) -> Result<()> {
             self.calls
                 .lock()
                 .unwrap()
                 .push(format!("cleanup_storage:{}", self.name));
+            Ok(())
         }
+
         fn detach(&self) {
             self.calls
                 .lock()
                 .unwrap()
                 .push(format!("detach:{}", self.name));
-            self.detached.store(true, Ordering::SeqCst);
-        }
-        fn is_detached(&self) -> bool {
-            self.detached.load(Ordering::SeqCst)
-        }
-    }
-
-    impl VmClient for WorldFakeClient {
-        fn ping(&mut self) -> Result<()> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("ping:{}", self.name));
-            Ok(())
-        }
-        fn pull(&mut self, _reference: &str) -> Result<()> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("pull:{}", self.name));
-            Ok(())
-        }
-        fn run(
-            &mut self,
-            _reference: &str,
-            _overlay_id: &crate::config::InstanceId,
-            _launch: Option<&crate::ImageLaunch>,
-        ) -> Result<()> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("run:{}", self.name));
-            Ok(())
-        }
-        fn prepare_overlay(
-            &mut self,
-            _image: &str,
-            _workload_id: &crate::config::InstanceId,
-        ) -> Result<smolvm_protocol::OverlayInfo> {
-            Ok(smolvm_protocol::OverlayInfo {
-                rootfs_path: "/rootfs".to_string(),
-                upper_path: "/upper".to_string(),
-                work_path: "/work".to_string(),
-            })
         }
     }
 
@@ -2067,16 +2091,18 @@ mod tests {
         TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn make_spec(id: &str, assignment: &str) -> (VmSpec, PathBuf) {
+    fn make_spec(id: &str, assignment: &str) -> (SandboxSpec, PathBuf) {
         let dir = std::env::temp_dir().join(format!(
             "ainigma-sup-rootfs-{}-{}",
             std::process::id(),
             temp_counter()
         ));
         std::fs::create_dir_all(&dir).expect("create rootfs dir");
-        let spec = VmSpec {
+        let spec = SandboxSpec {
             instance_id: crate::config::InstanceId::from(id),
             assignment_id: crate::config::AssignmentId::from(assignment),
+            runtime: SandboxRuntime::SmolVm,
+            isolation: crate::IsolationProfile::Standard,
             image: ImageRef::RootfsDir(dir.clone()),
             resources: ResourceSpec::default(),
             service: None,
@@ -2086,7 +2112,7 @@ mod tests {
         (spec, dir)
     }
 
-    fn make_service_spec(id: &str, assignment: &str) -> (VmSpec, PathBuf) {
+    fn make_service_spec(id: &str, assignment: &str) -> (SandboxSpec, PathBuf) {
         let (mut spec, dir) = make_spec(id, assignment);
         spec.service = Some(ServiceSpec {
             guest_port: 31337,
@@ -2097,7 +2123,7 @@ mod tests {
 
     /// A manifest store that succeeds for the first `ok_saves` saves, then
     /// fails — to separate the start-flush *gate* (a failed flush before the
-    /// VM boots refuses the start) from the tick-flush *retry* (a failed
+    /// sandbox boots refuses the start) from the tick-flush *retry* (a failed
     /// flush after the fact keeps the dirty flag and retries next tick).
     struct FlakyManifestStore {
         remaining_ok: Mutex<usize>,
@@ -2110,10 +2136,10 @@ mod tests {
         }
     }
     impl ManifestStore for FlakyManifestStore {
-        fn load(&self) -> Result<Vec<VmRecord>> {
+        fn load(&self) -> Result<Vec<SandboxRecord>> {
             Ok(vec![])
         }
-        fn save(&self, _records: &[VmRecord]) -> Result<()> {
+        fn save(&self, _records: &[SandboxRecord]) -> Result<()> {
             let mut remaining = self.remaining_ok.lock().unwrap();
             if *remaining > 0 {
                 *remaining -= 1;
@@ -2127,10 +2153,22 @@ mod tests {
         }
     }
 
+    struct LoadedManifestStore(Vec<SandboxRecord>);
+
+    impl ManifestStore for LoadedManifestStore {
+        fn load(&self) -> Result<Vec<SandboxRecord>> {
+            Ok(self.0.clone())
+        }
+
+        fn save(&self, _records: &[SandboxRecord]) -> Result<()> {
+            Ok(())
+        }
+    }
+
     fn make_supervisor(
         backend: Arc<WorldFakeBackend>,
         config: Option<SupervisorConfig>,
-    ) -> (VmSupervisor, StopGuardStore) {
+    ) -> (SandboxSupervisor, StopGuardStore) {
         let dir = std::env::temp_dir().join(format!(
             "ainigma-sup-guards-{}-{}",
             std::process::id(),
@@ -2143,7 +2181,7 @@ mod tests {
     fn make_supervisor_with_guards(
         backend: Arc<WorldFakeBackend>,
         guards: StopGuardStore,
-    ) -> (VmSupervisor, StopGuardStore) {
+    ) -> (SandboxSupervisor, StopGuardStore) {
         make_supervisor_with_guards_config(backend, guards, None)
     }
 
@@ -2151,7 +2189,7 @@ mod tests {
         backend: Arc<WorldFakeBackend>,
         guards: StopGuardStore,
         config: Option<SupervisorConfig>,
-    ) -> (VmSupervisor, StopGuardStore) {
+    ) -> (SandboxSupervisor, StopGuardStore) {
         let dir = std::env::temp_dir().join(format!(
             "ainigma-sup-manifest-{}-{}",
             std::process::id(),
@@ -2159,6 +2197,7 @@ mod tests {
         ));
         let store = crate::manifest::JsonFileManifestStore::new(dir.join("manifest.json"));
         let config = config.unwrap_or(SupervisorConfig {
+            runtime: SandboxRuntime::SmolVm,
             inactivity_timeout: Duration::from_secs(3600),
             provisioning_timeout: Duration::from_millis(500),
             stop_policy: StopPolicy {
@@ -2170,18 +2209,18 @@ mod tests {
             port_range_start: crate::config::PORT_RANGE_START,
             port_range_size: crate::config::PORT_RANGE_SIZE,
         });
-        let supervisor = VmSupervisor::new(backend, guards.clone(), config, Box::new(store))
+        let supervisor = SandboxSupervisor::new(backend, guards.clone(), config, Box::new(store))
             .expect("a valid config");
         (supervisor, guards)
     }
 
     /// Start and wait for the provisioning thread to resolve (test
     /// convenience; the worker loop calls `poll_completions`). A
-    /// reconnect (existing running VM) returns immediately.
-    fn start_and_wait(supervisor: &mut VmSupervisor, spec: VmSpec) -> VmInfo {
+    /// reconnect (existing running sandbox) returns immediately.
+    fn start_and_wait(supervisor: &mut SandboxSupervisor, spec: SandboxSpec) -> SandboxInfo {
         let info = supervisor.start(spec).expect("start accepted");
         let id = info.record.spec.instance_id.clone();
-        if info.record.state == VmState::Starting {
+        if info.record.state == SandboxState::Starting {
             wait_until_resolved(supervisor, &id);
         }
         supervisor.info(&id).expect("record exists")
@@ -2189,30 +2228,30 @@ mod tests {
 
     /// Restart and wait for the fresh incarnation to resolve (the stop
     /// phase `Stopping` → the start phase `Starting` → `Running`).
-    fn restart_and_wait(supervisor: &mut VmSupervisor, instance_id: &str) -> VmInfo {
+    fn restart_and_wait(supervisor: &mut SandboxSupervisor, instance_id: &str) -> SandboxInfo {
         let id = crate::config::InstanceId::from(instance_id);
         supervisor.restart(&id).expect("restart accepted");
         wait_until_resolved(supervisor, &id)
     }
 
     /// Stop and wait for the confirmed stop to resolve.
-    fn stop_and_wait(supervisor: &mut VmSupervisor, instance_id: &str) {
+    fn stop_and_wait(supervisor: &mut SandboxSupervisor, instance_id: &str) {
         let id = crate::config::InstanceId::from(instance_id);
         supervisor.stop(&id).expect("stop accepted");
         wait_until_resolved(supervisor, &id);
     }
 
     /// Destroy and wait for the confirmed destroy to resolve.
-    fn destroy_and_wait(supervisor: &mut VmSupervisor, instance_id: &str) {
+    fn destroy_and_wait(supervisor: &mut SandboxSupervisor, instance_id: &str) {
         let id = crate::config::InstanceId::from(instance_id);
         supervisor.destroy(&id).expect("destroy accepted");
         wait_until_resolved(supervisor, &id);
     }
 
     fn wait_until_resolved(
-        supervisor: &mut VmSupervisor,
+        supervisor: &mut SandboxSupervisor,
         instance_id: &crate::config::InstanceId,
-    ) -> VmInfo {
+    ) -> SandboxInfo {
         for _ in 0..1000 {
             supervisor.poll_completions();
             let state = supervisor
@@ -2221,7 +2260,7 @@ mod tests {
                 .find(|record| record.instance_id() == instance_id)
                 .expect("record exists")
                 .state;
-            if state != VmState::Starting && state != VmState::Stopping {
+            if state != SandboxState::Starting && state != SandboxState::Stopping {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -2277,10 +2316,10 @@ mod tests {
         *gate.0.lock().unwrap() = true;
         gate.1.notify_all();
         let completed = wait_until_resolved(&mut supervisor, &"slow-image".into());
-        assert_eq!(fast_state, VmState::Running);
-        assert_eq!(stopped_state, VmState::Stopped);
-        assert_eq!(slow_state, VmState::Starting);
-        assert_eq!(completed.record.state, VmState::Running);
+        assert_eq!(fast_state, SandboxState::Running);
+        assert_eq!(stopped_state, SandboxState::Stopped);
+        assert_eq!(slow_state, SandboxState::Starting);
+        assert_eq!(completed.record.state, SandboxState::Running);
         destroy_and_wait(&mut supervisor, "slow-image");
         std::fs::remove_dir_all(slow_dir).unwrap();
         std::fs::remove_dir_all(fast_dir).unwrap();
@@ -2294,14 +2333,14 @@ mod tests {
 
         let info = start_and_wait(&mut supervisor, spec);
         assert!(info.alive);
-        assert_eq!(info.record.state, VmState::Running);
+        assert_eq!(info.record.state, SandboxState::Running);
         let port = info.record.host_port().expect("a service spec gets a port");
         assert!(
             crate::config::is_in_port_range(port),
             "port {port} in the reserved range"
         );
         assert!(calls.lock().unwrap().contains(&"start:vm-port".to_string()));
-        assert!(supervisor.drain_events().contains(&VmEvent::Started {
+        assert!(supervisor.drain_events().contains(&SandboxEvent::Started {
             instance_id: crate::config::InstanceId::from("vm-port"),
             incarnation: 1
         }));
@@ -2321,34 +2360,34 @@ mod tests {
         // here, plus the second start below being accepted while the
         // first is in flight.)
         let info = supervisor.start(spec).expect("start accepted");
-        assert_eq!(info.record.state, VmState::Starting);
+        assert_eq!(info.record.state, SandboxState::Starting);
         assert!(!info.alive, "not alive yet");
 
-        // A start of another VM while the first is in flight (the point
+        // A start of another sandbox while the first is in flight (the point
         // of the design).
         let (spec2, dir2) = make_spec("vm-nb2", "assign-a");
         let info2 = supervisor.start(spec2).expect("second start accepted");
-        assert_eq!(info2.record.state, VmState::Starting);
+        assert_eq!(info2.record.state, SandboxState::Starting);
 
         // Both resolve via the completion poll.
         for _ in 0..1000 {
             supervisor.poll_completions();
-            let states: Vec<VmState> = supervisor
+            let states: Vec<SandboxState> = supervisor
                 .list()
                 .into_iter()
                 .map(|record| record.state)
                 .collect();
-            if !states.contains(&VmState::Starting) {
+            if !states.contains(&SandboxState::Starting) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         let events = supervisor.drain_events();
         assert!(
-            events.contains(&VmEvent::Started {
+            events.contains(&SandboxEvent::Started {
                 instance_id: crate::config::InstanceId::from("vm-nb"),
                 incarnation: 1
-            }) && events.contains(&VmEvent::Started {
+            }) && events.contains(&SandboxEvent::Started {
                 instance_id: crate::config::InstanceId::from("vm-nb2"),
                 incarnation: 1
             }),
@@ -2384,7 +2423,7 @@ mod tests {
             .iter()
             .filter(|call| call.as_str() == "start:vm-idem")
             .count();
-        assert_eq!(starts, 1, "exactly one VM started");
+        assert_eq!(starts, 1, "exactly one sandbox started");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2398,9 +2437,9 @@ mod tests {
         stop_and_wait(&mut supervisor, "vm-refuse");
         let error = supervisor
             .start(spec)
-            .expect_err("a stopped VM refuses a plain start");
+            .expect_err("a stopped sandbox refuses a plain start");
         assert!(
-            matches!(error, WorkerError::VmUnavailable { .. }),
+            matches!(error, WorkerError::SandboxUnavailable { .. }),
             "{error}"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -2425,9 +2464,9 @@ mod tests {
         // actionable "use restart".
         let error = supervisor
             .start(spec.clone())
-            .expect_err("a stopped VM refuses a plain start");
+            .expect_err("a stopped sandbox refuses a plain start");
         assert!(
-            matches!(error, WorkerError::VmUnavailable { .. }),
+            matches!(error, WorkerError::SandboxUnavailable { .. }),
             "{error}"
         );
 
@@ -2439,8 +2478,8 @@ mod tests {
         let info = start_and_wait(&mut restarted, spec);
         assert_eq!(
             info.record.state,
-            VmState::Running,
-            "the fresh VM is running"
+            SandboxState::Running,
+            "the fresh sandbox is running"
         );
         assert_eq!(info.record.incarnation, 1, "a fresh incarnation");
         assert!(
@@ -2483,7 +2522,7 @@ mod tests {
 
         // Non-blocking: the start is accepted and returns `Starting`.
         let info = supervisor.start(spec.clone()).expect("start accepted");
-        assert_eq!(info.record.state, VmState::Starting);
+        assert_eq!(info.record.state, SandboxState::Starting);
 
         // Before the timeout: still Starting.
         assert!(
@@ -2498,7 +2537,7 @@ mod tests {
         assert!(
             events.iter().any(|event| matches!(
                 event,
-                VmEvent::Failed { instance_id, .. } if instance_id.as_str() == "vm-hang"
+                SandboxEvent::Failed { instance_id, .. } if instance_id.as_str() == "vm-hang"
             )),
             "the backstop fails the hung start: {events:?}"
         );
@@ -2507,9 +2546,9 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-hang")
             .unwrap();
-        assert_eq!(record.state, VmState::Failed, "record is Failed");
+        assert_eq!(record.state, SandboxState::Failed, "record is Failed");
 
-        // The hung thread eventually completes (late completion): its VM is
+        // The hung thread eventually completes (late completion): its sandbox is
         // stopped, not adopted.
         std::thread::sleep(Duration::from_millis(2500));
         supervisor.poll_completions();
@@ -2520,7 +2559,7 @@ mod tests {
                 .get(&crate::config::InstanceId::from("vm-hang"))
                 .unwrap()
                 .running,
-            "the late start's VM is stopped"
+            "the late start's sandbox is stopped"
         );
 
         // One more provisioning timeout: the port is released — a new start
@@ -2539,7 +2578,7 @@ mod tests {
         let (backend, _world, _calls) = WorldFakeBackend::new();
         let config = SupervisorConfig {
             capacity: CapacityBudget {
-                max_vms: 1,
+                max_sandboxes: 1,
                 ..CapacityBudget::default()
             },
             ..SupervisorConfig::default()
@@ -2551,7 +2590,7 @@ mod tests {
         start_and_wait(&mut supervisor, spec_a);
         let error = supervisor
             .start(spec_b)
-            .expect_err("the second VM is refused");
+            .expect_err("the second sandbox is refused");
         assert!(
             matches!(error, WorkerError::CapacityExceeded { .. }),
             "{error}"
@@ -2559,7 +2598,7 @@ mod tests {
         assert!(
             supervisor
                 .drain_events()
-                .contains(&VmEvent::CapacityRefused {
+                .contains(&SandboxEvent::CapacityRefused {
                     instance_id: crate::config::InstanceId::from("vm-cap-b")
                 }),
             "a capacity-refused event is emitted"
@@ -2573,7 +2612,7 @@ mod tests {
         let (backend, _world, _calls) = WorldFakeBackend::new();
         let config = SupervisorConfig {
             capacity: CapacityBudget {
-                max_memory_mib: 512,   // one 512 MiB VM fits the per-VM cap
+                max_memory_mib: 512,   // one 512 MiB sandbox fits the per-sandbox cap
                 total_memory_mib: 600, // ...but two do not fit the host total
                 ..CapacityBudget::default()
             },
@@ -2586,7 +2625,7 @@ mod tests {
         start_and_wait(&mut supervisor, spec_a);
         let error = supervisor
             .start(spec_b)
-            .expect_err("the second VM is refused");
+            .expect_err("the second sandbox is refused");
         assert!(
             matches!(error, WorkerError::CapacityExceeded { .. }),
             "{error}"
@@ -2636,7 +2675,7 @@ mod tests {
                 .get(&crate::config::InstanceId::from("vm-stop"))
                 .unwrap()
                 .running,
-            "VM is gone"
+            "sandbox is gone"
         );
         assert!(
             guards
@@ -2650,11 +2689,11 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-stop")
             .unwrap();
-        assert_eq!(record.state, VmState::Stopped);
+        assert_eq!(record.state, SandboxState::Stopped);
         assert_eq!(record.stop_reason, Some(StopReason::Stopped));
         assert!(
             !record.counts_toward_capacity(),
-            "a stopped VM releases capacity"
+            "a stopped sandbox releases capacity"
         );
         assert_eq!(
             supervisor
@@ -2693,7 +2732,7 @@ mod tests {
         assert!(
             events.iter().any(|event| matches!(
                 event,
-                VmEvent::StopFailed { instance_id, .. } if instance_id.as_str() == "vm-uc"
+                SandboxEvent::StopFailed { instance_id, .. } if instance_id.as_str() == "vm-uc"
             )),
             "StopFailed emitted: {events:?}"
         );
@@ -2702,7 +2741,11 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-uc")
             .unwrap();
-        assert_eq!(record.state, VmState::Running, "reverted, stays reserved");
+        assert_eq!(
+            record.state,
+            SandboxState::Running,
+            "reverted, stays reserved"
+        );
         assert!(
             record.counts_toward_capacity(),
             "still counted toward capacity"
@@ -2726,21 +2769,21 @@ mod tests {
             .stop(&crate::config::InstanceId::from("vm-stop-busy"))
             .expect_err("a double stop is refused");
         assert!(
-            matches!(error, WorkerError::VmUnavailable { .. }),
+            matches!(error, WorkerError::SandboxUnavailable { .. }),
             "{error}"
         );
         let error = supervisor
             .start(spec.clone())
-            .expect_err("a start on a stopping VM is refused");
+            .expect_err("a start on a stopping sandbox is refused");
         assert!(
-            matches!(error, WorkerError::VmUnavailable { .. }),
+            matches!(error, WorkerError::SandboxUnavailable { .. }),
             "{error}"
         );
         let error = supervisor
             .restart(&crate::config::InstanceId::from("vm-stop-busy"))
-            .expect_err("a restart on a stopping VM is refused");
+            .expect_err("a restart on a stopping sandbox is refused");
         assert!(
-            matches!(error, WorkerError::VmUnavailable { .. }),
+            matches!(error, WorkerError::SandboxUnavailable { .. }),
             "{error}"
         );
         // Wait for the in-flight stop to resolve (no re-issue).
@@ -2761,9 +2804,9 @@ mod tests {
         stop_and_wait(&mut supervisor, "vm-stop-done");
         let error = supervisor
             .stop(&crate::config::InstanceId::from("vm-stop-done"))
-            .expect_err("a stopped VM has nothing to stop");
+            .expect_err("a stopped sandbox has nothing to stop");
         assert!(
-            matches!(error, WorkerError::VmUnavailable { .. }),
+            matches!(error, WorkerError::SandboxUnavailable { .. }),
             "{error}"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -2776,7 +2819,7 @@ mod tests {
         let (spec, dir) = make_spec("vm-died-stop", "assign-a");
 
         start_and_wait(&mut supervisor, spec);
-        // The VM dies out-of-band; tick marks it `Died` (reserved).
+        // The sandbox dies out-of-band; tick marks it `Died` (reserved).
         world
             .lock()
             .unwrap()
@@ -2784,7 +2827,7 @@ mod tests {
             .unwrap()
             .running = false;
         supervisor.tick();
-        // The cleanup path: a dead VM can be stopped (absence
+        // The cleanup path: a dead sandbox can be stopped (absence
         // confirmation + guard + release) without a restart.
         stop_and_wait(&mut supervisor, "vm-died-stop");
         let record = supervisor
@@ -2792,7 +2835,7 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-died-stop")
             .unwrap();
-        assert_eq!(record.state, VmState::Stopped);
+        assert_eq!(record.state, SandboxState::Stopped);
         assert!(
             !record.counts_toward_capacity(),
             "the reservation is released"
@@ -2829,7 +2872,7 @@ mod tests {
         assert!(
             events.iter().any(|event| matches!(
                 event,
-                VmEvent::StopFailed { instance_id, .. } if instance_id.as_str() == "vm-stop-lost"
+                SandboxEvent::StopFailed { instance_id, .. } if instance_id.as_str() == "vm-stop-lost"
             )),
             "the backstop reverts the stuck stop: {events:?}"
         );
@@ -2840,7 +2883,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             record.state,
-            VmState::Running,
+            SandboxState::Running,
             "reverted to the pre-stop state"
         );
         assert!(record.counts_toward_capacity(), "still reserved");
@@ -2855,7 +2898,11 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-stop-lost")
             .unwrap();
-        assert_eq!(record.state, VmState::Stopped, "the late stop completes");
+        assert_eq!(
+            record.state,
+            SandboxState::Stopped,
+            "the late stop completes"
+        );
         assert!(
             guards
                 .load(&crate::config::InstanceId::from("vm-stop-lost"))
@@ -2882,7 +2929,7 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-restart-stopped")
             .unwrap();
-        assert_eq!(record.state, VmState::Running);
+        assert_eq!(record.state, SandboxState::Running);
         assert_eq!(record.incarnation, 2, "a fresh incarnation");
         assert!(
             world
@@ -2891,7 +2938,7 @@ mod tests {
                 .get(&crate::config::InstanceId::from("vm-restart-stopped"))
                 .unwrap()
                 .running,
-            "the new VM is running"
+            "the new sandbox is running"
         );
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -2958,7 +3005,7 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-destroy")
             .unwrap();
-        assert_eq!(record.state, VmState::Stopped);
+        assert_eq!(record.state, SandboxState::Stopped);
         assert_eq!(record.cleanup, CleanupState::Removed, "storage wiped");
         assert!(
             calls
@@ -2998,7 +3045,7 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-restart")
             .unwrap();
-        assert_eq!(record.state, VmState::Running);
+        assert_eq!(record.state, SandboxState::Running);
         assert_eq!(record.incarnation, 2, "a fresh incarnation");
         assert!(
             guards
@@ -3014,7 +3061,7 @@ mod tests {
                 .get(&crate::config::InstanceId::from("vm-restart"))
                 .unwrap()
                 .running,
-            "the new VM is running"
+            "the new sandbox is running"
         );
         let starts = calls
             .lock()
@@ -3040,7 +3087,7 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-restart-run")
             .unwrap();
-        assert_eq!(record.state, VmState::Running);
+        assert_eq!(record.state, SandboxState::Running);
         assert_eq!(record.incarnation, 2);
         assert!(
             world
@@ -3092,9 +3139,9 @@ mod tests {
         stop_and_wait(&mut supervisor, "vm-activity2");
         let error = supervisor
             .note_activity(&crate::config::InstanceId::from("vm-activity2"))
-            .expect_err("a stopped VM refuses note_activity");
+            .expect_err("a stopped sandbox refuses note_activity");
         assert!(
-            matches!(error, WorkerError::VmUnavailable { .. }),
+            matches!(error, WorkerError::SandboxUnavailable { .. }),
             "{error}"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -3121,7 +3168,7 @@ mod tests {
 
         let events = supervisor.tick();
         assert!(
-            events.contains(&VmEvent::Died {
+            events.contains(&SandboxEvent::Died {
                 instance_id: crate::config::InstanceId::from("vm-died")
             }),
             "a Died event is emitted: {events:?}"
@@ -3131,24 +3178,27 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-died")
             .unwrap();
-        assert_eq!(record.state, VmState::Died);
+        assert_eq!(record.state, SandboxState::Died);
         assert_eq!(record.stop_reason, Some(StopReason::Died));
-        assert!(record.counts_toward_capacity(), "a dead VM stays reserved");
+        assert!(
+            record.counts_toward_capacity(),
+            "a dead sandbox stays reserved"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn tick_keeps_a_running_vm_with_a_busy_agent_running() {
-        // Regression: the liveness probe is the VM's *process* (the pid
-        // file), not the guest agent's vsock reachability. A VM whose
+        // Regression: the liveness probe is the sandbox's *process* (the pid
+        // file), not the guest agent's vsock reachability. A sandbox whose
         // agent is busy/unreachable is still alive — marking it `Died`
-        // would let a `provision` command restart (kill) a running VM.
+        // would let a `provision` command restart (kill) a running sandbox.
         let (backend, world, _calls) = WorldFakeBackend::new();
         let (mut supervisor, _guards) = make_supervisor(backend, None);
         let (spec, dir) = make_spec("vm-busy", "assign-a");
 
         start_and_wait(&mut supervisor, spec.clone());
-        // The agent goes unreachable (busy); the VM's process is alive.
+        // The agent goes unreachable (busy); the sandbox's process is alive.
         world
             .lock()
             .unwrap()
@@ -3164,15 +3214,15 @@ mod tests {
             .unwrap();
         assert_eq!(
             record.state,
-            VmState::Running,
-            "a busy agent is not a dead VM"
+            SandboxState::Running,
+            "a busy agent is not a dead sandbox"
         );
         // An idempotent provision reconnects — it does not restart (kill)
-        // the running VM.
+        // the running sandbox.
         let info = supervisor
             .start(spec)
             .expect("an idempotent start reconnects");
-        assert_eq!(info.record.state, VmState::Running, "no false restart");
+        assert_eq!(info.record.state, SandboxState::Running, "no false restart");
         assert_eq!(info.record.incarnation, 1, "the same incarnation");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3197,7 +3247,7 @@ mod tests {
         assert!(
             events.iter().any(|event| matches!(
                 event,
-                VmEvent::Destroyed {
+                SandboxEvent::Destroyed {
                     reason: StopReason::LifetimeExpired,
                     ..
                 }
@@ -3209,7 +3259,7 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-lifetime")
             .unwrap();
-        assert_eq!(record.state, VmState::Stopped);
+        assert_eq!(record.state, SandboxState::Stopped);
         assert_eq!(
             record.cleanup,
             CleanupState::Removed,
@@ -3241,7 +3291,7 @@ mod tests {
         assert!(
             events.iter().any(|event| matches!(
                 event,
-                VmEvent::Destroyed {
+                SandboxEvent::Destroyed {
                     reason: StopReason::Inactive,
                     ..
                 }
@@ -3259,13 +3309,16 @@ mod tests {
 
         start_and_wait(&mut supervisor, spec);
         let events = supervisor.tick();
-        assert!(events.is_empty(), "no events for a healthy VM: {events:?}");
+        assert!(
+            events.is_empty(),
+            "no events for a healthy sandbox: {events:?}"
+        );
         let record = supervisor
             .list()
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-healthy")
             .unwrap();
-        assert_eq!(record.state, VmState::Running);
+        assert_eq!(record.state, SandboxState::Running);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3331,7 +3384,7 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-recover-b")
             .unwrap();
-        assert_eq!(record_b.state, VmState::Died, "B is marked dead");
+        assert_eq!(record_b.state, SandboxState::Died, "B is marked dead");
         std::fs::remove_dir_all(&dir_a).ok();
         std::fs::remove_dir_all(&dir_b).ok();
     }
@@ -3344,7 +3397,7 @@ mod tests {
 
         // Simulate a worker restart mid-provisioning: the start is in
         // flight (the thread hangs), the boot subprocess is alive (a real
-        // `sleep` process stands in for it), and the VM is not running.
+        // `sleep` process stands in for it), and the sandbox is not running.
         let mut boot = std::process::Command::new("sleep")
             .arg("30")
             .spawn()
@@ -3380,13 +3433,17 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-recover-starting")
             .unwrap();
-        assert_eq!(record.state, VmState::Failed, "orphaned start is Failed");
+        assert_eq!(
+            record.state,
+            SandboxState::Failed,
+            "orphaned start is Failed"
+        );
         assert!(
             !record.counts_toward_capacity(),
             "the reservation is released"
         );
         // The orphaned boot was killed (a late boot must not start an
-        // untracked VM on a released port). Reap it first — a zombie
+        // untracked sandbox on a released port). Reap it first — a zombie
         // still passes `kill(pid, 0)`.
         let _ = boot.wait();
         assert!(
@@ -3395,7 +3452,7 @@ mod tests {
         );
 
         // The (hung) provisioning thread eventually completes: a late
-        // completion must not adopt the VM — its drop stops it
+        // completion must not adopt the sandbox — its drop stops it
         // (fail-closed).
         for _ in 0..1000 {
             supervisor.poll_completions();
@@ -3405,7 +3462,7 @@ mod tests {
                 .find(|record| record.instance_id().as_str() == "vm-recover-starting")
                 .unwrap()
                 .state;
-            if state != VmState::Starting {
+            if state != SandboxState::Starting {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -3417,7 +3474,7 @@ mod tests {
                 .get(&crate::config::InstanceId::from("vm-recover-starting"))
                 .unwrap()
                 .running,
-            "the late completion's drop stopped the VM (fail-closed)"
+            "the late completion's drop stopped the sandbox (fail-closed)"
         );
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3431,6 +3488,7 @@ mod tests {
             temp_counter()
         ));
         let config = || SupervisorConfig {
+            runtime: SandboxRuntime::SmolVm,
             inactivity_timeout: Duration::from_secs(3600),
             provisioning_timeout: Duration::from_millis(500),
             stop_policy: StopPolicy {
@@ -3443,8 +3501,8 @@ mod tests {
             port_range_size: crate::config::PORT_RANGE_SIZE,
         };
 
-        // The "previous worker": start a VM, extend it, note activity.
-        let mut previous = VmSupervisor::new(
+        // The "previous worker": start a sandbox, extend it, note activity.
+        let mut previous = SandboxSupervisor::new(
             backend.clone(),
             StopGuardStore::new(dir.join("stop-guards")),
             config(),
@@ -3466,11 +3524,11 @@ mod tests {
             .expect("note activity");
         previous.poll_completions();
         // The "worker crash": the supervisor (and its threads) die; the
-        // manifest + the running VM survive.
+        // manifest + the running sandbox survive.
         drop(previous);
 
         // The "restarted worker": load the manifest, recover.
-        let mut restarted = VmSupervisor::new(
+        let mut restarted = SandboxSupervisor::new(
             backend.clone(),
             StopGuardStore::new(dir.join("stop-guards")),
             config(),
@@ -3492,7 +3550,7 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-fidelity")
             .unwrap();
-        assert_eq!(record.state, VmState::Running);
+        assert_eq!(record.state, SandboxState::Running);
         assert!(record.extended_deadline.is_some(), "the extension survived");
         assert!(record.counts_toward_capacity(), "the reservation survived");
         std::fs::remove_dir_all(&vm_dir).ok();
@@ -3527,7 +3585,7 @@ mod tests {
             supervisor
                 .drain_events()
                 .iter()
-                .any(|event| matches!(event, VmEvent::Extended { .. })),
+                .any(|event| matches!(event, SandboxEvent::Extended { .. })),
             "Extended event"
         );
         // Past the cap (3 h test cap; 1 h lifetime + 9 h push): refused,
@@ -3546,7 +3604,7 @@ mod tests {
             supervisor
                 .drain_events()
                 .iter()
-                .any(|event| matches!(event, VmEvent::LifetimeExtensionRefused { .. })),
+                .any(|event| matches!(event, SandboxEvent::LifetimeExtensionRefused { .. })),
             "LifetimeExtensionRefused event"
         );
         // The refused extension did not move the deadline.
@@ -3569,9 +3627,9 @@ mod tests {
                 &crate::config::InstanceId::from("vm-extend"),
                 Duration::from_secs(60),
             )
-            .expect_err("a stopped VM refuses an extension");
+            .expect_err("a stopped sandbox refuses an extension");
         assert!(
-            matches!(error, WorkerError::VmUnavailable { .. }),
+            matches!(error, WorkerError::SandboxUnavailable { .. }),
             "{error}"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -3591,7 +3649,7 @@ mod tests {
         assert!(
             events.iter().any(|event| matches!(
                 event,
-                VmEvent::LifetimeWarning { instance_id, .. } if instance_id.as_str() == "vm-warn"
+                SandboxEvent::LifetimeWarning { instance_id, .. } if instance_id.as_str() == "vm-warn"
             )),
             "warns within the window: {events:?}"
         );
@@ -3599,7 +3657,7 @@ mod tests {
         assert!(
             !events
                 .iter()
-                .any(|event| matches!(event, VmEvent::LifetimeWarning { .. })),
+                .any(|event| matches!(event, SandboxEvent::LifetimeWarning { .. })),
             "once per window: {events:?}"
         );
         // An extension moves the deadline: the warning re-arms (a 50 s
@@ -3614,7 +3672,7 @@ mod tests {
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event, VmEvent::LifetimeWarning { .. })),
+                .any(|event| matches!(event, SandboxEvent::LifetimeWarning { .. })),
             "re-armed after the extension: {events:?}"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -3640,7 +3698,7 @@ mod tests {
         assert!(
             !events
                 .iter()
-                .any(|event| matches!(event, VmEvent::Destroyed { .. })),
+                .any(|event| matches!(event, SandboxEvent::Destroyed { .. })),
             "the extended deadline holds: {events:?}"
         );
         assert_eq!(
@@ -3650,7 +3708,7 @@ mod tests {
                 .find(|record| record.instance_id().as_str() == "vm-extend-deadline")
                 .unwrap()
                 .state,
-            VmState::Running,
+            SandboxState::Running,
             "still running after the extension"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -3681,10 +3739,11 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(dir.join("manifest.json"), "{ not json").expect("write");
         let store = crate::manifest::JsonFileManifestStore::new(dir.join("manifest.json"));
-        let supervisor = VmSupervisor::new(
+        let supervisor = SandboxSupervisor::new(
             backend,
             StopGuardStore::new(dir.join("stop-guards")),
             SupervisorConfig {
+                runtime: SandboxRuntime::SmolVm,
                 inactivity_timeout: Duration::from_secs(3600),
                 provisioning_timeout: Duration::from_millis(500),
                 stop_policy: StopPolicy {
@@ -3704,7 +3763,7 @@ mod tests {
             supervisor
                 .drain_events()
                 .iter()
-                .any(|event| matches!(event, VmEvent::ManifestLoadFailed { .. })),
+                .any(|event| matches!(event, SandboxEvent::ManifestLoadFailed { .. })),
             "the corruption is reported"
         );
         assert!(supervisor.list().is_empty(), "empty registry");
@@ -3723,10 +3782,11 @@ mod tests {
         // Succeeds for the first two saves (the start-flush gate + the
         // `poll_completions` flush), then fails — so the start succeeds and
         // the *tick* flush is what fails (the retry-under-test).
-        let supervisor = VmSupervisor::new(
+        let supervisor = SandboxSupervisor::new(
             backend,
             StopGuardStore::new(dir.join("stop-guards")),
             SupervisorConfig {
+                runtime: SandboxRuntime::SmolVm,
                 inactivity_timeout: Duration::from_secs(3600),
                 provisioning_timeout: Duration::from_millis(500),
                 stop_policy: StopPolicy {
@@ -3754,14 +3814,14 @@ mod tests {
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event, VmEvent::ManifestSaveFailed { .. })),
+                .any(|event| matches!(event, SandboxEvent::ManifestSaveFailed { .. })),
             "the failed flush is reported: {events:?}"
         );
         let events = supervisor.tick();
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event, VmEvent::ManifestSaveFailed { .. })),
+                .any(|event| matches!(event, SandboxEvent::ManifestSaveFailed { .. })),
             "the dirty flag survives the failed flush (retry): {events:?}"
         );
         std::fs::remove_dir_all(&vm_dir).ok();
@@ -3771,8 +3831,8 @@ mod tests {
     #[test]
     fn a_start_is_refused_when_the_manifest_cannot_be_saved() {
         // The start-flush gate: if the `Starting` record can't be durably
-        // saved before the VM boots, the start is refused (rolled back: no
-        // VM booted, port released, record removed) — a running VM with no
+        // saved before the sandbox boots, the start is refused (rolled back: no
+        // sandbox booted, port released, record removed) — a running sandbox with no
         // durable record would be orphaned (quarantined) on a crash.
         let (backend, world, _calls) = WorldFakeBackend::new();
         let dir = std::env::temp_dir().join(format!(
@@ -3781,10 +3841,11 @@ mod tests {
             temp_counter()
         ));
         std::fs::create_dir_all(&dir).expect("dir");
-        let supervisor = VmSupervisor::new(
+        let supervisor = SandboxSupervisor::new(
             backend,
             StopGuardStore::new(dir.join("stop-guards")),
             SupervisorConfig {
+                runtime: SandboxRuntime::SmolVm,
                 inactivity_timeout: Duration::from_secs(3600),
                 provisioning_timeout: Duration::from_millis(500),
                 stop_policy: StopPolicy {
@@ -3808,11 +3869,11 @@ mod tests {
             matches!(error, WorkerError::ManifestSaveFailed { .. }),
             "the error is a manifest save failure: {error}"
         );
-        // No VM booted, no record (rolled back), port released.
+        // No sandbox booted, no record (rolled back), port released.
         assert!(supervisor.list().is_empty(), "the record was rolled back");
         assert!(
             world.lock().unwrap().values().all(|vm| !vm.running),
-            "no VM was started"
+            "no sandbox was started"
         );
         std::fs::remove_dir_all(&vm_dir).ok();
         std::fs::remove_dir_all(&dir).ok();
@@ -3829,6 +3890,7 @@ mod tests {
         let store = crate::manifest::JsonFileManifestStore::new(dir.join("manifest.json"));
         let guards = StopGuardStore::new(dir.join("stop-guards"));
         let config = || SupervisorConfig {
+            runtime: SandboxRuntime::SmolVm,
             inactivity_timeout: Duration::from_secs(3600),
             provisioning_timeout: Duration::from_millis(500),
             stop_policy: StopPolicy {
@@ -3844,7 +3906,7 @@ mod tests {
         // The "previous worker": start, then issue a stop and die before
         // the apply (simulate: write the guard + leave the record
         // `Stopping` in the manifest).
-        let mut previous = VmSupervisor::new(
+        let mut previous = SandboxSupervisor::new(
             backend.clone(),
             guards.clone(),
             config(),
@@ -3872,9 +3934,9 @@ mod tests {
             .find(|record| record.instance_id().as_str() == "vm-orphan-stop")
             .unwrap();
         let mut forged = record;
-        forged.state = VmState::Stopping;
+        forged.state = SandboxState::Stopping;
         forged.stopping = Some(crate::StoppingInfo {
-            from: VmState::Running,
+            from: SandboxState::Running,
             issued_at: SystemTime::now(),
             reason: StopReason::Stopped,
             wipe: false,
@@ -3885,7 +3947,7 @@ mod tests {
         // The "restarted worker": the guard is the tiebreaker — the stop
         // was confirmed; complete it.
         let mut restarted =
-            VmSupervisor::new(backend.clone(), guards.clone(), config(), Box::new(store))
+            SandboxSupervisor::new(backend.clone(), guards.clone(), config(), Box::new(store))
                 .expect("restarted worker");
         restarted.recover().expect("recover");
         let record = restarted
@@ -3893,7 +3955,7 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-orphan-stop")
             .unwrap();
-        assert_eq!(record.state, VmState::Stopped, "the stop is completed");
+        assert_eq!(record.state, SandboxState::Stopped, "the stop is completed");
         assert!(
             !record.counts_toward_capacity(),
             "the reservation is released"
@@ -3932,10 +3994,10 @@ mod tests {
         assert_eq!(
             events
                 .iter()
-                .filter(|event| matches!(event, VmEvent::Stopped { .. }))
+                .filter(|event| matches!(event, SandboxEvent::Stopped { .. }))
                 .count(),
             2,
-            "one Stopped event per VM: {events:?}"
+            "one Stopped event per sandbox: {events:?}"
         );
         assert!(
             !world
@@ -4001,10 +4063,10 @@ mod tests {
         assert_eq!(
             events
                 .iter()
-                .filter(|event| matches!(event, VmEvent::Destroyed { .. }))
+                .filter(|event| matches!(event, SandboxEvent::Destroyed { .. }))
                 .count(),
             2,
-            "only assign-a's VMs: {events:?}"
+            "only assign-a's sandboxes: {events:?}"
         );
         assert!(
             !world
@@ -4036,7 +4098,7 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-term-b")
             .unwrap();
-        assert_eq!(record_b.state, VmState::Running);
+        assert_eq!(record_b.state, SandboxState::Running);
         std::fs::remove_dir_all(&dir_a1).ok();
         std::fs::remove_dir_all(&dir_a2).ok();
         std::fs::remove_dir_all(&dir_b).ok();
@@ -4123,12 +4185,12 @@ mod tests {
         let config = SupervisorConfig {
             capacity: CapacityBudget {
                 max_memory_mib: 8192,
-                total_memory_mib: 1024, // below the per-VM cap
+                total_memory_mib: 1024, // below the per-sandbox cap
                 ..CapacityBudget::default()
             },
             ..SupervisorConfig::default()
         };
-        match VmSupervisor::new(backend, guards, config, Box::new(store)) {
+        match SandboxSupervisor::new(backend, guards, config, Box::new(store)) {
             Err(error) => {
                 assert!(matches!(error, WorkerError::InvalidSpec(_)), "{error}");
             }
@@ -4137,10 +4199,65 @@ mod tests {
     }
 
     #[test]
+    fn supervisor_rejects_a_backend_for_another_runtime() {
+        let (backend, _world, _calls) = WorldFakeBackend::new();
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-sup-runtime-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
+        let guards = StopGuardStore::new(dir.join("guards"));
+        let config = SupervisorConfig {
+            runtime: SandboxRuntime::Podman,
+            ..SupervisorConfig::default()
+        };
+        let result = SandboxSupervisor::new(
+            backend,
+            guards,
+            config,
+            Box::new(LoadedManifestStore(Vec::new())),
+        );
+        assert!(matches!(result, Err(WorkerError::InvalidSpec(_))));
+    }
+
+    #[test]
+    fn supervisor_rejects_a_manifest_from_another_runtime() {
+        let (backend, _world, _calls) = WorldFakeBackend::new();
+        let (mut spec, rootfs) = make_spec("runtime-mismatch", "assignment");
+        spec.runtime = SandboxRuntime::Podman;
+        let record = SandboxRecord::new_running(spec, 1);
+        let dir = std::env::temp_dir().join(format!(
+            "ainigma-sup-manifest-runtime-{}-{}",
+            std::process::id(),
+            temp_counter()
+        ));
+        let result = SandboxSupervisor::new(
+            backend,
+            StopGuardStore::new(dir.join("guards")),
+            SupervisorConfig::default(),
+            Box::new(LoadedManifestStore(vec![record])),
+        );
+        assert!(matches!(result, Err(WorkerError::InvalidSpec(_))));
+        std::fs::remove_dir_all(rootfs).ok();
+    }
+
+    #[test]
+    fn start_rejects_a_specification_for_another_runtime() {
+        let (backend, _world, _calls) = WorldFakeBackend::new();
+        let (mut supervisor, _guards) = make_supervisor(backend, None);
+        let (mut spec, rootfs) = make_spec("wrong-runtime", "assignment");
+        spec.runtime = SandboxRuntime::Podman;
+        let result = supervisor.start(spec);
+        assert!(matches!(result, Err(WorkerError::InvalidSpec(_))));
+        assert!(supervisor.list().is_empty());
+        std::fs::remove_dir_all(rootfs).ok();
+    }
+
+    #[test]
     fn capacity_budget_rejects_zero_capacity() {
         for capacity in [
             CapacityBudget {
-                max_vms: 0,
+                max_sandboxes: 0,
                 ..CapacityBudget::default()
             },
             CapacityBudget {
@@ -4148,7 +4265,7 @@ mod tests {
                 ..CapacityBudget::default()
             },
             CapacityBudget {
-                max_vms: u16::MAX as usize + 1,
+                max_sandboxes: u16::MAX as usize + 1,
                 ..CapacityBudget::default()
             },
         ] {
@@ -4178,17 +4295,20 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-died-destroy")
             .unwrap();
-        assert_eq!(record.state, VmState::Died);
-        assert!(record.counts_toward_capacity(), "a died VM stays reserved");
+        assert_eq!(record.state, SandboxState::Died);
+        assert!(
+            record.counts_toward_capacity(),
+            "a died sandbox stays reserved"
+        );
 
-        // The cleanup path: a dead VM can be destroyed (no restart needed).
+        // The cleanup path: a dead sandbox can be destroyed (no restart needed).
         destroy_and_wait(&mut supervisor, "vm-died-destroy");
         let record = supervisor
             .list()
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-died-destroy")
             .unwrap();
-        assert_eq!(record.state, VmState::Stopped);
+        assert_eq!(record.state, SandboxState::Stopped);
         assert_eq!(record.cleanup, CleanupState::Removed);
         assert!(
             !record.counts_toward_capacity(),
@@ -4221,7 +4341,7 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-died-shutdown")
             .unwrap();
-        assert_eq!(record.state, VmState::Stopped);
+        assert_eq!(record.state, SandboxState::Stopped);
         assert!(
             !record.counts_toward_capacity(),
             "the reservation is released"
@@ -4249,7 +4369,7 @@ mod tests {
             .running = true;
 
         supervisor.recover().expect("recover");
-        // The re-adopted VM's port is allocated again: a new VM cannot
+        // The re-adopted sandbox's port is allocated again: a new sandbox cannot
         // claim it.
         start_and_wait(&mut supervisor, spec_b);
         let (mut spec_c, dir_c) = make_service_spec("vm-reatopt-c", "assign-a");
@@ -4299,8 +4419,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             record_a.state,
-            VmState::Stopped,
-            "the conflicting out-of-band VM is stopped"
+            SandboxState::Stopped,
+            "the conflicting out-of-band sandbox is stopped"
         );
         assert!(
             guards
@@ -4323,7 +4443,7 @@ mod tests {
             .into_iter()
             .find(|record| record.instance_id().as_str() == "vm-conflict-b")
             .unwrap();
-        assert_eq!(record_b.state, VmState::Running, "B is untouched");
+        assert_eq!(record_b.state, SandboxState::Running, "B is untouched");
         std::fs::remove_dir_all(&dir_a).ok();
         std::fs::remove_dir_all(&dir_b).ok();
     }

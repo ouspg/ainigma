@@ -27,11 +27,17 @@ fn format_system_time(time: &SystemTime) -> String {
 
 #[derive(Debug, Error)]
 pub enum WorkerError {
-    #[error("invalid VM specification: {0}")]
+    #[error("invalid sandbox specification: {0}")]
     InvalidSpec(String),
 
     #[error("SmolVM operation failed: {0}")]
     SmolVm(#[from] smolvm::Error),
+
+    #[error("{runtime} sandbox operation failed: {detail}")]
+    SandboxRuntime {
+        runtime: &'static str,
+        detail: String,
+    },
 
     #[error("I/O operation failed: {0}")]
     Io(#[from] std::io::Error),
@@ -45,10 +51,10 @@ pub enum WorkerError {
     #[error("database worker failure: {detail}")]
     DatabaseWorker { detail: String },
 
-    /// A `stop`/`destroy` could not be confirmed (the stop call failed, the VM
+    /// A `stop`/`destroy` could not be confirmed (the stop call failed, the sandbox
     /// is still reachable, or the loopback port is still open). The resource
     /// stays reserved: no stop guard is written and storage is untouched.
-    #[error("stop of VM {instance_id} could not be confirmed: {detail}")]
+    #[error("stop of sandbox {instance_id} could not be confirmed: {detail}")]
     StopNotConfirmed {
         instance_id: crate::config::InstanceId,
         detail: String,
@@ -57,7 +63,7 @@ pub enum WorkerError {
     /// `start` was blocked by an existing stop guard (tombstone) for the same
     /// `instance_id`.
     #[error(
-        "start of VM {instance_id} is blocked by a stop guard written at {}",
+        "start of sandbox {instance_id} is blocked by a stop guard written at {}",
         format_system_time(stopped_at)
     )]
     StopGuardActive {
@@ -67,7 +73,7 @@ pub enum WorkerError {
 
     /// A stop guard file exists but could not be read or parsed. Fail-closed:
     /// an unreadable tombstone still blocks a start.
-    #[error("stop guard for VM {instance_id} exists but could not be read: {detail}")]
+    #[error("stop guard for sandbox {instance_id} exists but could not be read: {detail}")]
     StopGuardUnreadable {
         instance_id: crate::config::InstanceId,
         detail: String,
@@ -77,7 +83,7 @@ pub enum WorkerError {
     /// delayed-start protection is missing and the outcome must not be treated
     /// as a clean stop.
     #[error(
-        "stop of VM {instance_id} was confirmed but its stop guard could not be written: {detail}"
+        "stop of sandbox {instance_id} was confirmed but its stop guard could not be written: {detail}"
     )]
     StopGuardWriteFailed {
         instance_id: crate::config::InstanceId,
@@ -85,22 +91,22 @@ pub enum WorkerError {
     },
 
     /// A `start` was refused by the host capacity budget.
-    #[error("start of VM {instance_id} refused by the capacity budget: {detail}")]
+    #[error("start of sandbox {instance_id} refused by the capacity budget: {detail}")]
     CapacityExceeded {
         instance_id: crate::config::InstanceId,
         detail: String,
     },
 
     /// No registry record exists for the `instance_id`.
-    #[error("VM {instance_id} was not found in the fleet registry")]
-    VmNotFound {
+    #[error("sandbox {instance_id} was not found in the fleet registry")]
+    SandboxNotFound {
         instance_id: crate::config::InstanceId,
     },
 
     /// The `instance_id` exists but is not usable for the requested operation
     /// (wrong state, or a failed liveness probe).
-    #[error("VM {instance_id} is not available: {detail}")]
-    VmUnavailable {
+    #[error("sandbox {instance_id} is not available: {detail}")]
+    SandboxUnavailable {
         instance_id: crate::config::InstanceId,
         detail: String,
     },
@@ -108,7 +114,7 @@ pub enum WorkerError {
     /// An `extend` would push the effective deadline past the worker's
     /// `max_lifetime` cap; the extension is refused (no clamping) and a
     /// restart is the only path forward.
-    #[error("extension of VM {instance_id} exceeds the max lifetime cap: {detail}")]
+    #[error("extension of sandbox {instance_id} exceeds the max lifetime cap: {detail}")]
     LifetimeCapExceeded {
         instance_id: crate::config::InstanceId,
         detail: String,
@@ -121,10 +127,10 @@ pub enum WorkerError {
     Manifest { path: String, detail: String },
 
     /// The `Starting` record could not be durably saved to the manifest
-    /// *before* the VM was started. The start is refused (rolled back: no
-    /// VM booted, port released) so a crash cannot orphan a running VM
+    /// *before* the sandbox was started. The start is refused (rolled back: no
+    /// sandbox booted, port released) so a crash cannot orphan a running sandbox
     /// with no durable record. Transient: redelivery retries.
-    #[error("the manifest could not be saved before the VM was started: {detail}")]
+    #[error("the manifest could not be saved before the sandbox was started: {detail}")]
     ManifestSaveFailed { detail: String },
 }
 

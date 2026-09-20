@@ -3,15 +3,15 @@
 //! No Drop cleanup: a detached VMM still needs these files.
 
 use super::{ImageLaunch, validate_oci_reference};
-use crate::{ImageRef, InstanceId, ResolvedImage, Result, WorkerError};
+use crate::sandbox::podman_cli::{CommandOutput, run_podman};
+use crate::sandbox::smolvm::{PreparedImage, resolve_local_image};
+use crate::{ImageRef, InstanceId, Result, WorkerError};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
-    io::{Read, Seek},
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -21,7 +21,7 @@ const SOURCE: &str = "io.ainigma.vm.source";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const PULL_TIMEOUT: Duration = Duration::from_secs(300);
 
-pub(crate) fn prepare(instance: &InstanceId, reference: &str) -> Result<ResolvedImage> {
+pub(crate) fn prepare(instance: &InstanceId, reference: &str) -> Result<PreparedImage> {
     native_host()?;
     Store::production().prepare(instance, reference)
 }
@@ -134,7 +134,7 @@ impl<H: Host> Store<H> {
             .map(|m| m.mountpoint))
     }
 
-    fn prepare(&self, instance: &InstanceId, reference: &str) -> Result<ResolvedImage> {
+    fn prepare(&self, instance: &InstanceId, reference: &str) -> Result<PreparedImage> {
         validate_oci_reference(reference)?;
         let identity = self.identity(instance, reference);
         let _owner_lock = self.lock(&format!("vm-{identity}"))?;
@@ -194,7 +194,7 @@ impl<H: Host> Store<H> {
         // Export a read-only view of the wrapper as well: guest root must not
         // be able to add more lower directories or replace launch metadata.
         self.host.mount_readonly(&layers, &view)?;
-        let mut resolved = ImageRef::RootfsDir(view).resolve()?;
+        let mut resolved = resolve_local_image(&ImageRef::RootfsDir(view))?;
         resolved.launch = Some(launch);
         Ok(resolved)
     }
@@ -320,25 +320,6 @@ fn one<T: serde::de::DeserializeOwned>(text: &str) -> Result<T> {
     Ok(entries.remove(0))
 }
 
-struct CommandOutput {
-    code: i32,
-    stdout: String,
-    stderr: String,
-}
-impl CommandOutput {
-    fn success(self, operation: &str) -> Result<String> {
-        if self.code == 0 {
-            Ok(self.stdout)
-        } else {
-            Err(WorkerError::Image(format!(
-                "podman {operation} exited {}: {}",
-                self.code,
-                self.stderr.trim()
-            )))
-        }
-    }
-}
-
 /// Narrow seam for testing durable Podman interactions without root or a VMM.
 trait Host {
     fn run(&self, args: &[&str], timeout: Duration) -> Result<CommandOutput>;
@@ -350,9 +331,7 @@ impl Host for SystemHost {
     fn run(&self, args: &[&str], timeout: Duration) -> Result<CommandOutput> {
         // Explicit local mode prevents CONTAINER_HOST from redirecting mounts
         // into a different machine. Registry authentication stays in Podman.
-        let mut command = Command::new("podman");
-        command.arg("--remote=false").args(args);
-        run_command(command, timeout)
+        run_podman(args, timeout)
     }
     fn mount_readonly(&self, source: &Path, target: &Path) -> Result<()> {
         mounts::readonly_bind(source, target)
@@ -360,66 +339,6 @@ impl Host for SystemHost {
     fn unmount(&self, target: &Path) -> Result<()> {
         mounts::unmount(target)
     }
-}
-
-fn run_command(mut command: Command, timeout: Duration) -> Result<CommandOutput> {
-    use std::os::unix::process::CommandExt;
-    let mut stdout = tempfile::tempfile()?;
-    let mut stderr = tempfile::tempfile()?;
-    command
-        .stdin(Stdio::null())
-        .stdout(stdout.try_clone()?)
-        .stderr(stderr.try_clone()?)
-        .process_group(0);
-    #[cfg(target_os = "linux")]
-    unsafe {
-        command.pre_exec(|| {
-            // Prevent an orphaned pull/create from continuing after the worker
-            // dies and racing the replacement worker's recovery.
-            let parent = libc::getppid();
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            if libc::getppid() != parent || parent == 1 {
-                return Err(std::io::Error::other("worker exited"));
-            }
-            Ok(())
-        });
-    }
-    let mut child = command.spawn()?;
-    let deadline = Instant::now() + timeout;
-    let status: ExitStatus = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
-            result => {
-                unsafe {
-                    libc::kill(-(child.id() as i32), libc::SIGKILL);
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(WorkerError::Image(match result {
-                    Err(e) => format!("Podman process wait failed: {e}"),
-                    _ => format!("Podman command exceeded {}s", timeout.as_secs()),
-                }));
-            }
-        }
-    };
-    fn read_output(file: &mut File) -> Result<String> {
-        file.rewind()?;
-        let mut bytes = Vec::new();
-        file.take(1024 * 1024 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() > 1024 * 1024 {
-            return Err(WorkerError::Image("Podman output exceeded 1 MiB".into()));
-        }
-        String::from_utf8(bytes)
-            .map_err(|e| WorkerError::Image(format!("Podman output was not UTF-8: {e}")))
-    }
-    Ok(CommandOutput {
-        code: status.code().unwrap_or(-1),
-        stdout: read_output(&mut stdout)?,
-        stderr: read_output(&mut stderr)?,
-    })
 }
 
 #[cfg(target_os = "linux")]
@@ -529,4 +448,5 @@ mod mounts {
 }
 
 #[cfg(test)]
+#[path = "image/tests.rs"]
 mod tests;

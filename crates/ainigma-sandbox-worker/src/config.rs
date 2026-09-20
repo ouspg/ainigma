@@ -1,6 +1,7 @@
 use crate::error::{Result, WorkerError};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::time::Duration;
 
 pub const DEFAULT_CPUS: u8 = 1;
@@ -8,7 +9,7 @@ pub const DEFAULT_MEMORY_MIB: u32 = 512;
 pub const DEFAULT_STORAGE_GIB: u64 = 2;
 pub const DEFAULT_OVERLAY_GIB: u64 = 2;
 pub const DEFAULT_LIFETIME: Duration = Duration::from_secs(45 * 60);
-/// Default for `VmSpec.warn_ahead` (how far before the effective deadline
+/// Default for `SandboxSpec.warn_ahead` (how far before the effective deadline
 /// the `LifetimeWarning` fires).
 pub const DEFAULT_WARN_AHEAD: Duration = Duration::from_secs(5 * 60);
 /// Default for `SupervisorConfig.max_lifetime` — the per-incarnation
@@ -17,24 +18,77 @@ pub const DEFAULT_WARN_AHEAD: Duration = Duration::from_secs(5 * 60);
 pub const DEFAULT_MAX_LIFETIME: Duration = Duration::from_secs(2 * 60 * 60);
 /// Start of the worker-owned loopback port range.
 pub const PORT_RANGE_START: u16 = 40000;
-/// Number of reserved loopback ports (>= 100 VMs).
+/// Number of reserved loopback ports (>= 100 sandboxes).
 pub const PORT_RANGE_SIZE: u16 = 100;
+
+/// Host runtime selected for an entire worker process. A manifest records the
+/// runtime in every specification so a worker can never reinterpret an
+/// existing sandbox using a different backend after reconfiguration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SandboxRuntime {
+    #[default]
+    SmolVm,
+    Podman,
+}
+
+impl FromStr for SandboxRuntime {
+    type Err = WorkerError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value {
+            "smolvm" => Ok(Self::SmolVm),
+            "podman" => Ok(Self::Podman),
+            _ => Err(WorkerError::InvalidSpec(format!(
+                "sandbox runtime must be 'smolvm' or 'podman' (got {value:?})"
+            ))),
+        }
+    }
+}
+
+/// A reviewed, closed set of isolation policies. Profiles are selected by
+/// trusted worker configuration, never by learner input or arbitrary OCI
+/// metadata.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IsolationProfile {
+    /// Strong default. Podman additionally sets `no-new-privileges`.
+    #[default]
+    Standard,
+    /// Shellcode exercises whose intended path executes a setuid binary.
+    /// This omits only `no-new-privileges`; all other containment remains.
+    SetuidExercise,
+}
+
+impl FromStr for IsolationProfile {
+    type Err = WorkerError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value {
+            "standard" => Ok(Self::Standard),
+            "setuid-exercise" => Ok(Self::SetuidExercise),
+            _ => Err(WorkerError::InvalidSpec(format!(
+                "isolation profile must be 'standard' or 'setuid-exercise' (got {value:?})"
+            ))),
+        }
+    }
+}
 
 string_newtype!(
     InstanceId,
-    r"The stable per-learner instance identity: names the VM, keys the fleet
-registry, the stop guards, and the guest's persistent overlay/workload.
+    r"The stable per-learner instance identity: names the sandbox, keys the fleet
+registry, the stop guards, and the sandbox's persistent overlay/workload.
 A newtype so it can never be confused with an [`AssignmentId`] or a
 free-form string (the type captures the intent). Validation stays at the
-fail-closed point (`VmSpec::validate` → smolvm's name check); the wrapper
+fail-closed point ([`SandboxSpec::validate`]); the wrapper
 itself does not validate (manifest/pgmq values are trusted producers)."
 );
 
 string_newtype!(
     AssignmentId,
-    r"The label that groups VMs for assignment-wide teardown. A newtype so it
+    r"The label that groups sandboxes for assignment-wide teardown. A newtype so it
 can never be confused with an [`InstanceId`] (they are distinct identities
-that travel together in a [`VmSpec`])."
+that travel together in a [`SandboxSpec`])."
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,17 +138,6 @@ impl ResourceSpec {
         }
         Ok(())
     }
-
-    pub(crate) fn to_smolvm(self) -> smolvm::agent::VmResources {
-        smolvm::agent::VmResources {
-            cpus: self.cpus,
-            memory_mib: self.memory_mib,
-            network: self.network,
-            storage_gib: Some(self.storage_gib),
-            overlay_gib: Some(self.overlay_gib),
-            ..Default::default()
-        }
-    }
 }
 
 /// A guest TCP service mapped to a worker-owned loopback host port.
@@ -106,33 +149,17 @@ pub struct ServiceSpec {
     pub host_port: Option<u16>,
 }
 
-/// Image inputs. OCI images are pulled and mounted by host Podman on the
-/// per-VM start thread. The guest never receives registry credentials.
+/// Runtime-neutral image inputs. Backends resolve these without giving a
+/// learner workload registry credentials.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ImageRef {
     /// Fully qualified, immutable registry reference: registry/repo@sha256:….
-    /// Podman retains shared layers; each VM owns a never-started container.
+    /// Backends retain shared layers without exposing registry credentials.
     Oci(String),
     /// A `docker save` / `podman save` tar archive (optionally gzipped).
     Tar(PathBuf),
     /// An already-unpacked root filesystem directory (used as-is, no extraction).
     RootfsDir(PathBuf),
-}
-
-/// A resolved, launchable local image. Produced host-side (no VM required):
-/// a tar is content-hashed and staged into SmolVM's shared archive cache, an
-/// unpacked directory is canonicalized and used in place; OCI uses an owned,
-/// read-only Podman mount. The guest reads the
-/// `packed_layers_dir` through a virtiofs mount and skips any network pull.
-#[derive(Debug, Clone)]
-pub struct ResolvedImage {
-    /// The reference to pass to pull/run (`local:<hash>` / `local-dir:<path>`).
-    pub reference: String,
-    /// Host directory mounted into the guest via virtiofs (packed layers).
-    pub packed_layers_dir: PathBuf,
-    /// Image defaults from Podman inspect. Local archives retain SmolVM's
-    /// existing metadata resolution when this is absent.
-    pub launch: Option<crate::image::ImageLaunch>,
 }
 
 impl ImageRef {
@@ -151,48 +178,21 @@ impl ImageRef {
             }
         }
     }
-
-    /// Resolve to a launchable local image. For a tar this stages the archive
-    /// into SmolVM's content-addressed cache (identical inputs dedupe and
-    /// re-runs skip staging); for a directory it canonicalizes and uses it in
-    /// place. OCI needs instance-owned preparation via the VM backend and
-    /// cannot be resolved with this local-source helper.
-    pub fn resolve(&self) -> Result<ResolvedImage> {
-        use smolvm::data::image_source::{
-            ArchiveInput, ImageSource, ResolvedImage as SmolResolved, resolve as smol_resolve,
-        };
-        let source = match self {
-            ImageRef::Oci(_) => {
-                return Err(WorkerError::Image(
-                    "OCI sources require an instance-owned Podman mount; use VM start".into(),
-                ));
-            }
-            ImageRef::Tar(path) => ImageSource::Archive(ArchiveInput::File(path.clone())),
-            ImageRef::RootfsDir(path) => ImageSource::Directory(path.clone()),
-        };
-        match smol_resolve(source)? {
-            SmolResolved::Local {
-                reference,
-                packed_layers_dir,
-            } => Ok(ResolvedImage {
-                reference,
-                packed_layers_dir,
-                launch: None,
-            }),
-            // Unreachable from our two variants; guard against a smolvm change.
-            SmolResolved::Registry(_) => Err(WorkerError::InvalidSpec(
-                "local image resolution unexpectedly returned a registry reference".to_string(),
-            )),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VmSpec {
-    /// Stable per-learner instance identity; names the VM and keys the fleet.
+pub struct SandboxSpec {
+    /// Stable per-learner instance identity; names the sandbox and keys the fleet.
     pub instance_id: InstanceId,
-    /// Label that groups VMs for assignment-wide teardown.
+    /// Label that groups sandboxes for assignment-wide teardown.
     pub assignment_id: AssignmentId,
+    /// Runtime chosen by trusted worker configuration and persisted for safe
+    /// recovery. Old manifests default to SmolVM.
+    #[serde(default)]
+    pub runtime: SandboxRuntime,
+    /// Reviewed runtime policy; never learner-controlled.
+    #[serde(default)]
+    pub isolation: IsolationProfile,
     pub image: ImageRef,
     pub resources: ResourceSpec,
     /// Optional guest TCP service (loopback-mapped). `None` when no guest
@@ -210,10 +210,9 @@ fn default_warn_ahead() -> Duration {
     DEFAULT_WARN_AHEAD
 }
 
-impl VmSpec {
+impl SandboxSpec {
     pub fn validate(&self) -> Result<()> {
-        smolvm::data::validate_vm_name(self.instance_id.as_str(), "instance_id")
-            .map_err(WorkerError::InvalidSpec)?;
+        validate_instance_id(self.instance_id.as_str())?;
 
         if self.assignment_id.as_str().trim().is_empty() {
             return Err(WorkerError::InvalidSpec(
@@ -235,19 +234,6 @@ impl VmSpec {
         // `spec.lifetime <= config.max_lifetime` is checked at `start()`.
 
         Ok(())
-    }
-
-    /// The loopback port mapping for the declared service, if any. Present only
-    /// when a service is declared *and* a host port is set (both are required by
-    /// validation). Auto-allocation of the host port arrives with the
-    /// `PortAllocator` (Phase 3.1); until then the caller supplies it.
-    pub fn port_mapping(&self) -> Option<smolvm::agent::PortMapping> {
-        let service = self.service.as_ref()?;
-        let host = service.host_port?;
-        Some(smolvm::agent::PortMapping {
-            host,
-            guest: service.guest_port,
-        })
     }
 
     fn validate_service(&self) -> Result<()> {
@@ -274,6 +260,22 @@ impl VmSpec {
         }
         Ok(())
     }
+}
+
+fn validate_instance_id(value: &str) -> Result<()> {
+    if value.is_empty()
+        || value.len() > 63
+        || !value.as_bytes()[0].is_ascii_alphanumeric()
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+    {
+        return Err(WorkerError::InvalidSpec(
+            "instance_id must be 1-63 ASCII letters, digits, '.', '_' or '-', beginning with a letter or digit"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Whether a host port is within the worker-owned reserved range.
@@ -305,10 +307,12 @@ pub mod duration_seconds {
 mod tests {
     use super::*;
 
-    fn spec() -> VmSpec {
-        VmSpec {
+    fn spec() -> SandboxSpec {
+        SandboxSpec {
             instance_id: InstanceId::from("alpine-demo"),
             assignment_id: AssignmentId::from("demo-assignment"),
+            runtime: SandboxRuntime::SmolVm,
+            isolation: IsolationProfile::Standard,
             image: ImageRef::Tar(PathBuf::from("/tmp/image.tar")),
             resources: ResourceSpec::default(),
             service: None,
@@ -322,6 +326,31 @@ mod tests {
         assert_eq!(ResourceSpec::default().cpus, 1);
         assert_eq!(ResourceSpec::default().memory_mib, 512);
         assert!(!ResourceSpec::default().network);
+    }
+
+    #[test]
+    fn legacy_specs_default_to_smolvm_standard_profile() {
+        let mut value = serde_json::to_value(spec()).expect("serialize");
+        let object = value.as_object_mut().expect("spec object");
+        object.remove("runtime");
+        object.remove("isolation");
+        let decoded: SandboxSpec = serde_json::from_value(value).expect("legacy spec");
+        assert_eq!(decoded.runtime, SandboxRuntime::SmolVm);
+        assert_eq!(decoded.isolation, IsolationProfile::Standard);
+    }
+
+    #[test]
+    fn runtime_and_profile_names_are_closed_sets() {
+        assert_eq!(
+            "podman".parse::<SandboxRuntime>().unwrap(),
+            SandboxRuntime::Podman
+        );
+        assert_eq!(
+            "setuid-exercise".parse::<IsolationProfile>().unwrap(),
+            IsolationProfile::SetuidExercise
+        );
+        assert!("docker".parse::<SandboxRuntime>().is_err());
+        assert!("custom".parse::<IsolationProfile>().is_err());
     }
 
     #[test]
@@ -421,39 +450,6 @@ mod tests {
         assert!(error.to_string().contains("image path"));
     }
 
-    static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-    fn temp_counter() -> u64 {
-        TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    }
-
-    #[test]
-    fn image_ref_rootfs_dir_resolves_to_local_reference() {
-        let dir = std::env::temp_dir().join(format!(
-            "ainigma-rootfs-test-{}-{}",
-            std::process::id(),
-            temp_counter()
-        ));
-        std::fs::create_dir_all(&dir).expect("create temp rootfs dir");
-        let image = ImageRef::RootfsDir(dir.clone());
-        let resolved = image.resolve().expect("dir should resolve");
-        assert!(
-            resolved.reference.starts_with("local-dir:"),
-            "reference: {}",
-            resolved.reference
-        );
-        assert_eq!(resolved.packed_layers_dir, dir.canonicalize().unwrap());
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn image_ref_tar_missing_file_fails_resolve() {
-        let image = ImageRef::Tar(PathBuf::from("/nonexistent-ainigma-image.tar"));
-        image
-            .resolve()
-            .expect_err("missing tar must fail to resolve");
-    }
-
     #[test]
     fn service_accepts_missing_host_port_for_allocation() {
         // A `None` host port means "the supervisor allocates it" (Phase 3.1);
@@ -466,18 +462,5 @@ mod tests {
         value
             .validate()
             .expect("a missing host port is allocated by the supervisor");
-    }
-
-    #[test]
-    fn port_mapping_derived_from_service() {
-        let mut value = spec();
-        assert!(value.port_mapping().is_none(), "no service => no mapping");
-        value.service = Some(ServiceSpec {
-            guest_port: 31337,
-            host_port: Some(PORT_RANGE_START),
-        });
-        let mapping = value.port_mapping().expect("mapping should be present");
-        assert_eq!(mapping.host, PORT_RANGE_START);
-        assert_eq!(mapping.guest, 31337);
     }
 }

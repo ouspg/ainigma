@@ -1,19 +1,5 @@
-//! Host image preparation. OCI transport/storage belongs to Podman; the
-//! SmolVM adapter only sees a rootfs directory and workload defaults.
-mod podman;
-
-pub(crate) use podman::{prepare, release};
-
+//! Runtime-neutral OCI reference validation and canonicalization.
 use crate::{Result, WorkerError};
-
-/// Resolved OCI process defaults, kept independent of SmolVM's API types.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImageLaunch {
-    pub command: Vec<String>,
-    pub env: Vec<(String, String)>,
-    pub workdir: Option<String>,
-    pub user: Option<String>,
-}
 
 pub(crate) fn validate_oci_reference(reference: &str) -> Result<()> {
     let invalid = || {

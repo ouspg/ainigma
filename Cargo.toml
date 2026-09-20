@@ -1,8 +1,9 @@
 [workspace]
 members = [
-    "crates/ainigma",
-    "crates/ainigma-external-access-worker",
-    "crates/ainigma-provision-vm-worker",
+  "crates/ainigma",
+  "crates/ainigma-external-access-worker",
+  "crates/ainigma-ingress-worker",
+  "crates/ainigma-sandbox-worker",
 ]
 resolver = "3"
 

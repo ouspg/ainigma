@@ -5,8 +5,10 @@
     "apps/web",
     "docs",
     "infra/pulumi",
-    "packages/compiler",
-    "packages/design-tokens"
+    "packages/publisher",
+    "packages/design-tokens",
+    "packages/offering-ops",
+    "packages/supabase-types"
   ],
   "dependencies": {
     "@supabase/supabase-js": "^2.112.4"
@@ -25,19 +27,29 @@
     "test": "npm --workspace apps/web run test",
     "test:web": "npm --workspace apps/web run test",
     "test:docs": "npm --workspace docs run test",
-    "check:compiler": "npm --workspace @ainigma/compiler run check",
-    "test:compiler": "npm --workspace @ainigma/compiler run test",
+    "check:publisher": "npm --workspace @ainigma/publisher run check",
+    "test:publisher": "npm --workspace @ainigma/publisher run test",
+    "check:offering-ops": "npm --workspace @ainigma/offering-ops run check",
+    "test:offering-ops": "npm --workspace @ainigma/offering-ops run test",
+    "infra:lint": "npm --workspace infra/pulumi run lint",
     "infra:typecheck": "npm --workspace infra/pulumi run typecheck",
-    "supabase:start": "npx --no-install supabase start",
-    "supabase:status": "npx --no-install supabase status",
-    "supabase:reset": "npm run supabase:fixtures && npx --no-install supabase db reset --local --yes",
+    "local:up": "./infra/local/compose.sh up",
+    "local:down": "./infra/local/compose.sh down",
+    "local:status": "./infra/local/compose.sh status",
+    "local:logs": "./infra/local/compose.sh logs",
+    "local:network": "./infra/local/compose.sh attach-network",
+    "supabase:start": "vp exec supabase start",
+    "supabase:status": "vp exec supabase status",
+    "supabase:reset": "npm run supabase:fixtures && vp exec supabase db reset --local --yes",
     "supabase:assignment-fixtures": "psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/assignment-seed.sql",
     "supabase:reset:assignments": "npm run supabase:reset && npm run supabase:assignment-fixtures",
-    "supabase:test:db": "npx --no-install supabase test db --local",
-    "supabase:migrations:list": "npx --no-install supabase migration list --local",
-    "supabase:schema:sync": "npx --no-install supabase db schema declarative sync --no-apply --strict-coverage",
+    "supabase:test:db": "vp exec supabase test db --local",
+    "supabase:migrations:list": "vp exec supabase migration list --local",
+    "supabase:schema:sync": "vp exec supabase db schema declarative sync --no-apply --strict-coverage",
     "supabase:fixtures": "node apps/web/scripts/build-dev-auth-fixtures.mjs",
-    "supabase:types": "npx --no-install supabase gen types typescript --local --schema public > apps/web/src/lib/supabase/database.types.ts",
+    "supabase:types": "npm run supabase:types:public && npm run supabase:types:private",
+    "supabase:types:public": "vp exec supabase gen types typescript --local --schema public > packages/supabase-types/src/database.public.types.ts",
+    "supabase:types:private": "vp exec supabase gen types typescript --local --schema private > packages/supabase-types/src/database.private.types.ts",
     "sqlx:prepare": "cargo sqlx prepare --workspace",
     "sqlx:check": "cargo sqlx prepare --workspace --check"
   },
@@ -57,8 +69,10 @@
     "node": ">=24.0.0"
   },
   "allowScripts": {
-    "@astryxdesign/cli@0.1.9": true,
-    "protobufjs@7.6.5": true,
-    "@astryxdesign/core@0.5.0": true
+    "@astryxdesign/core": false,
+    "@pulumi/command": false,
+    "esbuild@0.28.2": true,
+    "fsevents": false,
+    "protobufjs": false
   }
 }

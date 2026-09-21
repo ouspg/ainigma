@@ -1,4 +1,4 @@
-import { Client, type QueryResultRow } from "pg";
+import { Client } from "pg";
 import { z } from "zod";
 
 import { courseOfferingIdSchema } from "../domain/course-identifiers.ts";
@@ -11,10 +11,11 @@ import {
   describeBootstrapFailure,
   type OfferingBootstrapFailure,
   type OfferingBootstrapOutcome,
+  type OfferingBootstrapRow,
 } from "./bootstrap.ts";
 
 /**
- * The maintenance database boundary. The bootstrap RPC is not exposed through
+ * The publisher database boundary. The bootstrap RPC is not exposed through
  * PostgREST, so reaching it needs a direct PostgreSQL connection whose role
  * inherits `ainigma_publisher`.
  *
@@ -29,18 +30,23 @@ const connectionTimeoutMilliseconds = 10_000;
 const statementTimeoutMilliseconds = 30_000;
 
 /** Environment values are untrusted input, so the URL is parsed before use. */
-const databaseUrlSchema = z.string().trim().min(1);
+const databaseUrlSchema = z
+  .string()
+  .trim()
+  .pipe(
+    z.url().refine((value) => /^postgres(?:ql)?:\/\//iu.test(value), {
+      error: "Expected a PostgreSQL connection URL.",
+    }),
+  );
 
 export function offeringDatabaseUrl(
   environment: Readonly<Record<string, string | undefined>>,
 ): Result<string, OfferingBootstrapFailure> {
-  const parsed = databaseUrlSchema.safeParse(
-    environment["AINIGMA_DATABASE_URL"] ?? environment["DATABASE_URL"],
-  );
+  const parsed = databaseUrlSchema.safeParse(environment["AINIGMA_DATABASE_URL"]);
   if (!parsed.success) {
     return err({
       code: "offering.database.not_configured",
-      message: "Set AINIGMA_DATABASE_URL (or DATABASE_URL) to the maintenance PostgreSQL connection.",
+      message: "Set AINIGMA_DATABASE_URL to the publisher PostgreSQL connection.",
     });
   }
   return ok(parsed.data);
@@ -50,9 +56,12 @@ export function offeringDatabaseUrl(
  * The row is untrusted too, so its only column is parsed and branded again. The
  * `satisfies` clause keeps the key tied to the statement's alias.
  */
-const bootstrapRowSchema = z.object({
+const bootstrapRowSchema = z.strictObject({
   course_id: courseOfferingIdSchema,
-} satisfies Record<typeof bootstrapResultColumn, typeof courseOfferingIdSchema>);
+} satisfies Record<
+  typeof bootstrapResultColumn,
+  typeof courseOfferingIdSchema
+>) satisfies z.ZodType<OfferingBootstrapRow>;
 
 export function postgresOfferingDatabase(connectionString: string): OfferingDatabase {
   return async (request) => {
@@ -65,10 +74,9 @@ export function postgresOfferingDatabase(connectionString: string): OfferingData
     try {
       await client.connect();
       // Spreading keeps the readonly parameter tuple without an assertion.
-      const rows = await client.query<QueryResultRow>(
-        bootstrapStatement,
-        [...bootstrapParameters(request)],
-      );
+      const rows = await client.query<OfferingBootstrapRow>(bootstrapStatement, [
+        ...bootstrapParameters(request),
+      ]);
       const row = bootstrapRowSchema.safeParse(rows.rows[0]);
       if (!row.success) {
         return err({
@@ -85,7 +93,10 @@ export function postgresOfferingDatabase(connectionString: string): OfferingData
   };
 }
 
-function failureOf(error: unknown): { readonly code?: string | undefined; readonly message: string } {
+function failureOf(error: unknown): {
+  readonly code?: string | undefined;
+  readonly message: string;
+} {
   if (typeof error === "object" && error !== null) {
     const candidate = error as Record<string, unknown>;
     const message = candidate["message"];

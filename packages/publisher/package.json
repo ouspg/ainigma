@@ -17,6 +17,7 @@
     "test": "vp test"
   },
   "dependencies": {
+    "@ainigma/supabase-types": "^0.0.1",
     "@optique/core": "^1.3.0",
     "@optique/run": "^1.3.0",
     "@optique/zod": "^1.3.0",

@@ -1,3 +1,4 @@
+import type { Database as PrivateDatabase } from "@ainigma/supabase-types/private";
 import { z } from "zod";
 
 import {
@@ -8,23 +9,36 @@ import {
 } from "./course-identifiers.ts";
 import { err, ok, type Result } from "./result.ts";
 
+type ProvisionLiveCourseOffering =
+  PrivateDatabase["private"]["Functions"]["provision_live_course_offering"];
+type ProvisionLiveCourseOfferingArgs = ProvisionLiveCourseOffering["Args"];
+
 /**
  * The database remains the authority for every constraint below; these schemas
  * only reject input that a round trip would reject more expensively.
  */
 
 /** Mirrors public.courses_code_check. */
-export const offeringCodeSchema = z.string().trim().min(1).max(32);
+export const offeringCodeSchema = z.string().trim().min(1).max(32) satisfies z.ZodType<
+  ProvisionLiveCourseOfferingArgs["p_code"]
+>;
 
 export type OfferingCode = z.output<typeof offeringCodeSchema>;
 
 /** Mirrors public.courses_external_url_check. */
-export const offeringExternalUrlSchema = z.string().max(2048).regex(/^https?:\/\//);
+export const offeringExternalUrlSchema = z
+  .string()
+  .max(2048)
+  .regex(/^https?:\/\//) satisfies z.ZodType<
+  NonNullable<ProvisionLiveCourseOfferingArgs["p_external_url"]>
+>;
 
 export type OfferingExternalUrl = z.output<typeof offeringExternalUrlSchema>;
 
 /** Mirrors the timestamp form accepted by public.courses_time_window_check. */
-export const offeringTimestampSchema = z.iso.datetime({ offset: true });
+export const offeringTimestampSchema = z.iso.datetime({ offset: true }) satisfies z.ZodType<
+  NonNullable<ProvisionLiveCourseOfferingArgs["p_starts_at"]>
+>;
 
 export type OfferingTimestamp = z.output<typeof offeringTimestampSchema>;
 
@@ -32,12 +46,23 @@ export type OfferingTimestamp = z.output<typeof offeringTimestampSchema>;
  * The subset of private.course_offering_status a new offering may start in.
  * `archived` is reachable through the lifecycle, never through creation.
  */
-export const offeringCreateStatusSchema = z.enum(["draft", "published"]);
+type OfferingCreateStatusContract = Extract<
+  NonNullable<ProvisionLiveCourseOfferingArgs["p_status"]>,
+  "draft" | "published"
+>;
+
+export const offeringCreateStatusSchema = z.enum([
+  "draft",
+  "published",
+]) satisfies z.ZodType<OfferingCreateStatusContract>;
 
 export type OfferingCreateStatus = z.output<typeof offeringCreateStatusSchema>;
 
 /** Mirrors private.course_membership_verification. */
-export const membershipVerificationSchema = z.enum(["external_membership", "approval_only"]);
+export const membershipVerificationSchema = z.enum([
+  "external_membership",
+  "approval_only",
+]) satisfies z.ZodType<NonNullable<ProvisionLiveCourseOfferingArgs["p_membership_verification"]>>;
 
 export type MembershipVerification = z.output<typeof membershipVerificationSchema>;
 

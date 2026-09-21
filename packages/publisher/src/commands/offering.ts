@@ -37,11 +37,9 @@ export const offeringCreateCommandParser = map(
       }),
       { description: message`Admitted course definition the offering renders.` },
     ),
-    code: option(
-      "--code",
-      zod(offeringCodeSchema, { metavar: "CODE", placeholder: "IC00AJ74" }),
-      { description: message`Short offering code shown in course listings.` },
-    ),
+    code: option("--code", zod(offeringCodeSchema, { metavar: "CODE", placeholder: "IC00AJ74" }), {
+      description: message`Short offering code shown in course listings.`,
+    }),
     ownerAuthUserId: option(
       "--owner",
       zod(authUserIdSchema, { metavar: "UUID", placeholder: placeholderAuthUserId }),
@@ -103,8 +101,12 @@ export const offeringCreateCommandParser = map(
     ),
   }),
   (values): OfferingCreateCommand => {
+    // Optique's Standard Schema adapter currently preserves the runtime check
+    // but widens branded string outputs. Reparse once before the value enters
+    // the domain so invalid branches retain the canonical offering-key brand.
+    const offeringKey = courseOfferingKeySchema.parse(values.offeringKey);
     const request = offeringCreateRequestSchema.safeParse({
-      offeringKey: values.offeringKey,
+      offeringKey,
       courseDefinitionKey: values.courseDefinitionKey,
       code: values.code,
       ownerAuthUserId: values.ownerAuthUserId,
@@ -119,12 +121,10 @@ export const offeringCreateCommandParser = map(
     if (!request.success) {
       return {
         kind: "offering.create.invalid",
-        offeringKey: values.offeringKey,
+        offeringKey,
         failure: {
           code: "offering.request.invalid",
-          message: request.error.issues
-            .map((issue) => issue.message)
-            .join("; "),
+          message: request.error.issues.map((issue) => issue.message).join("; "),
         },
       };
     }
@@ -133,7 +133,7 @@ export const offeringCreateCommandParser = map(
     if (!window.ok) {
       return {
         kind: "offering.create.invalid",
-        offeringKey: values.offeringKey,
+        offeringKey,
         failure: window.error,
       };
     }

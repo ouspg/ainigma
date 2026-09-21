@@ -1,3 +1,5 @@
+import type { Database as PrivateDatabase } from "@ainigma/supabase-types/private";
+
 import type {
   AuthUserId,
   CourseDefinitionKey,
@@ -12,6 +14,26 @@ import type {
   OfferingExternalUrl,
   OfferingTimestamp,
 } from "../domain/offering-create.ts";
+
+type ProvisionLiveCourseOffering =
+  PrivateDatabase["private"]["Functions"]["provision_live_course_offering"];
+type ProvisionLiveCourseOfferingArgs = ProvisionLiveCourseOffering["Args"];
+
+/**
+ * A complete map makes renamed, added, or removed generated RPC arguments a
+ * compile-time failure instead of silently shifting positional SQL parameters.
+ */
+const bootstrapParameterPosition = {
+  p_offering_key: 1,
+  p_course_definition_key: 2,
+  p_code: 3,
+  p_owner_auth_user_id: 4,
+  p_starts_at: 5,
+  p_ends_at: 6,
+  p_external_url: 7,
+  p_membership_verification: 8,
+  p_status: 9,
+} as const satisfies Readonly<Record<keyof ProvisionLiveCourseOfferingArgs, number>>;
 
 /**
  * The single column {@link bootstrapStatement} returns. Shared so the statement
@@ -30,16 +52,21 @@ export const bootstrapResultColumn = "course_id";
  * its definition.
  */
 export const bootstrapStatement = `select private.provision_live_course_offering(
-  p_offering_key => $1::text,
-  p_course_definition_key => $2::text,
-  p_code => $3::text,
-  p_owner_auth_user_id => $4::uuid,
-  p_starts_at => $5::timestamptz,
-  p_ends_at => $6::timestamptz,
-  p_external_url => $7::text,
-  p_membership_verification => $8::private.course_membership_verification,
-  p_status => $9::private.course_offering_status
+  p_offering_key => $${bootstrapParameterPosition.p_offering_key}::text,
+  p_course_definition_key => $${bootstrapParameterPosition.p_course_definition_key}::text,
+  p_code => $${bootstrapParameterPosition.p_code}::text,
+  p_owner_auth_user_id => $${bootstrapParameterPosition.p_owner_auth_user_id}::uuid,
+  p_starts_at => $${bootstrapParameterPosition.p_starts_at}::timestamptz,
+  p_ends_at => $${bootstrapParameterPosition.p_ends_at}::timestamptz,
+  p_external_url => $${bootstrapParameterPosition.p_external_url}::text,
+  p_membership_verification => $${bootstrapParameterPosition.p_membership_verification}::private.course_membership_verification,
+  p_status => $${bootstrapParameterPosition.p_status}::private.course_offering_status
 ) as ${bootstrapResultColumn}`;
+
+/** Generated return contract before the UUID is validated and branded. */
+export type OfferingBootstrapRow = Readonly<{
+  [bootstrapResultColumn]: ProvisionLiveCourseOffering["Returns"];
+}>;
 
 /** The exact element types of {@link bootstrapStatement}'s placeholders, in order. */
 export type OfferingBootstrapParameters = readonly [
@@ -54,9 +81,7 @@ export type OfferingBootstrapParameters = readonly [
   OfferingCreateStatus,
 ];
 
-export function bootstrapParameters(
-  request: OfferingCreateRequest,
-): OfferingBootstrapParameters {
+export function bootstrapParameters(request: OfferingCreateRequest): OfferingBootstrapParameters {
   return [
     request.offeringKey,
     request.courseDefinitionKey,

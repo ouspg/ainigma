@@ -539,7 +539,7 @@ describe("ainigma CLI", () => {
     expect(captured.out()).toBe("");
   });
 
-  it("dispatches a parsed offering create through the injected maintenance boundary", async () => {
+  it("dispatches a parsed offering create through the injected publisher boundary", async () => {
     const captured = recordingIo();
     const seen: string[] = [];
     await expect(
@@ -561,7 +561,9 @@ describe("ainigma CLI", () => {
           ...emptyNpmRuntime,
           database: async (request) => {
             seen.push(`${request.offeringKey}:${request.status}:${request.membershipVerification}`);
-            return ok({ courseId: courseOfferingIdSchema.parse("70000000-0000-0000-0000-000000000001") });
+            return ok({
+              courseId: courseOfferingIdSchema.parse("70000000-0000-0000-0000-000000000001"),
+            });
           },
         },
       ),
@@ -598,12 +600,10 @@ describe("ainigma CLI", () => {
     expect(captured.out()).toBe("");
   });
 
-  it("requires a maintenance connection for offering create in production", async () => {
+  it("requires a publisher connection for offering create in production", async () => {
     const captured = recordingIo();
     const previous = process.env["AINIGMA_DATABASE_URL"];
-    const previousFallback = process.env["DATABASE_URL"];
     delete process.env["AINIGMA_DATABASE_URL"];
-    delete process.env["DATABASE_URL"];
     try {
       await expect(
         run(
@@ -626,8 +626,6 @@ describe("ainigma CLI", () => {
     } finally {
       if (previous === undefined) delete process.env["AINIGMA_DATABASE_URL"];
       else process.env["AINIGMA_DATABASE_URL"] = previous;
-      if (previousFallback === undefined) delete process.env["DATABASE_URL"];
-      else process.env["DATABASE_URL"] = previousFallback;
     }
   });
 });

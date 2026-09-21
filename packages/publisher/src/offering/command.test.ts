@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { CliIo } from "../cli-library.ts";
+import { courseOfferingIdSchema } from "../domain/course-identifiers.ts";
 import {
   offeringCreateRequestSchema,
   type OfferingCreateRequest,
@@ -34,7 +35,7 @@ const request: OfferingCreateRequest = offeringCreateRequestSchema.parse({
 
 const accepted = { kind: "offering.create", request } as const;
 
-const courseId = "70000000-0000-0000-0000-000000000001";
+const courseId = courseOfferingIdSchema.parse("70000000-0000-0000-0000-000000000001");
 
 function databaseReturning(
   outcome: Result<OfferingBootstrapOutcome, OfferingBootstrapFailure>,
@@ -51,7 +52,7 @@ function failure(code: OfferingBootstrapFailure["code"]): OfferingBootstrapFailu
 }
 
 describe("offering create command", () => {
-  it("passes the validated request to the maintenance boundary", async () => {
+  it("passes the validated request to the publisher boundary", async () => {
     const captured = recordingIo();
     const seen: OfferingCreateRequest[] = [];
     await expect(
@@ -77,13 +78,6 @@ describe("offering create command", () => {
       course_definition_key: "test-course-a",
       course_definition_release_id: null,
       course_id: courseId,
-      code: "TEST-A-LIVE",
-      status: "published",
-      membership_verification: "approval_only",
-      starts_at: null,
-      ends_at: null,
-      external_url: null,
-      owner_auth_user_id: "50000000-0000-0000-0000-000000000001",
     });
   });
 
@@ -124,7 +118,7 @@ describe("offering create command", () => {
     expect(captured.out()).toBe("");
   });
 
-  it("requires a maintenance connection when no boundary is injected", async () => {
+  it("requires a publisher connection when no boundary is injected", async () => {
     const captured = recordingIo();
     await expect(
       runOfferingCommand(accepted, { io: captured.io, environment: {}, database: undefined }),
@@ -147,10 +141,14 @@ describe("offering create command", () => {
 });
 
 describe("offering database configuration", () => {
-  it("prefers the publisher URL over the shared fallback", () => {
-    expect(
-      offeringDatabaseUrl({ AINIGMA_DATABASE_URL: "postgres://a", DATABASE_URL: "postgres://b" }),
-    ).toEqual(ok("postgres://a"));
+  it("uses the dedicated publisher URL", () => {
+    expect(offeringDatabaseUrl({ AINIGMA_DATABASE_URL: "postgres://a" })).toEqual(
+      ok("postgres://a"),
+    );
+  });
+
+  it("does not fall back to an ambient generic database credential", () => {
+    expect(offeringDatabaseUrl({ DATABASE_URL: "postgres://admin" }).ok).toBe(false);
   });
 
   it("returns a value rather than throwing when the environment is unset", () => {
@@ -160,7 +158,11 @@ describe("offering database configuration", () => {
   });
 
   it("rejects a blank URL", () => {
-    expect(offeringDatabaseUrl({ DATABASE_URL: "   " }).ok).toBe(false);
+    expect(offeringDatabaseUrl({ AINIGMA_DATABASE_URL: "   " }).ok).toBe(false);
+  });
+
+  it("rejects a non-PostgreSQL URL", () => {
+    expect(offeringDatabaseUrl({ AINIGMA_DATABASE_URL: "https://example.test" }).ok).toBe(false);
   });
 });
 

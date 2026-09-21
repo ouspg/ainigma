@@ -34,11 +34,11 @@ export type CourseDefinitionKey = z.output<typeof courseDefinitionKeySchema>;
  * `public.courses.id`. Kept distinct from the other UUID identities because
  * offering, profile, and Auth user ids are all interchangeable as plain strings.
  */
-export const courseOfferingIdSchema = z.string().uuid().brand<"CourseOfferingId">();
+export const courseOfferingIdSchema = z.string().guid().brand<"CourseOfferingId">();
 
 export type CourseOfferingId = z.output<typeof courseOfferingIdSchema>;
 
 /** A Supabase Auth user id. The database resolves it to an application profile. */
-export const authUserIdSchema = z.string().uuid().brand<"AuthUserId">();
+export const authUserIdSchema = z.string().guid().brand<"AuthUserId">();
 
 export type AuthUserId = z.output<typeof authUserIdSchema>;

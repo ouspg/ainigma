@@ -1,7 +1,14 @@
 import { exitCode, renderLine, type CliIo } from "../cli-library.ts";
-import type { OfferingCreateCommand, OfferingCreateFailureCode } from "../domain/offering-create.ts";
+import type {
+  OfferingCreateCommand,
+  OfferingCreateFailureCode,
+} from "../domain/offering-create.ts";
 import type { OfferingBootstrapFailureCode, OfferingBootstrapOutcome } from "./bootstrap.ts";
-import { offeringDatabaseUrl, postgresOfferingDatabase, type OfferingDatabase } from "./database.ts";
+import {
+  offeringDatabaseUrl,
+  postgresOfferingDatabase,
+  type OfferingDatabase,
+} from "./database.ts";
 
 export type OfferingCommandContext = Readonly<{
   readonly io: CliIo;
@@ -32,9 +39,11 @@ const exitCodeByFailureCode = {
 } as const satisfies Record<OfferingFailureCode, number>;
 
 /**
- * Echoes the resolved offering, not only the inputs. `course_definition_release_id`
- * is always null here because the live-content bootstrap deliberately leaves the
- * offering unbound until a publisher release exists for its definition.
+ * Reports only state the idempotent database contract guarantees. On a retry,
+ * mutable fields such as code, status, and dates remain as previously stored;
+ * echoing newly requested values would falsely claim that they were applied.
+ * `course_definition_release_id` is guaranteed to be null because a release-bound
+ * offering is rejected by the bootstrap function.
  */
 export function offeringBootstrapReport(
   outcome: OfferingBootstrapOutcome,
@@ -46,13 +55,6 @@ export function offeringBootstrapReport(
     course_definition_key: request.courseDefinitionKey,
     course_definition_release_id: null,
     course_id: outcome.courseId,
-    code: request.code,
-    status: request.status,
-    membership_verification: request.membershipVerification,
-    starts_at: request.startsAt,
-    ends_at: request.endsAt,
-    external_url: request.externalUrl,
-    owner_auth_user_id: request.ownerAuthUserId,
   };
 }
 

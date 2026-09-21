@@ -31,7 +31,7 @@ export type CliRuntime = {
   readonly executor: ProcessExecutor;
   readonly logger?: DebugLogger;
   readonly confirmMajorUpdate?: MajorUpdateConfirmer;
-  /** Injected maintenance database boundary; resolved from the environment when absent. */
+  /** Injected publisher database boundary; resolved from the environment when absent. */
   readonly database?: OfferingDatabase;
 };
 type Runtime = Required<Omit<CliRuntime, "database">> & {

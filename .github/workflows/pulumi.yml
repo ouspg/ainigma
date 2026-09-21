@@ -1,0 +1,39 @@
+name: Pulumi
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - ".github/workflows/pulumi.yml"
+      - "infra/pulumi/**"
+      - "package-lock.json"
+      - "package.json"
+      - "vite.config.ts"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - ".github/workflows/pulumi.yml"
+      - "infra/pulumi/**"
+      - "package-lock.json"
+      - "package.json"
+      - "vite.config.ts"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run infra:lint
+      - run: npm run infra:typecheck
+      - run: npm --workspace infra/pulumi run test:deployment
+      - run: npm --workspace infra/pulumi run test:worker-logins

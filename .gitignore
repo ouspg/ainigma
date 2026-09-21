@@ -1,6 +1,8 @@
 debug/
 target/
 .vscode/
+.ruff_cache
+.direnv/
 
 .env
 .env.local

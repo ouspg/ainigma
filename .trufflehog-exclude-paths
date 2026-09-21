@@ -1,0 +1,5 @@
+(^|/)\.git(/|$)
+(^|/)(node_modules|target|vendor|dist|coverage|\.astro|\.direnv)(/|$)
+(^|/)result(/|$)
+(^|/)\.ainigma(/|$)
+

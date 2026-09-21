@@ -1,0 +1,3 @@
+# Mirrors the toolchain nixpkgs provides; `checks.<system>.rust-toolchain` fails on drift.
+[toolchain]
+channel = "1.98.1"

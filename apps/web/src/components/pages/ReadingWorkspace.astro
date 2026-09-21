@@ -100,6 +100,8 @@ const copy = getMessages(locale).reading;
               copyLabel={copy.copyFile}
               copiedLabel={copy.copiedFile}
               downloadLabel={copy.downloadFile}
+              errorLabel={copy.previewError}
+              loadingLabel={copy.loadingFile}
               previewLabel={copy.previewFile}
             />
           ) : null}
@@ -117,6 +119,8 @@ const copy = getMessages(locale).reading;
           copyLabel={copy.copyFile}
           copiedLabel={copy.copiedFile}
           downloadLabel={copy.downloadFile}
+          errorLabel={copy.previewError}
+          loadingLabel={copy.loadingFile}
           previewLabel={copy.previewFile}
           renderDialogs={false}
           variant="mobile"

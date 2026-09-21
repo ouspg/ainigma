@@ -32,9 +32,13 @@ vi.mock("./lib/auth/profile", () => ({
   loadStudentProfile: dependencies.loadStudentProfile,
 }));
 
-vi.mock("./lib/auth/public-course-catalog-cache", () => ({
-  loadCourseCatalogForRequest: dependencies.loadCourseCatalogForRequest,
-}));
+vi.mock("./lib/auth/public-course-catalog-cache", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./lib/auth/public-course-catalog-cache")>();
+  return {
+    ...original,
+    loadCourseCatalogForRequest: dependencies.loadCourseCatalogForRequest,
+  };
+});
 
 vi.mock("./lib/learning/repository", async (importOriginal) => {
   const original = await importOriginal<typeof import("./lib/learning/repository")>();
@@ -72,6 +76,9 @@ import { POST as startAuthentication } from "./pages/auth/start";
 const origin = "https://ainigma.test";
 const traceId = "11111111111111111111111111111111";
 const traceparent = `00-${traceId}-2222222222222222-01`;
+const authenticatedRequestInit = {
+  headers: { Cookie: "sb-project-ref-auth-token=present" },
+} satisfies RequestInit;
 const offeringKey = parseCourseOfferingKey("test-course-a-local");
 const courseDefinitionKey = parseCourseDefinitionKey("test-course-a");
 const courseDefinitionReleaseId = parseCourseDefinitionReleaseId(
@@ -188,8 +195,9 @@ async function renderPage(
   routePattern: AstroRoutePattern,
   params: Record<string, string | undefined> = {},
   renderedStatus = 200,
+  init: RequestInit = {},
 ) {
-  const harness = createContext(path, {}, params);
+  const harness = createContext(path, init, params);
   Object.assign(harness.context, { routePattern });
   const response = await onRequest(
     harness.context,
@@ -197,6 +205,14 @@ async function renderPage(
   );
   if (!response) throw new Error("The request pipeline returned no response");
   return { ...harness, response };
+}
+
+function renderAuthenticatedPage(
+  path: string,
+  routePattern: AstroRoutePattern,
+  params: Record<string, string | undefined> = {},
+) {
+  return renderPage(path, routePattern, params, 200, authenticatedRequestInit);
 }
 
 function expectPrivate(response: Response) {
@@ -276,7 +292,7 @@ describe("page behavior baseline", () => {
       offerings: [offering],
     });
     expect(context.locals.traceId).toBe(traceId);
-    expect(supabase.auth.getClaims).toHaveBeenCalledOnce();
+    expect(supabase.auth.getClaims).not.toHaveBeenCalled();
     expect(dependencies.loadCourseCatalogForRequest).toHaveBeenCalledOnce();
     expect(dependencies.loadStudentProfile).not.toHaveBeenCalled();
   });
@@ -284,7 +300,7 @@ describe("page behavior baseline", () => {
   it("renders authenticated home with account data", async () => {
     authenticate();
 
-    const { context, response } = await renderPage("/", routes.home.pattern);
+    const { context, response } = await renderAuthenticatedPage("/", routes.home.pattern);
 
     expect(response.status).toBe(200);
     expectPrivate(response);
@@ -304,7 +320,10 @@ describe("page behavior baseline", () => {
     expect(guest.context.locals.routeContext).toEqual({ kind: "public" });
 
     authenticate();
-    const authenticated = await renderPage("/login/?next=%2Factivity%2F", routes.login.pattern);
+    const authenticated = await renderAuthenticatedPage(
+      "/login/?next=%2Factivity%2F",
+      routes.login.pattern,
+    );
     expect(authenticated.response.status).toBe(302);
     expect(authenticated.response.headers.get("Location")).toBe("/activity/");
     expectPrivate(authenticated.response);
@@ -325,7 +344,7 @@ describe("page behavior baseline", () => {
   it("renders authenticated desk with its complete account context", async () => {
     authenticate();
 
-    const { context, response } = await renderPage("/desk/", routes.desk.pattern);
+    const { context, response } = await renderAuthenticatedPage("/desk/", routes.desk.pattern);
 
     expect(response.status).toBe(200);
     expectPrivate(response);
@@ -363,7 +382,7 @@ describe("page behavior baseline", () => {
   it("renders enrolled course content with an accepted learner context", async () => {
     authenticate();
 
-    const { context, response } = await renderPage(
+    const { context, response } = await renderAuthenticatedPage(
       `/courses/${offeringKey}/`,
       routes.course.pattern,
       { offering: offeringKey },

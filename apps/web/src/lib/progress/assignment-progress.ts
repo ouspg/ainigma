@@ -1,7 +1,7 @@
 import { z } from "astro/zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CourseOfferingKey } from "../learning/identifiers";
-import type { Database } from "../supabase/database.types";
+import type { Database } from "@ainigma/supabase-types/public";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
 import type { AssignmentProgress } from "./assignment-progress-contract";
 

@@ -228,6 +228,8 @@ export const en = {
     copyFile: "Copy code",
     copiedFile: "Copied",
     downloadFile: "Download",
+    loadingFile: "Loading preview…",
+    previewError: "Preview unavailable. Download the file instead.",
     previewFile: "Preview",
   },
   dashboard: {

@@ -116,6 +116,13 @@ describe("buildCourseCatalog", () => {
       "/courses/test-course-a-local/",
     );
   });
+
+  it("uses deployed authored content for a temporary live-content offering", () => {
+    const [course] = buildCourseCatalog([{ ...courseAOffering, courseDefinitionReleaseId: null }]);
+
+    expect(course?.courseDefinitionKey).toBe(courseADefinitionKey);
+    expect(course?.courseDefinitionReleaseId).toBeNull();
+  });
 });
 
 describe("getLearningWorkspace", () => {

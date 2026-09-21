@@ -3,7 +3,7 @@ import type { APIContext } from "astro";
 import { withFetchTimeout } from "../http/fetch-timeout";
 import { requestPipelineState } from "../middleware/request-state";
 import { getSupabasePublicConfig } from "./config";
-import type { Database } from "./database.types";
+import type { Database } from "@ainigma/supabase-types/public";
 import { recordSupabaseResponseHeaders } from "./response-headers";
 
 type ServerClientContext = Pick<APIContext, "cookies" | "locals" | "request">;

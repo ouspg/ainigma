@@ -154,10 +154,10 @@ progress, identity, and enrollment state are loaded only for an authenticated vi
 submissions remain signed-in operations and are authorized again by their server endpoint and
 Supabase RPC/RLS policy; hiding a client component is never the security control.
 
-Supabase clients use the CLI-generated `src/lib/supabase/database.types.ts`. After a local schema
-change and reset, regenerate it from the repository root with `vp run supabase:types`; do not edit
-the generated file by hand. JSON-returning RPCs are additionally validated at runtime because their
-generated return type is necessarily the broad `Json` type.
+Supabase clients use the CLI-generated types exported by `@ainigma/supabase-types/public`. After a
+local schema change and reset, regenerate them from the repository root with `vp run supabase:types`;
+do not edit the generated files by hand. JSON-returning RPCs are additionally validated at runtime
+because their generated return type is necessarily the broad `Json` type.
 
 The activity and agenda views remain empty until they have durable database event projections. The
 web adapter deliberately does not invent fallback activity. When those projections are added,

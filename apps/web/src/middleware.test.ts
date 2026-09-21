@@ -28,6 +28,7 @@ interface ContextOptions {
   readonly pattern: string;
   readonly params?: Record<string, string | undefined>;
   readonly method?: string;
+  readonly headers?: HeadersInit;
   readonly locals?: App.Locals;
   readonly rewrite?: APIContext["rewrite"];
 }
@@ -37,6 +38,7 @@ function createContext({
   pattern,
   params = {},
   method = "GET",
+  headers = {},
   locals = {},
   rewrite,
 }: ContextOptions): APIContext {
@@ -52,7 +54,7 @@ function createContext({
     },
     request: new Request(url, {
       method,
-      headers: { traceparent },
+      headers: { traceparent, ...headers },
     }),
     rewrite: rewrite ?? (async () => new Response("Not found", { status: 404 })),
     routePattern: pattern,
@@ -104,7 +106,11 @@ describe("ordered request middleware", () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     const next = vi.fn(async () => new Response("unexpected"));
     const response = await run(
-      createContext({ path: "/desk/", pattern: routes.desk.pattern }),
+      createContext({
+        path: "/desk/",
+        pattern: routes.desk.pattern,
+        headers: { Cookie: "sb-project-ref-auth-token=present" },
+      }),
       next,
     );
 
@@ -114,6 +120,16 @@ describe("ordered request middleware", () => {
     expect(dependencies.createServerSupabaseClient).toHaveBeenCalledOnce();
     expect(dependencies.getClaims).toHaveBeenCalledOnce();
     expect(next).not.toHaveBeenCalled();
+  });
+
+  it("assumes anonymous when no Supabase auth cookie is present", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const response = await run(createContext({ path: "/desk/", pattern: routes.desk.pattern }));
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe("/login/?next=%2Fdesk%2F");
+    expect(dependencies.createServerSupabaseClient).toHaveBeenCalledOnce();
+    expect(dependencies.getClaims).not.toHaveBeenCalled();
   });
 
   it("merges Supabase refresh headers into an authenticated page response", async () => {
@@ -134,6 +150,7 @@ describe("ordered request middleware", () => {
       createContext({
         path: "/login/?next=%2Fdesk%2F",
         pattern: routes.login.pattern,
+        headers: { Cookie: "sb-project-ref-auth-token=present" },
       }),
     );
 

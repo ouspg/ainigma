@@ -1,5 +1,5 @@
 import { z } from "astro/zod";
-import type { Database } from "./database.types";
+import type { Database } from "@ainigma/supabase-types/public";
 
 type PublicRpc = Database["public"]["Functions"];
 type NonEmptyStringTuple<Value extends string> = readonly [Value, ...Value[]];

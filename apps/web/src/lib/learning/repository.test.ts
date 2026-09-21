@@ -71,4 +71,13 @@ describe("learning workspace repository", () => {
       }),
     ).toThrow();
   });
+
+  it("accepts a temporary live-content offering without a compiler release", () => {
+    const snapshot = parseLearningSnapshot({
+      ...response,
+      courses: [{ ...response.courses[0], course_definition_release_id: null }],
+    });
+
+    expect(snapshot.courseOfferings[0]?.courseDefinitionReleaseId).toBeNull();
+  });
 });

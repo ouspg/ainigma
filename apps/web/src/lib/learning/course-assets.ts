@@ -1,6 +1,7 @@
 import type { AppPath } from "../routes";
-import { courseAssetUrlPrefix } from "./course-asset-path";
-import { COURSE_ASSIGNMENT_FILES } from "./course-files.generated";
+import { courseAssetUrlPrefix, courseFilePreviewUrlPrefix } from "./course-asset-path";
+import { COURSE_FILE_PREVIEW_LOADERS } from "./generated/course-file-previews";
+import { COURSE_ASSIGNMENT_FILES } from "./generated/course-files";
 import type { CourseFile } from "./course-files";
 
 const assetsByUrl = new Map<AppPath, CourseFile>(
@@ -8,11 +9,20 @@ const assetsByUrl = new Map<AppPath, CourseFile>(
     .flat()
     .map((file) => [file.url, file]),
 );
+const previewLoadersByUrl = new Map<string, () => Promise<string>>(
+  Object.entries(COURSE_FILE_PREVIEW_LOADERS),
+);
 
 /** Resolve only a URL that the build-time course manifest explicitly declared. */
 export function findCourseAsset(pathname: string): CourseFile | undefined {
   if (!pathname.startsWith(courseAssetUrlPrefix)) return undefined;
   return assetsByUrl.get(pathname as AppPath);
+}
+
+/** Resolve only a build-generated preview URL; the preview body is loaded lazily. */
+export function findCourseFilePreview(pathname: string): (() => Promise<string>) | undefined {
+  if (!pathname.startsWith(courseFilePreviewUrlPrefix)) return undefined;
+  return previewLoadersByUrl.get(pathname);
 }
 
 /** Return the build-generated authored path, after checking its structure. */
@@ -51,5 +61,17 @@ export function courseAssetResponseHeaders(name: string, sizeBytes: number): Hea
     "Cross-Origin-Resource-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
     "X-Download-Options": "noopen",
+  });
+}
+
+/** Headers for trusted, generated markup returned to the preview dialog. */
+export function courseFilePreviewResponseHeaders(sizeBytes: number): Headers {
+  return new Headers({
+    "Cache-Control": "public, max-age=300, must-revalidate",
+    "Content-Length": String(sizeBytes),
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Content-Type": "text/html; charset=utf-8",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
   });
 }

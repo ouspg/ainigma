@@ -230,6 +230,8 @@ export const fi = {
     copyFile: "Kopioi koodi",
     copiedFile: "Kopioitu",
     downloadFile: "Lataa",
+    loadingFile: "Esikatselua ladataan…",
+    previewError: "Esikatselu ei ole saatavilla. Lataa tiedosto sen sijaan.",
     previewFile: "Esikatsele",
   },
   dashboard: {

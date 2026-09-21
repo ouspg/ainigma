@@ -1,5 +1,5 @@
 import { defaultLocale, locales, type Locale } from "./i18n";
-import { courseAssetUrl } from "./learning/course-asset-path";
+import { courseAssetUrl, courseFilePreviewUrl } from "./learning/course-asset-path";
 import type { CoursePageName } from "./learning/course-grammar";
 import { isCourseOfferingKey, type CourseOfferingKey } from "./learning/identifiers";
 
@@ -96,7 +96,7 @@ function encodeSubpath(value: string): string {
   return value.split("/").map(encodeSegment).join("/");
 }
 
-function courseAssetParams(params: AstroRouteParams): { readonly path: string } | null {
+function courseFilePathParams(params: AstroRouteParams): { readonly path: string } | null {
   const path = requiredParam(params, "path");
   return path ? { path } : null;
 }
@@ -376,7 +376,14 @@ export const routes = {
     pattern: "/course-assets/[...path]",
     methods: { GET: routePolicy("publicCourseAsset") },
     path: ({ path }: { path: string }) => courseAssetUrl(path),
-    parseParams: courseAssetParams,
+    parseParams: courseFilePathParams,
+  }),
+  courseFilePreview: defineRoute({
+    kind: "endpoint",
+    pattern: "/course-file-previews/[...path]",
+    methods: { GET: routePolicy("publicCourseAsset") },
+    path: ({ path }: { path: string }) => courseFilePreviewUrl(path),
+    parseParams: courseFilePathParams,
   }),
 } as const satisfies Readonly<Record<string, RouteContract & { readonly path: unknown }>>;
 

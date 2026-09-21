@@ -111,7 +111,9 @@ export interface CourseInfo extends CourseOverviewFields {
   offeringKey: CourseOfferingKey;
   courseDefinitionSlug: CourseDefinitionSlug;
   courseDefinitionKey: CourseDefinitionKey;
-  courseDefinitionReleaseId: CourseDefinitionReleaseId;
+  // Temporary live-content offerings follow the deployed web definition by
+  // key; release-backed assignment data still requires a concrete release.
+  courseDefinitionReleaseId: CourseDefinitionReleaseId | null;
   navMark: string;
   href: AppPath;
   catalogUrl?: ExternalUrl;

@@ -10,7 +10,7 @@ import {
   courseDefinitionReleaseIdSchema,
   courseOfferingKeySchema,
 } from "../learning/identifier-schemas";
-import type { Database } from "../supabase/database.types";
+import type { Database } from "@ainigma/supabase-types/public";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
 
 type AvailableCourseRow = PublicRpcRow<"list_available_courses">;
@@ -22,7 +22,9 @@ const courseAccessResponseSchema = z.object({
     z.object({
       offering_key: courseOfferingKeySchema,
       course_definition_key: courseDefinitionKeySchema,
-      course_definition_release_id: courseDefinitionReleaseIdSchema,
+      // Temporary live-content offerings omit a compiler release and follow the
+      // deployed definition selected by course_definition_key.
+      course_definition_release_id: courseDefinitionReleaseIdSchema.nullable(),
     }),
   ),
 });
@@ -43,7 +45,9 @@ const availableCourseResponseSchema = z.array(
   z.object({
     offering_key: courseOfferingKeySchema,
     course_definition_key: courseDefinitionKeySchema,
-    course_definition_release_id: courseDefinitionReleaseIdSchema,
+    // Temporary live-content offerings omit a compiler release and follow the
+    // deployed definition selected by course_definition_key.
+    course_definition_release_id: courseDefinitionReleaseIdSchema.nullable(),
     code: z.string(),
     enrollment_mode: courseEnrollmentModeSchema,
     starts_at: z.string().nullable(),
@@ -62,7 +66,9 @@ const accessRequestResponseSchema = z.array(
 export interface CourseOfferingReference {
   offeringKey: CourseOfferingKey;
   courseDefinitionKey: CourseDefinitionKey;
-  courseDefinitionReleaseId: CourseDefinitionReleaseId;
+  // Null is the temporary live-content mode; release-backed assignment data
+  // still requires a concrete compiler release.
+  courseDefinitionReleaseId: CourseDefinitionReleaseId | null;
 }
 
 export type CourseMembership = CourseOfferingReference;

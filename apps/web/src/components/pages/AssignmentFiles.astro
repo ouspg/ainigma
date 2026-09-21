@@ -8,6 +8,8 @@ interface Props {
   copyLabel: string;
   copiedLabel: string;
   downloadLabel: string;
+  errorLabel: string;
+  loadingLabel: string;
   previewLabel: string;
   /** Render the list for the narrow-screen reading layout. */
   variant?: "panel" | "mobile";
@@ -20,13 +22,15 @@ const {
   copyLabel,
   copiedLabel,
   downloadLabel,
+  errorLabel,
   files,
+  loadingLabel,
   previewLabel,
   renderDialogs = true,
   title,
   variant = "panel",
 } = Astro.props;
-const previewFiles = files.filter((file) => file.previewHtml !== undefined);
+const previewFiles = files.filter((file) => file.previewUrl !== undefined);
 const titleId = `assignment-files-title-${variant}`;
 
 function dialogId(file: CourseFile): string {
@@ -49,7 +53,7 @@ function dialogId(file: CourseFile): string {
           <span class="assignment-file-name">{file.name}</span>
           <span class="assignment-file-language">{file.language}</span>
         </div>
-        {file.previewHtml !== undefined ? (
+        {file.previewUrl !== undefined ? (
           <button
             class="assignment-file-action assignment-file-preview-trigger"
             type="button"
@@ -83,10 +87,19 @@ function dialogId(file: CourseFile): string {
           </form>
         </header>
         <!--
-          This is build-generated Shiki output from repository-owned bytes. It
-          is never populated from learner or request data.
+          The preview endpoint returns build-generated Shiki output from
+          repository-owned bytes. It is fetched only when this dialog opens.
         -->
-        <div class="assignment-file-preview" set:html={file.previewHtml}></div>
+        <div
+          class="assignment-file-preview"
+          data-file-preview-content
+          aria-live="polite"
+          data-preview-url={file.previewUrl}
+          data-preview-loading-label={loadingLabel}
+          data-preview-error-label={errorLabel}
+        >
+          <p class="assignment-file-preview-status">{loadingLabel}</p>
+        </div>
         <div class="assignment-file-dialog-actions">
           <button
             class="assignment-file-dialog-close"
@@ -94,6 +107,7 @@ function dialogId(file: CourseFile): string {
             data-copy-preview={dialogId(file)}
             data-copy-label={copyLabel}
             data-copied-label={copiedLabel}
+            disabled
           >
             {copyLabel}
           </button>
@@ -110,6 +124,35 @@ function dialogId(file: CourseFile): string {
   : null}
 
 <script>
+  const previewRequests = new WeakMap<HTMLElement, Promise<void>>();
+
+  const loadPreview = (dialog: HTMLDialogElement) => {
+    const preview = dialog.querySelector<HTMLElement>("[data-file-preview-content]");
+    const url = preview?.dataset.previewUrl;
+    if (!preview || !url || preview.dataset.previewLoaded === "true") return;
+
+    const existingRequest = previewRequests.get(preview);
+    if (existingRequest) return;
+
+    preview.textContent = preview.dataset.previewLoadingLabel ?? "Loading preview…";
+    const request = (async () => {
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`Preview request failed: ${response.status}`);
+        preview.innerHTML = await response.text();
+        preview.dataset.previewLoaded = "true";
+        dialog
+          .querySelectorAll<HTMLButtonElement>("[data-copy-preview]")
+          .forEach((button) => (button.disabled = false));
+      } catch {
+        preview.textContent = preview.dataset.previewErrorLabel ?? "Preview unavailable.";
+      } finally {
+        previewRequests.delete(preview);
+      }
+    })();
+    previewRequests.set(preview, request);
+  };
+
   const copyPreview = (button: HTMLButtonElement) => {
     const code = button.closest("dialog")?.querySelector("pre code");
     if (!(code instanceof HTMLElement) || !navigator.clipboard) return;
@@ -137,7 +180,10 @@ function dialogId(file: CourseFile): string {
     const trigger = target.closest<HTMLButtonElement>("[data-file-preview]");
     if (!trigger) return;
     const dialog = document.getElementById(trigger.dataset.filePreview ?? "");
-    if (dialog instanceof HTMLDialogElement && !dialog.open) dialog.showModal();
+    if (dialog instanceof HTMLDialogElement) {
+      if (!dialog.open) dialog.showModal();
+      loadPreview(dialog);
+    }
   };
 
   if (!document.documentElement.hasAttribute("data-assignment-file-dialogs")) {

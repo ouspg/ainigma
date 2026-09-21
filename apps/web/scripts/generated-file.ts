@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 /**
  * Write a generated file only when its content changed.
@@ -6,6 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
  */
 export function writeGeneratedFile(file: string, content: string): boolean {
   if (existsSync(file) && readFileSync(file, "utf8") === content) return false;
+  mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, content);
   return true;
 }

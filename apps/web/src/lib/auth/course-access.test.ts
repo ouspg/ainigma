@@ -38,6 +38,26 @@ describe("course access", () => {
     expect(() => parseCourseMemberships({ courses: "invalid" })).toThrow();
   });
 
+  it("accepts a temporary live-content membership without a compiler release", () => {
+    expect(
+      parseCourseMemberships({
+        courses: [
+          {
+            offering_key: offeringKey,
+            course_definition_key: "security-fundamentals",
+            course_definition_release_id: null,
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        offeringKey,
+        courseDefinitionKey: "security-fundamentals",
+        courseDefinitionReleaseId: null,
+      },
+    ]);
+  });
+
   it("maps empty, pending, approved, and accepted records to UI access states", () => {
     expect(getCourseAccessState([], [], offeringKey)).toBe("empty");
 

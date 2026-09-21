@@ -1,5 +1,5 @@
 import type { CollectionEntry } from "astro:content";
-import { COURSE_DEFINITIONS as RAW_COURSE_DEFINITIONS } from "./course-manifest.generated";
+import { COURSE_DEFINITIONS as RAW_COURSE_DEFINITIONS } from "./generated/course-manifest";
 import {
   isCourseDefinitionSlug,
   parseCourseDefinitionKey,

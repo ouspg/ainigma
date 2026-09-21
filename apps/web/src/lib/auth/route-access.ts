@@ -6,7 +6,10 @@ import { routes, type AppPageRouteMatch } from "../routes";
 import { createServerSupabaseClient } from "../supabase/server";
 import { getCourseAccessState, listCourseAccessRequests } from "./course-access";
 import { loadStudentProfile } from "./profile";
-import { loadCourseCatalogForRequest } from "./public-course-catalog-cache";
+import {
+  loadCourseCatalogForRequest,
+  requestHasSupabaseAuthCookie,
+} from "./public-course-catalog-cache";
 import { loadLearningSnapshot } from "../learning/repository";
 import { safeNextPath, signInPath } from "./redirects";
 import { loadVerifiedUserId } from "./viewer";
@@ -229,6 +232,15 @@ export const loadViewer = defineMiddleware(async (context, next) => {
   }
 
   const supabase = createServerSupabaseClient(context);
+  if (!requestHasSupabaseAuthCookie(context.request)) {
+    state.viewer = {
+      kind: "loaded",
+      supabase,
+      viewer: { kind: "anonymous" },
+    };
+    return next();
+  }
+
   let userId: string | null;
   try {
     userId = await loadVerifiedUserId(supabase);

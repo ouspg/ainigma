@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "astro/zod";
 import type { CourseOfferingReference } from "../auth/course-access";
-import type { Database } from "../supabase/database.types";
+import type { Database } from "@ainigma/supabase-types/public";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
 import type { CourseOfferingKey } from "./identifiers";
 import {
@@ -43,7 +43,8 @@ const workspaceResponseSchema = z.strictObject({
     z.strictObject({
       offering_key: courseOfferingKeySchema,
       course_definition_key: courseDefinitionKeySchema,
-      course_definition_release_id: courseDefinitionReleaseIdSchema,
+      // Temporary live-content offerings follow deployed web content by key.
+      course_definition_release_id: courseDefinitionReleaseIdSchema.nullable(),
       starts_at: z.iso.datetime({ offset: true }).nullable(),
       ends_at: z.iso.datetime({ offset: true }).nullable(),
       required_activities_completed: z.number().int().nonnegative(),

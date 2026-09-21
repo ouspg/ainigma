@@ -135,6 +135,9 @@ describe("course manifest", () => {
     expect(files?.[0]?.previewHtml).toContain("&#x3C;");
     expect(files?.[0]?.previewHtml).not.toContain("<script");
     expect(files?.[0]?.language).toBe("C");
+    expect(files?.[0]?.previewUrl).toBe(
+      "/course-file-previews/software-hardware-security/week-03/src/vuln_progs/overflow.c",
+    );
     expect(files?.[0]?.url).toBe(
       "/course-assets/software-hardware-security/week-03/src/vuln_progs/overflow.c",
     );

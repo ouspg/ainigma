@@ -1,5 +1,5 @@
 import { isAuthError, isAuthSessionMissingError, type SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "../supabase/database.types";
+import type { Database } from "@ainigma/supabase-types/public";
 
 const invalidSessionCodes = new Set([
   "bad_jwt",

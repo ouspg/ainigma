@@ -5,7 +5,7 @@ import type { StudentProfile } from "../learning/types";
 import type { LearningSnapshot } from "../learning/repository";
 import type { RequestTrace } from "../observability/request-tracing";
 import type { AppRouteResolution } from "../routes";
-import type { Database } from "../supabase/database.types";
+import type { Database } from "@ainigma/supabase-types/public";
 
 type ServerSupabaseClient = SupabaseClient<Database>;
 

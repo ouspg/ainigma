@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { withFetchTimeout } from "../lib/http/fetch-timeout";
 import { getSupabasePublicConfig } from "../lib/supabase/config";
-import type { Database } from "../lib/supabase/database.types";
+import type { Database } from "@ainigma/supabase-types/public";
 import { isLocalAuthPersona } from "./dev-local-auth";
 import { localAuthPersonaRecords, type LocalAuthPersonaRecord } from "./dev-local-auth.generated";
 

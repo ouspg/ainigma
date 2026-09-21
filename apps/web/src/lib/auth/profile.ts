@@ -1,6 +1,6 @@
 import { z } from "astro/zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "../supabase/database.types";
+import type { Database } from "@ainigma/supabase-types/public";
 import type { StudentProfile } from "../learning/types";
 
 const profileRowSchema = z.object({

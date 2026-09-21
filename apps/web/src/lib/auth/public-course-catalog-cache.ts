@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "../supabase/database.types";
+import type { Database } from "@ainigma/supabase-types/public";
 import { listAvailableCourseOfferings, type AvailableCourseOffering } from "./course-access";
 
 const PUBLIC_COURSE_CATALOG_CACHE_TTL_MS = 30_000;
@@ -22,7 +22,7 @@ function cloneOfferings(offerings: readonly AvailableCourseOffering[]): Availabl
   return offerings.map((offering) => ({ ...offering }));
 }
 
-function requestHasSupabaseAuthCookie(request: Request): boolean {
+export function requestHasSupabaseAuthCookie(request: Request): boolean {
   return SUPABASE_AUTH_COOKIE_PATTERN.test(request.headers.get("Cookie") ?? "");
 }
 

@@ -1,5 +1,5 @@
 import type { AppPath } from "../routes";
-import { COURSE_ASSIGNMENT_FILES } from "./course-files.generated";
+import { COURSE_ASSIGNMENT_FILES } from "./generated/course-files";
 
 /**
  * A repository-owned file explicitly exposed by an assignment.
@@ -17,8 +17,8 @@ export interface CourseFile {
   /** Author-facing label; syntax highlighting normalizes this separately. */
   readonly language: string;
   readonly sizeBytes: number;
-  /** Build-time Shiki HTML for a small, explicitly previewable text file. */
-  readonly previewHtml?: string;
+  /** Build-generated endpoint that loads only this file's preview on demand. */
+  readonly previewUrl?: AppPath;
 }
 
 export function getCourseAssignmentFiles(entryId: string): readonly CourseFile[] {

@@ -118,9 +118,22 @@ It runs on every update to repair missing local files, but preserves unchanged
 files. See the
 [inventory and host deployment workflow](../nix/README.md).
 
-Pulumi creates three private-network VMs: `ainigma-front`, `ainigma-worker`, and the existing `ainigma-data` Supabase host. The only floating IP is attached to the front host. The front security group permits public HTTP/HTTPS/challenge traffic; the worker and Supabase security groups permit only the required private connections. DNS records are managed manually.
+Pulumi creates three private-network VMs: `ainigma-front`, `ainigma-worker`, and the existing `ainigma-data` Supabase host. The only floating IP is attached to the front host. The front security group permits public HTTP/HTTPS. `challengeWorkerIngressEnabled` separately permits only the front private address to reach worker port 31337; `challengeIngressEnabled` opens front port 31337 publicly and requires that private hop. The worker and Supabase security groups otherwise permit only the required private connections. DNS records are managed manually.
 
-The protected `ainigma-data` Cinder volume is retained if it is removed from Pulumi or the VM is replaced. Its attachment requests `/dev/vdb`; verify the reported `dataServer.dataVolume.device` output before deploying the NixOS mount. The base-only worker flavor is sufficient for bootstrap, but it must be resized or the project quota increased before admitting multiple microVMs. Never commit credentials.
+Keep both challenge flags false through schema application, credential
+synchronization, host/endpoint registration, and worker-local checks. These
+flags change network reachability only; the worker NixOS module and endpoint
+registry have separate fail-closed admission switches. For the private
+front-to-worker pilot, enable only `challengeWorkerIngressEnabled`. Public
+rollout would enable `challengeIngressEnabled` last, but the controlled Linux
+pilot keeps it false: the current challenge protocol and private service hops
+still need the transport-encryption work described in
+[`CHALLENGE_LINUX_PILOT.md`](../nix/CHALLENGE_LINUX_PILOT.md). Rollback clears
+the private flag and `ainigma.challengeWorkers.admissionEnabled` while leaving
+the VM lifecycle worker, credentials, quotas, and retained resource identities
+intact.
+
+The protected `ainigma-data` Cinder volume is retained if it is removed from Pulumi or the VM is replaced. Its attachment requests `/dev/vdb`; verify the reported `dataServer.dataVolume.device` output before deploying the NixOS mount. The cPouta worker remains useful as a disabled bootstrap/control host, but it cannot admit SmolVMs because cPouta does not expose nested virtualization. Run the native two-VM pilot on a host with `/dev/kvm`; resizing the cPouta flavor does not provide KVM. Never commit credentials.
 
 CSC documents the current flavor and quota values here: <https://docs.csc.fi/cloud/pouta/vm-flavors-and-billing/>. Verify the project-specific list with `openstack flavor list` before deployment.
 

@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import * as openstack from "@pulumi/openstack";
 import * as pulumi from "@pulumi/pulumi";
 
+import { resolveChallengeIngressGates } from "./challenge-ingress.ts";
 import { createDataVolume } from "./data-volume.ts";
 import {
   createDataSecurityGroup,
@@ -60,6 +61,10 @@ const publicNetworkName = config.get("publicNetworkName") ?? "public";
 const privateNetworkName = config.get("networkName");
 const sshCidr = config.get("sshCidr") ?? "0.0.0.0/0";
 const dataVolumeSizeGb = config.requireNumber("dataVolumeSizeGb");
+const challengeIngress = resolveChallengeIngressGates(
+  config.getBoolean("challengeIngressEnabled") ?? false,
+  config.getBoolean("challengeWorkerIngressEnabled"),
+);
 if (!Number.isSafeInteger(dataVolumeSizeGb) || dataVolumeSizeGb < 1) {
   throw new Error("dataVolumeSizeGb must be a positive integer");
 }
@@ -96,7 +101,10 @@ const verifiedKeyPairName = keyPair.publicKey.apply((publicKey) => {
 
 // The front host is the only public VM. The worker and Supabase hosts use
 // private addresses and receive rules only from the front/worker ports.
-const frontSecurityGroup = createFrontSecurityGroup({ sshCidr });
+const frontSecurityGroup = createFrontSecurityGroup({
+  sshCidr,
+  publicChallengeIngressEnabled: challengeIngress.publicEnabled,
+});
 const { port: frontPort, privateIpv4: frontPrivateIpv4 } = createHostPort({
   name: "ainigma-front",
   description: "Primary port for the Ainigma front host",
@@ -106,7 +114,10 @@ const { port: frontPort, privateIpv4: frontPrivateIpv4 } = createHostPort({
 });
 const frontPrivateCidr = frontPrivateIpv4.apply((address) => `${address}/32`);
 
-const workerSecurityGroup = createWorkerSecurityGroup({ frontPrivateCidr });
+const workerSecurityGroup = createWorkerSecurityGroup({
+  frontPrivateCidr,
+  workerChallengeIngressEnabled: challengeIngress.workerEnabled,
+});
 const { port: workerPort, privateIpv4: workerPrivateIpv4 } = createHostPort({
   name: "ainigma-worker",
   description: "Primary port for the Ainigma worker host",

@@ -88,14 +88,14 @@ void test(
       password: decodeURIComponent(url.password),
     };
     const prefix = `ainigma_pulumi_${randomBytes(5).toString("hex")}`;
-    const workers = (["github", "vm_worker", "artifact_builder"] as const).map(
-      (profile) => ({
-        name: `${prefix}_${profile}`,
-        profile,
-        passwordVersion: 1,
-        password: randomBytes(32).toString("hex"),
-      }),
-    );
+    const workers = (
+      ["github", "vm_worker", "ingress", "artifact_builder"] as const
+    ).map((profile) => ({
+      name: `${prefix}_${profile}`,
+      profile,
+      passwordVersion: 1,
+      password: randomBytes(32).toString("hex"),
+    }));
     const query = (
       statement: string,
       login = { name: db.username, password: db.password },
@@ -143,6 +143,7 @@ void test(
       const expectedCapabilities = {
         github: "ainigma_external_provisioning_worker",
         vm_worker: "ainigma_vm_worker",
+        ingress: "ainigma_ingress",
         artifact_builder: "ainigma_artifact_builder",
       };
       for (const worker of workers) {
@@ -172,25 +173,48 @@ void test(
       }
     });
     await t.test("host RPCs resolve dedicated logins", async () => {
+      const courseId = query(
+        "select id from public.courses order by offering_key limit 1",
+      );
       for (const worker of workers.filter(
         (worker) => worker.profile !== "github",
       )) {
         const host = randomUUID();
-        workspace.defer(() =>
+        if (worker.profile === "ingress") {
+          workspace.defer(() =>
+            query(
+              `delete from private.ingress_hosts where ingress_host_id='${host}'`,
+            ),
+          );
           query(
-            `delete from private.worker_hosts where worker_host_id='${host}'`,
-          ),
-        );
-        query(
-          `select private.register_worker_host('${host}', '${worker.name}', '${worker.profile}', '${prefix}')`,
-        );
-        assert.equal(
+            `select private.register_ingress_host('${host}', '${worker.name}', '${prefix}', 620)`,
+          );
+          assert.equal(
+            query(
+              `select private.start_ingress_process('${randomUUID()}')`,
+              worker,
+            ),
+            host,
+          );
+        } else {
+          workspace.defer(() =>
+            query(
+              `delete from private.worker_hosts where worker_host_id='${host}'`,
+            ),
+          );
+          const courseScope =
+            worker.profile === "vm_worker" ? `'${courseId}'` : "null";
           query(
-            `select private.start_worker_process('${randomUUID()}')`,
-            worker,
-          ),
-          host,
-        );
+            `select private.register_worker_host('${host}', '${worker.name}', '${worker.profile}', '${prefix}', ${courseScope})`,
+          );
+          assert.equal(
+            query(
+              `select private.start_worker_process('${randomUUID()}')`,
+              worker,
+            ),
+            host,
+          );
+        }
       }
     });
     const worker = workers[0];

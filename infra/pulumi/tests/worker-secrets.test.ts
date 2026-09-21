@@ -20,9 +20,7 @@ const worker: WorkerCredential = {
 };
 
 void test("worker URLs use the private session pooler and isolate secret files", () => {
-  const url = new URL(
-    workerDatabaseUrl(worker, "10.0.0.3", "ainigma-v1", "postgres"),
-  );
+  const url = new URL(workerDatabaseUrl(worker, "10.0.0.3", "ainigma-v1", "postgres"));
   assert.equal(decodeURIComponent(url.username), `${worker.name}.ainigma-v1`);
   assert.equal(decodeURIComponent(url.password), worker.password);
   assert.equal(url.host, "10.0.0.3:5432");
@@ -32,14 +30,8 @@ void test("worker URLs use the private session pooler and isolate secret files",
     `/repo/infra/nix/secrets/workers/staging/worker/${worker.name}.yaml`,
   );
   assert.equal(
-    new URL(
-      workerDatabaseUrl(
-        { ...worker, profile: "github" },
-        "10.0.0.3",
-        "tenant",
-        "postgres",
-      ),
-    ).hostname,
+    new URL(workerDatabaseUrl({ ...worker, profile: "github" }, "10.0.0.3", "tenant", "postgres"))
+      .hostname,
     "127.0.0.1",
   );
   for (const [address, tenant, database] of [
@@ -47,10 +39,7 @@ void test("worker URLs use the private session pooler and isolate secret files",
     ["10.0.0.3", "bad tenant", "postgres"],
     ["10.0.0.3", "tenant", "bad/database"],
   ] as const)
-    assert.throws(
-      () => workerDatabaseUrl(worker, address, tenant, database),
-      /Invalid/,
-    );
+    assert.throws(() => workerDatabaseUrl(worker, address, tenant, database), /Invalid/);
 });
 
 void test(
@@ -67,10 +56,7 @@ void test(
     }));
     const first = await stack.up();
     const second = await stack.up();
-    assert.equal(
-      first.outputs["password"]?.value,
-      second.outputs["password"]?.value,
-    );
+    assert.equal(first.outputs["password"]?.value, second.outputs["password"]?.value);
     assert.equal(first.outputs["password"]?.secret, true);
     assert.ok(
       !workspace
@@ -79,10 +65,7 @@ void test(
     );
     passwordVersion = 2;
     const rotated = await stack.up();
-    assert.notEqual(
-      rotated.outputs["password"]?.value,
-      first.outputs["password"]?.value,
-    );
+    assert.notEqual(rotated.outputs["password"]?.value, first.outputs["password"]?.value);
   },
 );
 
@@ -98,7 +81,7 @@ void test(
     const { key, recipient } = createSopsTestKey(directory);
     writeFileSync(
       join(infra, ".sops.yaml"),
-      `creation_rules:\n  - path_regex: workers/.+\\.yaml$\n    encrypted_regex: ^(DATABASE_URL|AINIGMA_VM_WORKER_DATABASE_URL)$\n    age: ${recipient}\n`,
+      `creation_rules:\n  - path_regex: workers/.+\\.yaml$\n    encrypted_regex: ^(DATABASE_URL|AINIGMA_SANDBOX_WORKER_DATABASE_URL|AINIGMA_INGRESS_DATABASE_URL)$\n    age: ${recipient}\n`,
     );
     writeFileSync(
       join(infra, "nix/supabase.staging.env"),
@@ -120,15 +103,18 @@ void test(
           name: "ainigma_external_access_worker_staging",
           profile: "github" as const,
         },
+        {
+          ...worker,
+          name: "ainigma_ingress_staging_host01",
+          profile: "ingress" as const,
+        },
       ],
     };
     const paths = syncWorkerSecretFiles(bundle, directory);
     const encrypted = paths.map((path) => readFileSync(path, "utf8"));
     assert.ok(
       encrypted.every(
-        (contents) =>
-          contents.includes("ENC[AES256_GCM") &&
-          !contents.includes(worker.password),
+        (contents) => contents.includes("ENC[AES256_GCM") && !contents.includes(worker.password),
       ),
     );
     syncWorkerSecretFiles(bundle, directory);

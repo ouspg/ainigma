@@ -3,6 +3,8 @@ config:
   ainigma-infrastructure:baseImageSha256: a0de3c541a2b7a745177d6488aeffbadb85794791bd8f2e664e55dfbb69528de
   ainigma-infrastructure:baseImageMd5: 2610255fa161603e158b3a26ce6e93f1
   ainigma-infrastructure:dataVolumeSizeGb: "40"
+  ainigma-infrastructure:challengeIngressEnabled: "false"
+  ainigma-infrastructure:challengeWorkerIngressEnabled: "false"
   ainigma-infrastructure:frontFlavor: standard.tiny
   ainigma-infrastructure:workerFlavor: standard.small
   ainigma-infrastructure:supabaseFlavor: standard.large

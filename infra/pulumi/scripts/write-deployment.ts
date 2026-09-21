@@ -2,14 +2,7 @@
 // command. It receives serialized inventory on stdin and its destination in
 // AINIGMA_INVENTORY_PATH, then atomically preserves or replaces that file.
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 // Called by the Pulumi resource with already serialized, typed inventory.

@@ -7,3 +7,6 @@ config:
     ainigma_vm_worker_staging_host01:
       profile: vm_worker
       passwordVersion: 1
+    ainigma_ingress_staging_host01:
+      profile: ingress
+      passwordVersion: 1

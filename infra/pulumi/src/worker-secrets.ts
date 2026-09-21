@@ -17,7 +17,12 @@ export const workerProfiles = {
   },
   vm_worker: {
     capability: "ainigma_vm_worker",
-    environmentVariable: "AINIGMA_VM_WORKER_DATABASE_URL",
+    environmentVariable: "AINIGMA_SANDBOX_WORKER_DATABASE_URL",
+    host: "worker",
+  },
+  ingress: {
+    capability: "ainigma_ingress",
+    environmentVariable: "AINIGMA_INGRESS_DATABASE_URL",
     host: "worker",
   },
   artifact_builder: {
@@ -50,23 +55,17 @@ export const workerEnvironment = deploymentStack;
 
 function configuredWorker(name: string, value: unknown): WorkerDefinition {
   if (!isWorkerLogin(name) || !isRecord(value))
-    throw new Error(
-      "Workers require valid ainigma_ login names and definitions",
-    );
+    throw new Error("Workers require valid ainigma_ login names and definitions");
   const { profile, passwordVersion = 1 } = value;
-  if (!isProfile(profile))
-    throw new Error("Workers require an approved profile");
+  if (!isProfile(profile)) throw new Error("Workers require an approved profile");
   if (!isPositiveInteger(passwordVersion))
     throw new Error("passwordVersion must be a positive integer");
   return { name, profile, passwordVersion };
 }
 
 export function configuredWorkers(value: unknown): WorkerDefinition[] {
-  if (!isRecord(value))
-    throw new Error("workers must map login names to worker definitions");
-  return Object.entries(value).map(([name, definition]) =>
-    configuredWorker(name, definition),
-  );
+  if (!isRecord(value)) throw new Error("workers must map login names to worker definitions");
+  return Object.entries(value).map(([name, definition]) => configuredWorker(name, definition));
 }
 
 export function validateCredentials(value: unknown): WorkerSecretBundle {
@@ -115,18 +114,13 @@ export function workerDatabaseUrl(
   tenantId: string,
   database: string,
 ) {
-  if (!isIPv4(databasePrivateIpv4))
-    throw new Error("Invalid database private IPv4 address");
-  if (!isSupavisorTenant(tenantId))
-    throw new Error("Invalid Supavisor tenant ID");
+  if (!isIPv4(databasePrivateIpv4)) throw new Error("Invalid database private IPv4 address");
+  if (!isSupavisorTenant(tenantId)) throw new Error("Invalid Supavisor tenant ID");
   if (!isPostgresDatabase(database)) throw new Error("Invalid database name");
   const url = new URL("postgresql://placeholder/postgres");
   url.username = `${worker.name}.${tenantId}`;
   url.password = worker.password;
-  url.hostname =
-    workerProfiles[worker.profile].host === "data"
-      ? "127.0.0.1"
-      : databasePrivateIpv4;
+  url.hostname = workerProfiles[worker.profile].host === "data" ? "127.0.0.1" : databasePrivateIpv4;
   url.port = "5432";
   url.pathname = `/${database}`;
   url.searchParams.set("sslmode", "disable");

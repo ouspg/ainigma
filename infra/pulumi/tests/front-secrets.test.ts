@@ -16,7 +16,10 @@ const htpasswd =
 void test("front Basic Auth outputs reject unsafe values", () => {
   assert.deepEqual(
     validateFrontBasicAuthSecret({ environment: "staging", htpasswd }),
-    { environment: "staging", htpasswd },
+    {
+      environment: "staging",
+      htpasswd,
+    },
   );
   for (const value of [
     null,
@@ -102,7 +105,9 @@ void test(
       execFileSync(
         "sops",
         ["decrypt", "--extract", '["BASIC_AUTH_HTPASSWD"]', path],
-        { encoding: "utf8" },
+        {
+          encoding: "utf8",
+        },
       ).trim(),
       htpasswd,
     );

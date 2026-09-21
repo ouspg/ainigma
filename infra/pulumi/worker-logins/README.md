@@ -32,10 +32,43 @@ pulumi config set --secret postgresql:password
 pulumi config set infrastructureStack ainigma-infrastructure/staging
 pulumi config set --path 'workers.ainigma_vm_worker_staging_host01.profile' vm_worker
 pulumi config set --path 'workers.ainigma_vm_worker_staging_host01.passwordVersion' 1
+pulumi config set --path 'workers.ainigma_ingress_staging_host01.profile' ingress
+pulumi config set --path 'workers.ainigma_ingress_staging_host01.passwordVersion' 1
 pulumi preview --refresh
 pulumi up --refresh
 vp -C .. run worker-secrets:sync staging
 ```
+
+After selecting the pilot offering, manage the database-owned host and local
+endpoint identities in this same stack. Generate and commit stable UUIDs in the
+encrypted/protected Pulumi state configuration; never derive them from an IP,
+hostname, process start, or VM incarnation:
+
+```sh
+pulumi config set --path challengeRouting.ingress.hostId '<INGRESS_HOST_UUID>'
+pulumi config set --path challengeRouting.ingress.login ainigma_ingress_staging_host01
+pulumi config set --path challengeRouting.ingress.label 'staging ingress host 01'
+pulumi config set --path challengeRouting.ingress.uid 620
+pulumi config set --path 'challengeRouting.workers[0].hostId' '<VM_WORKER_HOST_UUID>'
+pulumi config set --path 'challengeRouting.workers[0].login' ainigma_vm_worker_staging_host01
+pulumi config set --path 'challengeRouting.workers[0].label' 'staging sandbox worker host 01'
+pulumi config set --path 'challengeRouting.workers[0].courseId' '<PUBLIC_COURSE_UUID>'
+pulumi config set --path 'challengeRouting.workers[0].endpointId' '<ENDPOINT_UUID>'
+pulumi config set --path 'challengeRouting.workers[0].endpointGeneration' '<ENDPOINT_GENERATION_UUID>'
+pulumi config set --path 'challengeRouting.workers[0].enabled' false
+pulumi config set --path 'challengeRouting.workers[0].socketPath' /run/ainigma-challenge/worker.sock
+pulumi config set --path 'challengeRouting.workers[0].uid' 621
+```
+
+Registration runs only after the login resources and permission audits. The
+database functions are idempotent for an exact retry and reject identity drift.
+They are protected and retained in Pulumi: deletion, reassignment, and endpoint
+replacement require an explicit reviewed operation. Endpoint enablement is a
+separate expected-generation maintenance RPC, so setting a worker's `enabled=true`
+or returning it to `false` is idempotent without replacing the endpoint identity.
+For the pilot, register it disabled, validate the host/socket identities, then
+apply the reviewed enablement. Public reachability remains independently gated
+by the OpenStack, front Nginx, and worker NixOS flags.
 
 Omitting the administrator password argument prompts without echoing. Pulumi
 generates 48-character worker passwords with stable `RandomPassword` resources;
@@ -47,7 +80,8 @@ The provider receives plaintext passwords over the protected connection; unlike
 the former Python tool, this does not perform client-side SCRAM hashing.
 
 Other profiles: `github` → `ainigma_external_provisioning_worker`,
-`vm_worker` → `ainigma_vm_worker`, `artifact_builder` → `ainigma_artifact_builder`.
+`vm_worker` → `ainigma_vm_worker`, `ingress` → `ainigma_ingress`,
+`artifact_builder` → `ainigma_artifact_builder`.
 Every entry has an explicit, unique `ainigma_` login name, profile and positive
 `passwordVersion`. Optional `connectionLimit` defaults to 10 (1–100).
 For local Supabase use port 54322 instead of the SSH-forwarded port.
@@ -82,13 +116,12 @@ variables: both providers use the explicit stack connection configuration.
   passwords remain available in encrypted Pulumi config/state. Neither stack
   locking nor these checks fence arbitrary concurrent DBA changes or other stacks.
 
-Application grants, queues and RPCs remain in Supabase declarative schemas. Host
-registration/support remains a separate maintenance operation. Do not register
-the same login for multiple hosts. The secret stack output combines each password
+Application grants, queues and RPCs remain in Supabase declarative schemas. Do
+not register the same login for multiple hosts. The secret stack output combines each password
 with the OpenStack stack's data-host address. The explicit synchronization command
 constructs Supavisor session URLs using `POOLER_TENANT_ID` and `POSTGRES_DB` from
 the environment's Supabase file. It updates one host-recipient SOPS file per login
-without printing plaintext. VM workers use private port 5432 because LISTEN/NOTIFY
+without printing plaintext. sandbox workers use private port 5432 because LISTEN/NOTIFY
 cannot use transaction port 6543; the external worker uses the same pooler over
 data-host loopback. The SSH-forwarded administration URL is never deployed.
 

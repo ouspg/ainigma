@@ -9,7 +9,10 @@ interface TcpIngressArgs {
   description: string;
 }
 
-export function createFrontSecurityGroup(args: { sshCidr: string }) {
+export function createFrontSecurityGroup(args: {
+  sshCidr: string;
+  publicChallengeIngressEnabled: boolean;
+}) {
   const securityGroup = new openstack.networking.SecGroup("ainigma-front", {
     name: "ainigma-front",
     description: "Public ingress for the Ainigma front host",
@@ -36,11 +39,15 @@ export function createFrontSecurityGroup(args: { sshCidr: string }) {
       port: 443,
       description: "HTTPS web and Supabase API",
     },
-    {
-      resourceName: "ainigma-front-challenge-ipv4",
-      port: 31337,
-      description: "Public challenge ingress",
-    },
+    ...(args.publicChallengeIngressEnabled
+      ? [
+          {
+            resourceName: "ainigma-front-challenge-ipv4",
+            port: 31337,
+            description: "Public challenge ingress",
+          },
+        ]
+      : []),
   ]) {
     addTcpIngress({
       resourceName: rule.resourceName,
@@ -56,6 +63,7 @@ export function createFrontSecurityGroup(args: { sshCidr: string }) {
 
 export function createWorkerSecurityGroup(args: {
   frontPrivateCidr: pulumi.Input<string>;
+  workerChallengeIngressEnabled: boolean;
 }) {
   const securityGroup = new openstack.networking.SecGroup("ainigma-worker", {
     name: "ainigma-worker",
@@ -71,13 +79,14 @@ export function createWorkerSecurityGroup(args: {
     remoteIpPrefix: args.frontPrivateCidr,
     description: "SSH through the front host",
   });
-  addTcpIngress({
-    resourceName: "ainigma-worker-challenge-ipv4",
-    securityGroupId: securityGroup.id,
-    port: 31337,
-    remoteIpPrefix: args.frontPrivateCidr,
-    description: "Challenge stream from the front host",
-  });
+  if (args.workerChallengeIngressEnabled)
+    addTcpIngress({
+      resourceName: "ainigma-worker-challenge-ipv4",
+      securityGroupId: securityGroup.id,
+      port: 31337,
+      remoteIpPrefix: args.frontPrivateCidr,
+      description: "Challenge stream from the front host",
+    });
 
   return securityGroup;
 }

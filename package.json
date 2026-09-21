@@ -7,12 +7,9 @@
     "infra/pulumi",
     "packages/publisher",
     "packages/design-tokens",
-    "packages/offering-ops",
+    "packages/course-admin",
     "packages/supabase-types"
   ],
-  "dependencies": {
-    "@supabase/supabase-js": "^2.112.4"
-  },
   "type": "module",
   "scripts": {
     "dev": "npm --workspace apps/web run dev",
@@ -29,15 +26,19 @@
     "test:docs": "npm --workspace docs run test",
     "check:publisher": "npm --workspace @ainigma/publisher run check",
     "test:publisher": "npm --workspace @ainigma/publisher run test",
-    "check:offering-ops": "npm --workspace @ainigma/offering-ops run check",
-    "test:offering-ops": "npm --workspace @ainigma/offering-ops run test",
+    "check:course-admin": "npm --workspace @ainigma/course-admin run check",
+    "test:course-admin": "npm --workspace @ainigma/course-admin run test",
     "infra:lint": "npm --workspace infra/pulumi run lint",
     "infra:typecheck": "npm --workspace infra/pulumi run typecheck",
     "local:up": "./infra/local/compose.sh up",
     "local:down": "./infra/local/compose.sh down",
     "local:status": "./infra/local/compose.sh status",
     "local:logs": "./infra/local/compose.sh logs",
-    "local:network": "./infra/local/compose.sh attach-network",
+    "local:worker:up": "./infra/local/orbstack-worker.sh up",
+    "local:worker:deploy": "./infra/local/orbstack-worker.sh deploy",
+    "local:worker:status": "./infra/local/orbstack-worker.sh status",
+    "local:worker:logs": "./infra/local/orbstack-worker.sh logs",
+    "local:worker:stop": "./infra/local/orbstack-worker.sh stop",
     "supabase:start": "vp exec supabase start",
     "supabase:status": "vp exec supabase status",
     "supabase:reset": "npm run supabase:fixtures && vp exec supabase db reset --local --yes",
@@ -52,6 +53,9 @@
     "supabase:types:private": "vp exec supabase gen types typescript --local --schema private > packages/supabase-types/src/database.private.types.ts",
     "sqlx:prepare": "cargo sqlx prepare --workspace",
     "sqlx:check": "cargo sqlx prepare --workspace --check"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.112.4"
   },
   "devDependencies": {
     "@types/node": "^26.2.0",

@@ -1,0 +1,11 @@
+{
+  "name": "@ainigma/supabase-types",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Generated Supabase database types for the public and private schemas.",
+  "type": "module",
+  "exports": {
+    "./public": "./src/database.public.types.ts",
+    "./private": "./src/database.private.types.ts"
+  }
+}

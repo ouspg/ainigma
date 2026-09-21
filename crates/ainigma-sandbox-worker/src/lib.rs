@@ -3,7 +3,7 @@
 /// and a transparent serde representation (a plain string on the wire, so
 /// the manifest/pgmq payload shape is unchanged). The wrapper does not
 /// validate; validation stays at the fail-closed point (e.g.
-/// `SandboxSpec::validate` → smolvm's name check). One macro so every string
+/// `SandboxSpec::validate` → the backend's name check). One macro so every string
 /// identity has identical behavior and cannot drift.
 macro_rules! string_newtype {
     ($name:ident, $doc:expr) => {
@@ -79,7 +79,9 @@ pub use lifecycle::{
 };
 pub use manifest::{JsonFileManifestStore, ManifestStore};
 pub use port_allocator::PortAllocator;
-pub use sandbox::{PodmanBackend, SandboxBackend, SandboxInstance, SmolVmBackend, backend_for};
+#[cfg(feature = "smolvm")]
+pub use sandbox::SmolVmBackend;
+pub use sandbox::{PodmanBackend, SandboxBackend, SandboxInstance, backend_for};
 pub use stop_guard::{StopGuard, StopGuardReason, StopGuardStore};
 pub use supervisor::{CapacityBudget, SandboxSupervisor, SupervisorConfig};
 pub use worker::{

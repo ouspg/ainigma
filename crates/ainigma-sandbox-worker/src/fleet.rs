@@ -283,7 +283,7 @@ mod tests {
         SandboxSpec {
             instance_id: crate::config::InstanceId::from(id),
             assignment_id: crate::config::AssignmentId::from(assignment),
-            runtime: crate::SandboxRuntime::SmolVm,
+            runtime: crate::SandboxRuntime::default(),
             isolation: crate::IsolationProfile::Standard,
             image: ImageRef::RootfsDir(PathBuf::from("/tmp/rootfs")),
             resources: ResourceSpec::default(),

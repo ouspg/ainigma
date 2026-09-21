@@ -40,7 +40,7 @@ fn native_host() -> Result<()> {
 }
 
 fn key(value: &str) -> String {
-    format!("{:x}", Sha256::digest(value.as_bytes()))
+    base16ct::lower::encode_string(&Sha256::digest(value.as_bytes()))
 }
 
 struct Store<H> {

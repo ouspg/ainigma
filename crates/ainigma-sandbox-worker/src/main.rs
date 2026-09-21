@@ -45,13 +45,16 @@ fn main() {
     // SmolVM `_boot-vm` child is the dedicated VMM process; constructing a
     // runtime first can leave extra threads in that process before libkrun
     // enters the hypervisor.
-    if ainigma_sandbox_worker::sandbox::smolvm::is_boot_subprocess() {
-        init_logging();
-        if let Err(error) = ainigma_sandbox_worker::sandbox::smolvm::run_boot_subprocess() {
-            eprintln!("Error: {error}");
-            std::process::exit(1);
+    #[cfg(feature = "smolvm")]
+    {
+        if ainigma_sandbox_worker::sandbox::smolvm::is_boot_subprocess() {
+            init_logging();
+            if let Err(error) = ainigma_sandbox_worker::sandbox::smolvm::run_boot_subprocess() {
+                eprintln!("Error: {error}");
+                std::process::exit(1);
+            }
+            return;
         }
-        return;
     }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -65,7 +68,8 @@ fn main() {
 }
 
 async fn run() -> Result<()> {
-    if std::env::var("AINIGMA_SANDBOX_RUNTIME").as_deref() != Ok("podman") {
+    #[cfg(feature = "smolvm")]
+    if std::env::var("AINIGMA_SANDBOX_RUNTIME").as_deref() == Ok("smolvm") {
         ainigma_sandbox_worker::sandbox::smolvm::initialize_process_data_root();
     }
     init_logging();

@@ -474,7 +474,7 @@ fn spec_fingerprint(spec: &SandboxSpec) -> Result<String> {
     );
     let bytes = serde_json::to_vec(&effective)
         .map_err(|error| podman_error(format!("serialize sandbox specification: {error}")))?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    Ok(base16ct::lower::encode_string(&Sha256::digest(bytes)))
 }
 
 fn profile_name(profile: IsolationProfile) -> &'static str {

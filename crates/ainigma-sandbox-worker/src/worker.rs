@@ -521,7 +521,7 @@ mod tests {
 
     impl SandboxBackend for FakeBackend {
         fn runtime(&self) -> SandboxRuntime {
-            SandboxRuntime::SmolVm
+            SandboxRuntime::default()
         }
         fn attach(&self, spec: &SandboxSpec) -> Result<Box<dyn SandboxInstance>> {
             self.world
@@ -618,7 +618,7 @@ mod tests {
         SandboxSpec {
             instance_id: crate::config::InstanceId::from(instance_id),
             assignment_id: crate::config::AssignmentId::from("assignment-test"),
-            runtime: SandboxRuntime::SmolVm,
+            runtime: SandboxRuntime::default(),
             isolation: crate::IsolationProfile::Standard,
             image: ImageRef::RootfsDir(dir),
             resources: ResourceSpec::default(),

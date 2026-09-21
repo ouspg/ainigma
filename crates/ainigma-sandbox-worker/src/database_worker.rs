@@ -90,10 +90,12 @@ impl DatabaseWorkerConfig {
     /// than a silently idle worker.
     pub fn from_env(mut supervisor: SupervisorConfig) -> Result<Self, DatabaseWorkerError> {
         let database_url = required_env("AINIGMA_SANDBOX_WORKER_DATABASE_URL")?;
-        supervisor.runtime = std::env::var("AINIGMA_SANDBOX_RUNTIME")
-            .unwrap_or_else(|_| "smolvm".into())
-            .parse::<SandboxRuntime>()
-            .map_err(|error| DatabaseWorkerError::Config(error.to_string()))?;
+        supervisor.runtime = match std::env::var("AINIGMA_SANDBOX_RUNTIME") {
+            Ok(value) => value
+                .parse::<SandboxRuntime>()
+                .map_err(|error| DatabaseWorkerError::Config(error.to_string()))?,
+            Err(_) => SandboxRuntime::default(),
+        };
         let isolation = std::env::var("AINIGMA_SANDBOX_ISOLATION_PROFILE")
             .unwrap_or_else(|_| "standard".into())
             .parse::<IsolationProfile>()
@@ -1445,7 +1447,7 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(base16ct::lower::encode_string(&hasher.finalize()))
 }
 
 /// Comparing a public SHA-256 digest in constant time is inexpensive and

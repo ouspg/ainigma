@@ -10,12 +10,13 @@ path = "src/main.rs"
 
 [dependencies]
 ainigma-ingress-worker = { path = "../ainigma-ingress-worker" }
+base16ct = { version = "1", features = ["alloc"] }
 clap = { version = "4.6", features = ["derive"] }
 ctrlc = { version = "3.5", features = ["termination"] }
 libc = "0.2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sha2 = "0.10"
+sha2 = "0.11"
 sqlx = { version = "0.9.0", default-features = false, features = [
   "json",
   "postgres",
@@ -24,7 +25,7 @@ sqlx = { version = "0.9.0", default-features = false, features = [
   "uuid",
 ] }
 # smolvm = { path = "../../vendor/smolvm" }
-smolvm = { git = "https://github.com/smol-machines/smolvm.git", tag = "v1.16.1" }
+smolvm = { git = "https://github.com/smol-machines/smolvm.git", tag = "v1.16.1", optional = true }
 
 thiserror = "2.0"
 tokio = { version = "1.53", features = [
@@ -38,6 +39,23 @@ tokio = { version = "1.53", features = [
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v4"] }
+
+[features]
+# The VM backend. Off by default: a build without it refuses the `smolvm` runtime
+# instead of falling back to another isolation model.
+smolvm = ["dep:smolvm"]
+
+[[example]]
+name = "real_smolvm_fleet"
+required-features = ["smolvm"]
+
+[[example]]
+name = "real_smolvm_worker"
+required-features = ["smolvm"]
+
+[[example]]
+name = "single_smolvm_demo"
+required-features = ["smolvm"]
 
 [dev-dependencies]
 tempfile = "3"

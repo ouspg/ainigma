@@ -5,6 +5,7 @@
 
 mod podman;
 mod podman_cli;
+#[cfg(feature = "smolvm")]
 pub mod smolvm;
 
 use crate::{InstanceId, Result, SandboxRuntime, SandboxSpec};
@@ -14,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use podman::PodmanBackend;
+#[cfg(feature = "smolvm")]
 pub use smolvm::SmolVmBackend;
 
 /// A process-wide sandbox runtime.
@@ -73,6 +75,7 @@ pub trait SandboxInstance: Send {
 
 pub fn backend_for(runtime: SandboxRuntime) -> Arc<dyn SandboxBackend> {
     match runtime {
+        #[cfg(feature = "smolvm")]
         SandboxRuntime::SmolVm => Arc::new(SmolVmBackend),
         SandboxRuntime::Podman => Arc::new(PodmanBackend),
     }
@@ -149,6 +152,23 @@ mod tests {
             lifetime: Duration::from_secs(60),
             warn_ahead: Duration::ZERO,
         }
+    }
+
+    #[cfg(feature = "smolvm")]
+    #[test]
+    fn the_vm_runtime_selects_the_vm_backend() {
+        assert_eq!(
+            backend_for(SandboxRuntime::SmolVm).runtime(),
+            SandboxRuntime::SmolVm
+        );
+    }
+
+    #[test]
+    fn the_container_runtime_selects_the_podman_backend() {
+        assert_eq!(
+            backend_for(SandboxRuntime::Podman).runtime(),
+            SandboxRuntime::Podman
+        );
     }
 
     #[test]

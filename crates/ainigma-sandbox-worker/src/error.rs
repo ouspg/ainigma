@@ -30,6 +30,7 @@ pub enum WorkerError {
     #[error("invalid sandbox specification: {0}")]
     InvalidSpec(String),
 
+    #[cfg(feature = "smolvm")]
     #[error("SmolVM operation failed: {0}")]
     SmolVm(#[from] smolvm::Error),
 

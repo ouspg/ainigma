@@ -166,7 +166,7 @@ pub struct SupervisorConfig {
 impl Default for SupervisorConfig {
     fn default() -> Self {
         Self {
-            runtime: SandboxRuntime::SmolVm,
+            runtime: SandboxRuntime::default(),
             inactivity_timeout: Duration::from_secs(30 * 60),
             // Include a cold Podman pull and a same-image preparation wait.
             provisioning_timeout: Duration::from_secs(15 * 60),
@@ -1881,7 +1881,7 @@ mod tests {
 
     impl SandboxBackend for WorldFakeBackend {
         fn runtime(&self) -> SandboxRuntime {
-            SandboxRuntime::SmolVm
+            SandboxRuntime::default()
         }
 
         fn attach(&self, spec: &SandboxSpec) -> Result<Box<dyn SandboxInstance>> {
@@ -2101,7 +2101,7 @@ mod tests {
         let spec = SandboxSpec {
             instance_id: crate::config::InstanceId::from(id),
             assignment_id: crate::config::AssignmentId::from(assignment),
-            runtime: SandboxRuntime::SmolVm,
+            runtime: SandboxRuntime::default(),
             isolation: crate::IsolationProfile::Standard,
             image: ImageRef::RootfsDir(dir.clone()),
             resources: ResourceSpec::default(),
@@ -2153,8 +2153,12 @@ mod tests {
         }
     }
 
+    /// Hands the supervisor a preloaded manifest; only the runtime-mismatch
+    /// guards need it.
+    #[cfg(feature = "smolvm")]
     struct LoadedManifestStore(Vec<SandboxRecord>);
 
+    #[cfg(feature = "smolvm")]
     impl ManifestStore for LoadedManifestStore {
         fn load(&self) -> Result<Vec<SandboxRecord>> {
             Ok(self.0.clone())
@@ -2197,7 +2201,7 @@ mod tests {
         ));
         let store = crate::manifest::JsonFileManifestStore::new(dir.join("manifest.json"));
         let config = config.unwrap_or(SupervisorConfig {
-            runtime: SandboxRuntime::SmolVm,
+            runtime: SandboxRuntime::default(),
             inactivity_timeout: Duration::from_secs(3600),
             provisioning_timeout: Duration::from_millis(500),
             stop_policy: StopPolicy {
@@ -3488,7 +3492,7 @@ mod tests {
             temp_counter()
         ));
         let config = || SupervisorConfig {
-            runtime: SandboxRuntime::SmolVm,
+            runtime: SandboxRuntime::default(),
             inactivity_timeout: Duration::from_secs(3600),
             provisioning_timeout: Duration::from_millis(500),
             stop_policy: StopPolicy {
@@ -3743,7 +3747,7 @@ mod tests {
             backend,
             StopGuardStore::new(dir.join("stop-guards")),
             SupervisorConfig {
-                runtime: SandboxRuntime::SmolVm,
+                runtime: SandboxRuntime::default(),
                 inactivity_timeout: Duration::from_secs(3600),
                 provisioning_timeout: Duration::from_millis(500),
                 stop_policy: StopPolicy {
@@ -3786,7 +3790,7 @@ mod tests {
             backend,
             StopGuardStore::new(dir.join("stop-guards")),
             SupervisorConfig {
-                runtime: SandboxRuntime::SmolVm,
+                runtime: SandboxRuntime::default(),
                 inactivity_timeout: Duration::from_secs(3600),
                 provisioning_timeout: Duration::from_millis(500),
                 stop_policy: StopPolicy {
@@ -3845,7 +3849,7 @@ mod tests {
             backend,
             StopGuardStore::new(dir.join("stop-guards")),
             SupervisorConfig {
-                runtime: SandboxRuntime::SmolVm,
+                runtime: SandboxRuntime::default(),
                 inactivity_timeout: Duration::from_secs(3600),
                 provisioning_timeout: Duration::from_millis(500),
                 stop_policy: StopPolicy {
@@ -3890,7 +3894,7 @@ mod tests {
         let store = crate::manifest::JsonFileManifestStore::new(dir.join("manifest.json"));
         let guards = StopGuardStore::new(dir.join("stop-guards"));
         let config = || SupervisorConfig {
-            runtime: SandboxRuntime::SmolVm,
+            runtime: SandboxRuntime::default(),
             inactivity_timeout: Duration::from_secs(3600),
             provisioning_timeout: Duration::from_millis(500),
             stop_policy: StopPolicy {
@@ -4198,6 +4202,9 @@ mod tests {
         }
     }
 
+    /// Needs two distinct runtimes: a build without the VM runtime cannot express
+    /// the mismatch this guard rejects.
+    #[cfg(feature = "smolvm")]
     #[test]
     fn supervisor_rejects_a_backend_for_another_runtime() {
         let (backend, _world, _calls) = WorldFakeBackend::new();
@@ -4208,7 +4215,7 @@ mod tests {
         ));
         let guards = StopGuardStore::new(dir.join("guards"));
         let config = SupervisorConfig {
-            runtime: SandboxRuntime::Podman,
+            runtime: SandboxRuntime::SmolVm,
             ..SupervisorConfig::default()
         };
         let result = SandboxSupervisor::new(
@@ -4220,11 +4227,14 @@ mod tests {
         assert!(matches!(result, Err(WorkerError::InvalidSpec(_))));
     }
 
+    /// Needs two distinct runtimes: a build without the VM runtime cannot express
+    /// the mismatch this guard rejects.
+    #[cfg(feature = "smolvm")]
     #[test]
     fn supervisor_rejects_a_manifest_from_another_runtime() {
         let (backend, _world, _calls) = WorldFakeBackend::new();
         let (mut spec, rootfs) = make_spec("runtime-mismatch", "assignment");
-        spec.runtime = SandboxRuntime::Podman;
+        spec.runtime = SandboxRuntime::SmolVm;
         let record = SandboxRecord::new_running(spec, 1);
         let dir = std::env::temp_dir().join(format!(
             "ainigma-sup-manifest-runtime-{}-{}",
@@ -4241,12 +4251,15 @@ mod tests {
         std::fs::remove_dir_all(rootfs).ok();
     }
 
+    /// Needs two distinct runtimes: a build without the VM runtime cannot express
+    /// the mismatch this guard rejects.
+    #[cfg(feature = "smolvm")]
     #[test]
     fn start_rejects_a_specification_for_another_runtime() {
         let (backend, _world, _calls) = WorldFakeBackend::new();
         let (mut supervisor, _guards) = make_supervisor(backend, None);
         let (mut spec, rootfs) = make_spec("wrong-runtime", "assignment");
-        spec.runtime = SandboxRuntime::Podman;
+        spec.runtime = SandboxRuntime::SmolVm;
         let result = supervisor.start(spec);
         assert!(matches!(result, Err(WorkerError::InvalidSpec(_))));
         assert!(supervisor.list().is_empty());

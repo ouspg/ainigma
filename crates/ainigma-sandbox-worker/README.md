@@ -154,7 +154,11 @@ assign disjoint ranges to worker processes sharing a host.
 
 `AINIGMA_SANDBOX_RUNTIME` selects `podman` or `smolvm` process-wide. Every
 manifested specification records the runtime, and startup refuses a manifest
-from another backend. `AINIGMA_SANDBOX_ISOLATION_PROFILE` selects the trusted
+from another backend. The VM runtime is compiled only with the `smolvm`
+feature, which is off by default: such a build rejects `smolvm` in
+configuration, manifests, and specifications rather than serving the sandbox
+with another isolation model, and the `smolvm` examples require
+`--features smolvm`. `AINIGMA_SANDBOX_ISOLATION_PROFILE` selects the trusted
 `standard` or `setuid-exercise` profile. The latter omits only Podman's
 `no-new-privileges` control for assignments whose intended path executes a
 setuid binary; learner input and image metadata cannot select the profile.

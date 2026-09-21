@@ -24,11 +24,16 @@ pub const PORT_RANGE_SIZE: u16 = 100;
 /// Host runtime selected for an entire worker process. A manifest records the
 /// runtime in every specification so a worker can never reinterpret an
 /// existing sandbox using a different backend after reconfiguration.
+///
+/// `podman` is the default and is always available. The VM runtime exists only
+/// with the `smolvm` feature: a build without it refuses to decode a manifest or
+/// configuration naming `smolvm` instead of serving it with another isolation model.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SandboxRuntime {
-    #[default]
+    #[cfg(feature = "smolvm")]
     SmolVm,
+    #[default]
     Podman,
 }
 
@@ -37,7 +42,13 @@ impl FromStr for SandboxRuntime {
 
     fn from_str(value: &str) -> Result<Self> {
         match value {
+            #[cfg(feature = "smolvm")]
             "smolvm" => Ok(Self::SmolVm),
+            #[cfg(not(feature = "smolvm"))]
+            "smolvm" => Err(WorkerError::InvalidSpec(
+                "the 'smolvm' runtime is not compiled into this build; rebuild with the `smolvm` feature or select the 'podman' runtime"
+                    .to_string(),
+            )),
             "podman" => Ok(Self::Podman),
             _ => Err(WorkerError::InvalidSpec(format!(
                 "sandbox runtime must be 'smolvm' or 'podman' (got {value:?})"
@@ -311,7 +322,7 @@ mod tests {
         SandboxSpec {
             instance_id: InstanceId::from("alpine-demo"),
             assignment_id: AssignmentId::from("demo-assignment"),
-            runtime: SandboxRuntime::SmolVm,
+            runtime: SandboxRuntime::default(),
             isolation: IsolationProfile::Standard,
             image: ImageRef::Tar(PathBuf::from("/tmp/image.tar")),
             resources: ResourceSpec::default(),
@@ -329,14 +340,27 @@ mod tests {
     }
 
     #[test]
-    fn legacy_specs_default_to_smolvm_standard_profile() {
+    fn legacy_specs_take_the_default_runtime_and_profile() {
         let mut value = serde_json::to_value(spec()).expect("serialize");
         let object = value.as_object_mut().expect("spec object");
         object.remove("runtime");
         object.remove("isolation");
         let decoded: SandboxSpec = serde_json::from_value(value).expect("legacy spec");
-        assert_eq!(decoded.runtime, SandboxRuntime::SmolVm);
+        assert_eq!(decoded.runtime, SandboxRuntime::default());
         assert_eq!(decoded.isolation, IsolationProfile::Standard);
+    }
+
+    /// A build without the VM runtime must reject a specification that names it
+    /// rather than decode it as another runtime.
+    #[cfg(not(feature = "smolvm"))]
+    #[test]
+    fn a_build_without_smolvm_rejects_a_vm_specification() {
+        let mut value = serde_json::to_value(spec()).expect("serialize");
+        value
+            .as_object_mut()
+            .expect("spec object")
+            .insert("runtime".into(), "smolvm".into());
+        assert!(serde_json::from_value::<SandboxSpec>(value).is_err());
     }
 
     #[test]
@@ -344,6 +368,16 @@ mod tests {
         assert_eq!(
             "podman".parse::<SandboxRuntime>().unwrap(),
             SandboxRuntime::Podman
+        );
+        #[cfg(feature = "smolvm")]
+        assert_eq!(
+            "smolvm".parse::<SandboxRuntime>().unwrap(),
+            SandboxRuntime::SmolVm
+        );
+        #[cfg(not(feature = "smolvm"))]
+        assert!(
+            "smolvm".parse::<SandboxRuntime>().is_err(),
+            "a build without the smolvm feature must refuse the runtime"
         );
         assert_eq!(
             "setuid-exercise".parse::<IsolationProfile>().unwrap(),

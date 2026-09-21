@@ -7,11 +7,18 @@ members = [
 ]
 resolver = "3"
 
+[workspace.package]
+version = "0.1.0"
+
+# Names the shared crane dependency derivation; see infra/nix/lib/rust-workspace.nix.
+[workspace.metadata.crane]
+name = "ainigma-rust"
+
 [workspace.dependencies]
-base64 = "0.22"
+base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-thiserror = "1"
+thiserror = "2"
 tracing = "0.1"
 
 [profile.dev.package]

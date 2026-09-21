@@ -430,7 +430,7 @@ mod tests {
 
     impl SandboxBackend for FakeSandboxBackend {
         fn runtime(&self) -> crate::SandboxRuntime {
-            crate::SandboxRuntime::SmolVm
+            crate::SandboxRuntime::default()
         }
 
         fn attach(&self, spec: &SandboxSpec) -> Result<Box<dyn SandboxInstance>> {
@@ -557,7 +557,7 @@ mod tests {
         SandboxSpec {
             instance_id: crate::config::InstanceId::from(instance_id),
             assignment_id: crate::config::AssignmentId::from("demo-assignment"),
-            runtime: crate::SandboxRuntime::SmolVm,
+            runtime: crate::SandboxRuntime::default(),
             isolation: crate::IsolationProfile::Standard,
             image,
             resources: ResourceSpec::default(),
@@ -1182,6 +1182,7 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
+    #[cfg(feature = "smolvm")]
     // Intentional: the test creates a zombie (a SIGKILL'd child that is
     // not waited on) to verify the reaper removes it.
     #[allow(clippy::zombie_processes)]

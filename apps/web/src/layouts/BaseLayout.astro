@@ -1,8 +1,8 @@
 ---
 import "../styles/fonts.css";
 import "../styles/global.css";
-import etBookRomanUrl from "../assets/fonts/et-book/et-book-roman-old-style.woff2";
-import etBookSemiBoldUrl from "../assets/fonts/et-book/et-book-semi-bold-old-style.woff2";
+import ibmPlexSerifRegularUrl from "../assets/fonts/ibm-plex-serif/ibm-plex-serif-regular.woff2";
+import ibmPlexSerifSemiBoldUrl from "../assets/fonts/ibm-plex-serif/ibm-plex-serif-semibold.woff2";
 import { ClientRouter } from "astro:transitions";
 import { APPEARANCE_COOKIE_NAME, readRequestAppearance } from "../lib/appearance";
 import type { Locale } from "../lib/i18n";
@@ -22,6 +22,7 @@ interface Props {
 const { title, description, locale = "en" } = Astro.props;
 const isLearningRoute = routePatternUsesLearnerShell(Astro.routePattern);
 const appearance = readRequestAppearance(Astro.isPrerendered, Astro.cookies);
+const preloadAcademicFonts = appearance.appearanceTheme === "academic";
 ---
 
 <!doctype html>
@@ -91,14 +92,30 @@ const appearance = readRequestAppearance(Astro.isPrerendered, Astro.cookies);
     </script>
     <!-- Deferred until the app-wide keyboard shortcut policy is finalized. -->
     <!-- <script src="../scripts/keybindings.ts" /> -->
-    <!-- Disposable font prototype; remove this line and src/scripts/font-prototype.ts. -->
-    <script src="../scripts/font-prototype.ts" />
     <meta name="description" content={description} />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <!-- Reading text (400) and headings (600) both render above the fold. -->
-    <link rel="preload" as="font" type="font/woff2" href={etBookRomanUrl} crossorigin />
-    <link rel="preload" as="font" type="font/woff2" href={etBookSemiBoldUrl} crossorigin />
+    {
+      preloadAcademicFonts ? (
+        <>
+          {/* Academic reading text (400) and headings (600) render above the fold. */}
+          <link
+            rel="preload"
+            as="font"
+            type="font/woff2"
+            href={ibmPlexSerifRegularUrl}
+            crossorigin
+          />
+          <link
+            rel="preload"
+            as="font"
+            type="font/woff2"
+            href={ibmPlexSerifSemiBoldUrl}
+            crossorigin
+          />
+        </>
+      ) : null
+    }
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="generator" content={Astro.generator} />
     <title>{title}</title>

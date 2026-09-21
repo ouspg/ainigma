@@ -12,6 +12,7 @@ const locale = getLocale(Astro.currentLocale);
 const metadata = getMessages(locale).metadata;
 const next = safeNextPath(Astro.url.searchParams.get("next"));
 const authError = Astro.url.searchParams.has("error");
+const sessionInvalidated = Astro.url.searchParams.get("reason") === "session_invalid";
 let localAuth = false;
 let localAuthPersonas: readonly LocalAuthPersonaOption[] = [];
 let LocalAuthPicker: typeof import("../dev/DevLocalAuthPicker.astro").default | undefined;
@@ -31,7 +32,7 @@ if (import.meta.env.DEV && import.meta.env.PUBLIC_AUTH_MODE === "local") {
   variant="login"
   {locale}
 >
-  <LoginPage {authError} {locale} {next}>
+  <LoginPage {authError} {locale} {next} {sessionInvalidated}>
     {localAuth && LocalAuthPicker ? (
       <LocalAuthPicker {locale} {next} personas={localAuthPersonas} />
     ) : null}

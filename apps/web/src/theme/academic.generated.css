@@ -139,7 +139,7 @@
     --duration-slow: 700ms;
     --duration-slow-max: 935ms;
     --font-family-body: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --font-family-heading: et-book, Palatino, "Palatino Linotype", "Book Antiqua", "URW Palladio L", serif;
+    --font-family-heading: "IBM Plex Serif", Georgia, Cambria, "Times New Roman", serif;
     --font-family-code: "SF Mono", Menlo, Monaco, Consolas, monospace;
     --color-syntax-keyword: light-dark(#6b187c, #efa8ff);
     --color-syntax-string: light-dark(#0b5615, #a4d6a3);

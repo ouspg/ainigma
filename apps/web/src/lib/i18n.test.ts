@@ -42,13 +42,17 @@ describe("localization helpers", () => {
 });
 
 describe("feature flags", () => {
-  it("keeps unfinished Finnish content disabled by default", () => {
+  it("keeps unfinished features disabled by default", () => {
     expect(featureDefinitions.finnish.defaultEnabled).toBe(false);
+    expect(featureDefinitions.nextActivity.defaultEnabled).toBe(false);
     expect(resolveFeatureFlags({}).finnish).toBe(false);
+    expect(resolveFeatureFlags({}).nextActivity).toBe(false);
   });
 
   it("accepts explicit environment switches", () => {
     expect(resolveFeatureFlags({ PUBLIC_FEATURE_FINNISH: "true" }).finnish).toBe(true);
     expect(resolveFeatureFlags({ PUBLIC_FEATURE_FINNISH: "off" }).finnish).toBe(false);
+    expect(resolveFeatureFlags({ PUBLIC_FEATURE_NEXT_ACTIVITY: "true" }).nextActivity).toBe(true);
+    expect(resolveFeatureFlags({ PUBLIC_FEATURE_NEXT_ACTIVITY: "off" }).nextActivity).toBe(false);
   });
 });

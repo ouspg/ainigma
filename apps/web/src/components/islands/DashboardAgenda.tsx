@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
@@ -36,6 +37,20 @@ export default function DashboardAgenda({ agenda, courses, locale }: Props) {
   );
   const copy = getMessages(locale).dashboard;
   const visibleAgenda = filterAgenda(agenda, filter);
+  const emptyState = {
+    upcoming: {
+      title: copy.emptyUpcomingTitle,
+      description: copy.emptyUpcomingDescription,
+    },
+    completed: {
+      title: copy.emptyCompletedTitle,
+      description: copy.emptyCompletedDescription,
+    },
+    all: {
+      title: copy.emptyAllTitle,
+      description: copy.emptyAllDescription,
+    },
+  }[filter];
 
   return (
     <VStack as="section" id="week-plan" aria-labelledby="week-plan-heading" gap={3}>
@@ -113,6 +128,9 @@ export default function DashboardAgenda({ agenda, courses, locale }: Props) {
           );
         })}
       </List>
+      {visibleAgenda.length === 0 ? (
+        <EmptyState description={emptyState.description} isCompact title={emptyState.title} />
+      ) : null}
     </VStack>
   );
 }

@@ -22,8 +22,8 @@ const courseAccessResponseSchema = z.object({
     z.object({
       offering_key: courseOfferingKeySchema,
       course_definition_key: courseDefinitionKeySchema,
-      // Temporary live-content offerings omit a compiler release and follow the
-      // deployed definition selected by course_definition_key.
+      // A rolling offering may await its first compiler release while following
+      // the deployed definition selected by course_definition_key.
       course_definition_release_id: courseDefinitionReleaseIdSchema.nullable(),
     }),
   ),
@@ -45,8 +45,8 @@ const availableCourseResponseSchema = z.array(
   z.object({
     offering_key: courseOfferingKeySchema,
     course_definition_key: courseDefinitionKeySchema,
-    // Temporary live-content offerings omit a compiler release and follow the
-    // deployed definition selected by course_definition_key.
+    // A rolling offering may await its first compiler release while following
+    // the deployed definition selected by course_definition_key.
     course_definition_release_id: courseDefinitionReleaseIdSchema.nullable(),
     code: z.string(),
     enrollment_mode: courseEnrollmentModeSchema,
@@ -66,8 +66,8 @@ const accessRequestResponseSchema = z.array(
 export interface CourseOfferingReference {
   offeringKey: CourseOfferingKey;
   courseDefinitionKey: CourseDefinitionKey;
-  // Null is the temporary live-content mode; release-backed assignment data
-  // still requires a concrete compiler release.
+  // Null means this rolling offering has not reached its first compiler release;
+  // release-backed assignment data still requires a concrete release.
   courseDefinitionReleaseId: CourseDefinitionReleaseId | null;
 }
 

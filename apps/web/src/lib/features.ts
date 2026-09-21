@@ -4,6 +4,11 @@ export const featureDefinitions = {
     defaultEnabled: false,
     description: "Expose Finnish routes and the English/Finnish language control.",
   },
+  nextActivity: {
+    environmentVariable: "PUBLIC_FEATURE_NEXT_ACTIVITY",
+    defaultEnabled: false,
+    description: "Show next-activity recommendations on learner dashboards and course overviews.",
+  },
 } as const;
 
 export type FeatureName = keyof typeof featureDefinitions;

@@ -117,7 +117,7 @@ describe("buildCourseCatalog", () => {
     );
   });
 
-  it("uses deployed authored content for a temporary live-content offering", () => {
+  it("uses deployed authored content before a rolling offering's first release", () => {
     const [course] = buildCourseCatalog([{ ...courseAOffering, courseDefinitionReleaseId: null }]);
 
     expect(course?.courseDefinitionKey).toBe(courseADefinitionKey);

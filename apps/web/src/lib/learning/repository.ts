@@ -43,7 +43,7 @@ const workspaceResponseSchema = z.strictObject({
     z.strictObject({
       offering_key: courseOfferingKeySchema,
       course_definition_key: courseDefinitionKeySchema,
-      // Temporary live-content offerings follow deployed web content by key.
+      // A rolling offering awaiting its first release follows web content by key.
       course_definition_release_id: courseDefinitionReleaseIdSchema.nullable(),
       starts_at: z.iso.datetime({ offset: true }).nullable(),
       ends_at: z.iso.datetime({ offset: true }).nullable(),

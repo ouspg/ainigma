@@ -4,10 +4,9 @@
 :root {
   scroll-behavior: smooth;
   /*
-   * Long-form reading surfaces use the serif; currently the heading family, so
-   * both stay in sync until a dedicated reading face is chosen. ET Book has a
-   * small x-height, so reading text runs one step above the UI size while
-   * staying below the h3 step (--font-size-lg, 18px).
+   * Long-form reading surfaces use each theme's heading family. In the
+   * academic theme this is IBM Plex Serif; the terminal theme keeps its own
+   * monospaced family. Reading text sits between the UI and h3 sizes.
    */
   --font-family-reading: var(--font-family-heading);
   --font-size-reading: 1.0625rem;

@@ -1,49 +1,36 @@
 /*
- * ET Book, self-hosted. See src/assets/fonts/et-book/README.md for provenance
- * and LICENSE. Astro/Vite fingerprints these files under /_astro/, which is
- * served immutable, so updates only need a repo change, not cache busting.
- *
- * The default family uses the old-style figures cuts, matching the semibold
- * heading face, so numbers render consistently in reading text and headings.
- * Upstream only ships bold with lining figures; the lining roman is exposed
- * separately as the `et-book-lining` family.
+ * IBM Plex Serif, self-hosted for the academic theme. See
+ * src/assets/fonts/ibm-plex-serif/README.md for provenance and licensing.
+ * Astro/Vite fingerprints these files under /_astro/ for immutable serving.
  */
 @font-face {
-  font-family: "et-book";
-  src: url("../assets/fonts/et-book/et-book-roman-old-style.woff2") format("woff2");
+  font-family: "IBM Plex Serif";
+  src: url("../assets/fonts/ibm-plex-serif/ibm-plex-serif-regular.woff2") format("woff2");
   font-style: normal;
   font-weight: 400;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "et-book";
-  src: url("../assets/fonts/et-book/et-book-display-italic.woff2") format("woff2");
+  font-family: "IBM Plex Serif";
+  src: url("../assets/fonts/ibm-plex-serif/ibm-plex-serif-italic.woff2") format("woff2");
   font-style: italic;
   font-weight: 400;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "et-book";
-  src: url("../assets/fonts/et-book/et-book-semi-bold-old-style.woff2") format("woff2");
+  font-family: "IBM Plex Serif";
+  src: url("../assets/fonts/ibm-plex-serif/ibm-plex-serif-semibold.woff2") format("woff2");
   font-style: normal;
   font-weight: 600;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "et-book";
-  src: url("../assets/fonts/et-book/et-book-bold.woff2") format("woff2");
+  font-family: "IBM Plex Serif";
+  src: url("../assets/fonts/ibm-plex-serif/ibm-plex-serif-bold.woff2") format("woff2");
   font-style: normal;
   font-weight: 700;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "et-book-lining";
-  src: url("../assets/fonts/et-book/et-book-roman-lining.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 400;
   font-display: swap;
 }

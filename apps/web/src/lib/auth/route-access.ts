@@ -13,6 +13,7 @@ import {
 import { loadLearningSnapshot } from "../learning/repository";
 import { safeNextPath, signInPath } from "./redirects";
 import { loadVerifiedUserId } from "./viewer";
+import { isSessionInvalidatingError } from "./session-errors";
 
 type LoadedViewer = Extract<ViewerLoadState, { kind: "loaded" }>;
 type PublicRouteContextLoader = (
@@ -32,6 +33,26 @@ function rewriteToStatus(context: APIContext, status: 404 | 503): Promise<Respon
   return context.rewrite(new URL(routes.status.path({ code: String(status) }), context.url));
 }
 
+async function invalidateSessionAndRedirect(
+  context: APIContext,
+  supabase: ReturnType<typeof createServerSupabaseClient>,
+  event: string,
+): Promise<Response> {
+  const { error } = await supabase.auth.signOut({ scope: "local" });
+  if (error) {
+    console.error("[ainigma supabase]", {
+      event: `${event}.sign_out_error`,
+      trace_id: context.locals.traceId,
+      error,
+    });
+    return rewriteToStatus(context, 503);
+  }
+
+  return context.redirect(
+    signInPath(getLocale(context.currentLocale), new URL(context.request.url), "session_invalid"),
+  );
+}
+
 async function loadOrServiceUnavailable<T>(
   context: APIContext,
   event: string,
@@ -40,6 +61,20 @@ async function loadOrServiceUnavailable<T>(
   try {
     return { value: await loader() };
   } catch (error) {
+    if (isSessionInvalidatingError(error)) {
+      console.warn("[ainigma supabase]", {
+        event: "supabase.session.invalidated",
+        trace_id: context.locals.traceId,
+      });
+      return {
+        response: await invalidateSessionAndRedirect(
+          context,
+          createServerSupabaseClient(context),
+          "supabase.session.invalidated",
+        ),
+      };
+    }
+
     console.error("[ainigma supabase]", {
       event,
       trace_id: context.locals.traceId,
@@ -116,9 +151,7 @@ async function loadLearnerContext(
   viewer: LoadedViewer,
 ): Promise<Response | null> {
   if (viewer.viewer.kind === "anonymous") {
-    return context.redirect(
-      signInPath(getLocale(context.currentLocale), new URL(context.request.url)),
-    );
+    return context.redirect(signInPath(getLocale(context.currentLocale), new URL(context.request.url)));
   }
   const userId = viewer.viewer.userId;
 
@@ -253,10 +286,18 @@ export const loadViewer = defineMiddleware(async (context, next) => {
     return rewriteToStatus(context, 503);
   }
 
+  if (userId === null) {
+    return invalidateSessionAndRedirect(
+      context,
+      supabase,
+      "supabase.auth.invalid_session",
+    );
+  }
+
   state.viewer = {
     kind: "loaded",
     supabase,
-    viewer: userId === null ? { kind: "anonymous" } : { kind: "authenticated", userId },
+    viewer: { kind: "authenticated", userId },
   };
   return next();
 });

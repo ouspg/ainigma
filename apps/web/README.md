@@ -37,9 +37,10 @@ vp run check
   unchanged.
 - Course URLs carry the immutable `offeringKey`. The route guard resolves that exact public
   offering, then uses its `course_definition_key` to select the shared MDX definition and its
-  `course_definition_release_id` to verify the exact compiler release. Signed-in viewers receive
-  membership state separately; multiple offerings can therefore render one definition without
-  sharing members or release pointers.
+  nullable `course_definition_release_id` to carry the latest compiler release reached by that
+  rolling offering. Before its first release, the offering still renders the deployed definition
+  by key. Signed-in viewers receive membership state separately; multiple offerings can therefore
+  render one definition without sharing members or release pointers.
 - Offering dates live in operational learner/offering data, not in MDX frontmatter, and are shown in
   the learning desk's Course progress list.
 - Authenticated learner state comes from the narrowly granted `get_my_learning_workspace` Supabase
@@ -71,8 +72,10 @@ the `PUBLIC_FEATURE_FINNISH` build-time flag because the learner instructions do
 Finnish versions. Set it to `true` to generate matching `/fi/...` paths and expose the language
 control. Astro handles locale routing and fallback; shared application copy lives in
 `src/lib/i18n.ts`, while each Astryx shell is provided the official `fi-FI` Astryx message catalog.
-Feature definitions and defaults live in `src/lib/features.ts`; `.env.example` documents the local
-switches.
+Next-activity recommendations are separately hidden by default with
+`PUBLIC_FEATURE_NEXT_ACTIVITY`; set it to `true` to expose them on the learning desk and course
+overview. Feature definitions and defaults live in `src/lib/features.ts`; `.env.example` documents
+the local switches.
 
 Supabase GitHub OAuth uses a browser client to begin sign-in and an on-demand Astro callback to
 exchange the PKCE code into a cookie-backed session. Middleware validates token claims before
@@ -132,7 +135,8 @@ image and server-island patterns bypass application policy. Components and data 
 `routes.*.path()` instead of constructing internal URLs. The authenticated workspace RPC returns
 operational course offerings keyed by stable `offeringKey` values. Each offering carries a
 `courseDefinitionKey` and `courseDefinitionReleaseId`; the catalog maps that authored identity to
-the current definition-directory slug and rejects release mismatches before loading MDX.
+the current definition-directory slug and rejects offering/workspace release mismatches before
+loading MDX. A null release is the valid bootstrap state before a rolling offering's first release.
 
 `src/middleware.ts` composes one ordered Astro middleware pipeline for route resolution, tracing,
 response policy, viewer loading, and route-context loading. Page behavior is selected by one

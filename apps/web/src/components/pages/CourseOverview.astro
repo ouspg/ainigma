@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import CourseAccessGate from "../content/CourseAccessGate.astro";
 import type { CourseAccessState } from "../../lib/auth/course-access";
+import { features } from "../../lib/features";
 import { getMessages, type Locale } from "../../lib/i18n";
 import type { CourseInfo, CourseStatus } from "../../lib/learning/types";
 import { localizedPath } from "../../lib/routes";
@@ -155,11 +156,11 @@ const labels = copy.status;
 
     <LayoutContent isScrollable={false} label={copy.overview} padding={0}>
       <VStack gap={8}>
-        <VStack as="section" aria-labelledby="next-activity-heading" gap={3}>
-          <Heading id="next-activity-heading" level={2}>
-            {copy.next}
-          </Heading>
-          {learner ? (
+        {learner && features.nextActivity ? (
+          <VStack as="section" aria-labelledby="next-activity-heading" gap={3}>
+            <Heading id="next-activity-heading" level={2}>
+              {copy.next}
+            </Heading>
             <Card className="continue-card" padding={5}>
               <VStack gap={4}>
                 <VStack gap={1}>
@@ -188,15 +189,17 @@ const labels = copy.status;
                 </HStack>
               </VStack>
             </Card>
-          ) : (
-            <CourseAccessGate
-              {accessState}
-              {locale}
-              nextPath={course.href}
-              offeringKey={course.offeringKey}
-            />
-          )}
-        </VStack>
+          </VStack>
+        ) : null}
+
+        {!learner ? (
+          <CourseAccessGate
+            {accessState}
+            {locale}
+            nextPath={course.href}
+            offeringKey={course.offeringKey}
+          />
+        ) : null}
 
         {course.weeks.length > 0 && (
           <VStack as="section" aria-labelledby="course-map-heading" gap={3}>

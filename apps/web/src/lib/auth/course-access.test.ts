@@ -38,7 +38,7 @@ describe("course access", () => {
     expect(() => parseCourseMemberships({ courses: "invalid" })).toThrow();
   });
 
-  it("accepts a temporary live-content membership without a compiler release", () => {
+  it("accepts a rolling membership awaiting its first compiler release", () => {
     expect(
       parseCourseMemberships({
         courses: [

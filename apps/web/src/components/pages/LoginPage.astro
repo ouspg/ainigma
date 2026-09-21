@@ -1,5 +1,6 @@
 ---
 import { Button } from "@astryxdesign/core/Button";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Card } from "@astryxdesign/core/Card";
 import { Center } from "@astryxdesign/core/Center";
 import { Link } from "@astryxdesign/core/Link";
@@ -14,9 +15,10 @@ interface Props {
   authError: boolean;
   locale: Locale;
   next: AppPath;
+  sessionInvalidated: boolean;
 }
 
-const { authError, locale, next } = Astro.props;
+const { authError, locale, next, sessionInvalidated } = Astro.props;
 const copy = getMessages(locale).login;
 ---
 
@@ -34,6 +36,14 @@ const copy = getMessages(locale).login;
           {copy.intro}
         </Text>
       </VStack>
+      {sessionInvalidated ? (
+        <Banner
+          status="warning"
+          title={copy.sessionInvalidated}
+          container="section"
+          collapsible={false}
+        />
+      ) : null}
       <Card padding={6}>
         <VStack gap={4}>
           <form action={routes.authStart.path()} method="post">

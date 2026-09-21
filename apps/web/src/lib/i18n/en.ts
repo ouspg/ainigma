@@ -26,11 +26,9 @@ export const en = {
     loginTitle: "Sign in | Ainigma",
     loginDescription: "Sign in to your Ainigma learning space.",
     deskTitle: "My learning | Ainigma",
-    deskDescription:
-      "Your courses, weekly study plan, and learning progress in Ainigma.",
+    deskDescription: "Your courses, weekly study plan, and learning progress in Ainigma.",
     activityTitle: "Activity history | Ainigma",
-    activityDescription:
-      "Generated assignment files and lab instance readiness events.",
+    activityDescription: "Generated assignment files and lab instance readiness events.",
     aboutTitle: "About | Ainigma",
     aboutDescription: "Information about the Ainigma learning environment.",
     privacyTitle: "Privacy policy | Ainigma",
@@ -75,14 +73,11 @@ export const en = {
   },
   errors: {
     notFoundTitle: "Page not found",
-    notFoundMessage:
-      "The page may have moved, or the address may be incorrect.",
+    notFoundMessage: "The page may have moved, or the address may be incorrect.",
     accessDeniedTitle: "Course access required",
-    accessDeniedMessage:
-      "Your account does not currently have access to this course.",
+    accessDeniedMessage: "Your account does not currently have access to this course.",
     unavailableTitle: "Temporarily unavailable",
-    unavailableMessage:
-      "We could not verify your access right now. Please try again shortly.",
+    unavailableMessage: "We could not verify your access right now. Please try again shortly.",
     serverErrorTitle: "Something went wrong",
     serverErrorMessage: "An unexpected error occurred. Please try again later.",
     returnHome: "Return to the front page",
@@ -100,6 +95,7 @@ export const en = {
     localNote: "Visible only when local authentication mode is enabled.",
     authError: "GitHub sign-in could not be completed. Please try again.",
     startError: "GitHub sign-in could not be started. Please try again.",
+    sessionInvalidated: "Your session is no longer valid. Please sign in again.",
     access: "Need access? Contact your course staff or review the",
     peppi: "Peppi study guide",
   },
@@ -127,12 +123,10 @@ export const en = {
     trigger: "Activity",
     triggerUnread: "Activity, {count} unread items",
     recent: "Recent activity",
-    recentDescription:
-      "Generated files and lab instances that are ready for you.",
+    recentDescription: "Generated files and lab instances that are ready for you.",
     clear: "Clear recent",
     clearError: "Recent activity could not be cleared. Try again.",
-    syncError:
-      "New activity could not be checked. Refresh the page to try again.",
+    syncError: "New activity could not be checked. Refresh the page to try again.",
     close: "Close activity",
     historyLink: "View activity history",
     emptyTitle: "Recent activity cleared",
@@ -141,8 +135,7 @@ export const en = {
     historyDescription:
       "A lasting record of generated assignment files and lab instances across your courses.",
     historyEmptyTitle: "No activity yet",
-    historyEmptyDescription:
-      "Ready assignment files and lab instances will appear here.",
+    historyEmptyDescription: "Ready assignment files and lab instances will appear here.",
     older: "Older activity",
     eventList: "Learner activity",
     kind: {
@@ -181,8 +174,7 @@ export const en = {
     pointsUnit: "points",
     overviewShort: "overview",
     map: "Course map",
-    mapDescription:
-      "Follow the suggested order, or return to any available week.",
+    mapDescription: "Follow the suggested order, or return to any available week.",
     week: "Week",
     activity: "activity",
     activities: "activities",
@@ -193,15 +185,13 @@ export const en = {
       anonymous: {
         eyebrow: "Interactive activity",
         title: "Sign in required",
-        description:
-          "Sign in with your university account to use this interactive activity.",
+        description: "Sign in with your university account to use this interactive activity.",
         action: "Sign in to continue",
       },
       empty: {
         eyebrow: "Interactive activity",
         title: "Course access required",
-        description:
-          "Request access to this course before starting its interactive activities.",
+        description: "Request access to this course before starting its interactive activities.",
         action: "Request course access",
       },
       pending: {
@@ -253,8 +243,7 @@ export const en = {
     activeCoursesSource: "From your active courses",
     courseUpdates: "Course updates",
     welcome: "Welcome back,",
-    welcomeText:
-      "Continue where you left off or review what needs attention this week.",
+    welcomeText: "Continue where you left off or review what needs attention this week.",
     continueLearning: "Continue learning",
     thisWeek: "This week",
     weeklyPlan: "A plan across all enrolled courses",
@@ -263,6 +252,12 @@ export const en = {
     completed: "Completed",
     all: "All",
     weeklyActivities: "Weekly learning activities",
+    emptyUpcomingTitle: "You’re all set!",
+    emptyUpcomingDescription: "There’s nothing else to do this week.",
+    emptyCompletedTitle: "No completed activities yet",
+    emptyCompletedDescription: "Completed activities will appear here.",
+    emptyAllTitle: "No activities this week",
+    emptyAllDescription: "Your weekly plan is clear for now.",
     resume: "Resume activity",
     viewCourse: "View course",
     checkpoints: "checkpoints",

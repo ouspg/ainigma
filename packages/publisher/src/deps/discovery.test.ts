@@ -20,7 +20,7 @@ describe("dependency inventory discovery", () => {
     const root = await mkdtemp(join(tmpdir(), "ainigma-deps-"));
     try {
       await mkdir(join(root, "apps/web"), { recursive: true });
-      await mkdir(join(root, "packages/compiler"), { recursive: true });
+      await mkdir(join(root, "packages/publisher"), { recursive: true });
       await mkdir(join(root, "crates/ainigma"), { recursive: true });
       await mkdir(join(root, "untracked"), { recursive: true });
       await writeJson(join(root, "ainigma.dependencies.json"), {
@@ -45,7 +45,7 @@ describe("dependency inventory discovery", () => {
         workspaces: ["apps/web", "packages/*"],
       });
       await writeJson(join(root, "apps/web/package.json"), { name: "web" });
-      await writeJson(join(root, "packages/compiler/package.json"), { name: "compiler" });
+      await writeJson(join(root, "packages/publisher/package.json"), { name: "publisher" });
       await writeJson(join(root, "untracked/package.json"), { name: "untracked" });
       await writeText(join(root, "package-lock.json"));
       await writeText(join(root, "Cargo.toml"));
@@ -75,7 +75,7 @@ describe("dependency inventory discovery", () => {
         inventory.resolutionRoots
           .find((resolutionRoot) => resolutionRoot.manager === "npm")
           ?.projects.map((project) => project.path),
-      ).toEqual([".", "apps/web", "packages/compiler"]);
+      ).toEqual([".", "apps/web", "packages/publisher"]);
       expect(
         inventory.resolutionRoots
           .find((resolutionRoot) => resolutionRoot.manager === "cargo")

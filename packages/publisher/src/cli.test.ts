@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { fileURLToPath } from "node:url";
 
 import type { ProcessInvocation } from "./domain/dependency-update.ts";
+import { courseOfferingIdSchema } from "./domain/course-identifiers.ts";
+import { ok } from "./domain/result.ts";
 import { run, type CliIo, type CliRuntime } from "./cli.ts";
 
 function recordingIo() {
@@ -495,5 +497,137 @@ describe("ainigma CLI", () => {
     expect(report.version).toBe(1);
     expect(report.runs).toHaveLength(1);
     expect(captured.out()).not.toContain('"request":{"resolutionRoot"');
+  });
+
+  it("generates offering create help, including its declared options", async () => {
+    const captured = recordingIo();
+    await expect(run(["offering", "create", "--help"], captured.io)).resolves.toBe(0);
+    for (const option of [
+      "--offering",
+      "--definition",
+      "--code",
+      "--owner",
+      "--status",
+      "--verification",
+      "--starts-at",
+      "--ends-at",
+      "--external-url",
+    ])
+      expect(captured.out()).toContain(option);
+  });
+
+  it("rejects an offering key that the database constraint would reject", async () => {
+    const captured = recordingIo();
+    await expect(
+      run(
+        [
+          "offering",
+          "create",
+          "--offering",
+          "Security_2026",
+          "--definition",
+          "test-course-a",
+          "--code",
+          "SEC",
+          "--owner",
+          "50000000-0000-0000-0000-000000000001",
+        ],
+        captured.io,
+      ),
+    ).resolves.toBe(2);
+    expect(captured.err()).toContain("Usage: ainigma");
+    expect(captured.out()).toBe("");
+  });
+
+  it("dispatches a parsed offering create through the injected maintenance boundary", async () => {
+    const captured = recordingIo();
+    const seen: string[] = [];
+    await expect(
+      run(
+        [
+          "offering",
+          "create",
+          "--offering",
+          "test-course-a-live",
+          "--definition",
+          "test-course-a",
+          "--code",
+          "TEST-A-LIVE",
+          "--owner",
+          "50000000-0000-0000-0000-000000000001",
+        ],
+        captured.io,
+        {
+          ...emptyNpmRuntime,
+          database: async (request) => {
+            seen.push(`${request.offeringKey}:${request.status}:${request.membershipVerification}`);
+            return ok({ courseId: courseOfferingIdSchema.parse("70000000-0000-0000-0000-000000000001") });
+          },
+        },
+      ),
+    ).resolves.toBe(0);
+    expect(seen).toEqual(["test-course-a-live:published:approval_only"]);
+    const report: { readonly course_id: string } = JSON.parse(captured.out());
+    expect(report.course_id).toBe("70000000-0000-0000-0000-000000000001");
+  });
+
+  it("reports an inverted offering window as a usage error without touching the database", async () => {
+    const captured = recordingIo();
+    await expect(
+      run(
+        [
+          "offering",
+          "create",
+          "--offering",
+          "test-course-a-live",
+          "--definition",
+          "test-course-a",
+          "--code",
+          "TEST-A-LIVE",
+          "--owner",
+          "50000000-0000-0000-0000-000000000001",
+          "--starts-at",
+          "2026-12-31T00:00:00Z",
+          "--ends-at",
+          "2026-09-01T00:00:00Z",
+        ],
+        captured.io,
+      ),
+    ).resolves.toBe(2);
+    expect(captured.err()).toContain("--ends-at must be later than --starts-at");
+    expect(captured.out()).toBe("");
+  });
+
+  it("requires a maintenance connection for offering create in production", async () => {
+    const captured = recordingIo();
+    const previous = process.env["AINIGMA_DATABASE_URL"];
+    const previousFallback = process.env["DATABASE_URL"];
+    delete process.env["AINIGMA_DATABASE_URL"];
+    delete process.env["DATABASE_URL"];
+    try {
+      await expect(
+        run(
+          [
+            "offering",
+            "create",
+            "--offering",
+            "test-course-a-live",
+            "--definition",
+            "test-course-a",
+            "--code",
+            "TEST-A-LIVE",
+            "--owner",
+            "50000000-0000-0000-0000-000000000001",
+          ],
+          captured.io,
+        ),
+      ).resolves.toBe(2);
+      expect(captured.err()).toContain("AINIGMA_DATABASE_URL");
+    } finally {
+      if (previous === undefined) delete process.env["AINIGMA_DATABASE_URL"];
+      else process.env["AINIGMA_DATABASE_URL"] = previous;
+      if (previousFallback === undefined) delete process.env["DATABASE_URL"];
+      else process.env["DATABASE_URL"] = previousFallback;
+    }
   });
 });

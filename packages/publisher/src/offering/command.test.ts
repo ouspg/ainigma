@@ -1,0 +1,174 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import type { CliIo } from "../cli-library.ts";
+import {
+  offeringCreateRequestSchema,
+  type OfferingCreateRequest,
+} from "../domain/offering-create.ts";
+import { err, ok, type Result } from "../domain/result.ts";
+import type { OfferingBootstrapFailure, OfferingBootstrapOutcome } from "./bootstrap.ts";
+import { offeringBootstrapReport, runOfferingCommand } from "./command.ts";
+import { offeringDatabaseUrl, type OfferingDatabase } from "./database.ts";
+
+function recordingIo() {
+  const out: string[] = [];
+  const err: string[] = [];
+  const io: CliIo = {
+    out: (text) => out.push(text),
+    err: (text) => err.push(text),
+  };
+  return { io, out: () => out.join(""), err: () => err.join("") };
+}
+
+const request: OfferingCreateRequest = offeringCreateRequestSchema.parse({
+  offeringKey: "test-course-a-live",
+  courseDefinitionKey: "test-course-a",
+  code: "TEST-A-LIVE",
+  ownerAuthUserId: "50000000-0000-0000-0000-000000000001",
+  startsAt: null,
+  endsAt: null,
+  externalUrl: null,
+  membershipVerification: "approval_only",
+  status: "published",
+});
+
+const accepted = { kind: "offering.create", request } as const;
+
+const courseId = "70000000-0000-0000-0000-000000000001";
+
+function databaseReturning(
+  outcome: Result<OfferingBootstrapOutcome, OfferingBootstrapFailure>,
+  seen: OfferingCreateRequest[] = [],
+): OfferingDatabase {
+  return async (received) => {
+    seen.push(received);
+    return outcome;
+  };
+}
+
+function failure(code: OfferingBootstrapFailure["code"]): OfferingBootstrapFailure {
+  return { code, message: `${code} happened` };
+}
+
+describe("offering create command", () => {
+  it("passes the validated request to the maintenance boundary", async () => {
+    const captured = recordingIo();
+    const seen: OfferingCreateRequest[] = [];
+    await expect(
+      runOfferingCommand(accepted, {
+        io: captured.io,
+        environment: {},
+        database: databaseReturning(ok({ courseId }), seen),
+      }),
+    ).resolves.toBe(0);
+    expect(seen).toEqual([request]);
+  });
+
+  it("echoes the resolved offering without claiming a publisher release", async () => {
+    const captured = recordingIo();
+    await runOfferingCommand(accepted, {
+      io: captured.io,
+      environment: {},
+      database: databaseReturning(ok({ courseId })),
+    });
+    const report: Record<string, unknown> = JSON.parse(captured.out());
+    expect(report).toEqual({
+      offering_key: "test-course-a-live",
+      course_definition_key: "test-course-a",
+      course_definition_release_id: null,
+      course_id: courseId,
+      code: "TEST-A-LIVE",
+      status: "published",
+      membership_verification: "approval_only",
+      starts_at: null,
+      ends_at: null,
+      external_url: null,
+      owner_auth_user_id: "50000000-0000-0000-0000-000000000001",
+    });
+  });
+
+  it("keeps stdout parseable and points at the enrollment follow-up on stderr", async () => {
+    const captured = recordingIo();
+    await runOfferingCommand(accepted, {
+      io: captured.io,
+      environment: {},
+      database: databaseReturning(ok({ courseId })),
+    });
+    expect(captured.out()).not.toContain("approval_required");
+    expect(captured.err()).toContain("approval_required");
+    expect(captured.err()).toContain("ainigma-offering mode set --offering test-course-a-live");
+  });
+
+  it("reports a rejected request without reaching the database", async () => {
+    const captured = recordingIo();
+    let called = false;
+    await expect(
+      runOfferingCommand(
+        {
+          kind: "offering.create.invalid",
+          offeringKey: request.offeringKey,
+          failure: { code: "offering.time_window.invalid", message: "--ends-at too early" },
+        },
+        {
+          io: captured.io,
+          environment: {},
+          database: async () => {
+            called = true;
+            return ok({ courseId });
+          },
+        },
+      ),
+    ).resolves.toBe(2);
+    expect(called).toBe(false);
+    expect(captured.err()).toContain("--ends-at too early");
+    expect(captured.out()).toBe("");
+  });
+
+  it("requires a maintenance connection when no boundary is injected", async () => {
+    const captured = recordingIo();
+    await expect(
+      runOfferingCommand(accepted, { io: captured.io, environment: {}, database: undefined }),
+    ).resolves.toBe(2);
+    expect(captured.err()).toContain("AINIGMA_DATABASE_URL");
+  });
+
+  it("maps an unknown owner to a failure exit code and an actionable message", async () => {
+    const captured = recordingIo();
+    await expect(
+      runOfferingCommand(accepted, {
+        io: captured.io,
+        environment: {},
+        database: databaseReturning(err(failure("offering.owner.unknown"))),
+      }),
+    ).resolves.toBe(1);
+    expect(captured.err()).toContain("offering.owner.unknown happened");
+    expect(captured.out()).toBe("");
+  });
+});
+
+describe("offering database configuration", () => {
+  it("prefers the publisher URL over the shared fallback", () => {
+    expect(
+      offeringDatabaseUrl({ AINIGMA_DATABASE_URL: "postgres://a", DATABASE_URL: "postgres://b" }),
+    ).toEqual(ok("postgres://a"));
+  });
+
+  it("returns a value rather than throwing when the environment is unset", () => {
+    const result = offeringDatabaseUrl({});
+    expect(result.ok).toBe(false);
+    expect(result.ok ? "" : result.error.code).toBe("offering.database.not_configured");
+  });
+
+  it("rejects a blank URL", () => {
+    expect(offeringDatabaseUrl({ DATABASE_URL: "   " }).ok).toBe(false);
+  });
+});
+
+describe("offering bootstrap report", () => {
+  it("carries the branded course id through to the report", () => {
+    expect(offeringBootstrapReport({ courseId }, accepted)).toMatchObject({
+      course_id: courseId,
+      course_definition_release_id: null,
+    });
+  });
+});

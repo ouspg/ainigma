@@ -1,5 +1,6 @@
 import type { CheckCommand } from "./check-command.ts";
 import type { DependencyCommand } from "./dependency-update.ts";
+import type { OfferingCreateCommand } from "./offering-create.ts";
 
 export const staticCommands = {
   courseBuild: { kind: "course.build" },
@@ -11,4 +12,8 @@ export const staticCommands = {
 
 type StaticCommand = (typeof staticCommands)[keyof typeof staticCommands];
 
-export type AinigmaCommand = CheckCommand | DependencyCommand | StaticCommand;
+export type AinigmaCommand =
+  | CheckCommand
+  | DependencyCommand
+  | OfferingCreateCommand
+  | StaticCommand;

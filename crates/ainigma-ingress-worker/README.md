@@ -2,7 +2,7 @@
 
 Bounded plaintext challenge ingress for Ainigma. PostgreSQL authorizes and
 reserves every connection; the ingress opens only the registered local Unix
-socket and forwards bytes after the VM worker independently claims the session
+socket and forwards bytes after the sandbox worker independently claims the session
 and replies `READY`.
 
 The public listener accepts either `AINIGMA/1 <ticket>` or authenticated HTTP

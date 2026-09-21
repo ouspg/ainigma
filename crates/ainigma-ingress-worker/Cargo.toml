@@ -13,7 +13,7 @@ base64.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 sqlx = { version = "0.9.0", default-features = false, features = [
   "json",
   "postgres",

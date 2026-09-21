@@ -6,6 +6,7 @@ import { defineProgram } from "@optique/core/program";
 import packageMetadata from "../package.json" with { type: "json" };
 import { checkCommandParser } from "./commands/check.ts";
 import { dependencyCheckCommandParser, dependencyUpdateCommandParser } from "./commands/deps.ts";
+import { offeringCreateCommandParser } from "./commands/offering.ts";
 import { staticCommands } from "./domain/command.ts";
 
 const courseParser = command(
@@ -28,8 +29,17 @@ const courseParser = command(
   { brief: message`Validate, build, diff, test, and publish course releases.` },
 );
 
+const offeringParser = command(
+  "offering",
+  command("create", offeringCreateCommandParser, {
+    brief: message`Create an offering and its initial owner.`,
+  }),
+  { brief: message`Create operational course offerings.` },
+);
+
 const parser = or(
   courseParser,
+  offeringParser,
   command(
     "deps",
     or(

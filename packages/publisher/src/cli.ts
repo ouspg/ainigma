@@ -1,4 +1,3 @@
-import { runSync } from "@optique/run";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
@@ -10,40 +9,36 @@ import {
   type PlannedDependencyUpdate,
   type ProcessExecutor,
 } from "./domain/dependency-update.ts";
+import { runOfferingCommand } from "./offering/command.ts";
+import type { OfferingDatabase } from "./offering/database.ts";
 import { packageVersion, program } from "./program.ts";
 import type { CommandReporter } from "./reporting/command-reporter.ts";
 import { commandLogger, silentLogger, type DebugLogger } from "./reporting/logger.ts";
 import { terminalStyle, type TerminalStyle } from "./reporting/terminal-style.ts";
+import {
+  defaultCliIo,
+  exitCode,
+  CliExit,
+  renderLine,
+  runCliProgram,
+  type CliIo,
+} from "./cli-library.ts";
 
-export type CliIo = {
-  readonly out: (text: string) => void;
-  readonly err: (text: string) => void;
-};
+export type { CliIo } from "./cli-library.ts";
 
 type MajorUpdateConfirmer = (update: PlannedDependencyUpdate) => Promise<boolean>;
 export type CliRuntime = {
   readonly executor: ProcessExecutor;
   readonly logger?: DebugLogger;
   readonly confirmMajorUpdate?: MajorUpdateConfirmer;
+  /** Injected maintenance database boundary; resolved from the environment when absent. */
+  readonly database?: OfferingDatabase;
 };
-type Runtime = Required<CliRuntime>;
+type Runtime = Required<Omit<CliRuntime, "database">> & {
+  readonly database: OfferingDatabase | undefined;
+};
 
-const exitCode = { success: 0, failure: 1, usage: 2 } as const;
 const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
-const defaultIo: CliIo = {
-  out: (text) => process.stdout.write(text),
-  err: (text) => process.stderr.write(text),
-};
-const renderLine = (write: (text: string) => void, text: string): void => write(`${text}\n`);
-
-class CliExit extends Error {
-  public readonly code: number;
-
-  public constructor(code: number) {
-    super(`CLI exited with code ${code}.`);
-    this.code = code;
-  }
-}
 
 function humanCommandReporter(io: CliIo, style: TerminalStyle): CommandReporter {
   const duration = (milliseconds: number): string => `${(milliseconds / 1_000).toFixed(1)}s`;
@@ -95,6 +90,7 @@ function runtimeFor(command: AinigmaCommand, runtime: CliRuntime | undefined, io
       executor: runtime.executor,
       logger: runtime.logger ?? silentLogger,
       confirmMajorUpdate: runtime.confirmMajorUpdate ?? confirmMajorUpdate,
+      database: runtime.database,
     };
   }
   const level =
@@ -107,7 +103,12 @@ function runtimeFor(command: AinigmaCommand, runtime: CliRuntime | undefined, io
     throw new CliExit(exitCode.usage);
   }
   const logger = commandLogger(level ?? parsedLevel?.data);
-  return { executor: processExecutor(repositoryRoot, logger), logger, confirmMajorUpdate };
+  return {
+    executor: processExecutor(repositoryRoot, logger),
+    logger,
+    confirmMajorUpdate,
+    database: undefined,
+  };
 }
 
 function assertNever(value: never): never {
@@ -132,6 +133,13 @@ async function execute(
       confirmMajorUpdate: runtime.confirmMajorUpdate,
     });
   }
+  if (command.kind === "offering.create" || command.kind === "offering.create.invalid") {
+    return runOfferingCommand(command, {
+      io,
+      environment: process.env,
+      database: runtime.database,
+    });
+  }
   switch (command.kind) {
     case "check": {
       const source = command.input.kind === "file" ? command.input.path : "stdin";
@@ -152,17 +160,11 @@ async function execute(
 
 export async function run(
   argv: readonly string[],
-  io: CliIo = defaultIo,
+  io: CliIo = defaultCliIo,
   providedRuntime?: CliRuntime,
 ): Promise<number> {
   try {
-    const command = runSync(program, {
-      args: argv,
-      stdout: (text) => renderLine(io.out, text),
-      stderr: (text) => renderLine(io.err, text),
-      onExit: (code): never => {
-        throw new CliExit(code);
-      },
+    const command = runCliProgram(program, argv, io, {
       colors: false,
       help: "both",
       version: packageVersion,

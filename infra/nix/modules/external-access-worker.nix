@@ -2,7 +2,7 @@
   config,
   lib,
   pkgs,
-  workerPackageSet,
+  externalAccessWorkerPackageSet,
   ...
 }:
 let
@@ -14,13 +14,13 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = workerPackageSet.worker;
+      default = externalAccessWorkerPackageSet.package;
       description = "The external access worker package to execute.";
     };
 
     entrypoint = lib.mkOption {
       type = lib.types.package;
-      default = workerPackageSet.entrypointFor cfg.package;
+      default = externalAccessWorkerPackageSet.entrypointFor cfg.package;
       description = "The SOPS-aware worker entrypoint.";
     };
 

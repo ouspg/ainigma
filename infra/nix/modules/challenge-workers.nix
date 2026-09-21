@@ -1,0 +1,402 @@
+{
+  config,
+  lib,
+  pkgs,
+  ingressWorkerPackage ? null,
+  sandboxWorkerPackage ? null,
+  ...
+}:
+let
+  cfg = config.ainigma.challengeWorkers;
+  challengePort = 31337;
+  socketDirectory = builtins.dirOf cfg.workerSocketPath;
+  artifactDirectory = "/var/lib/ainigma-sandbox-worker/artifacts";
+  podmanContainersConf = pkgs.writeText "ainigma-podman-containers.conf" ''
+    [engine]
+    cgroup_manager = "cgroupfs"
+    events_logger = "file"
+    runtime = "crun"
+  '';
+  workerPreflight = pkgs.writeShellScript "ainigma-sandbox-worker-preflight" ''
+    set -eu
+    ${if cfg.runtime == "smolvm" then ''
+      if [ ! -c /dev/kvm ] || [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+        echo "the SmolVM backend requires readable and writable /dev/kvm" >&2
+        exit 1
+      fi
+    '' else ''
+      if [ "$(podman --remote=false info --format '{{.Host.Security.Rootless}}')" != true ]; then
+        echo "the Podman backend must run rootless" >&2
+        exit 1
+      fi
+      if [ "$(stat -fc %T /sys/fs/cgroup)" != cgroup2fs ]; then
+        echo "the Podman backend requires cgroup v2 resource enforcement" >&2
+        exit 1
+      fi
+      podman --remote=false unshare true
+    ''}
+    ${lib.optionalString cfg.localTarArtifacts ''
+      if [ ! -d ${artifactDirectory} ]; then
+        echo "local artifact directory ${artifactDirectory} is absent" >&2
+        exit 1
+      fi
+    ''}
+  '';
+in
+{
+  options.ainigma.challengeWorkers = {
+    enable = lib.mkEnableOption "the colocated Ainigma sandbox and challenge ingress workers";
+    admissionEnabled = lib.mkEnableOption "new public challenge admissions";
+
+    ingressPackage = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = ingressWorkerPackage;
+      description = "The ainigma-ingress-worker package.";
+    };
+    sandboxWorkerPackage = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = sandboxWorkerPackage;
+      description = "The ainigma-sandbox-worker package.";
+    };
+    runtime = lib.mkOption {
+      type = lib.types.enum [ "smolvm" "podman" ];
+      default = "podman";
+      description = "Process-wide sandbox runtime; a state directory never mixes runtimes.";
+    };
+    isolationProfile = lib.mkOption {
+      type = lib.types.enum [ "standard" "setuid-exercise" ];
+      default = "standard";
+      description = ''
+        Trusted Podman isolation profile. setuid-exercise omits only
+        no-new-privileges so the intended setuid challenge path can work.
+      '';
+    };
+    ingressSopsFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      description = "Host-recipient SOPS file containing AINIGMA_INGRESS_DATABASE_URL.";
+    };
+    sandboxWorkerSopsFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      description = "Host-recipient SOPS file containing AINIGMA_SANDBOX_WORKER_DATABASE_URL.";
+    };
+    publicHost = lib.mkOption {
+      type = lib.types.str;
+      default = "challenge.staging.ainigma.ouspg.org";
+      description = "Public challenge host stored in sandbox connection descriptors.";
+    };
+    ingressListenPort = lib.mkOption {
+      type = lib.types.port;
+      default = challengePort;
+      description = ''
+        Worker-host TCP port used by ingress. This differs from the public port
+        only in the single-host Compose topology where Nginx owns 31337.
+      '';
+    };
+    workerSocketPath = lib.mkOption {
+      type = lib.types.str;
+      default = "/run/ainigma-challenge/worker.sock";
+      description = "Protected local ingress-to-sandbox-worker Unix socket.";
+    };
+    ingressUid = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 620;
+      description = "Stable UID registered as the ingress peer identity.";
+    };
+    sandboxWorkerUid = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 621;
+      description = "Stable UID registered as the worker endpoint peer identity.";
+    };
+    portRangeStart = lib.mkOption {
+      type = lib.types.port;
+      default = 40000;
+      description = "First worker-owned sandbox loopback port.";
+    };
+    portRangeSize = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 100;
+      description = "Size of this worker's disjoint sandbox loopback port range.";
+    };
+    maxSessions = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 1024;
+      description = "Bound applied independently by each colocated relay.";
+    };
+    maxSandboxes = lib.mkOption {
+      type = lib.types.ints.between 1 65535;
+      default = 2;
+      description = "Maximum concurrently reserved sandboxes on this host.";
+    };
+    sandboxCpus = lib.mkOption {
+      type = lib.types.ints.between 1 16;
+      default = 1;
+      description = "Fixed CPU count for each admitted sandbox.";
+    };
+    sandboxMemoryMiB = lib.mkOption {
+      type = lib.types.ints.between 64 65536;
+      default = 512;
+      description = "Fixed memory allocation for each admitted sandbox.";
+    };
+    sandboxStorageGiB = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 2;
+      description = "Fixed persistent storage reservation for each admitted sandbox.";
+    };
+    sandboxOverlayGiB = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 2;
+      description = "Fixed writable overlay reservation for each admitted sandbox.";
+    };
+    totalSandboxCpus = lib.mkOption {
+      type = lib.types.ints.between 1 255;
+      default = 2;
+      description = "Host CPU budget available to all managed sandboxes.";
+    };
+    totalSandboxMemoryMiB = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 1024;
+      description = "Host memory budget available to all managed sandboxes, after host headroom.";
+    };
+    totalSandboxStorageGiB = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 8;
+      description = "Host disk budget available to all managed sandbox storage and overlays.";
+    };
+    localTarArtifacts = lib.mkEnableOption ''
+      digest-checked file:// artifacts below ${artifactDirectory} for the Linux pilot
+    '';
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = cfg.ingressPackage != null;
+        message = "ainigma.challengeWorkers.ingressPackage is required";
+      }
+      {
+        assertion = cfg.sandboxWorkerPackage != null;
+        message = "ainigma.challengeWorkers.sandboxWorkerPackage is required";
+      }
+      {
+        assertion = cfg.ingressSopsFile != null;
+        message = "ainigma.challengeWorkers.ingressSopsFile is required";
+      }
+      {
+        assertion = cfg.sandboxWorkerSopsFile != null;
+        message = "ainigma.challengeWorkers.sandboxWorkerSopsFile is required";
+      }
+      {
+        assertion = cfg.portRangeStart + cfg.portRangeSize - 1 <= 65535;
+        message = "ainigma.challengeWorkers sandbox port range must fit within TCP ports";
+      }
+      {
+        assertion = cfg.portRangeSize >= cfg.maxSandboxes;
+        message = "ainigma.challengeWorkers.portRangeSize must cover maxSandboxes";
+      }
+      {
+        assertion = cfg.sandboxCpus * cfg.maxSandboxes <= cfg.totalSandboxCpus;
+        message = "ainigma.challengeWorkers totalSandboxCpus must cover maxSandboxes at the fixed sandbox profile";
+      }
+      {
+        assertion = cfg.sandboxMemoryMiB * cfg.maxSandboxes <= cfg.totalSandboxMemoryMiB;
+        message = "ainigma.challengeWorkers totalSandboxMemoryMiB must cover maxSandboxes at the fixed sandbox profile";
+      }
+      {
+        assertion = (cfg.sandboxStorageGiB + cfg.sandboxOverlayGiB) * cfg.maxSandboxes <= cfg.totalSandboxStorageGiB;
+        message = "ainigma.challengeWorkers totalSandboxStorageGiB must cover maxSandboxes at the fixed sandbox profile";
+      }
+      {
+        assertion = lib.hasPrefix "/run/" cfg.workerSocketPath;
+        message = "ainigma.challengeWorkers.workerSocketPath must be below /run";
+      }
+      {
+        assertion = config.networking.firewall.enable;
+        message = "ainigma.challengeWorkers requires the NixOS firewall";
+      }
+    ];
+
+    users.groups.ainigma-challenge = { };
+    users.users.ainigma-ingress = {
+      isSystemUser = true;
+      uid = cfg.ingressUid;
+      group = "ainigma-challenge";
+    };
+    users.users.ainigma-sandbox-worker = {
+      isSystemUser = true;
+      uid = cfg.sandboxWorkerUid;
+      group = "ainigma-challenge";
+      home = "/var/lib/ainigma-sandbox-worker";
+      extraGroups = lib.optional (cfg.runtime == "smolvm") "kvm";
+      subUidRanges = lib.optionals (cfg.runtime == "podman") [
+        {
+          startUid = 200000;
+          count = cfg.maxSandboxes * 65536;
+        }
+      ];
+      subGidRanges = lib.optionals (cfg.runtime == "podman") [
+        {
+          startGid = 200000;
+          count = cfg.maxSandboxes * 65536;
+        }
+      ];
+    };
+
+    virtualisation.podman.enable = cfg.runtime == "podman";
+    security.apparmor.enable = cfg.runtime == "podman";
+
+    systemd.tmpfiles.rules = [
+      "d ${socketDirectory} 0750 ainigma-sandbox-worker ainigma-challenge -"
+    ] ++ lib.optional cfg.localTarArtifacts
+      "d ${artifactDirectory} 0700 ainigma-sandbox-worker ainigma-challenge -";
+
+    sops.secrets.ainigma-ingress-database-url = {
+      sopsFile = cfg.ingressSopsFile;
+      key = "AINIGMA_INGRESS_DATABASE_URL";
+      owner = "ainigma-ingress";
+      group = "ainigma-challenge";
+      mode = "0400";
+    };
+    sops.secrets.ainigma-sandbox-worker-database-url = {
+      sopsFile = cfg.sandboxWorkerSopsFile;
+      key = "AINIGMA_SANDBOX_WORKER_DATABASE_URL";
+      owner = "ainigma-sandbox-worker";
+      group = "ainigma-challenge";
+      mode = "0400";
+    };
+    sops.templates."ainigma-ingress.env" = {
+      owner = "ainigma-ingress";
+      group = "ainigma-challenge";
+      mode = "0400";
+      content = ''
+        AINIGMA_INGRESS_DATABASE_URL=${config.sops.placeholder."ainigma-ingress-database-url"}
+      '';
+    };
+    sops.templates."ainigma-sandbox-worker.env" = {
+      owner = "ainigma-sandbox-worker";
+      group = "ainigma-challenge";
+      mode = "0400";
+      content = ''
+        AINIGMA_SANDBOX_WORKER_DATABASE_URL=${config.sops.placeholder."ainigma-sandbox-worker-database-url"}
+      '';
+    };
+
+    systemd.services.ainigma-sandbox-worker = {
+      description = "Ainigma offering-scoped sandbox worker";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
+      environment = {
+        AINIGMA_SANDBOX_INGRESS_HOST = cfg.publicHost;
+        AINIGMA_SANDBOX_INGRESS_PORT = toString challengePort;
+        AINIGMA_SANDBOX_GUEST_PORT = toString challengePort;
+        AINIGMA_SANDBOX_CHALLENGE_SOCKET = cfg.workerSocketPath;
+        AINIGMA_SANDBOX_EXPECTED_INGRESS_UID = toString cfg.ingressUid;
+        AINIGMA_SANDBOX_MAX_INGRESS_SESSIONS = toString cfg.maxSessions;
+        AINIGMA_SANDBOX_MAX_INFLIGHT_PROVISIONS = toString cfg.maxSandboxes;
+        AINIGMA_SANDBOX_MAX_SANDBOXES = toString cfg.maxSandboxes;
+        AINIGMA_SANDBOX_MAX_CPUS = toString cfg.sandboxCpus;
+        AINIGMA_SANDBOX_MAX_MEMORY_MIB = toString cfg.sandboxMemoryMiB;
+        AINIGMA_SANDBOX_MAX_STORAGE_GIB = toString (cfg.sandboxStorageGiB + cfg.sandboxOverlayGiB);
+        AINIGMA_SANDBOX_TOTAL_CPUS = toString cfg.totalSandboxCpus;
+        AINIGMA_SANDBOX_TOTAL_MEMORY_MIB = toString cfg.totalSandboxMemoryMiB;
+        AINIGMA_SANDBOX_TOTAL_STORAGE_GIB = toString cfg.totalSandboxStorageGiB;
+        AINIGMA_SANDBOX_CPUS = toString cfg.sandboxCpus;
+        AINIGMA_SANDBOX_MEMORY_MIB = toString cfg.sandboxMemoryMiB;
+        AINIGMA_SANDBOX_STORAGE_GIB = toString cfg.sandboxStorageGiB;
+        AINIGMA_SANDBOX_OVERLAY_GIB = toString cfg.sandboxOverlayGiB;
+        AINIGMA_SANDBOX_PORT_RANGE_START = toString cfg.portRangeStart;
+        AINIGMA_SANDBOX_PORT_RANGE_SIZE = toString cfg.portRangeSize;
+        AINIGMA_SANDBOX_RUNTIME = cfg.runtime;
+        AINIGMA_SANDBOX_ISOLATION_PROFILE = cfg.isolationProfile;
+        AINIGMA_SANDBOX_STATE_DIR = "/var/lib/ainigma-sandbox-worker";
+        HOME = "/var/lib/ainigma-sandbox-worker";
+        XDG_RUNTIME_DIR = "/run/ainigma-sandbox-worker";
+        CONTAINERS_CONF = podmanContainersConf;
+        SMOLVM_DATA_DIR = "/var/lib/ainigma-sandbox-worker";
+        RUST_LOG = "info";
+      } // lib.optionalAttrs cfg.localTarArtifacts {
+        AINIGMA_SANDBOX_ARTIFACT_ROOT = artifactDirectory;
+      };
+      serviceConfig = {
+        ExecStart = "${cfg.sandboxWorkerPackage}/bin/ainigma-sandbox-worker";
+        ExecStartPre = workerPreflight;
+        EnvironmentFile = config.sops.templates."ainigma-sandbox-worker.env".path;
+        User = "ainigma-sandbox-worker";
+        Group = "ainigma-challenge";
+        SupplementaryGroups = lib.optional (cfg.runtime == "smolvm") "kvm";
+        StateDirectory = "ainigma-sandbox-worker";
+        StateDirectoryMode = "0700";
+        RuntimeDirectory = "ainigma-sandbox-worker";
+        RuntimeDirectoryMode = "0700";
+        Delegate = cfg.runtime == "podman";
+        Restart = "on-failure";
+        RestartSec = "15s";
+        TimeoutStopSec = "45s";
+        LimitNOFILE = 16384;
+        # Rootless Podman needs the narrowly-scoped setuid newuidmap/newgidmap
+        # helpers to install subordinate-ID mappings. Containers still get
+        # their own no-new-privileges policy from the selected profile.
+        NoNewPrivileges = cfg.runtime != "podman";
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        ReadWritePaths = [
+          "/var/lib/ainigma-sandbox-worker"
+          socketDirectory
+        ];
+        RestrictRealtime = true;
+        RestrictSUIDSGID = cfg.runtime != "podman";
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        # VMM/conmon children deliberately survive an ordinary worker restart
+        # and are re-adopted from the durable manifest.
+        KillMode = "process";
+        UMask = "0007";
+      };
+    };
+
+    systemd.services.ainigma-ingress-worker = lib.mkIf cfg.admissionEnabled {
+      description = "Ainigma bounded challenge ingress";
+      wantedBy = [ "multi-user.target" ];
+      requires = [ "ainigma-sandbox-worker.service" ];
+      after = [
+        "network-online.target"
+        "ainigma-sandbox-worker.service"
+      ];
+      wants = [ "network-online.target" ];
+      environment = {
+        AINIGMA_INGRESS_LISTEN = "0.0.0.0:${toString cfg.ingressListenPort}";
+        AINIGMA_INGRESS_PUBLIC_AUTHORITY = "${cfg.publicHost}:${toString challengePort}";
+        AINIGMA_INGRESS_MAX_SESSIONS = toString cfg.maxSessions;
+        RUST_LOG = "info";
+      };
+      serviceConfig = {
+        ExecStart = "${cfg.ingressPackage}/bin/ainigma-ingress-worker";
+        EnvironmentFile = config.sops.templates."ainigma-ingress.env".path;
+        User = "ainigma-ingress";
+        Group = "ainigma-challenge";
+        Restart = "on-failure";
+        RestartSec = "5s";
+        TimeoutStopSec = "45s";
+        LimitNOFILE = 8192;
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        UMask = "0077";
+      };
+    };
+
+    networking.firewall.allowedTCPPorts = lib.optional cfg.admissionEnabled cfg.ingressListenPort;
+  };
+}

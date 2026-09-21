@@ -9,7 +9,7 @@
     gc = {
       automatic = true;
       dates = "Sun 03:15";
-      options = "--delete-older-than 30d";
+      options = "--delete-older-than 7d";
     };
 
     optimise = {

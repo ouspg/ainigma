@@ -1,7 +1,9 @@
 {
   pkgs,
   src,
+  smolvm,
 }:
+assert pkgs.stdenv.hostPlatform.isLinux;
 let
   name = "ainigma-external-access-worker";
   rustPlatform = pkgs.rustPlatform // {
@@ -19,7 +21,7 @@ let
       lockFile = "${src}/Cargo.lock";
       outputHashes = {
         # All SmolVM workspace crates resolve from this Git revision.
-        "smolvm-1.16.1" = "sha256-1iLHpN1lBSyfRFtcbdLB3ueJQVFE7lk05/lN0yd2gKQ=";
+        "smolvm-${smolvm.version}" = smolvm.cargoHash;
       };
     };
     cargoBuildFlags = [
@@ -56,6 +58,13 @@ let
       '';
     };
   entrypoint = entrypointFor worker;
+  runtime = pkgs.symlinkJoin {
+    name = "${name}-runtime";
+    paths = [
+      worker
+      pkgs.cacert
+    ];
+  };
   image = pkgs.dockerTools.buildLayeredImage {
     inherit name;
     tag = "latest";
@@ -79,10 +88,11 @@ let
   };
 in
 {
+  package = worker;
   inherit
-    worker
     entrypoint
     entrypointFor
     image
+    runtime
     ;
 }

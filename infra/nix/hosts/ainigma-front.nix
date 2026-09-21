@@ -29,6 +29,9 @@ in
 
     stagingBasicAuthFile = config.sops.secrets.front-basic-auth.path;
     supabaseUpstream = "${deployment.dataPrivateIpv4}:8000";
+    # Enable only after schema/backfills, worker registrations, protected
+    # sockets, and one offering have passed the rollout checks.
+    challengeIngressEnabled = false;
     workerIngressUpstream = "${deployment.workerPrivateIpv4}:31337";
   };
 }

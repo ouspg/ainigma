@@ -134,8 +134,13 @@ fn process_multiple_flags(flags: Vec<Flag>, separator: &str) -> Vec<Answer> {
                 let encased_combined_answer = encase_each_flag(&perm_flags, separator); // Pass as a slice
                 let combined_answer = join_flags(&perm_flags, separator); // Pass as a slice
 
-                // Calculate points based on the number of flags
-                let points = ((r as f64 / total_flags as f64) * 100.0).round() as i8;
+                // Moodle expects an integer percentage. Round the exact ratio
+                // with integer arithmetic so binary floating point cannot
+                // perturb values such as one third.
+                let numerator = (r as u128) * 100;
+                let denominator = total_flags as u128;
+                let points = i8::try_from((numerator + denominator / 2) / denominator)
+                    .expect("a percentage between 0 and 100 fits in i8");
 
                 answers.push(Answer::new(
                     points,

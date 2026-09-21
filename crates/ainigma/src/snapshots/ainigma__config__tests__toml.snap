@@ -1,5 +1,5 @@
 ---
-source: src/config.rs
+source: crates/ainigma/src/config.rs
 expression: result
 ---
 ModuleConfiguration {
@@ -14,7 +14,10 @@ ModuleConfiguration {
                     id: "task001",
                     name: "Challenge 1",
                     description: "Exploit few buffer overflow vulnerabilities",
-                    points: 1.0,
+                    points: ExactFraction {
+                        numerator: 1,
+                        denominator: 1,
+                    },
                     stages: [
                         TaskElement {
                             id: Some(
@@ -109,7 +112,10 @@ ModuleConfiguration {
                     id: "task002",
                     name: "Challenge 2",
                     description: "Previous exploit was trivial. Try harder.",
-                    points: 2.0,
+                    points: ExactFraction {
+                        numerator: 2,
+                        denominator: 1,
+                    },
                     stages: [
                         TaskElement {
                             id: None,
@@ -163,7 +169,10 @@ ModuleConfiguration {
                     id: "task003",
                     name: "SQL Injection Attack",
                     description: "Perform a SQL injection attack on a vulnerable web application",
-                    points: 1.0,
+                    points: ExactFraction {
+                        numerator: 1,
+                        denominator: 1,
+                    },
                     stages: [
                         TaskElement {
                             id: None,
@@ -206,7 +215,10 @@ ModuleConfiguration {
                     id: "task004",
                     name: "Network Packet Analysis",
                     description: "Analyze network packets to identify a security breach",
-                    points: 1.0,
+                    points: ExactFraction {
+                        numerator: 1,
+                        denominator: 1,
+                    },
                     stages: [
                         TaskElement {
                             id: None,
@@ -249,7 +261,10 @@ ModuleConfiguration {
                     id: "task005",
                     name: "Challenge 5",
                     description: "Previous exploit was trivial. Try harder.",
-                    points: 2.0,
+                    points: ExactFraction {
+                        numerator: 2,
+                        denominator: 1,
+                    },
                     stages: [
                         TaskElement {
                             id: None,

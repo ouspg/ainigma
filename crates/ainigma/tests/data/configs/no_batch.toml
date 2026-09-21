@@ -11,7 +11,7 @@ name = "Standards everywhere"
 id = "task002"
 name = "How does this standard work?"
 # description = "Find the flag."
-points = 1.0
+points = 1
 # Just one flag for the task
 stages = [{ id = "task0021", name = "problem", weight = 1, flag = { kind = "user_derived" } }]
 

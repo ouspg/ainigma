@@ -17,6 +17,8 @@ const DEFAULT_BUILD_TIMEOUT: u32 = 300;
 const DEFAULT_FILE_EXPIRATION: u32 = 31;
 const DEFAULT_LINK_EXPIRATION: u32 = 7;
 const DEFAULT_RANDOM_FLAG_LENGTH: u8 = 32;
+const MAX_SCORE_COMPONENT: u32 = 1_000_000_000;
+const MAX_STAGE_WEIGHT: u32 = 1_000_000;
 
 pub const DEFAULT_FLAGS_FILENAME: &str = "flags.json";
 pub const DEFAULT_BUILD_MANIFEST: &str = "build-manifest.json";
@@ -123,7 +125,7 @@ pub struct Task {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    pub points: f32,
+    pub points: ExactFraction,
     pub stages: Vec<TaskElement>,
     pub build: BuildConfig,
     pub batch: Option<BatchConfig>,
@@ -134,7 +136,7 @@ impl Task {
         id: String,
         name: String,
         description: String,
-        points: f32,
+        points: ExactFraction,
         stages: Vec<TaskElement>,
         build: BuildConfig,
         batch: Option<BatchConfig>,
@@ -167,6 +169,99 @@ impl Task {
             task_ids
         }
     }
+}
+
+#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+pub struct ExactFraction {
+    pub numerator: u32,
+    pub denominator: u32,
+}
+
+impl ExactFraction {
+    pub fn new(numerator: u32, denominator: u32) -> Result<Self, String> {
+        if numerator > MAX_SCORE_COMPONENT {
+            return Err(format!(
+                "fraction numerator must be at most {MAX_SCORE_COMPONENT}"
+            ));
+        }
+        if denominator == 0 || denominator > MAX_SCORE_COMPONENT {
+            return Err(format!(
+                "fraction denominator must be between 1 and {MAX_SCORE_COMPONENT}"
+            ));
+        }
+
+        let divisor = gcd(numerator, denominator);
+        Ok(Self {
+            numerator: numerator / divisor,
+            denominator: denominator / divisor,
+        })
+    }
+}
+
+impl std::fmt::Display for ExactFraction {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.denominator == 1 {
+            write!(formatter, "{}", self.numerator)
+        } else {
+            write!(formatter, "{}/{}", self.numerator, self.denominator)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ExactFraction {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum ExactFractionInput {
+            Integer(u32),
+            Fraction(String),
+            Components { numerator: u32, denominator: u32 },
+        }
+
+        let (numerator, denominator) = match ExactFractionInput::deserialize(deserializer)? {
+            ExactFractionInput::Integer(numerator) => (numerator, 1),
+            ExactFractionInput::Components {
+                numerator,
+                denominator,
+            } => (numerator, denominator),
+            ExactFractionInput::Fraction(value) => {
+                if value.trim() != value {
+                    return Err(serde::de::Error::custom(
+                        "fraction must not contain surrounding whitespace",
+                    ));
+                }
+                let Some((numerator, denominator)) = value.split_once('/') else {
+                    return Err(serde::de::Error::custom(
+                        "fraction must use the form numerator/denominator",
+                    ));
+                };
+                if denominator.contains('/') {
+                    return Err(serde::de::Error::custom(
+                        "fraction must contain exactly one slash",
+                    ));
+                }
+                let numerator = numerator.parse::<u32>().map_err(serde::de::Error::custom)?;
+                let denominator = denominator
+                    .parse::<u32>()
+                    .map_err(serde::de::Error::custom)?;
+                (numerator, denominator)
+            }
+        };
+
+        Self::new(numerator, denominator).map_err(serde::de::Error::custom)
+    }
+}
+
+const fn gcd(mut left: u32, mut right: u32) -> u32 {
+    while right != 0 {
+        let remainder = left % right;
+        left = right;
+        right = remainder;
+    }
+    if left == 0 { 1 } else { left }
 }
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[non_exhaustive]
@@ -245,7 +340,7 @@ pub struct TaskElement {
     pub name: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
-    pub weight: Option<u8>,
+    pub weight: Option<u32>,
     pub flag: FlagVariant,
 }
 
@@ -254,7 +349,7 @@ impl TaskElement {
         id: Option<String>,
         name: Option<String>,
         description: Option<String>,
-        weight: Option<u8>,
+        weight: Option<u32>,
         flag: FlagVariant,
     ) -> TaskElement {
         TaskElement {
@@ -616,9 +711,6 @@ pub fn check_task(task: &Task) -> Result<bool, ConfigError> {
     if task.name.is_empty() {
         return Err(ConfigError::TaskNameError);
     }
-    if task.points.is_sign_negative() {
-        return Err(ConfigError::TaskPointError);
-    }
     if task.stages.is_empty() {
         return Err(ConfigError::StageError("Empty stage"));
     }
@@ -636,6 +728,11 @@ pub fn check_task(task: &Task) -> Result<bool, ConfigError> {
                         "Stage ID must be prefixed with task ID",
                     ));
                 }
+            }
+            if not_valid_stage_weight(part.weight) {
+                return Err(ConfigError::StageError(
+                    "Each stage must have a positive bounded weight",
+                ));
             }
         } else if part.id.is_some() {
             // Single element in parts, id must be none
@@ -678,6 +775,10 @@ pub fn check_task(task: &Task) -> Result<bool, ConfigError> {
     }
 
     Ok(true)
+}
+
+fn not_valid_stage_weight(weight: Option<u32>) -> bool {
+    !matches!(weight, Some(1..=MAX_STAGE_WEIGHT))
 }
 //TODO: Add warnings for unspecified fields
 pub fn read_check_toml(filepath: &OsStr) -> Result<ModuleConfiguration, ConfigError> {
@@ -738,8 +839,32 @@ pub async fn read_toml(filepath: PathBuf) -> Result<ModuleConfiguration, ConfigE
 #[cfg(test)]
 mod tests {
     use insta::assert_debug_snapshot;
+    use serde::Deserialize;
 
-    use super::{Deployment, ModuleConfiguration};
+    use super::{Deployment, ExactFraction, ModuleConfiguration};
+
+    #[derive(Deserialize)]
+    struct ExactFractionFixture {
+        points: ExactFraction,
+    }
+
+    #[test]
+    fn exact_fraction_accepts_integer_string_and_components() {
+        let integer: ExactFractionFixture = toml::from_str("points = 2").unwrap();
+        let fraction: ExactFractionFixture = toml::from_str("points = \"2/6\"").unwrap();
+        let components: ExactFractionFixture =
+            toml::from_str("points = { numerator = 3, denominator = 9 }").unwrap();
+
+        assert_eq!(integer.points, ExactFraction::new(2, 1).unwrap());
+        assert_eq!(fraction.points, ExactFraction::new(1, 3).unwrap());
+        assert_eq!(components.points, ExactFraction::new(1, 3).unwrap());
+    }
+
+    #[test]
+    fn exact_fraction_rejects_float_and_zero_denominator() {
+        assert!(toml::from_str::<ExactFractionFixture>("points = 0.33").is_err());
+        assert!(toml::from_str::<ExactFractionFixture>("points = \"1/0\"").is_err());
+    }
 
     #[test]
     fn test_toml() {

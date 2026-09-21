@@ -9,7 +9,7 @@ name = "Container security"
 [[categories.tasks]]
 id = "task002"
 name = "How does OCI standard work?"
-points = 1.0
+points = 1
 # Just one flag for the tsk
 stages = [
   { id = "task0021", name = "Jupyter problem", weight = 1, flag = { kind = "pure_random" } },

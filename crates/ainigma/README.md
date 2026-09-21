@@ -32,10 +32,10 @@ it with:
 
 ```sh
 export DATABASE_URL='postgres://postgres:postgres@127.0.0.1:54322/postgres'
-npm run sqlx:prepare
+vp run sqlx:prepare
 ```
 
-CI can verify that the checked metadata still matches the queries with `npm run sqlx:check`.
+CI can verify that the checked metadata still matches the queries with `vp run sqlx:check`.
 
 After an access request is approved, `poll` automatically invites the verified GitHub identity.
 Polling first adopts a matching manually sent email invitation; otherwise it invites by the stable
@@ -88,9 +88,9 @@ later; they are not required for this workflow.
 - `Module`: Structure for the module/course containing Uuid and name
 - `Categories`: Logical sections of the course (e.g. “Week 1” or “Basics”)
 - `Tasks`: Each Task belongs to a category and consists of:
-  - `id`, `name`, `description`, `points` — basic task metadata.
+  - `id`, `name`, `description`, `points` — basic task metadata. Points are exact: use an integer such as `2` or a fraction string such as `"1/3"`; floating-point values are rejected.
   - `Stages`: Subtasks within a task containing:
-    - `id`, `name`, `description`, `weight`
+    - `id`, `name`, `description`, `weight` — positive integer relative weight used to divide the task's exact point total.
     - `flag` — method for generating user-specific or random flags.
   - `Build`: Build Instructions for task
     - `directory` — relative path to the task code.

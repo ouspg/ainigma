@@ -20,8 +20,6 @@ pub enum ConfigError {
     TaskCountError,
     #[error("Task name is required and cannot be empty")]
     TaskNameError,
-    #[error("Task points must be a positive value or zero")]
-    TaskPointError,
     #[error("Flag type must be one of: \"user_derived\", \"pure_random\", or \"rng_seed\"")]
     FlagTypeError,
     #[error("Duplicate flag ID detected - each flag must have a unique identifier")]

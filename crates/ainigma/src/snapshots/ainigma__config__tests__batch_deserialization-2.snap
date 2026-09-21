@@ -1,5 +1,5 @@
 ---
-source: src/config.rs
+source: crates/ainigma/src/config.rs
 expression: result
 ---
 ModuleConfiguration {
@@ -14,7 +14,10 @@ ModuleConfiguration {
                     id: "task002",
                     name: "How does this standard work?",
                     description: "",
-                    points: 1.0,
+                    points: ExactFraction {
+                        numerator: 1,
+                        denominator: 1,
+                    },
                     stages: [
                         TaskElement {
                             id: Some(

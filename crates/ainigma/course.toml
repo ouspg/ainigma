@@ -19,8 +19,8 @@ name = "Introduction to Cybersecurity"
 id = "task001" # mandatory
 name = "Challenge 1" # mandatory
 description = "Exploit few buffer overflow vulnerabilities"
-# Note the float type here
-points = 1.0 # mandatory
+# Integer and canonical fraction strings such as "1/3" are exact.
+points = 1 # mandatory
 
 # Same build can embed many flags at once
 # As a result, it is more clear to introduce list of `stages here instead of repeating multiple tasks without build
@@ -74,7 +74,7 @@ kind = { meta = "meta.json" }
 id = "task002"
 name = "Challenge 2"
 description = "Previous exploit was trivial. Try harder."
-points = 2.0
+points = 2
 # Minimalistic flag configuration since just single flag which provides all the points
 stages = [{ flag = { kind = "pure_random" } }]
 
@@ -103,7 +103,7 @@ name = "Network Security Fundamentals"
 id = "task003"
 name = "SQL Injection Attack"
 description = "Perform a SQL injection attack on a vulnerable web application"
-points = 1.0
+points = 1
 stages = [{ flag = { kind = "pure_random" } }]
 
 [categories.tasks.build]
@@ -120,7 +120,7 @@ kind = { readme = "readme.txt" }
 id = "task004"
 name = "Network Packet Analysis"
 description = "Analyze network packets to identify a security breach"
-points = 1.0
+points = 1
 stages = [{ flag = { kind = "rng_seed" } }]
 
 [categories.tasks.build]
@@ -137,7 +137,7 @@ kind = { readme = "readme.txt" }
 id = "task005"
 name = "Challenge 5"
 description = "Previous exploit was trivial. Try harder."
-points = 2.0
+points = 2
 # Minimalistic flag configuration since just single flag which provides all the points
 stages = [{ flag = { kind = "pure_random" } }]
 

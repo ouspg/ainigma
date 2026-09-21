@@ -9,7 +9,7 @@ name = "Reverse engineering"
 [[categories.tasks]]
 id = "task002"
 name = "Basics of reverse engineering"
-points = 1.0
+points = 1
 # repetition abstraction where the innermost taskbuilder is supposed to be run only once
 # But we still need `count` amount of variants for the task
 batch = { count = 3 }

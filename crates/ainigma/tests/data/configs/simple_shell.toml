@@ -10,7 +10,7 @@ name = "Network Security Fundamentals"
 id = "task001"
 name = "Challenge 5"
 description = "Previous exploit was trivial. Try harder."
-points = 2.0
+points = 2
 # For deterministic tests
 stages = [{ flag = { kind = "user_derived" } }]
 

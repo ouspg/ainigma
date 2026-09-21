@@ -104,11 +104,68 @@ pub(crate) async fn find_pending_invitation(
     let invitations =
         snapshot::list_pending_invitations(github, cache, max_list_pages, api_url, organization)
             .await?;
-    Ok(invitations.into_iter().find(|invitation| {
-        github_username.is_some_and(|username| invitation.login.as_deref() == Some(username))
-            || invitation
-                .email
-                .as_deref()
-                .is_some_and(|email| github_email == Some(email))
-    }))
+    Ok(invitations
+        .into_iter()
+        .find(|invitation| invitation_matches(invitation, github_username, github_email)))
+}
+
+/// GitHub logins and email addresses are case-insensitive identifiers. Match
+/// them without depending on the casing returned by the provider.
+fn invitation_matches(
+    invitation: &PendingInvitation,
+    github_username: Option<&str>,
+    github_email: Option<&str>,
+) -> bool {
+    github_username.is_some_and(|username| {
+        invitation
+            .login
+            .as_deref()
+            .is_some_and(|login| login.eq_ignore_ascii_case(username))
+    }) || github_email.is_some_and(|email| {
+        invitation
+            .email
+            .as_deref()
+            .is_some_and(|invitation_email| invitation_email.eq_ignore_ascii_case(email))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::invitation_matches;
+    use crate::platform::PendingInvitation;
+
+    fn invitation(login: Option<&str>, email: Option<&str>) -> PendingInvitation {
+        PendingInvitation {
+            id: "invitation-1".to_owned(),
+            login: login.map(str::to_owned),
+            email: email.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn matches_github_login_without_case_sensitivity() {
+        assert!(invitation_matches(
+            &invitation(Some("StudentUser"), None),
+            Some("studentuser"),
+            None,
+        ));
+    }
+
+    #[test]
+    fn matches_invitation_email_without_case_sensitivity() {
+        assert!(invitation_matches(
+            &invitation(None, Some("Student@Example.COM")),
+            None,
+            Some("student@example.com"),
+        ));
+    }
+
+    #[test]
+    fn does_not_match_different_identifiers() {
+        assert!(!invitation_matches(
+            &invitation(Some("other-user"), Some("other@example.com")),
+            Some("student-user"),
+            Some("student@example.com"),
+        ));
+    }
 }

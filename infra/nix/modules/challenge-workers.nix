@@ -11,6 +11,22 @@ let
   challengePort = 31337;
   socketDirectory = builtins.dirOf cfg.workerSocketPath;
   artifactDirectory = "/var/lib/ainigma-sandbox-worker/artifacts";
+  ingressUsesSops = cfg.ingressSopsFile != null;
+  sandboxUsesSops = cfg.sandboxWorkerSopsFile != null;
+  ingressEnvironmentFile =
+    if ingressUsesSops then
+      config.sops.templates."ainigma-ingress.env".path
+    else if cfg.ingressEnvironmentFile != null then
+      cfg.ingressEnvironmentFile
+    else
+      "/dev/null";
+  sandboxEnvironmentFile =
+    if sandboxUsesSops then
+      config.sops.templates."ainigma-sandbox-worker.env".path
+    else if cfg.sandboxWorkerEnvironmentFile != null then
+      cfg.sandboxWorkerEnvironmentFile
+    else
+      "/dev/null";
   podmanContainersConf = pkgs.writeText "ainigma-podman-containers.conf" ''
     [engine]
     cgroup_manager = "cgroupfs"
@@ -19,22 +35,27 @@ let
   '';
   workerPreflight = pkgs.writeShellScript "ainigma-sandbox-worker-preflight" ''
     set -eu
-    ${if cfg.runtime == "smolvm" then ''
-      if [ ! -c /dev/kvm ] || [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
-        echo "the SmolVM backend requires readable and writable /dev/kvm" >&2
-        exit 1
-      fi
-    '' else ''
-      if [ "$(podman --remote=false info --format '{{.Host.Security.Rootless}}')" != true ]; then
-        echo "the Podman backend must run rootless" >&2
-        exit 1
-      fi
-      if [ "$(stat -fc %T /sys/fs/cgroup)" != cgroup2fs ]; then
-        echo "the Podman backend requires cgroup v2 resource enforcement" >&2
-        exit 1
-      fi
-      podman --remote=false unshare true
-    ''}
+    ${
+      if cfg.runtime == "smolvm" then
+        ''
+          if [ ! -c /dev/kvm ] || [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "the SmolVM backend requires readable and writable /dev/kvm" >&2
+            exit 1
+          fi
+        ''
+      else
+        ''
+          if [ "$(${pkgs.podman}/bin/podman --remote=false info --format '{{.Host.Security.Rootless}}')" != true ]; then
+            echo "the Podman backend must run rootless" >&2
+            exit 1
+          fi
+          if [ "$(${pkgs.coreutils}/bin/stat -fc %T /sys/fs/cgroup)" != cgroup2fs ]; then
+            echo "the Podman backend requires cgroup v2 resource enforcement" >&2
+            exit 1
+          fi
+          ${pkgs.podman}/bin/podman --remote=false unshare true
+        ''
+    }
     ${lib.optionalString cfg.localTarArtifacts ''
       if [ ! -d ${artifactDirectory} ]; then
         echo "local artifact directory ${artifactDirectory} is absent" >&2
@@ -59,12 +80,18 @@ in
       description = "The ainigma-sandbox-worker package.";
     };
     runtime = lib.mkOption {
-      type = lib.types.enum [ "smolvm" "podman" ];
+      type = lib.types.enum [
+        "smolvm"
+        "podman"
+      ];
       default = "podman";
       description = "Process-wide sandbox runtime; a state directory never mixes runtimes.";
     };
     isolationProfile = lib.mkOption {
-      type = lib.types.enum [ "standard" "setuid-exercise" ];
+      type = lib.types.enum [
+        "standard"
+        "setuid-exercise"
+      ];
       default = "standard";
       description = ''
         Trusted Podman isolation profile. setuid-exercise omits only
@@ -80,6 +107,16 @@ in
       type = lib.types.nullOr lib.types.path;
       default = null;
       description = "Host-recipient SOPS file containing AINIGMA_SANDBOX_WORKER_DATABASE_URL.";
+    };
+    ingressEnvironmentFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Runtime-only systemd EnvironmentFile used instead of ingressSopsFile.";
+    };
+    sandboxWorkerEnvironmentFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Runtime-only systemd EnvironmentFile used instead of sandboxWorkerSopsFile.";
     };
     publicHost = lib.mkOption {
       type = lib.types.str;
@@ -180,12 +217,12 @@ in
         message = "ainigma.challengeWorkers.sandboxWorkerPackage is required";
       }
       {
-        assertion = cfg.ingressSopsFile != null;
-        message = "ainigma.challengeWorkers.ingressSopsFile is required";
+        assertion = ingressUsesSops != (cfg.ingressEnvironmentFile != null);
+        message = "set exactly one of ainigma.challengeWorkers.ingressSopsFile and ingressEnvironmentFile";
       }
       {
-        assertion = cfg.sandboxWorkerSopsFile != null;
-        message = "ainigma.challengeWorkers.sandboxWorkerSopsFile is required";
+        assertion = sandboxUsesSops != (cfg.sandboxWorkerEnvironmentFile != null);
+        message = "set exactly one of ainigma.challengeWorkers.sandboxWorkerSopsFile and sandboxWorkerEnvironmentFile";
       }
       {
         assertion = cfg.portRangeStart + cfg.portRangeSize - 1 <= 65535;
@@ -204,7 +241,8 @@ in
         message = "ainigma.challengeWorkers totalSandboxMemoryMiB must cover maxSandboxes at the fixed sandbox profile";
       }
       {
-        assertion = (cfg.sandboxStorageGiB + cfg.sandboxOverlayGiB) * cfg.maxSandboxes <= cfg.totalSandboxStorageGiB;
+        assertion =
+          (cfg.sandboxStorageGiB + cfg.sandboxOverlayGiB) * cfg.maxSandboxes <= cfg.totalSandboxStorageGiB;
         message = "ainigma.challengeWorkers totalSandboxStorageGiB must cover maxSandboxes at the fixed sandbox profile";
       }
       {
@@ -248,45 +286,48 @@ in
 
     systemd.tmpfiles.rules = [
       "d ${socketDirectory} 0750 ainigma-sandbox-worker ainigma-challenge -"
-    ] ++ lib.optional cfg.localTarArtifacts
-      "d ${artifactDirectory} 0700 ainigma-sandbox-worker ainigma-challenge -";
+    ]
+    ++ lib.optional cfg.localTarArtifacts "d ${artifactDirectory} 0700 ainigma-sandbox-worker ainigma-challenge -";
 
-    sops.secrets.ainigma-ingress-database-url = {
+    sops.secrets.ainigma-ingress-database-url = lib.mkIf ingressUsesSops {
       sopsFile = cfg.ingressSopsFile;
       key = "AINIGMA_INGRESS_DATABASE_URL";
       owner = "ainigma-ingress";
       group = "ainigma-challenge";
       mode = "0400";
     };
-    sops.secrets.ainigma-sandbox-worker-database-url = {
+    sops.secrets.ainigma-sandbox-worker-database-url = lib.mkIf sandboxUsesSops {
       sopsFile = cfg.sandboxWorkerSopsFile;
       key = "AINIGMA_SANDBOX_WORKER_DATABASE_URL";
       owner = "ainigma-sandbox-worker";
       group = "ainigma-challenge";
       mode = "0400";
     };
-    sops.templates."ainigma-ingress.env" = {
+    sops.templates."ainigma-ingress.env" = lib.mkIf ingressUsesSops {
       owner = "ainigma-ingress";
       group = "ainigma-challenge";
       mode = "0400";
       content = ''
         AINIGMA_INGRESS_DATABASE_URL=${config.sops.placeholder."ainigma-ingress-database-url"}
       '';
+      restartUnits = lib.optional cfg.admissionEnabled "ainigma-ingress-worker.service";
     };
-    sops.templates."ainigma-sandbox-worker.env" = {
+    sops.templates."ainigma-sandbox-worker.env" = lib.mkIf sandboxUsesSops {
       owner = "ainigma-sandbox-worker";
       group = "ainigma-challenge";
       mode = "0400";
       content = ''
         AINIGMA_SANDBOX_WORKER_DATABASE_URL=${config.sops.placeholder."ainigma-sandbox-worker-database-url"}
       '';
+      restartUnits = [ "ainigma-sandbox-worker.service" ];
     };
 
     systemd.services.ainigma-sandbox-worker = {
       description = "Ainigma offering-scoped sandbox worker";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
-      after = [ "network-online.target" ];
+      after = [ "network-online.target" ] ++ lib.optional sandboxUsesSops "sops-install-secrets.service";
+      requires = lib.optional sandboxUsesSops "sops-install-secrets.service";
       environment = {
         AINIGMA_SANDBOX_INGRESS_HOST = cfg.publicHost;
         AINIGMA_SANDBOX_INGRESS_PORT = toString challengePort;
@@ -314,15 +355,30 @@ in
         HOME = "/var/lib/ainigma-sandbox-worker";
         XDG_RUNTIME_DIR = "/run/ainigma-sandbox-worker";
         CONTAINERS_CONF = podmanContainersConf;
-        SMOLVM_DATA_DIR = "/var/lib/ainigma-sandbox-worker";
         RUST_LOG = "info";
-      } // lib.optionalAttrs cfg.localTarArtifacts {
+      }
+      // lib.optionalAttrs (cfg.runtime == "podman") {
+        PATH = lib.mkForce "/run/wrappers/bin:${
+          lib.makeBinPath [
+            pkgs.podman
+            pkgs.coreutils
+            pkgs.findutils
+            pkgs.gnugrep
+            pkgs.gnused
+            pkgs.systemd
+          ]
+        }";
+      }
+      // lib.optionalAttrs (cfg.runtime == "smolvm") {
+        SMOLVM_DATA_DIR = "/var/lib/ainigma-sandbox-worker";
+      }
+      // lib.optionalAttrs cfg.localTarArtifacts {
         AINIGMA_SANDBOX_ARTIFACT_ROOT = artifactDirectory;
       };
       serviceConfig = {
         ExecStart = "${cfg.sandboxWorkerPackage}/bin/ainigma-sandbox-worker";
         ExecStartPre = workerPreflight;
-        EnvironmentFile = config.sops.templates."ainigma-sandbox-worker.env".path;
+        EnvironmentFile = sandboxEnvironmentFile;
         User = "ainigma-sandbox-worker";
         Group = "ainigma-challenge";
         SupplementaryGroups = lib.optional (cfg.runtime == "smolvm") "kvm";
@@ -330,6 +386,7 @@ in
         StateDirectoryMode = "0700";
         RuntimeDirectory = "ainigma-sandbox-worker";
         RuntimeDirectoryMode = "0700";
+        RuntimeDirectoryPreserve = true;
         Delegate = cfg.runtime == "podman";
         Restart = "on-failure";
         RestartSec = "15s";
@@ -360,11 +417,15 @@ in
     systemd.services.ainigma-ingress-worker = lib.mkIf cfg.admissionEnabled {
       description = "Ainigma bounded challenge ingress";
       wantedBy = [ "multi-user.target" ];
-      requires = [ "ainigma-sandbox-worker.service" ];
+      requires = [
+        "ainigma-sandbox-worker.service"
+      ]
+      ++ lib.optional ingressUsesSops "sops-install-secrets.service";
       after = [
         "network-online.target"
         "ainigma-sandbox-worker.service"
-      ];
+      ]
+      ++ lib.optional ingressUsesSops "sops-install-secrets.service";
       wants = [ "network-online.target" ];
       environment = {
         AINIGMA_INGRESS_LISTEN = "0.0.0.0:${toString cfg.ingressListenPort}";
@@ -374,7 +435,7 @@ in
       };
       serviceConfig = {
         ExecStart = "${cfg.ingressPackage}/bin/ainigma-ingress-worker";
-        EnvironmentFile = config.sops.templates."ainigma-ingress.env".path;
+        EnvironmentFile = ingressEnvironmentFile;
         User = "ainigma-ingress";
         Group = "ainigma-challenge";
         Restart = "on-failure";

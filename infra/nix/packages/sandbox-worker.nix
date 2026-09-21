@@ -1,11 +1,8 @@
 {
   mkWorker,
   pkgs,
-  smolvm,
 }:
-assert pkgs.stdenv.hostPlatform.isLinux;
-let
-  runtime = pkgs.callPackage ./smolvm-runtime.nix { inherit smolvm; };
+assert pkgs.stdenv.hostPlatform.isLinux; let
   runtimeTools = [
     pkgs.coreutils
     pkgs.crun
@@ -17,12 +14,10 @@ let
     pkgs.util-linux
   ];
 in
-mkWorker "ainigma-sandbox-worker" {
-  nativeBuildInputs = [ pkgs.makeWrapper ];
-  postInstall = ''
-    wrapProgram $out/bin/ainigma-sandbox-worker \
-      --set-default SMOLVM_LIB_DIR ${runtime}/libexec/smolvm/lib \
-      --set-default SMOLVM_AGENT_ROOTFS ${runtime}/libexec/smolvm/agent-rootfs \
-      --prefix PATH : ${pkgs.lib.makeBinPath runtimeTools}
-  '';
-}
+  mkWorker "ainigma-sandbox-worker" {
+    nativeBuildInputs = [pkgs.makeWrapper];
+    postInstall = ''
+      wrapProgram $out/bin/ainigma-sandbox-worker \
+        --prefix PATH : ${pkgs.lib.makeBinPath runtimeTools}
+    '';
+  }

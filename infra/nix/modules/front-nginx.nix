@@ -1,16 +1,20 @@
-{ config, lib, ... }:
-let
+{
+  config,
+  lib,
+  ...
+}: let
   cfg = config.ainigma.front;
   local = cfg.mode == "local";
   tls = cfg.mode == "production";
+  hostType = lib.types.strMatching "[A-Za-z0-9][A-Za-z0-9.-]*";
 
   ingressUpstreamType = lib.types.submodule {
     options = {
       host = lib.mkOption {
-        type = lib.types.strMatching "[A-Za-z0-9][A-Za-z0-9.-]*";
+        type = hostType;
         description = "DNS name or IPv4 address of a challenge ingress.";
       };
-      port = lib.mkOption { type = lib.types.port; };
+      port = lib.mkOption {type = lib.types.port;};
       backup = lib.mkOption {
         type = lib.types.bool;
         default = false;
@@ -43,8 +47,7 @@ let
     proxy_set_header X-Forwarded-Host $http_host;
     proxy_set_header X-Forwarded-Server $hostname;
   '';
-in
-{
+in {
   options.ainigma.front = {
     enable = lib.mkEnableOption "the Ainigma front edge";
     mode = lib.mkOption {
@@ -73,7 +76,7 @@ in
       default = 8000;
       description = "Plain HTTP API port used only by the local topology.";
     };
-    supabaseHost = lib.mkOption { type = lib.types.str; };
+    supabaseHost = lib.mkOption {type = lib.types.str;};
     supabasePort = lib.mkOption {
       type = lib.types.port;
       default = 8000;
@@ -87,10 +90,15 @@ in
       type = lib.types.port;
       default = 4323;
     };
+    webHost = lib.mkOption {
+      type = hostType;
+      default = "127.0.0.1";
+      description = "DNS name or IPv4 address of the Astro server.";
+    };
     challengeIngressEnabled = lib.mkEnableOption "the public challenge TCP ingress";
     challengeIngressUpstreams = lib.mkOption {
       type = lib.types.listOf ingressUpstreamType;
-      default = [ ];
+      default = [];
     };
     challengePort = lib.mkOption {
       type = lib.types.port;
@@ -109,7 +117,7 @@ in
         message = "ainigma.front.stagingBasicAuthFile is required in production mode";
       }
       {
-        assertion = !cfg.challengeIngressEnabled || cfg.challengeIngressUpstreams != [ ];
+        assertion = !cfg.challengeIngressEnabled || cfg.challengeIngressUpstreams != [];
         message = "ainigma.front.challengeIngressUpstreams must not be empty when ingress is enabled";
       }
     ];
@@ -158,7 +166,8 @@ in
         upstream ainigma_worker_ingress {
           ${lib.concatMapStrings (upstream: ''
             server ${upstream.host}:${toString upstream.port}${lib.optionalString upstream.backup " backup"};
-          '') cfg.challengeIngressUpstreams}
+          '')
+          cfg.challengeIngressUpstreams}
         }
 
         server {
@@ -169,7 +178,7 @@ in
           # rather than the front proxy, records the authoritative close.
           proxy_timeout 2h5m;
           proxy_half_close on;
-          proxy_next_upstream ${if local then "on" else "off"};
+          proxy_next_upstream off;
           proxy_pass ainigma_worker_ingress;
         }
       '';
@@ -190,17 +199,24 @@ in
               auth_basic "Ainigma staging";
               auth_basic_user_file ${cfg.stagingBasicAuthFile};
             ''}
-            limit_req zone=ainigma_web_requests burst=20 nodelay;
-            limit_conn ainigma_web_connections 256;
-            limit_req_status 429;
-            limit_conn_status 429;
+            # Astro's development server fans out many module and asset
+            # requests during one page load. Rate limiting that fan-out makes
+            # the page's client scripts fail with 429 before they run.
+            ${lib.optionalString (!local) ''
+              limit_req zone=ainigma_web_requests burst=20 nodelay;
+              limit_conn ainigma_web_connections 256;
+              limit_req_status 429;
+              limit_conn_status 429;
+            ''}
             ${edgeSecurityHeaders}
           '';
           locations."/" = {
-            proxyPass = "http://127.0.0.1:${toString cfg.webPort}";
+            proxyPass = "http://${cfg.webHost}:${toString cfg.webPort}";
             proxyWebsockets = true;
             recommendedProxySettings = !local;
             extraConfig = ''
+              # Supabase SSR can emit several chunked Set-Cookie headers. Size
+              # the response-header and companion buffers as one valid set.
               proxy_buffer_size 16k;
               proxy_buffers 8 16k;
               proxy_busy_buffers_size 24k;
@@ -212,7 +228,7 @@ in
           # attribute or receives a misleading upstream MIME type.
           # The location of the course-assets might change in the future!
           locations."^~ /course-assets/" = {
-            proxyPass = "http://127.0.0.1:${toString cfg.webPort}";
+            proxyPass = "http://${cfg.webHost}:${toString cfg.webPort}";
             recommendedProxySettings = !local;
             extraConfig = ''
               # The Astro endpoint owns the download-specific policy. Keep
@@ -273,14 +289,18 @@ in
     };
 
     networking.firewall.allowedTCPPorts =
-      [ 22 ]
-      ++ (if tls then [
-        80
-        443
-      ] else [
-        cfg.sitePort
-        cfg.apiPort
-      ])
+      [22]
+      ++ (
+        if tls
+        then [
+          80
+          443
+        ]
+        else [
+          cfg.sitePort
+          cfg.apiPort
+        ]
+      )
       ++ lib.optional cfg.challengeIngressEnabled cfg.challengePort;
   };
 }

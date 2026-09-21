@@ -2,14 +2,31 @@
   pkgs,
   supabase,
   stateDirectory,
+  images,
 }:
-# Patches the pinned Supabase docker tree for the NixOS module. Built both for
-# the target system (x86_64-linux, used by the service) and for aarch64-darwin
-# (local verification of the compose patching).
-let
-  supabaseDocker = pkgs.runCommand "supabase-docker" { } ''
+# The release-pinned Supabase tree owns image tags; this package adds the
+# centrally declared immutable digest for every repository.
+assert pkgs.lib.all (digest: builtins.match "sha256:[0-9a-f]{64}" digest != null) (builtins.attrValues images); let
+  supabaseDocker = pkgs.runCommand "supabase-docker" {} ''
     cp -R ${supabase}/docker "$out"
     chmod -R u+w "$out"
+
+    ${pkgs.lib.concatMapStringsSep "\n" (repository: ''
+      image_pattern='^[[:space:]]*image:[[:space:]]+${repository}:[^[:space:]@]+[[:space:]]*$'
+      if [ "$(grep -Ec "$image_pattern" "$out/docker-compose.yml")" -ne 1 ]; then
+        echo "Expected exactly one image for ${repository} in the pinned Supabase release" >&2
+        exit 1
+      fi
+      image_reference="$(grep -E "$image_pattern" "$out/docker-compose.yml" \
+        | sed -E 's/^[[:space:]]*image:[[:space:]]+([^[:space:]]+)[[:space:]]*$/\1/')"
+      substituteInPlace "$out/docker-compose.yml" \
+        --replace-fail "image: $image_reference" "image: $image_reference@${images.${repository}}"
+    '') (builtins.attrNames images)}
+
+    if grep -Eq '^[[:space:]]*image:[[:space:]]+[^[:space:]@]+$' "$out/docker-compose.yml"; then
+      echo "An unpinned Supabase image remains" >&2
+      exit 1
+    fi
 
     # add-new-auth-keys.sh normally enables these after generating ES256 keys.
     # Our Compose file is immutable, so enable them during the Nix build.
@@ -59,7 +76,6 @@ let
       exit 1
     fi
   '';
-in
-{
+in {
   inherit supabaseDocker;
 }

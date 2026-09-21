@@ -3,32 +3,33 @@
   pkgs,
   root,
   smolvm,
-}:
-let
+  nodejs,
+}: let
   lib = pkgs.lib;
+  craneLib = crane.mkLib pkgs;
+  crateVersion = crate:
+    (builtins.fromTOML (builtins.readFile (root + "/crates/${crate}/Cargo.toml"))).package.version;
 
   # Everything a worker build may read: workspace manifests, the lock file, the
-  # offline sqlx data and the crate sources. Changes outside this set cannot
+  # offline sqlx data, test fixtures and crate sources. Changes outside this set cannot
   # invalidate a Rust derivation.
   rustSource = lib.fileset.toSource {
     root = root;
     fileset = lib.fileset.unions [
-      (root + "/Cargo.toml")
-      (root + "/Cargo.lock")
+      (lib.fileset.difference
+        (craneLib.fileset.commonCargoSources root)
+        (root + "/crates/ainigma"))
       (root + "/.sqlx")
-      (root + "/crates/ainigma-external-access-worker")
-      (lib.fileset.fileFilter (file: file.name == "Cargo.toml") (root + "/crates"))
-      (root + "/crates/ainigma/src")
-      (root + "/crates/ainigma-ingress-worker/src")
-      (root + "/crates/ainigma-sandbox-worker/src")
+      (root + "/crates/ainigma-external-access-worker/src/tests/fixtures/platform.json")
     ];
   };
 
-  lock = builtins.fromTOML (builtins.readFile (rustSource + "/Cargo.lock"));
+  lock = builtins.fromTOML (builtins.readFile (root + "/Cargo.lock"));
   smolvmSource =
     (lib.findFirst (
-      package: package.name == "smolvm" && package.version == smolvm.version
-    ) (throw "Cargo.lock does not lock smolvm ${smolvm.version}") lock.package).source;
+        package: package.name == "smolvm" && package.version == smolvm.version
+      ) (throw "Cargo.lock does not lock smolvm ${smolvm.version}")
+      lock.package).source;
 
   # Cargo.lock spells git sources as `git+<url>?<query>#<revision>`.
   smolvmLocked = lib.removePrefix "git+" smolvmSource;
@@ -44,13 +45,10 @@ let
     fetchSubmodules = false;
   };
 
-  craneLib = crane.mkLib pkgs;
-
   vendoredDeps = craneLib.vendorCargoDeps {
     src = rustSource;
     outputHashes."${smolvmSource}" = smolvm.cargoHash;
-    overrideVendorGitCheckout =
-      _: drv:
+    overrideVendorGitCheckout = _: drv:
       drv.overrideAttrs (_: {
         src = smolvmCheckout;
       });
@@ -62,24 +60,28 @@ let
     src = rustSource;
     cargoVendorDir = vendoredDeps;
     env.SQLX_OFFLINE = "true";
-    cargoProfile = "release";
     cargoExtraArgs = "--locked";
+    strictDeps = true;
   };
 
-  dependencies = craneLib.buildDepsOnly commonArgs;
+  dependencyArgs =
+    commonArgs
+    // {
+      cargoExtraArgs = "--locked --workspace";
+    };
+  dependencies = craneLib.buildDepsOnly dependencyArgs;
 
   pinnedRustc =
     (builtins.fromTOML (builtins.readFile (root + "/rust-toolchain.toml"))).toolchain.channel;
-in
-{
-  mkWorker =
-    crate: extraArgs:
+in {
+  mkWorker = crate: extraArgs:
     craneLib.buildPackage (
       commonArgs
       // {
         cargoArtifacts = dependencies;
         cargoExtraArgs = "--locked --package ${crate}";
-        cargoToml = rustSource + "/crates/${crate}/Cargo.toml";
+        pname = crate;
+        version = crateVersion crate;
       }
       // extraArgs
     );
@@ -94,11 +96,12 @@ in
       commonArgs
       // {
         cargoArtifacts = dependencies;
-        cargoExtraArgs = "--locked --all-features --package ainigma-external-access-worker --package ainigma-ingress-worker --package ainigma-sandbox-worker";
+        cargoExtraArgs = "--locked --workspace --all-features";
+        cargoClippyExtraArgs = "--all-targets";
       }
     );
 
-    rust-toolchain = pkgs.runCommand "rust-toolchain-pin" { } ''
+    rust-toolchain = pkgs.runCommand "rust-toolchain-pin" {} ''
       if [ "${pinnedRustc}" != "${pkgs.rustc.version}" ]; then
         echo "rust-toolchain.toml pins ${pinnedRustc} but nixpkgs provides ${pkgs.rustc.version}" >&2
         exit 1
@@ -110,10 +113,12 @@ in
   devShell = craneLib.devShell {
     packages = [
       pkgs.clippy
+      pkgs.${nodejs}
       pkgs.rustfmt
     ];
     shellHook = ''
       export CARGO_TARGET_DIR="''${CARGO_TARGET_DIR:-$HOME/.cache/ainigma/cargo-target}"
+      export PATH="$PWD/node_modules/.bin:$PATH"
     '';
   };
 }

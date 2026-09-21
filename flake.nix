@@ -16,279 +16,345 @@
     };
   };
 
-  outputs =
-    {
-      self,
-      nixpkgs,
-      nixpkgs-unstable,
-      crane,
-      supabase,
-      sops-nix,
-      ...
-    }:
-    let
-      system = "x86_64-linux";
-      linuxWorkerSystems = [
-        "x86_64-linux"
-        "aarch64-linux"
-      ];
-      stagingPublicSettings = import ./infra/nix/supabase-public.nix "staging";
-      pins = {
-        smolvm = {
-          version = "1.16.1";
-          cargoHash = "sha256-1iLHpN1lBSyfRFtcbdLB3ueJQVFE7lk05/lN0yd2gKQ=";
-          releaseHashes = {
-            x86_64-linux = "sha256-5J5buubWWwOezx2LI20g53Qnt7/RMZB7J6CBn83qP+0=";
-            aarch64-linux = "sha256-B4lak4hIffzOjZ/zO0sKLtBPlrcVTpbuOjzUbuuHy54=";
-          };
-        };
-        web = {
-          version = "0.0.1";
-          nodejs = "nodejs_24";
-          npmVersion = "12.0.0";
-          npmHash = "sha256-6BCvOXUlz+b9wLKZvXSGlHROaiH7R2iVp+yDCaOe/O0=";
-          # Recompute it from package-lock.json when the dependency graph changes:
-          #   NPM_FETCHER_VERSION=2 nix shell --impure --no-write-lock-file \
-          #     --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.aarch64-darwin.prefetch-npm-deps' \
-          #     -c prefetch-npm-deps package-lock.json
-          # The fetcher version must match `npmDepsFetcherVersion` in
-          # infra/nix/packages/web.nix, and one hash serves every system because
-          # the v2 cache holds the dependencies of all platforms.
-          npmDepsHash = "sha256-QzC1ZZ9Xu+H737amwZ+mrnwCXL/mSi9EtTIx63XiAds=";
+  outputs = {
+    self,
+    nixpkgs,
+    nixpkgs-unstable,
+    crane,
+    supabase,
+    sops-nix,
+    ...
+  }: let
+    system = "x86_64-linux";
+    linuxSystems = [
+      "x86_64-linux"
+      "aarch64-linux"
+    ];
+    developmentSystems = linuxSystems ++ ["aarch64-darwin"];
+    stagingPublicSettings = import ./infra/nix/supabase-public.nix "staging";
+    pins = {
+      # Registry tags are mutable. Digest pins prevent silent image replacement
+      # and make host recovery and rollback reproduce the reviewed image bytes.
+      containerImages = {
+        supabase = {
+          "supabase/studio" = "sha256:94a2a9d2906e8b4109e55159a62e241c3044709a492913ea8edd34b14973d288";
+          "envoyproxy/envoy" = "sha256:57e14a549d7bd43c8d3f6d03e8cfa653e037d4b38e133acd9b54f38c524401b4";
+          "supabase/gotrue" = "sha256:c0c25187a6b835e65a6f6e6c6b39d090e832d40e6de5186f2c038e0411944232";
+          "postgrest/postgrest" = "sha256:c9dc201e555f5d8e37e7f39cdd4df0229774996e213bfd7de8d10ac609030f2c";
+          "supabase/realtime" = "sha256:cbcc6a7986fc28b6dcffa798b077d5fb9c69cd25500371ab49147a86d7edbb03";
+          "supabase/storage-api" = "sha256:f1546fac6d1c7e345428ac904bfaa7be7cecd50a1f549fe1cf38c628a7b15c85";
+          "darthsim/imgproxy" = "sha256:73c5dda13199745b0d2d00e4149d4a589c5b2e205dbf335ca05eca8276b54712";
+          "supabase/postgres-meta" = "sha256:9a079ac1c94d89629262822a4bd1902d5b1be4adb464e5a0a8fd078aaed72158";
+          "supabase/edge-runtime" = "sha256:edd22bef4477b900d5c300e287ce9b18bff9b81a0291bee14ee0b7c7b71a2899";
+          "supabase/postgres" = "sha256:f371b5f3f2ac0a05703f33d6e6134515fb2498cab708fb948a0aeb7481467c00";
+          "supabase/supavisor" = "sha256:464b93a60ba8c96bc06dad7f241562d6613b2a994922307717b05f432ae415c2";
         };
       };
-      webEnvOr =
-        name: fallback:
-        let
-          value = builtins.getEnv name;
-        in
-        if value == "" then fallback else value;
-      webPackageSets = nixpkgs.lib.genAttrs linuxWorkerSystems (
-        webSystem:
-        import ./infra/nix/packages/web.nix {
-          pkgs = import nixpkgs { system = webSystem; };
-          src = ./.;
-          inherit (pins.web)
-            version
-            nodejs
-            npmVersion
-            npmHash
-            npmDepsHash
-            ;
-          publicAuthMode = webEnvOr "PUBLIC_AUTH_MODE" "github";
-          publicFeatureFinnish = webEnvOr "PUBLIC_FEATURE_FINNISH" "false";
-          publicSupabaseUrl = webEnvOr "PUBLIC_SUPABASE_URL" "https://api.staging.ainigma.ouspg.org";
-          publicSupabasePublishableKey = webEnvOr "PUBLIC_SUPABASE_PUBLISHABLE_KEY" stagingPublicSettings.publicSupabasePublishableKey;
+      smolvm = {
+        version = "1.16.1";
+        cargoHash = "sha256-1iLHpN1lBSyfRFtcbdLB3ueJQVFE7lk05/lN0yd2gKQ=";
+      };
+      podmanCompose.minimumVersion = "1.6.0";
+      orbstack.nixosImage = "nixos:25.11";
+      web = {
+        nodejs = "nodejs_24";
+        npmHash = "sha256-6BCvOXUlz+b9wLKZvXSGlHROaiH7R2iVp+yDCaOe/O0=";
+        # Recompute it from package-lock.json when the dependency graph changes:
+        #   NPM_FETCHER_VERSION=2 nix shell --impure --no-write-lock-file \
+        #     --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.aarch64-darwin.prefetch-npm-deps' \
+        #     -c prefetch-npm-deps package-lock.json
+        # The fetcher version must match `npmDepsFetcherVersion` in
+        # infra/nix/packages/web.nix, and one hash serves every system because
+        # the v2 cache holds the dependencies of all platforms.
+        npmDepsHash = "sha256-El32ooM++Y2hbnFo19BDeeoNV5gfaFYD58WR3kLdcpA=";
+      };
+    };
+    mkLayeredImage = {
+      builder,
+      name,
+      contents,
+      config,
+      tag ? "latest",
+    }: let
+      cacheKey = builtins.hashString "sha256" (
+        builtins.toJSON {
+          inherit config name tag;
+          contents = map toString contents;
         }
       );
-      rustWorkspaces = nixpkgs.lib.genAttrs linuxWorkerSystems (
-        workerSystem:
+    in
+      (builder {
+        inherit contents name tag;
+        config =
+          config
+          // {
+            Labels."org.ainigma.nix-image" = cacheKey;
+          };
+      }).overrideAttrs
+      (old: {
+        passthru =
+          (old.passthru or {})
+          // {
+            inherit cacheKey;
+          };
+      });
+    stablePackages = nixpkgs.lib.genAttrs linuxSystems (
+      targetSystem: import nixpkgs {system = targetSystem;}
+    );
+    unstablePackages = nixpkgs.lib.genAttrs developmentSystems (
+      targetSystem: import nixpkgs-unstable {system = targetSystem;}
+    );
+    podmanComposePackages = nixpkgs.lib.genAttrs linuxSystems (
+      targetSystem: let
+        stable = stablePackages.${targetSystem}.podman-compose;
+      in
+        if nixpkgs.lib.versionAtLeast stable.version pins.podmanCompose.minimumVersion
+        then stable
+        else unstablePackages.${targetSystem}.podman-compose
+    );
+    mkWebPackage = webSystem: settings:
+      import ./infra/nix/packages/web.nix (
+        {
+          pkgs = stablePackages.${webSystem};
+          src = ./.;
+          inherit (pins.web) nodejs npmHash npmDepsHash;
+        }
+        // settings
+      );
+    webPackages = nixpkgs.lib.genAttrs linuxSystems (
+      webSystem:
+        mkWebPackage webSystem {
+          publicAuthMode = "github";
+          publicFeatureFinnish = "false";
+          publicSupabaseUrl = "https://api.staging.ainigma.ouspg.org";
+          publicSupabasePublishableKey = stagingPublicSettings.publicSupabasePublishableKey;
+        }
+    );
+    rustWorkspaces = nixpkgs.lib.genAttrs developmentSystems (
+      workerSystem:
         import ./infra/nix/lib/rust-workspace.nix {
           inherit crane;
-          pkgs = import nixpkgs-unstable { system = workerSystem; };
+          pkgs = unstablePackages.${workerSystem};
           root = ./.;
           inherit (pins) smolvm;
+          inherit (pins.web) nodejs;
         }
-      );
-      darwinRustWorkspace = import ./infra/nix/lib/rust-workspace.nix {
-        inherit crane;
-        pkgs = import nixpkgs-unstable { system = "aarch64-darwin"; };
-        root = ./.;
-        inherit (pins) smolvm;
-      };
-      externalAccessWorkerPackageSets = nixpkgs.lib.genAttrs linuxWorkerSystems (
-        workerSystem:
+    );
+    externalAccessWorkerPackageSets = nixpkgs.lib.genAttrs linuxSystems (
+      workerSystem:
         import ./infra/nix/packages/external-access-worker.nix {
           inherit (rustWorkspaces.${workerSystem}) mkWorker;
-          pkgs = import nixpkgs { system = workerSystem; };
-          inherit (pins) smolvm;
+          inherit mkLayeredImage;
+          pkgs = stablePackages.${workerSystem};
         }
-      );
-      sandboxWorkerPackages = nixpkgs.lib.genAttrs linuxWorkerSystems (
-        workerSystem:
+    );
+    sandboxWorkerPackages = nixpkgs.lib.genAttrs linuxSystems (
+      workerSystem:
         import ./infra/nix/packages/sandbox-worker.nix {
           inherit (rustWorkspaces.${workerSystem}) mkWorker;
-          pkgs = import nixpkgs { system = workerSystem; };
-          inherit (pins) smolvm;
+          pkgs = stablePackages.${workerSystem};
         }
-      );
-      crateWorkerSpecialArgs = {
-        externalAccessWorkerPackageSet = externalAccessWorkerPackageSets.${system};
-        ingressWorkerPackage = crateWorkerOutputs.${system}.ingress-worker;
-        sandboxWorkerPackage = crateWorkerOutputs.${system}.sandbox-worker;
+    );
+    supabaseStateDirectory = "/var/lib/ainigma/supabase";
+    supabaseDockerPackages = nixpkgs.lib.genAttrs linuxSystems (
+      targetSystem:
+        (import ./infra/nix/packages/supabase-docker.nix {
+          pkgs = stablePackages.${targetSystem};
+          inherit supabase;
+          stateDirectory = supabaseStateDirectory;
+          images = pins.containerImages.supabase;
+        }).supabaseDocker
+    );
+    crateWorkerSpecialArgs = {
+      externalAccessWorkerPackageSet = externalAccessWorkerPackageSets.${system};
+      ingressWorkerPackage = crateWorkerOutputs.${system}.ingress-worker;
+      sandboxWorkerPackage = crateWorkerOutputs.${system}.sandbox-worker;
+    };
+    challengeWorkerModule = {pkgs, ...}: let
+      workerPackages = crateWorkerOutputs.${pkgs.stdenv.hostPlatform.system};
+    in {
+      imports = [
+        sops-nix.nixosModules.sops
+        ./infra/nix/modules/sops.nix
+        ./infra/nix/modules/challenge-workers.nix
+      ];
+      ainigma.challengeWorkers = {
+        ingressPackage = workerPackages.ingress-worker;
+        sandboxWorkerPackage = workerPackages.sandbox-worker;
       };
-      challengeWorkerModule = {
-        imports = [
-          sops-nix.nixosModules.sops
-          ./infra/nix/modules/sops.nix
-          ./infra/nix/modules/challenge-workers.nix
-        ];
-        ainigma.challengeWorkers = {
-          ingressPackage = crateWorkerSpecialArgs.ingressWorkerPackage;
-          sandboxWorkerPackage = crateWorkerSpecialArgs.sandboxWorkerPackage;
-        };
-      };
-      crateWorkerOutputs = nixpkgs.lib.genAttrs linuxWorkerSystems (workerSystem: {
-        external-access-worker = externalAccessWorkerPackageSets.${workerSystem}.package;
-        external-access-worker-image = externalAccessWorkerPackageSets.${workerSystem}.image;
-        external-access-worker-runtime = externalAccessWorkerPackageSets.${workerSystem}.runtime;
-        ingress-worker = rustWorkspaces.${workerSystem}.mkWorker "ainigma-ingress-worker" { };
-        sandbox-worker = sandboxWorkerPackages.${workerSystem};
-        default = externalAccessWorkerPackageSets.${workerSystem}.image;
-      });
-      rustChecks = nixpkgs.lib.genAttrs linuxWorkerSystems (
-        workerSystem:
+    };
+    crateWorkerOutputs = nixpkgs.lib.genAttrs linuxSystems (workerSystem: {
+      external-access-worker = externalAccessWorkerPackageSets.${workerSystem}.package;
+      external-access-worker-image = externalAccessWorkerPackageSets.${workerSystem}.image;
+      external-access-worker-local-image = externalAccessWorkerPackageSets.${workerSystem}.streamImage;
+      ingress-worker = rustWorkspaces.${workerSystem}.mkWorker "ainigma-ingress-worker" {};
+      sandbox-worker = sandboxWorkerPackages.${workerSystem};
+    });
+    rustChecks = nixpkgs.lib.genAttrs linuxSystems (
+      workerSystem:
         rustWorkspaces.${workerSystem}.checks
         // {
           inherit (crateWorkerOutputs.${workerSystem}) ingress-worker sandbox-worker external-access-worker;
         }
-      );
-      rustDevShells = nixpkgs.lib.genAttrs linuxWorkerSystems (workerSystem: {
-        default = rustWorkspaces.${workerSystem}.devShell;
-      });
-      darwinSupabaseDocker = import ./infra/nix/packages/supabase-docker.nix {
-        pkgs = import nixpkgs { system = "aarch64-darwin"; };
-        inherit supabase;
-        stateDirectory = "/var/lib/ainigma/supabase";
+    );
+    rustDevShells = nixpkgs.lib.genAttrs developmentSystems (workerSystem: {
+      default = rustWorkspaces.${workerSystem}.devShell;
+    });
+    cscPoutaModules = [
+      ({modulesPath, ...}: {
+        imports = ["${modulesPath}/../maintainers/scripts/openstack/openstack-image.nix"];
+      })
+      ./infra/nix/images/csc-pouta.nix
+    ];
+    nixosConfigurations = {
+      csc-pouta-image = nixpkgs.lib.nixosSystem {
+        inherit system;
+        modules = cscPoutaModules;
       };
-      cscPoutaModules = [
-        (
-          { modulesPath, ... }:
-          {
-            imports = [ "${modulesPath}/../maintainers/scripts/openstack/openstack-image.nix" ];
-          }
-        )
-        ./infra/nix/images/csc-pouta.nix
-      ];
-      nixosConfigurations = {
-        csc-pouta-image = nixpkgs.lib.nixosSystem {
-          inherit system;
-          modules = cscPoutaModules;
-        };
 
-        ainigma-data = nixpkgs.lib.nixosSystem {
-          inherit system;
-          specialArgs = crateWorkerSpecialArgs // {
-            inherit supabase;
+      ainigma-data = nixpkgs.lib.nixosSystem {
+        inherit system;
+        specialArgs =
+          crateWorkerSpecialArgs
+          // {
+            podmanComposePackage = podmanComposePackages.${system};
+            podmanComposeMinimumVersion = pins.podmanCompose.minimumVersion;
+            supabaseDockerPackage = supabaseDockerPackages.${system};
           };
-          modules = cscPoutaModules ++ [
+        modules =
+          cscPoutaModules
+          ++ [
             sops-nix.nixosModules.sops
             ./infra/nix/hosts/ainigma-data.nix
           ];
-        };
+      };
 
-        ainigma-front = nixpkgs.lib.nixosSystem {
-          inherit system;
-          specialArgs = { inherit pins; };
-          modules = cscPoutaModules ++ [
+      ainigma-front = nixpkgs.lib.nixosSystem {
+        inherit system;
+        specialArgs.webPackage = webPackages.${system};
+        modules =
+          cscPoutaModules
+          ++ [
             sops-nix.nixosModules.sops
             ./infra/nix/hosts/ainigma-front.nix
           ];
-        };
+      };
 
-        ainigma-worker = nixpkgs.lib.nixosSystem {
-          inherit system;
-          specialArgs = crateWorkerSpecialArgs;
-          modules = cscPoutaModules ++ [
+      ainigma-worker = nixpkgs.lib.nixosSystem {
+        inherit system;
+        specialArgs = crateWorkerSpecialArgs;
+        modules =
+          cscPoutaModules
+          ++ [
             sops-nix.nixosModules.sops
             ./infra/nix/hosts/ainigma-worker.nix
           ];
-        };
       };
-      localFrontNginxPackages = nixpkgs.lib.genAttrs linuxWorkerSystems (
-        localSystem:
-        let
-          pkgs = import nixpkgs { system = localSystem; };
-          localConfig = nixpkgs.lib.nixosSystem {
-            system = localSystem;
-            modules = [
-              ./infra/nix/modules/front-nginx.nix
-              {
-                system.stateVersion = "26.05";
-                ainigma.front = {
-                  enable = true;
-                  mode = "local";
-                  siteDomain = "localhost";
-                  apiDomain = "localhost";
-                  supabaseHost = "supabase_kong_supabase";
-                  challengeIngressEnabled = true;
-                  challengeIngressUpstreams = [
-                    {
-                      host = "host.docker.internal";
-                      port = 31338;
-                    }
-                    {
-                      host = "dummy-ingress";
-                      port = 31338;
-                      backup = true;
-                    }
-                  ];
-                };
-              }
-            ];
-          };
-          configFile = localConfig.config.environment.etc."nginx/nginx.conf".source;
-        in
-        pkgs.runCommand "ainigma-front-nginx-local" { } ''
+    };
+    localFrontNginxPackageSets = nixpkgs.lib.genAttrs linuxSystems (
+      localSystem: let
+        pkgs = stablePackages.${localSystem};
+        localConfig = nixpkgs.lib.nixosSystem {
+          system = localSystem;
+          modules = [
+            ./infra/nix/modules/front-nginx.nix
+            {
+              system.stateVersion = "26.05";
+              ainigma.front = {
+                enable = true;
+                mode = "local";
+                siteDomain = "localhost";
+                apiDomain = "localhost";
+                supabaseHost = "supabase_kong_supabase";
+                webHost = "host.docker.internal";
+                challengeIngressEnabled = true;
+                challengeIngressUpstreams = [
+                  {
+                    host = "host.docker.internal";
+                    port = 31338;
+                  }
+                ];
+              };
+            }
+          ];
+        };
+        configFile = localConfig.config.environment.etc."nginx/nginx.conf".source;
+        package = pkgs.runCommand "ainigma-front-nginx-local" {} ''
           mkdir -p $out/bin $out/etc/nginx
           ln -s ${localConfig.config.services.nginx.package}/bin/nginx $out/bin/nginx
           cp ${configFile} $out/etc/nginx/nginx.conf
-        ''
-      );
-    in
-    {
-      inherit nixosConfigurations;
+        '';
+        imageConfig = {
+          Entrypoint = [
+            "/bin/nginx"
+            "-e"
+            "stderr"
+            "-c"
+            "/etc/nginx/nginx.conf"
+          ];
+          ExposedPorts = {
+            "8080/tcp" = {};
+            "8000/tcp" = {};
+            "31337/tcp" = {};
+          };
+          User = "101:101";
+        };
+        image = mkLayeredImage {
+          builder = pkgs.dockerTools.streamLayeredImage;
+          name = "ainigma-front";
+          contents = [package];
+          config = imageConfig;
+        };
+      in {
+        inherit image package;
+      }
+    );
+  in {
+    inherit nixosConfigurations;
 
-      nixosModules = {
-        challenge-workers = ./infra/nix/modules/challenge-workers.nix;
-        challenge-worker-podman-pilot = {
-          imports = [
-            challengeWorkerModule
-            ./infra/nix/profiles/challenge-worker-podman-pilot.nix
-          ];
-        };
-        challenge-worker-podman-local = {
-          imports = [
-            challengeWorkerModule
-            ./infra/nix/profiles/challenge-worker-podman-local.nix
-          ];
-        };
-        # Compatibility names for existing consuming flakes.
-        challenge-worker-linux-pilot = self.nixosModules.challenge-worker-podman-pilot;
-        challenge-worker-linux-local = self.nixosModules.challenge-worker-podman-local;
+    lib = {
+      localDevelopment.orbstackImage = pins.orbstack.nixosImage;
+    };
+
+    nixosModules = {
+      challenge-workers = ./infra/nix/modules/challenge-workers.nix;
+      challenge-worker-podman-pilot = {
+        imports = [
+          challengeWorkerModule
+          ./infra/nix/profiles/challenge-worker-podman-pilot.nix
+        ];
       };
+      challenge-worker-podman-local = {
+        imports = [
+          challengeWorkerModule
+          ./infra/nix/profiles/challenge-worker-podman-local.nix
+        ];
+      };
+      # Compatibility names for existing consuming flakes.
+      challenge-worker-linux-pilot = self.nixosModules.challenge-worker-podman-pilot;
+      challenge-worker-linux-local = self.nixosModules.challenge-worker-podman-local;
+    };
 
-      packages = crateWorkerOutputs // {
-        aarch64-darwin = {
-          supabase-docker = darwinSupabaseDocker.supabaseDocker;
-          default = darwinSupabaseDocker.supabaseDocker;
-        };
-        ${system} = crateWorkerOutputs.${system} // {
-          web = webPackageSets.${system}.package;
-          front-nginx-local = localFrontNginxPackages.${system};
+    packages = nixpkgs.lib.genAttrs linuxSystems (
+      targetSystem:
+        crateWorkerOutputs.${targetSystem}
+        // {
+          web = webPackages.${targetSystem};
+          front-nginx-local = localFrontNginxPackageSets.${targetSystem}.package;
+          front-nginx-local-image = localFrontNginxPackageSets.${targetSystem}.image;
+          supabase-docker = supabaseDockerPackages.${targetSystem};
+        }
+        // nixpkgs.lib.optionalAttrs (targetSystem == system) {
           front-nginx-config =
             nixosConfigurations.ainigma-front.config.environment.etc."nginx/nginx.conf".source;
           openstack-image = nixosConfigurations.csc-pouta-image.config.system.build.openstackImage;
           front-image = nixosConfigurations.ainigma-front.config.system.build.openstackImage;
           ainigma-worker-image = nixosConfigurations.ainigma-worker.config.system.build.openstackImage;
-          default = nixosConfigurations.csc-pouta-image.config.system.build.openstackImage;
-        };
-        "aarch64-linux" = crateWorkerOutputs."aarch64-linux" // {
-          web = webPackageSets."aarch64-linux".package;
-          front-nginx-local = localFrontNginxPackages."aarch64-linux";
-        };
-      };
+        }
+    );
 
-      checks = rustChecks // {
-        aarch64-darwin = {
-          inherit (darwinRustWorkspace.checks) fmt rust-toolchain;
-        };
-      };
+    checks = rustChecks;
 
-      devShells = rustDevShells // {
-        aarch64-darwin = {
-          default = darwinRustWorkspace.devShell;
-        };
-      };
-    };
+    devShells = rustDevShells;
+  };
 }

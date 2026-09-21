@@ -2,10 +2,11 @@
   config,
   lib,
   pkgs,
-  supabase,
+  podmanComposePackage,
+  podmanComposeMinimumVersion,
+  supabaseDockerPackage,
   ...
-}:
-let
+}: let
   cfg = config.ainigma.supabase;
   # Persistent state lives on the attached Cinder volume.
   persistentMount = "/var/lib/ainigma";
@@ -16,24 +17,14 @@ let
   # separate origin. These values are also used when generating a fresh state
   # directory; the active /run/secrets/supabase.env remains the service source.
   publicUrl = cfg.publicUrl;
-  siteUrl = if cfg.siteUrl == null then publicUrl else cfg.siteUrl;
+  siteUrl =
+    if cfg.siteUrl == null
+    then publicUrl
+    else cfg.siteUrl;
   poolerTenantId = cfg.poolerTenantId;
 
-  podmanCompose = pkgs.podman-compose.overridePythonAttrs (_: rec {
-    version = "1.6.0";
-    src = pkgs.fetchPypi {
-      pname = "podman_compose";
-      inherit version;
-      hash = "sha256-yD/ZvLqmNRANWBzlKnpLcS7g1FdIEjKv85Lv4+vFohc=";
-    };
-    doCheck = false;
-  });
-
-  supabaseDocker =
-    (import ../packages/supabase-docker.nix {
-      inherit pkgs supabase;
-      inherit stateDirectory;
-    }).supabaseDocker;
+  podmanCompose = podmanComposePackage;
+  supabaseDocker = supabaseDockerPackage;
 
   initializeSupabase = pkgs.writeShellScriptBin "ainigma-supabase-init" ''
     set -eu
@@ -42,7 +33,7 @@ let
         pkgs.coreutils
         pkgs.gnugrep
         pkgs.gnused
-        pkgs.nodejs_22
+        pkgs.nodejs
         pkgs.openssl
         pkgs.util-linux
       ]
@@ -93,8 +84,7 @@ let
     echo "Generated ${stateDirectory}/.env"
     echo "Set the public URLs and authentication settings, then start supabase.service."
   '';
-in
-{
+in {
   options.ainigma.supabase = {
     publicUrl = lib.mkOption {
       type = lib.types.str;
@@ -118,8 +108,8 @@ in
   config = {
     assertions = [
       {
-        assertion = lib.versionAtLeast podmanCompose.version "1.6.0";
-        message = "Supabase self-hosting requires podman-compose 1.6.0 or newer";
+        assertion = lib.versionAtLeast podmanCompose.version podmanComposeMinimumVersion;
+        message = "Supabase self-hosting requires podman-compose ${podmanComposeMinimumVersion} or newer";
       }
     ];
 
@@ -148,20 +138,20 @@ in
 
     systemd.services.supabase = {
       description = "Self-hosted Supabase";
-      wantedBy = [ "multi-user.target" ];
+      wantedBy = ["multi-user.target"];
       after = [
         "network-online.target"
         "sops-install-secrets.service"
       ];
-      requires = [ "sops-install-secrets.service" ];
-      wants = [ "network-online.target" ];
-      restartTriggers = [ supabaseDocker ];
+      requires = ["sops-install-secrets.service"];
+      wants = ["network-online.target"];
+      restartTriggers = [supabaseDocker];
       unitConfig = {
         ConditionPathExists = envFile;
         ConditionPathIsMountPoint = persistentMount;
-        RequiresMountsFor = [ persistentMount ];
+        RequiresMountsFor = [persistentMount];
       };
-      path = [ pkgs.podman ];
+      path = [pkgs.podman];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;

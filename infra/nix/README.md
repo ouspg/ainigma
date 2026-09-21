@@ -15,9 +15,9 @@ See requirements in here: https://docs.csc.fi/cloud/pouta/adding-images/
 ## Rust worker builds
 
 The Rust workspace is built with [crane]: one dependency derivation per system, keyed by
-the workspace manifests, `Cargo.lock` and the nixpkgs toolchain. Crate source edits
-rebuild only the affected crate, and every worker, check and image reuses the same
-dependency artifacts.
+the workspace manifests, `Cargo.lock` and the nixpkgs toolchain. Source edits do not
+rebuild dependencies; final worker derivations and checks share those artifacts and a
+complete Cargo source set, including examples, integration tests and fixtures.
 
 ```sh
 nix build .#packages.x86_64-linux.ingress-worker
@@ -29,9 +29,10 @@ nix build .#checks.x86_64-linux.rust-toolchain
 ```
 
 `nix develop` (or direnv, which activates the shell automatically) provides the same
-cargo, rustc, clippy and rustfmt as the builds, and keeps cargo's target directory
-outside the repository. `rust-toolchain.toml` mirrors that toolchain for rustup users;
-the `rust-toolchain` check fails when the two drift apart.
+Rust toolchain as the builds plus Node 24; `vp` resolves to the version pinned in
+`package-lock.json`. Cargo's target directory stays outside the repository.
+`rust-toolchain.toml` mirrors the Nix toolchain for rustup users, and the
+`rust-toolchain` check fails when the two drift apart.
 
 Rust builds follow the `nixpkgs-unstable` input, while deployment and runtime packages
 stay on the pinned stable channel. `nix flake update nixpkgs-unstable` moves the
@@ -42,9 +43,8 @@ here. The flake fetches the submodule-free checkout pinned by `pins.smolvm.cargo
 which must be updated together with `pins.smolvm.version`.
 
 The sandbox worker is built without its `smolvm` feature, so the deployed worker runs
-the `podman` runtime. Re-enabling the VM backend means adding `--features smolvm` to
-the worker's cargo arguments; the package already wraps the VM runtime
-(`SMOLVM_LIB_DIR`, `SMOLVM_AGENT_ROOTFS`) for that case.
+the `podman` runtime. Re-enabling the VM backend requires a separately named package
+that enables `--features smolvm` and deliberately supplies its VM runtime.
 
 [crane]: https://crane.dev
 
@@ -145,7 +145,12 @@ dr-xr-xr-x  3 root  nixbld    96B Jan  1  1970 nix-support/
 
 ## Configuring `ainigma-data`
 
-The `ainigma-data` NixOS configuration enables Podman, pins Supabase self-hosted `v0.8.1`, hardens SSH, enables weekly garbage collection and host updates, and opens TCP ports `22`, `443`, `5432`, and `8000` in the host firewall. Worker database traffic uses Supavisor session mode on `5432`; transaction port `6543` is intentionally not exposed because durable workers use session features such as `LISTEN/NOTIFY`.
+The `ainigma-data` NixOS configuration enables Podman, uses the Supabase
+self-hosted release selected in `flake.nix`, hardens SSH, enables weekly garbage
+collection and host updates, and opens TCP ports `22`, `443`, `5432`, and `8000`
+in the host firewall. Worker database traffic uses Supavisor session mode on
+`5432`; transaction port `6543` is intentionally not exposed because durable
+workers use session features such as `LISTEN/NOTIFY`.
 
 Pulumi must attach the protected Cinder data volume first and reports its ID and device. A small fail-closed NixOS service accepts only a Cinder-style `/dev/vdb`: it formats a blank disk or relabels the initial ext4 label `vdb` to `ainigma-data`, but refuses every other existing filesystem or label. NixOS then mounts only `LABEL=ainigma-data` at `/var/lib/ainigma`, so later remounts do not depend on the Linux device name. Supabase refuses to initialize or start unless that path is a mount point.
 
@@ -185,7 +190,7 @@ the repository, and never regenerate existing Supabase passwords, JWT keys, or
 encryption keys during replacement.
 
 `CERTBOT_EMAIL` and `SUPABASE_PUBLISHABLE_KEY` stay in plaintext in that same
-file. The front host reads only those two literal, unquoted settings through
+file. The flake reads only those two literal, unquoted settings through
 `supabase-public.nix`; it never decrypts the document or imports the complete
 dotenv into a build. These values must not be duplicated in Pulumi or the Nix
 host module. A publishable-key change requires a web rebuild and deployment.
@@ -245,6 +250,10 @@ Remote `nixos-rebuild --target-host` transfers only the encrypted SOPS files;
 sops-nix decrypts them during activation on `ainigma-data` with its host SSH
 key. The operator's age private key is not sent to the host.
 
+The data host uses stable `podman-compose` once it satisfies the minimum in
+`flake.nix`, otherwise the locked unstable package. Updating either Supabase's
+packaged Compose tree or its secret restarts the exact service automatically.
+
 The external access worker uses the selected encrypted top-level YAML file
 (currently `infra/nix/secrets/workers/staging/data/ainigma_external_access_worker_staging.yaml`): the
 shared SOPS entrypoint decrypts it at startup, exports its scalar values only
@@ -274,8 +283,8 @@ DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
 The root flake exposes explicit outputs for the native
 `external-access-worker`, `ingress-worker`, `sandbox-worker`, and `web`
 packages. It also exposes `external-access-worker-image` for deployments that specifically
-need a container and `external-access-worker-runtime` for the local Buildx
-scratch image; the NixOS host does not need to import or run either image.
+need an archive and `external-access-worker-local-image` as a streaming loader;
+the NixOS host does not need to import or run either image.
 
 Build a worker or web package explicitly for the target Linux system:
 
@@ -287,19 +296,23 @@ nix build .#packages.x86_64-linux.web
 nix build .#packages.aarch64-linux.web
 nix build .#packages.x86_64-linux.front-nginx-config
 nix build .#packages.aarch64-linux.front-nginx-local
+nix build .#packages.aarch64-linux.front-nginx-local-image
 ```
 
 The `web` output is the Astro/Node bundle consumed by `ainigma-front`, together
 with the production `node_modules` and Node in `bin/node` that the standalone
-server imports at runtime, so the output starts the service on its own. The local
-Compose image copies the same output into a scratch image. The `PUBLIC_*`
-settings are compiled into the bundle: an impure evaluation (`--impure`) reads
-them from the environment for the local Compose build, while every pure
-evaluation keeps the staging values.
+server imports at runtime, so the output starts the service on its own. Local
+development instead runs `vp run dev`; pure deployment builds compile the
+staging `PUBLIC_*` settings declared in `flake.nix`.
 
-Pinned dependency hashes for the packaged artifacts (npm, Cargo, and upstream
-release hashes) live in `pins` at the top of `flake.nix`, so a dependency refresh
-updates one visible block.
+Deploying a changed `web` or worker package with `nixos-rebuild switch` changes
+that service's store path, so systemd restarts only the affected unit. SOPS
+templates likewise restart or reload their declared consumers after rotation.
+
+Manually maintained artifact hashes and container digests live in `pins` at the
+top of `flake.nix`. Flake input hashes remain in `flake.lock`; Cargo and npm
+dependency hashes and package versions remain in their authoritative lockfiles
+and manifests, and the Nix packages derive them there.
 
 `front-nginx-config` is the generated production Nginx configuration from the
 typed `ainigma.front` options. It can be exported independently of the full
@@ -336,8 +349,8 @@ Before building a front image, generate the deployment inventory above and revie
 the public settings in `supabase.staging.env`:
 
 - `CERTBOT_EMAIL` → `acmeEmail` — the real ACME account email;
-- `SUPABASE_PUBLISHABLE_KEY` → `publicSupabasePublishableKey` — the staging key (safe to embed
-  in the public browser bundle).
+- `SUPABASE_PUBLISHABLE_KEY` → the web package's public setting — the staging
+  key (safe to embed in the public browser bundle).
 
 The data and worker upstream addresses come from `deployments/staging.json`; the host
 configuration supplies ports `8000` and `31337` respectively.
@@ -349,9 +362,9 @@ The shared-VM two-container procedure and endpoint matrix are in
 Podman backend does not require nested virtualization and can run on the cPouta
 worker VM. The alternative SmolVM backend still requires native `/dev/kvm`.
 
-The flake exposes explicit `ingress-worker` and `sandbox-worker` packages. The worker
-supports both hardened rootless Podman and the pinned SmolVM runtime. Both
-services are declared by
+The flake exposes explicit `ingress-worker` and Podman-only `sandbox-worker`
+packages. A future SmolVM deployment needs its own feature-enabled package.
+Both services are declared by
 `modules/challenge-workers.nix`, but the host keeps
 `ainigma.challengeWorkers.enable = false` and admission disabled by default.
 The protected Unix socket is under `/run/ainigma-challenge`, uses fixed service
@@ -437,13 +450,19 @@ release tags without changing any files:
 ./infra/nix/scripts/check-supabase-version.sh
 ```
 
-Review the self-hosting changelog and take a database backup. Then change the `self-hosted/v...` tag in `flake.nix`, refresh only that input, build, and deploy:
+Review the self-hosting changelog and take a database backup. Then change the
+`self-hosted/v...` tag in `flake.nix`, refresh only that input, and update the
+repository digests in `pins.containerImages.supabase` for the images referenced
+by the new release:
 
 ```sh
 nix flake update supabase --flake .
 ```
 
-Do not update individual Supabase container tags: each self-hosted release is tested as one coordinated Compose bundle.
+The package derives component tags from that release's `docker-compose.yml`,
+adds the corresponding immutable digests, and fails if either set is incomplete.
+Do not update individual component tags: each self-hosted release is one
+coordinated Compose bundle.
 
 ## SSH
 

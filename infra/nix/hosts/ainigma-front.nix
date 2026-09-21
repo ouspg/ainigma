@@ -1,10 +1,8 @@
-{ config, ... }:
-let
+{config, ...}: let
   environment = "staging";
   deployment = import ../deployment.nix environment;
   publicSettings = import ../supabase-public.nix environment;
-in
-{
+in {
   imports = [
     ../modules/base.nix
     ../modules/front.nix
@@ -19,13 +17,13 @@ in
     owner = "root";
     group = "nginx";
     mode = "0440";
-    restartUnits = [ "nginx.service" ];
+    reloadUnits = ["nginx.service"];
   };
 
   ainigma.front = {
     enable = true;
 
-    inherit (publicSettings) acmeEmail publicSupabasePublishableKey;
+    inherit (publicSettings) acmeEmail;
 
     stagingBasicAuthFile = config.sops.secrets.front-basic-auth.path;
     supabaseHost = deployment.dataPrivateIpv4;

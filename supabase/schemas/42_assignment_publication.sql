@@ -1,6 +1,8 @@
--- One compiler call for a complete release contract and one offering. Artifact
--- provenance is registered separately by the existing maintenance authority.
--- Expected-release fencing prevents a delayed retry from rolling an offering back.
+-- One publisher call for a complete assignment contract and one offering. The
+-- companion release-registration function records provenance first, normally
+-- in the same client transaction.
+-- Expected-release fencing prevents a delayed retry from rolling an offering back. NULL is the
+-- explicit expected value for a rolling offering that has not reached its first release yet.
 create function private.publish_assignment_release(
   p_offering_key text,
   p_release_id uuid,
@@ -24,7 +26,7 @@ declare
   v_count integer;
 begin
   if p_assignments is null or jsonb_typeof(p_assignments) <> 'array'
-    or p_release_id is null or p_expected_release_id is null then
+    or p_release_id is null then
     raise sqlstate 'PT400' using message = 'invalid_assignment_publication';
   end if;
   if jsonb_array_length(p_assignments) = 0 then
@@ -42,7 +44,8 @@ begin
   if v_course.status = 'archived' then
     raise sqlstate 'PT409' using message = 'course_offering_archived';
   end if;
-  if v_course.course_definition_release_id not in (p_expected_release_id, p_release_id) then
+  if v_course.course_definition_release_id is distinct from p_expected_release_id
+    and v_course.course_definition_release_id is distinct from p_release_id then
     raise sqlstate 'PT409' using message = 'course_release_changed';
   end if;
   if not exists (select 1 from private.course_definition_releases
@@ -104,8 +107,11 @@ begin
     raise sqlstate 'PT409' using message = 'release_assignment_set_mismatch';
   end if;
   update public.courses set course_definition_release_id = p_release_id
-  where id = v_course.id and course_definition_release_id <> p_release_id;
+  where id = v_course.id and course_definition_release_id is distinct from p_release_id;
   v_count := private.publish_course_offering_assignments(p_offering_key, v_offering);
   return v_count;
 end
 $function$;
+
+comment on function private.publish_assignment_release(text, uuid, jsonb, uuid) is
+  'Publisher-only atomic assignment release. The expected release is a compare-and-swap fence and may be NULL only for an offering awaiting its first release.';

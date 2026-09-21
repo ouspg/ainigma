@@ -585,8 +585,8 @@ select extensions.is(
         ('public.get_my_course_repository(text)'::regprocedure, false),
         ('public.request_my_course_repository(text)'::regprocedure, false),
         ('public.list_my_course_access_requests()'::regprocedure, false),
-        ('public.set_course_enrollment_mode(text, private.course_enrollment_mode)'::regprocedure, false),
-        ('public.list_course_access_requests(text, private.course_access_request_status, text)'::regprocedure, false),
+        ('public.set_course_enrollment_mode(text, public.course_enrollment_mode)'::regprocedure, false),
+        ('public.list_course_access_requests(text, public.course_access_request_status, text)'::regprocedure, false),
         ('public.approve_course_access_requests(text, uuid[])'::regprocedure, false),
         ('public.reject_course_access_requests(text, uuid[], text)'::regprocedure, false)
     )
@@ -610,8 +610,8 @@ select extensions.is(
         ('public.get_my_course_repository(text)'::regprocedure),
         ('public.request_my_course_repository(text)'::regprocedure),
         ('public.list_my_course_access_requests()'::regprocedure),
-        ('public.set_course_enrollment_mode(text, private.course_enrollment_mode)'::regprocedure),
-        ('public.list_course_access_requests(text, private.course_access_request_status, text)'::regprocedure),
+        ('public.set_course_enrollment_mode(text, public.course_enrollment_mode)'::regprocedure),
+        ('public.list_course_access_requests(text, public.course_access_request_status, text)'::regprocedure),
         ('public.approve_course_access_requests(text, uuid[])'::regprocedure),
         ('public.reject_course_access_requests(text, uuid[], text)'::regprocedure)
     )

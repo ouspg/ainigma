@@ -48,10 +48,9 @@ begin
 end
 $function$;
 
--- The Ainigma compiler calls this after admitting and deploying a release. Ended offerings are
--- represented by the archived status and deliberately retain their existing release pointer.
--- Temporary live-content offerings retain NULL and are intentionally not advanced by this path
--- until a compiler release is published for them.
+-- The Ainigma publisher calls this after admitting and deploying a release. Every non-archived
+-- offering follows the definition's releases, including the transition from no release to the
+-- first real one. Archived offerings deliberately retain their final release pointer.
 create function private.advance_open_course_offerings_to_release(
   p_course_definition_release_id uuid
 )
@@ -77,14 +76,14 @@ begin
   set course_definition_release_id = p_course_definition_release_id
   where course.course_definition_key = v_course_definition_key
     and course.status <> 'archived'
-    and course.course_definition_release_id <> p_course_definition_release_id;
+    and course.course_definition_release_id is distinct from p_course_definition_release_id;
 
   get diagnostics v_updated_count = row_count;
   return v_updated_count;
 end
 $function$;
 
--- Temporary staging/bootstrap path for an offering that follows the deployed web content.
+-- Bootstrap an offering that follows the deployed web content and future compiler releases.
 -- Auth owns user creation; this function only resolves an already-existing Auth user to the
 -- application profile and creates the offering plus its initial owner atomically. It is kept
 -- private and publisher-only so browser and general maintenance callers cannot manufacture
@@ -149,10 +148,6 @@ begin
       raise sqlstate 'PT409' using message = 'offering_key_definition_conflict';
     end if;
 
-    if v_course.course_definition_release_id is not null then
-      raise sqlstate 'PT409' using message = 'course_offering_release_bound';
-    end if;
-
     select membership.profile_id
     into v_existing_owner_profile_id
     from public.course_memberships as membership
@@ -214,7 +209,7 @@ begin
     'owner',
     'active',
     v_owner_profile_id,
-    'initial live web-content course owner'
+    'initial rolling course owner'
   );
 
   return v_course_id;
@@ -222,7 +217,7 @@ end
 $function$;
 
 comment on function private.provision_live_course_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification, private.course_offering_status) is
-  'Temporary publisher-only bootstrap for a published offering that follows deployed web content. It intentionally leaves course_definition_release_id NULL; Auth user creation remains outside SQL, and assignment publication remains release-backed.';
+  'Publisher-only, retry-safe registration of a rolling offering and its initial owner. A new offering starts without a synthetic release, follows deployed web content, and advances when a real compiler release is published. Auth user creation remains outside SQL, and assignment publication remains release-backed.';
 
 -- Branching is a compiler/control-plane operation. It creates a new operational space and owner
 -- membership from an exact existing definition release; it never copies the source directory.

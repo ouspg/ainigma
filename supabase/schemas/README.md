@@ -55,13 +55,15 @@ Course identity has four deliberately separate forms:
 - `courses.offering_key` identifies one term, cohort, or operational course space.
 - `courses.course_definition_key` identifies the reusable Git/MDX course definition rendered for
   that offering.
-- `courses.course_definition_release_id` identifies the exact compiler output currently used by
-  that offering.
+- `courses.course_definition_release_id` identifies the latest compiler output reached by that
+  rolling offering. It is `NULL` only while a newly registered offering awaits its first real
+  release.
 
 Multiple offerings may share one `course_definition_key`; their memberships and operational state
-remain separate. The Ainigma compiler registers immutable definition releases, advances only
-non-archived offerings, and branches a new offering from an explicitly selected release. Edit these
-schema files first, then follow the declarative migration workflow in the parent `README.md`.
+remain separate. The Ainigma compiler registers immutable definition releases and advances every
+non-archived offering, including the first transition from `NULL`. Archived offerings retain their
+final release. Edit these schema files first, then follow the declarative migration workflow in the
+parent `README.md`.
 
 ## Assignment publication and grading continuity
 

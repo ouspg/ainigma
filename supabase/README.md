@@ -234,11 +234,13 @@ vp exec supabase migration list --linked
 
 Do not pass `--include-seed` for production. `seed.sql` is for local/test data.
 
-## Bootstrap a live-content staging offering
+## Register a rolling staging offering
 
-The temporary staging path can publish an offering that follows the authored content bundled in
-the latest web deployment. Such an offering has no synthetic compiler release. Assignment
-publication and grading remain unavailable until the offering is moved to a real release.
+The staging path can publish a rolling offering that follows the authored content bundled in the
+latest web deployment. A new offering has no synthetic compiler release. When a real release is
+registered, `private.advance_open_course_offerings_to_release` advances it from `NULL`; later
+releases continue advancing it until it is archived. Assignment publication and grading remain
+unavailable before that first release.
 
 Supabase Auth must create the owner identity first. Have the owner sign in to the staging web app
 once through the configured provider, then copy the user's UUID from **Authentication → Users** in
@@ -247,26 +249,25 @@ owns credentials and provider identities, and a database-only placeholder would 
 login.
 
 After the schema migration has been deployed and the course definition's external-group
-configuration exists, run the checked-in operator script through a protected PostgreSQL
-connection:
+configuration exists, use the publisher CLI through a protected PostgreSQL connection:
 
 ```sh
-psql "$DATABASE_URL" \
-  -v offering_key=software-hardware-security-staging \
-  -v course_definition_key=software-hardware-security \
-  -v course_code=IC00AJ74 \
-  -v owner_auth_user_id=00000000-0000-0000-0000-000000000000 \
-  -f supabase/snippets/provision-live-course-offering.sql
+export AINIGMA_DATABASE_URL='postgresql://<publisher-login>@127.0.0.1:15432/postgres?sslmode=disable'
+vp -C packages/publisher run ainigma offering create \
+  --offering software-hardware-security-staging \
+  --definition software-hardware-security \
+  --code IC00AJ74 \
+  --owner 00000000-0000-0000-0000-000000000000
 ```
 
 The operation creates the published, approval-only offering, resolves or creates the owner's
 application profile from the real Auth user, and records the active owner membership and audit
 event in one transaction. Re-running it with the same offering, definition, and owner returns the
-same offering. It fails closed if the Auth user or course definition does not exist, or if the key
-already belongs to a release-backed offering, another definition, or another owner.
+same offering even after release advancement. It fails closed if the Auth user or course definition
+does not exist, or if the key already belongs to another definition or owner.
 
-Once provisioned, the owner can use `@ainigma/offering-ops` with their normal user access token to
-set enrollment mode, manage the allowlist, and approve or reject learner requests. The maintenance
+Once provisioned, the owner can use `@ainigma/course-admin` with their normal user access token to
+set enrollment mode, manage the allowlist, and approve or reject learner requests. The publisher
 function is private and is not callable through the public Data API.
 
 ## Access and RLS audit

@@ -11,6 +11,8 @@ select set_config('publication.r2', private.register_course_definition_release(
   'test-course-a', repeat('7',40), repeat('7',64), 'artifact://publication-two')::text, true);
 select set_config('publication.r3', private.register_course_definition_release(
   'test-course-a', repeat('8',40), repeat('8',64), 'artifact://publication-three')::text, true);
+select set_config('publication.rolling', private.register_course_definition_release(
+  'test-course-a', repeat('5',40), repeat('5',64), 'artifact://publication-rolling')::text, true);
 
 create function pg_temp.publication_manifest(p_version text, p_points integer, p_extra boolean default false)
 returns jsonb language sql as $$
@@ -83,8 +85,14 @@ select extensions.col_type_is(
   'generation output kind is represented by its finite database enum'
 );
 select extensions.ok(
-  pg_catalog.pg_get_function_result('public.list_available_courses()'::regprocedure)
-      like '%enrollment_mode private.course_enrollment_mode%'
+  exists (
+    select 1
+    from pg_catalog.pg_proc as function_row
+    cross join lateral unnest(function_row.proallargtypes) with ordinality as argument(type_oid, position)
+    where function_row.oid = 'public.list_available_courses()'::regprocedure
+      and function_row.proargnames[argument.position] = 'enrollment_mode'
+      and argument.type_oid = 'public.course_enrollment_mode'::regtype
+  )
   and pg_catalog.pg_get_function_result(
     'public.request_assignment_generation(uuid,text,text)'::regprocedure
   ) like '%backend private.assignment_backend%'
@@ -103,7 +111,60 @@ select extensions.ok(not has_function_privilege('authenticated', 'private.assign
   and not has_function_privilege('service_role', 'private.publish_assignment_release(text,uuid,jsonb,uuid)', 'execute')
   and not has_function_privilege('ainigma_vm_worker', 'private.publish_assignment_release(text,uuid,jsonb,uuid)', 'execute'),
   'internal scoring and publication have no browser/service/worker execution grants');
+select extensions.ok(
+  has_function_privilege(
+    'ainigma_publisher',
+    'private.register_course_definition_release(text,text,text,text)',
+    'execute'
+  )
+  and not has_function_privilege(
+    'authenticated',
+    'private.register_course_definition_release(text,text,text,text)',
+    'execute'
+  )
+  and not has_table_privilege(
+    'ainigma_publisher',
+    'private.course_definition_releases',
+    'insert'
+  ),
+  'the publisher registers immutable releases through the constrained function, not table writes'
+);
+insert into public.courses (
+  offering_key,
+  course_definition_key,
+  code,
+  status,
+  membership_verification
+)
+values (
+  'test-course-a-rolling-publication',
+  'test-course-a',
+  'ROLLING-PUB',
+  'published',
+  'approval_only'
+);
 
+set local role ainigma_publisher;
+select extensions.is(private.publish_assignment_release(
+  'test-course-a-rolling-publication',
+  current_setting('publication.rolling')::uuid,
+  jsonb_set(
+    pg_temp.publication_manifest('1.0.0', 5),
+    '{0,assignment_key}',
+    '"rolling-publication-task"'::jsonb
+  ),
+  null
+), 1, 'a rolling offering publishes assignments into its first real release');
+select pg_temp.test_reset_authentication();
+select extensions.is(
+  (
+    select course_definition_release_id
+    from public.courses
+    where offering_key = 'test-course-a-rolling-publication'
+  ),
+  current_setting('publication.rolling')::uuid,
+  'first assignment publication advances the offering from a null release pointer'
+);
 set local role ainigma_publisher;
 select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
   pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a-local')),

@@ -12,7 +12,7 @@
 \set ON_ERROR_STOP on
 
 begin;
-set local role ainigma_maintenance;
+set local role ainigma_publisher;
 
 select private.provision_live_course_offering(
   p_offering_key => :'offering_key',

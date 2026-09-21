@@ -2,13 +2,23 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(18);
+select extensions.plan(19);
 
 select extensions.is_empty(
   $$
     select role_row.rolname
     from pg_catalog.pg_roles as role_row
     where role_row.rolname like 'ainigma\_%' escape '\'
+      and exists (
+        select 1
+        from pg_catalog.pg_auth_members as bootstrap_membership
+        join pg_catalog.pg_roles as bootstrap_member
+          on bootstrap_member.oid = bootstrap_membership.member
+        where bootstrap_membership.roleid = role_row.oid
+          and bootstrap_member.rolname = 'postgres'
+          and bootstrap_membership.inherit_option
+          and bootstrap_membership.set_option
+      )
       and (
         role_row.rolsuper
         or role_row.rolinherit
@@ -30,6 +40,26 @@ select extensions.is_empty(
     join pg_catalog.pg_roles as granted on granted.oid = membership.roleid
     where member.rolname like 'ainigma\_%' escape '\'
       and granted.rolname like 'ainigma\_%' escape '\'
+      and exists (
+        select 1
+        from pg_catalog.pg_auth_members as bootstrap_membership
+        join pg_catalog.pg_roles as bootstrap_member
+          on bootstrap_member.oid = bootstrap_membership.member
+        where bootstrap_membership.roleid = member.oid
+          and bootstrap_member.rolname = 'postgres'
+          and bootstrap_membership.inherit_option
+          and bootstrap_membership.set_option
+      )
+      and exists (
+        select 1
+        from pg_catalog.pg_auth_members as bootstrap_membership
+        join pg_catalog.pg_roles as bootstrap_member
+          on bootstrap_member.oid = bootstrap_membership.member
+        where bootstrap_membership.roleid = granted.oid
+          and bootstrap_member.rolname = 'postgres'
+          and bootstrap_membership.inherit_option
+          and bootstrap_membership.set_option
+      )
   $$,
   'Ainigma capability roles do not inherit one another'
 );
@@ -150,6 +180,27 @@ select extensions.is_empty(
       )
   $$,
   'Data API roles have only reviewed private helper execution grants'
+);
+
+select extensions.is_empty(
+  $$
+    select distinct
+      role_row.rolname,
+      procedure.oid::regprocedure::text as function_name,
+      type_namespace.nspname || '.' || argument_type.typname as argument_type
+    from pg_catalog.pg_roles as role_row
+    cross join pg_catalog.pg_proc as procedure
+    join pg_catalog.pg_namespace as function_namespace
+      on function_namespace.oid = procedure.pronamespace
+    cross join lateral unnest(procedure.proargtypes::oid[]) as input(type_oid)
+    join pg_catalog.pg_type as argument_type on argument_type.oid = input.type_oid
+    join pg_catalog.pg_namespace as type_namespace on type_namespace.oid = argument_type.typnamespace
+    where role_row.rolname in ('anon', 'authenticated')
+      and function_namespace.nspname = 'public'
+      and has_function_privilege(role_row.oid, procedure.oid, 'EXECUTE')
+      and type_namespace.nspname = 'private'
+  $$,
+  'browser RPC input contracts never depend on private schema types'
 );
 
 select extensions.is_empty(

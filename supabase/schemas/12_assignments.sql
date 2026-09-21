@@ -252,7 +252,7 @@ end
 $function$;
 
 comment on table private.assignments is
-  'Stable offering assignment identities with current release/version pointers; evidence is independently pinned. Temporary live-web-content offerings with a NULL course release cannot publish assignments until they are migrated to a compiler release.';
+  'Stable offering assignment identities with current release/version pointers; evidence is independently pinned. A rolling offering with a NULL course release cannot publish assignments until its first release is published.';
 comment on function private.publish_course_offering_assignments(text, jsonb) is
   'Publisher-only idempotent publication of release assignments into one offering.';
 

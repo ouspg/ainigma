@@ -6,7 +6,10 @@ create type private.course_offering_status as enum (
   'archived'
 );
 
-create type private.course_enrollment_mode as enum (
+-- Public contract types are also authoritative for private storage. Keeping
+-- one enum lets PostgREST decode typed RPC arguments without granting browser
+-- roles access to the private schema.
+create type public.course_enrollment_mode as enum (
   'approval_required',
   'allowlist_auto',
   'closed'
@@ -20,7 +23,7 @@ create type private.course_membership_verification as enum (
   'approval_only'
 );
 
-create type private.course_access_request_status as enum (
+create type public.course_access_request_status as enum (
   'pending',
   'approved',
   'rejected',

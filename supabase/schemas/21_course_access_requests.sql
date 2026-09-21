@@ -21,7 +21,7 @@ create table private.course_access_requests (
   requester_profile_id uuid not null references public.profiles (id) on delete restrict,
   requested_role private.course_membership_role not null default 'learner',
   reason text,
-  status private.course_access_request_status not null default 'pending',
+  status public.course_access_request_status not null default 'pending',
   decision_source private.course_access_decision_source not null default 'owner',
   requested_at timestamptz not null default clock_timestamp(),
   decided_at timestamptz,

@@ -11,7 +11,7 @@ returns table (
   course_definition_key text,
   course_definition_release_id uuid,
   code text,
-  enrollment_mode private.course_enrollment_mode,
+  enrollment_mode public.course_enrollment_mode,
   starts_at timestamptz,
   ends_at timestamptz,
   external_url text
@@ -265,8 +265,8 @@ begin
     v_course_id,
     v_profile_id,
     nullif(btrim(p_reason), ''),
-    case when v_auto_approved then 'approved'::private.course_access_request_status
-         else 'pending'::private.course_access_request_status end,
+    case when v_auto_approved then 'approved'::public.course_access_request_status
+         else 'pending'::public.course_access_request_status end,
     (
       case when v_auto_approved then 'allowlist' else 'owner' end
     )::private.course_access_decision_source,
@@ -395,7 +395,7 @@ create function public.list_my_course_access_requests()
 returns table (
   offering_key text,
   request_id uuid,
-  status private.course_access_request_status,
+  status public.course_access_request_status,
   reason text,
   requested_at timestamptz,
   decided_at timestamptz,

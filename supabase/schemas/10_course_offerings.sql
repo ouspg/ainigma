@@ -4,8 +4,8 @@ create table public.courses (
   id uuid primary key default gen_random_uuid(),
   offering_key text not null unique,
   course_definition_key text not null,
-  -- NULL is the temporary live-web-content mode; release-backed offerings keep
-  -- an immutable compiler release pointer here.
+  -- A rolling offering may start before the first compiler release exists.
+  -- Publication advances every non-archived offering, including from NULL.
   course_definition_release_id uuid,
   code text not null,
   status private.course_offering_status not null default 'draft',
@@ -42,13 +42,13 @@ create table public.courses (
 );
 
 comment on table public.courses is
-  'Operational course offerings. Titles, navigation, and authored content remain in Git. During the temporary live-content phase, a published offering may follow the deployed web definition without a compiler release; release-backed assignment publication still requires a release.';
+  'Operational course offerings. Titles, navigation, and authored content remain in Git. Non-archived offerings follow successive compiler releases; a new offering may start without one and render the deployed web definition until the first release is published. Assignment publication still requires a concrete release.';
 comment on column public.courses.offering_key is
   'Globally unique immutable key for one term, cohort, or operational course space.';
 comment on column public.courses.course_definition_key is
   'Immutable key of the reusable Git-authored course definition rendered for this offering.';
 comment on column public.courses.course_definition_release_id is
-  'Exact compiler release currently rendered for this offering; ended offerings stop advancing. TEMPORARY live-content mode permits NULL, which means the web app follows the deployed content for course_definition_key. Assignment publication and grading remain release-backed and require a non-null value.';
+  'Latest compiler release reached by this rolling offering. NULL means no compiler release has been published since the offering was created, so the web app follows deployed content by course_definition_key. Non-archived offerings advance from NULL and between releases; archived offerings retain their final pointer. Assignment publication and grading require a non-null value.';
 comment on column public.courses.membership_verification is
   'Post-approval course membership gate: external_membership requires the configured provider group; approval_only relies on first-party identity and request approval.';
 
@@ -60,7 +60,7 @@ create index courses_course_definition_release_id_idx
 create index courses_status_window_idx
   on public.courses (status, starts_at, ends_at);
 alter table public.courses
-  add column enrollment_mode private.course_enrollment_mode not null default 'approval_required';
+  add column enrollment_mode public.course_enrollment_mode not null default 'approval_required';
 
 create trigger courses_set_updated_at
 before update on public.courses

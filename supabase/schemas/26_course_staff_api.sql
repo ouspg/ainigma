@@ -5,9 +5,9 @@
 -- internet-facing client never needs direct table access.
 create function public.set_course_enrollment_mode(
   p_offering_key text,
-  p_enrollment_mode private.course_enrollment_mode
+  p_enrollment_mode public.course_enrollment_mode
 )
-returns private.course_enrollment_mode
+returns public.course_enrollment_mode
 language plpgsql
 security definer
 set search_path = ''
@@ -45,7 +45,7 @@ $function$;
 -- Staff request review is scoped to one offering and reveals no caller-controlled profile identifiers.
 create function public.list_course_access_requests(
   p_offering_key text,
-  p_status private.course_access_request_status default 'pending',
+  p_status public.course_access_request_status default 'pending',
   p_authorization_filter text default null
 )
 returns table (
@@ -55,7 +55,7 @@ returns table (
   external_user_handle text,
   verified_email text,
   reason text,
-  status private.course_access_request_status,
+  status public.course_access_request_status,
   authorization_status private.course_access_authorization_status,
   requested_at timestamptz,
   decided_at timestamptz,
@@ -169,7 +169,7 @@ declare
   v_actor_profile_id uuid := private.current_profile_id();
   v_course_id uuid;
   v_provider_issuer private.external_provider_issuer;
-  v_enrollment_mode private.course_enrollment_mode;
+  v_enrollment_mode public.course_enrollment_mode;
   v_membership_verification private.course_membership_verification;
   v_identifier_kind private.course_roster_identifier_kind;
   v_identifier_value private.normalized_identifier_value;

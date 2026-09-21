@@ -15,7 +15,7 @@ front VM
   |
   +-- private HTTP --> data VM: Supabase API gateway (port 8000)
   |
-  +-- private TCP --> worker-ingress VM: Rust ingress + VM worker
+  +-- private TCP --> worker-ingress VM: Rust ingress + sandbox worker
                                       |
                                       +-- loopback --> managed Smol microVMs
 

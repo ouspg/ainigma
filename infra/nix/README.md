@@ -12,6 +12,42 @@ The image uses cloud-init, creates `cloud-user` from OpenStack metadata, regener
 
 See requirements in here: https://docs.csc.fi/cloud/pouta/adding-images/
 
+## Rust worker builds
+
+The Rust workspace is built with [crane]: one dependency derivation per system, keyed by
+the workspace manifests, `Cargo.lock` and the nixpkgs toolchain. Crate source edits
+rebuild only the affected crate, and every worker, check and image reuses the same
+dependency artifacts.
+
+```sh
+nix build .#packages.x86_64-linux.ingress-worker
+nix build .#packages.x86_64-linux.sandbox-worker
+nix build .#packages.x86_64-linux.external-access-worker
+nix build .#checks.x86_64-linux.clippy
+nix build .#checks.x86_64-linux.fmt
+nix build .#checks.x86_64-linux.rust-toolchain
+```
+
+`nix develop` (or direnv, which activates the shell automatically) provides the same
+cargo, rustc, clippy and rustfmt as the builds, and keeps cargo's target directory
+outside the repository. `rust-toolchain.toml` mirrors that toolchain for rustup users;
+the `rust-toolchain` check fails when the two drift apart.
+
+Rust builds follow the `nixpkgs-unstable` input, while deployment and runtime packages
+stay on the pinned stable channel. `nix flake update nixpkgs-unstable` moves the
+toolchain; update `rust-toolchain.toml` in the same change so the check keeps passing.
+
+`smolvm` is a git dependency whose submodules use SSH remotes that cannot be fetched
+here. The flake fetches the submodule-free checkout pinned by `pins.smolvm.cargoHash`,
+which must be updated together with `pins.smolvm.version`.
+
+The sandbox worker is built without its `smolvm` feature, so the deployed worker runs
+the `podman` runtime. Re-enabling the VM backend means adding `--features smolvm` to
+the worker's cargo arguments; the package already wraps the VM runtime
+(`SMOLVM_LIB_DIR`, `SMOLVM_AGENT_ROOTFS`) for that case.
+
+[crane]: https://crane.dev
+
 ## Deployment inventory: Pulumi → NixOS
 
 Provision the base image, hosts and network with Pulumi first. The OpenStack
@@ -235,9 +271,42 @@ DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
   cargo run -p ainigma-external-access-worker -- poll
 ```
 
-The root flake exposes both the native `external-access-worker` package and an
-OCI image for deployments that specifically need a container; the NixOS host
-does not need to import or run that image.
+The root flake exposes explicit outputs for the native
+`external-access-worker`, `ingress-worker`, `sandbox-worker`, and `web`
+packages. It also exposes `external-access-worker-image` for deployments that specifically
+need a container and `external-access-worker-runtime` for the local Buildx
+scratch image; the NixOS host does not need to import or run either image.
+
+Build a worker or web package explicitly for the target Linux system:
+
+```sh
+nix build .#packages.x86_64-linux.external-access-worker
+nix build .#packages.x86_64-linux.ingress-worker
+nix build .#packages.x86_64-linux.sandbox-worker
+nix build .#packages.x86_64-linux.web
+nix build .#packages.aarch64-linux.web
+nix build .#packages.x86_64-linux.front-nginx-config
+nix build .#packages.aarch64-linux.front-nginx-local
+```
+
+The `web` output is the Astro/Node bundle consumed by `ainigma-front`, together
+with the production `node_modules` and Node in `bin/node` that the standalone
+server imports at runtime, so the output starts the service on its own. The local
+Compose image copies the same output into a scratch image. The `PUBLIC_*`
+settings are compiled into the bundle: an impure evaluation (`--impure`) reads
+them from the environment for the local Compose build, while every pure
+evaluation keeps the staging values.
+
+Pinned dependency hashes for the packaged artifacts (npm, Cargo, and upstream
+release hashes) live in `pins` at the top of `flake.nix`, so a dependency refresh
+updates one visible block.
+
+`front-nginx-config` is the generated production Nginx configuration from the
+typed `ainigma.front` options. It can be exported independently of the full
+OpenStack image; the output contains runtime paths for ACME and the SOPS
+htpasswd file, not their secret contents. `front-nginx-local` is generated from
+the same module for Compose, with only its ports and upstream topology changed;
+the local image contains no separately maintained Nginx configuration.
 
 The self-hosted PostgREST instance is configured with `PGRST_DB_SCHEMAS=public`; the application
 schema remains reachable only through explicitly granted RPCs and RLS policies. Database
@@ -272,6 +341,65 @@ the public settings in `supabase.staging.env`:
 
 The data and worker upstream addresses come from `deployments/staging.json`; the host
 configuration supplies ports `8000` and `31337` respectively.
+
+## Challenge ingress rollout
+
+The shared-VM two-container procedure and endpoint matrix are in
+[CHALLENGE_LINUX_PILOT.md](CHALLENGE_LINUX_PILOT.md). The temporary rootless
+Podman backend does not require nested virtualization and can run on the cPouta
+worker VM. The alternative SmolVM backend still requires native `/dev/kvm`.
+
+The flake exposes explicit `ingress-worker` and `sandbox-worker` packages. The worker
+supports both hardened rootless Podman and the pinned SmolVM runtime. Both
+services are declared by
+`modules/challenge-workers.nix`, but the host keeps
+`ainigma.challengeWorkers.enable = false` and admission disabled by default.
+The protected Unix socket is under `/run/ainigma-challenge`, uses fixed service
+UIDs 620/621 for reciprocal peer checks, and the sandbox worker receives an explicit
+disjoint loopback port range. Database URLs come from separate host-recipient
+SOPS files generated by the Pulumi worker-login synchronization.
+
+Before the private pilot, apply and test the declarative schema, complete the
+credential and worker-binding backfills, configure the stable registration in
+the worker-login Pulumi stack, and set these host options in reviewed Nix code:
+
+```nix
+ainigma.challengeWorkers = {
+  enable = true;
+  admissionEnabled = false;
+  ingressSopsFile = ../secrets/workers/staging/worker/ainigma_ingress_staging_host01.yaml;
+  sandboxWorkerSopsFile = ../secrets/workers/staging/worker/ainigma_vm_worker_staging_host01.yaml;
+  portRangeStart = 40000;
+  portRangeSize = 2;
+  maxSandboxes = 2;
+  runtime = "podman";
+  isolationProfile = "setuid-exercise";
+  localTarArtifacts = true;
+};
+```
+
+With the database endpoint still disabled, verify rootless Podman, cgroup v2,
+subordinate UID/GID mappings, service UIDs, socket permissions, port ownership,
+and admission denial all fail closed.
+Then enable one reviewed local endpoint and set `admissionEnabled = true`. Enable only the
+Pulumi `challengeWorkerIngressEnabled` private rule and exercise it from the
+front host while the public gate and front listener remain off. The full-chain
+Linux pilot may enable the front listener while the public security-group gate
+remains closed. Do not enable the main Pulumi `challengeIngressEnabled` rule
+until the transport-encryption blockers documented in the pilot runbook are
+resolved.
+
+Nginx keeps the existing classroom-NAT allowance of 64 connections per source
+IP, supports half-close, disables upstream replay, and leaves a five-minute
+margin beyond the two-hour policy ceiling. Its 4,096 connection budget accounts
+for both sides of 1,024 proxied challenge sessions plus web/API headroom.
+
+Rollback first disables the public and private challenge reachability flags and the registered
+endpoint so no new public admission can arrive. Leave the ingress process up
+while its bounded live sessions drain, then set worker `admissionEnabled =
+false` to stop it. The sandbox worker continues durable lifecycle cleanup throughout.
+Do not disable the whole worker module, delete registrations, rotate identities,
+or remove retained credentials as part of rollback.
 
 The staging Basic Auth password is generated by the main Pulumi stack. After
 `pulumi up`, synchronize only its bcrypt hash into the front-host SOPS file:

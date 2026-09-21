@@ -1,38 +1,12 @@
 {
+  mkWorker,
   pkgs,
-  src,
   smolvm,
 }:
 assert pkgs.stdenv.hostPlatform.isLinux;
 let
   name = "ainigma-external-access-worker";
-  rustPlatform = pkgs.rustPlatform // {
-    buildRustPackage = pkgs.rustPlatform.buildRustPackage.override {
-      importCargoLock = pkgs.callPackage "${pkgs.path}/pkgs/build-support/rust/import-cargo-lock.nix" {
-        fetchgit = args: pkgs.fetchgit (args // { fetchSubmodules = false; });
-      };
-    };
-  };
-  worker = rustPlatform.buildRustPackage {
-    pname = name;
-    version = "0.1.0";
-    inherit src;
-    cargoLock = {
-      lockFile = "${src}/Cargo.lock";
-      outputHashes = {
-        # All SmolVM workspace crates resolve from this Git revision.
-        "smolvm-${smolvm.version}" = smolvm.cargoHash;
-      };
-    };
-    cargoBuildFlags = [
-      "--package"
-      name
-    ];
-    cargoTestFlags = [
-      "--package"
-      name
-    ];
-    env.SQLX_OFFLINE = "true";
+  worker = mkWorker name {
     nativeCheckInputs = [ pkgs.cacert ];
     preCheck = ''
       export SSL_CERT_FILE="${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"

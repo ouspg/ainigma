@@ -28,10 +28,15 @@ in
     inherit (publicSettings) acmeEmail publicSupabasePublishableKey;
 
     stagingBasicAuthFile = config.sops.secrets.front-basic-auth.path;
-    supabaseUpstream = "${deployment.dataPrivateIpv4}:8000";
+    supabaseHost = deployment.dataPrivateIpv4;
     # Enable only after schema/backfills, worker registrations, protected
     # sockets, and one offering have passed the rollout checks.
     challengeIngressEnabled = false;
-    workerIngressUpstream = "${deployment.workerPrivateIpv4}:31337";
+    challengeIngressUpstreams = [
+      {
+        host = deployment.workerPrivateIpv4;
+        port = 31337;
+      }
+    ];
   };
 }

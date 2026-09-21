@@ -41,8 +41,8 @@ without maintaining a second version entry.
 For a hosted Supabase project, the usual deployment is:
 
 ```sh
-npx supabase secrets set GITHUB_WEBHOOK_SECRET="$GITHUB_WEBHOOK_SECRET"
-npx supabase functions deploy github-webhook
+vp exec supabase secrets set GITHUB_WEBHOOK_SECRET="$GITHUB_WEBHOOK_SECRET"
+vp exec supabase functions deploy github-webhook
 ```
 
 ## Requirements

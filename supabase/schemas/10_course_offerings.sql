@@ -4,7 +4,9 @@ create table public.courses (
   id uuid primary key default gen_random_uuid(),
   offering_key text not null unique,
   course_definition_key text not null,
-  course_definition_release_id uuid not null,
+  -- NULL is the temporary live-web-content mode; release-backed offerings keep
+  -- an immutable compiler release pointer here.
+  course_definition_release_id uuid,
   code text not null,
   status private.course_offering_status not null default 'draft',
   starts_at timestamptz,
@@ -40,13 +42,13 @@ create table public.courses (
 );
 
 comment on table public.courses is
-  'Operational course offerings. Titles, navigation, and authored content remain in Git.';
+  'Operational course offerings. Titles, navigation, and authored content remain in Git. During the temporary live-content phase, a published offering may follow the deployed web definition without a compiler release; release-backed assignment publication still requires a release.';
 comment on column public.courses.offering_key is
   'Globally unique immutable key for one term, cohort, or operational course space.';
 comment on column public.courses.course_definition_key is
   'Immutable key of the reusable Git-authored course definition rendered for this offering.';
 comment on column public.courses.course_definition_release_id is
-  'Exact compiler release currently rendered for this offering; ended offerings stop advancing.';
+  'Exact compiler release currently rendered for this offering; ended offerings stop advancing. TEMPORARY live-content mode permits NULL, which means the web app follows the deployed content for course_definition_key. Assignment publication and grading remain release-backed and require a non-null value.';
 comment on column public.courses.membership_verification is
   'Post-approval course membership gate: external_membership requires the configured provider group; approval_only relies on first-party identity and request approval.';
 

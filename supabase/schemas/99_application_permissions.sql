@@ -410,6 +410,7 @@ alter function private.can_view_profile(uuid) owner to ainigma_function_owner;
 alter function private.register_course_definition_release(text, text, text, text) owner to ainigma_function_owner;
 alter function private.advance_open_course_offerings_to_release(uuid) owner to ainigma_function_owner;
 alter function private.branch_course_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification) owner to ainigma_function_owner;
+alter function private.provision_live_course_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification, private.course_offering_status) owner to ainigma_function_owner;
 alter function private.add_course_membership(uuid, uuid, private.course_membership_role, uuid, text) owner to ainigma_function_owner;
 alter function private.transition_course_membership(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text) owner to ainigma_function_owner;
 alter function private.transfer_course_ownership(uuid, uuid, uuid, text) owner to ainigma_function_owner;
@@ -439,6 +440,7 @@ alter function public.list_my_activity(bigint, integer) owner to ainigma_functio
 alter function public.clear_my_activity(bigint) owner to ainigma_function_owner;
 alter function public.get_my_learning_workspace() owner to ainigma_function_owner;
 alter function public.list_course_roster(text) owner to ainigma_function_owner;
+alter function public.set_course_enrollment_mode(text, private.course_enrollment_mode) owner to ainigma_function_owner;
 alter function public.add_course_roster_allowlist_entry(text, text, text) owner to ainigma_function_owner;
 alter function private.confirm_external_course_access(uuid, uuid, text, text, text, text, text) owner to ainigma_function_owner;
 alter function public.request_course_access(text, text) owner to ainigma_function_owner;
@@ -740,6 +742,7 @@ revoke all on function
   private.register_course_definition_release(text, text, text, text),
   private.advance_open_course_offerings_to_release(uuid),
   private.branch_course_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification),
+  private.provision_live_course_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification, private.course_offering_status),
   private.add_course_membership(uuid, uuid, private.course_membership_role, uuid, text),
   private.transition_course_membership(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text),
   private.transfer_course_ownership(uuid, uuid, uuid, text),
@@ -767,6 +770,7 @@ revoke all on function
   public.clear_my_activity(bigint),
   public.get_my_learning_workspace(),
   public.list_course_roster(text),
+  public.set_course_enrollment_mode(text, private.course_enrollment_mode),
   public.add_course_roster_allowlist_entry(text, text, text),
   private.confirm_external_course_access(uuid, uuid, text, text, text, text, text),
   public.request_course_access(text, text),
@@ -882,6 +886,7 @@ grant execute on function private.register_assignment_verifier_pepper(uuid) to a
 grant execute on function private.purge_assignment_submission_answers(integer) to ainigma_maintenance;
 grant execute on function private.configure_assignment_vm_capacity(integer, integer, integer, integer, integer) to ainigma_maintenance;
 grant usage on schema private to ainigma_publisher;
+grant execute on function private.provision_live_course_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification, private.course_offering_status) to ainigma_publisher;
 grant execute on function private.register_assignment_definition(text, text) to ainigma_publisher;
 grant execute on function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) to ainigma_publisher;
 grant execute on function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode) to ainigma_publisher;
@@ -1013,6 +1018,7 @@ grant execute on function
 to authenticated;
 grant execute on function public.list_available_courses() to anon;
 grant execute on function
+  public.set_course_enrollment_mode(text, private.course_enrollment_mode),
   public.list_course_access_requests(text, private.course_access_request_status, text),
   public.approve_course_access_requests(text, uuid[]),
   public.reject_course_access_requests(text, uuid[], text)

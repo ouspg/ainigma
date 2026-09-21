@@ -3,7 +3,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(52);
+select extensions.plan(53);
 
 select extensions.has_table('public', 'courses', 'courses table exists');
 select extensions.has_table(
@@ -376,11 +376,15 @@ select extensions.is(
   3::bigint,
   'an active instructor sees their course roster profiles'
 );
-select extensions.throws_ok(
-  $$select count(*) from public.list_course_access_requests('security-fundamentals-2026-test', 'pending', null)$$,
-  'PT404',
-  'course_not_found',
-  'an instructor cannot administer the owner-only access-request queue'
+select extensions.is(
+  (select count(*) from public.list_course_access_requests('security-fundamentals-2026-test', 'pending', null)),
+  0::bigint,
+  'an active instructor can administer the offering access-request queue'
+);
+select extensions.is(
+  public.set_course_enrollment_mode('security-fundamentals-2026-test', 'approval_required')::text,
+  'approval_required'::text,
+  'an active instructor can set the offering enrollment mode'
 );
 
 select pg_temp.test_reset_authentication();

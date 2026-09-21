@@ -1,4 +1,46 @@
--- Authenticated course access-request administration RPCs.
+-- Authenticated course offering administration RPCs.
+
+-- Enrollment policy is mutable offering state, not compiler-authored course
+-- content. Owner and instructor membership is checked inside the RPC so the
+-- internet-facing client never needs direct table access.
+create function public.set_course_enrollment_mode(
+  p_offering_key text,
+  p_enrollment_mode private.course_enrollment_mode
+)
+returns private.course_enrollment_mode
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_course_id uuid;
+begin
+  if p_enrollment_mode is null then
+    raise sqlstate 'PT400' using message = 'enrollment_mode_required';
+  end if;
+
+  select course.id
+  into v_course_id
+  from public.courses as course
+  where course.offering_key = p_offering_key
+  for update;
+
+  if v_course_id is null
+    or not private.has_course_role(
+      v_course_id,
+      array['owner', 'instructor']::private.course_membership_role[]
+    )
+  then
+    raise sqlstate 'PT404' using message = 'course_not_found';
+  end if;
+
+  update public.courses as course
+  set enrollment_mode = p_enrollment_mode
+  where course.id = v_course_id;
+
+  return p_enrollment_mode;
+end
+$function$;
 
 -- Staff request review is scoped to one offering and reveals no caller-controlled profile identifiers.
 create function public.list_course_access_requests(
@@ -36,7 +78,7 @@ begin
     on organization.course_definition_key = course.course_definition_key
   where course.offering_key = p_offering_key;
 
-  if v_course_id is null or not private.has_course_role(v_course_id, array['owner']::private.course_membership_role[]) then
+  if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
     raise sqlstate 'PT404' using message = 'course_not_found';
   end if;
 
@@ -98,6 +140,7 @@ begin
     end::private.course_access_authorization_status as status
   ) as authz
   where request_row.course_id = v_course_id
+    and request_row.requested_role = 'learner'
     and (p_status is null or request_row.status = p_status)
     and (
       v_authorization_filter is null
@@ -107,7 +150,7 @@ begin
 end
 $function$;
 
--- Owner-managed allowlist entry creation is offering-scoped and repeat-safe.
+-- Course-staff-managed allowlist entry creation is offering-scoped and repeat-safe.
 -- The provider issuer is derived from the offering configuration so a caller
 -- cannot add an identifier from another provider namespace. When allowlist
 -- auto-enrollment is enabled, matching pending learner requests are approved
@@ -170,7 +213,7 @@ begin
   if v_course_id is null
     or not private.has_course_role(
       v_course_id,
-      array['owner']::private.course_membership_role[]
+      array['owner', 'instructor']::private.course_membership_role[]
     )
   then
     raise sqlstate 'PT404' using message = 'course_not_found';
@@ -191,7 +234,7 @@ begin
     v_provider_issuer,
     1,
     v_identifier_value,
-    'owner_api',
+    'staff_api',
     v_actor_profile_id
   )
   on conflict (
@@ -258,7 +301,7 @@ begin
       if v_membership_verification = 'approval_only' then
         perform private.activate_course_membership_from_request(
           v_pending.id,
-          'Course access request approved from owner-managed allowlist'
+          'Course access request approved from staff-managed allowlist'
         );
       else
         perform private.start_external_course_access(v_pending.id);
@@ -284,7 +327,7 @@ begin
 end
 $function$;
 
--- Approval is owner-controlled and repeat-safe: only still-pending requests can transition.
+-- Approval is staff-controlled and repeat-safe: only still-pending requests can transition.
 create function public.approve_course_access_requests(
   p_offering_key text,
   p_request_ids uuid[] default null
@@ -310,7 +353,7 @@ begin
     on organization.course_definition_key = course.course_definition_key
   where course.offering_key = p_offering_key
   for update of course;
-  if v_course_id is null or not private.has_course_role(v_course_id, array['owner']::private.course_membership_role[]) then
+  if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
     raise sqlstate 'PT404' using message = 'course_not_found';
   end if;
 
@@ -321,12 +364,24 @@ begin
     raise sqlstate 'PT400' using message = 'request_course_mismatch';
   end if;
 
+  if p_request_ids is not null and exists (
+    select 1
+    from private.course_access_requests as request_row
+    where request_row.id = any (p_request_ids)
+      and request_row.course_id = v_course_id
+      and request_row.status = 'pending'
+      and request_row.requested_role <> 'learner'
+  ) then
+    raise sqlstate 'PT403' using message = 'learner_access_requests_only';
+  end if;
+
   if v_membership_verification = 'external_membership'
     and exists (
     select 1
     from private.course_access_requests as request_row
     where request_row.course_id = v_course_id
       and request_row.status = 'pending'
+      and request_row.requested_role = 'learner'
       and (p_request_ids is null or request_row.id = any (p_request_ids))
       and not exists (
         select 1 from private.profile_identifiers as identifier
@@ -344,6 +399,7 @@ begin
     from private.course_access_requests as request_row
     where request_row.course_id = v_course_id
       and request_row.status = 'pending'
+      and request_row.requested_role = 'learner'
       and (p_request_ids is null or request_row.id = any (p_request_ids))
     for update
   ), changed as (
@@ -363,7 +419,7 @@ begin
     foreach v_request_id in array v_changed_request_ids loop
       perform private.activate_course_membership_from_request(
         v_request_id,
-        'Course access request approved by owner'
+        'Course access request approved by course staff'
       );
     end loop;
   else
@@ -376,7 +432,7 @@ begin
 end
 $function$;
 
--- Rejection shares the same owner-only, pending-only transition boundary as approval.
+-- Rejection shares the same staff-only, pending-only transition boundary as approval.
 create function public.reject_course_access_requests(
   p_offering_key text,
   p_request_ids uuid[] default null,
@@ -395,8 +451,19 @@ begin
   select course.id into v_course_id
   from public.courses as course
   where course.offering_key = p_offering_key;
-  if v_course_id is null or not private.has_course_role(v_course_id, array['owner']::private.course_membership_role[]) then
+  if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
     raise sqlstate 'PT404' using message = 'course_not_found';
+  end if;
+
+  if p_request_ids is not null and exists (
+    select 1
+    from private.course_access_requests as request_row
+    where request_row.id = any (p_request_ids)
+      and request_row.course_id = v_course_id
+      and request_row.status = 'pending'
+      and request_row.requested_role <> 'learner'
+  ) then
+    raise sqlstate 'PT403' using message = 'learner_access_requests_only';
   end if;
 
   update private.course_access_requests as request_row
@@ -404,6 +471,7 @@ begin
       decision_reason = nullif(btrim(p_decision_reason), '')
   where request_row.course_id = v_course_id
     and request_row.status = 'pending'
+    and request_row.requested_role = 'learner'
     and (p_request_ids is null or request_row.id = any (p_request_ids));
 
   get diagnostics v_count = row_count;

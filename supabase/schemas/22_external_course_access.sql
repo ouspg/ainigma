@@ -77,6 +77,9 @@ returns void language plpgsql security definer set search_path = '' as $$
 declare v_request private.course_access_requests%rowtype; v_user_id text;
 begin
   select * into strict v_request from private.course_access_requests where id = p_request_id and status = 'approved';
+  if v_request.requested_role <> 'learner' then
+    raise invalid_parameter_value using message = 'requested_role_not_supported';
+  end if;
   select private.unique_active_profile_identifier(v_request.requester_profile_id, 'external_user_id', g.provider_issuer)
     into v_user_id from public.courses c join private.course_definition_external_groups g
     on g.course_definition_key = c.course_definition_key where c.id = v_request.course_id;

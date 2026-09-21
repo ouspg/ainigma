@@ -139,6 +139,10 @@ begin
     raise sqlstate 'PT404' using message = 'course_not_found';
   end if;
 
+  if v_release_id is null then
+    raise sqlstate 'PT409' using message = 'course_offering_release_required_for_assignments';
+  end if;
+
   for v_item in
     select value
     from pg_catalog.jsonb_array_elements(p_assignments) as item(value)
@@ -248,7 +252,7 @@ end
 $function$;
 
 comment on table private.assignments is
-  'Stable offering assignment identities with current release/version pointers; evidence is independently pinned.';
+  'Stable offering assignment identities with current release/version pointers; evidence is independently pinned. Temporary live-web-content offerings with a NULL course release cannot publish assignments until they are migrated to a compiler release.';
 comment on function private.publish_course_offering_assignments(text, jsonb) is
   'Publisher-only idempotent publication of release assignments into one offering.';
 

@@ -714,7 +714,7 @@ select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
   (select (public.request_course_access('access-gate-auto-course-test', null)->>'state')),
   'awaiting_external_access',
-  'allowlist_auto skips owner approval but still waits for GitHub access'
+  'allowlist_auto skips staff approval but still waits for GitHub access'
 );
 select extensions.is(
   (select jsonb_array_length(public.list_my_courses()->'courses')),
@@ -908,7 +908,7 @@ select extensions.is(
   'revoked GitHub membership records a revoked local membership'
 );
 
--- Owner-managed allowlist entries are offering-scoped and can approve matching
+-- Course-staff-managed allowlist entries are offering-scoped and can approve matching
 -- pending requests when allowlist_auto is enabled. A learner cannot mutate it.
 select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.throws_ok(

@@ -3,7 +3,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance,
-  ainigma_publisher, ainigma_artifact_builder, ainigma_vm_worker;
+  ainigma_publisher, ainigma_artifact_builder, ainigma_instance_worker;
 grant ainigma_maintenance to postgres;
 grant ainigma_artifact_builder to postgres;
 
@@ -47,9 +47,9 @@ select extensions.ok(
   'artifact builders cannot bypass orchestration RPCs with table access'
 );
 select extensions.ok(
-  not has_table_privilege('ainigma_vm_worker', 'private.assignment_generation_operations', 'SELECT')
-    and not has_table_privilege('ainigma_vm_worker', 'private.assignment_generation_artifacts', 'SELECT'),
-  'VM workers cannot read builder operation or artifact tables directly'
+  not has_table_privilege('ainigma_instance_worker', 'private.assignment_generation_operations', 'SELECT')
+    and not has_table_privilege('ainigma_instance_worker', 'private.assignment_generation_artifacts', 'SELECT'),
+  'instance workers cannot read builder operation or artifact tables directly'
 );
 select extensions.ok(
   has_function_privilege('ainigma_artifact_builder', 'private.claim_assignment_artifact_build(uuid, uuid, integer)', 'EXECUTE')
@@ -62,8 +62,8 @@ select extensions.ok(
 select extensions.ok(
   not has_function_privilege('anon', 'private.claim_assignment_artifact_build(uuid, uuid, integer)', 'EXECUTE')
     and not has_function_privilege('authenticated', 'private.register_generated_assignment_verifier(uuid, uuid, text, text, uuid)', 'EXECUTE')
-    and not has_function_privilege('ainigma_vm_worker', 'private.register_generated_assignment_verifier(uuid, uuid, text, text, uuid)', 'EXECUTE'),
-  'anonymous, browser, and VM roles cannot call builder verifier APIs'
+    and not has_function_privilege('ainigma_instance_worker', 'private.register_generated_assignment_verifier(uuid, uuid, text, text, uuid)', 'EXECUTE'),
+  'anonymous, browser, and instance roles cannot call builder verifier APIs'
 );
 select extensions.ok(
   not has_function_privilege('ainigma_artifact_builder', 'private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind)', 'EXECUTE')
@@ -155,16 +155,16 @@ select extensions.ok(
 );
 
 select set_config(
-  'ainigma_builder_test.vm_definition_id',
-  private.register_assignment_definition('test-course-a', 'builder-vm-one')::text,
+  'ainigma_builder_test.instance_definition_id',
+  private.register_assignment_definition('test-course-a', 'builder-instance-one')::text,
   true
 );
 select set_config(
-  'ainigma_builder_test.vm_version_id',
+  'ainigma_builder_test.instance_version_id',
   private.register_assignment_version(
-    current_setting('ainigma_builder_test.vm_definition_id')::uuid,
+    current_setting('ainigma_builder_test.instance_definition_id')::uuid,
     '1.2.3',
-    'vm',
+    'instance',
     5,
     1,
     array['artifact:build']::private.assignment_capability[],
@@ -174,9 +174,9 @@ select set_config(
   true
 );
 select set_config(
-  'ainigma_builder_test.vm_subpart_id',
+  'ainigma_builder_test.instance_subpart_id',
   private.register_assignment_version_subpart(
-    current_setting('ainigma_builder_test.vm_version_id')::uuid,
+    current_setting('ainigma_builder_test.instance_version_id')::uuid,
     'answer',
     'learner_answer',
     5,
@@ -188,10 +188,10 @@ select set_config(
   true
 );
 select extensions.ok(
-  current_setting('ainigma_builder_test.vm_definition_id') <> ''
-    and current_setting('ainigma_builder_test.vm_version_id') <> ''
-    and current_setting('ainigma_builder_test.vm_subpart_id') <> '',
-  'publisher creates the VM artifact prerequisite fixture'
+  current_setting('ainigma_builder_test.instance_definition_id') <> ''
+    and current_setting('ainigma_builder_test.instance_version_id') <> ''
+    and current_setting('ainigma_builder_test.instance_subpart_id') <> '',
+  'publisher creates the instance artifact prerequisite fixture'
 );
 
 select extensions.is(
@@ -199,7 +199,7 @@ select extensions.is(
     pg_temp.test_course_release_id('test-course-a-local'),
     jsonb_build_array(
       jsonb_build_object('assignment_key', 'builder-artifact-one', 'assignment_version', '1.2.3+build-7'),
-      jsonb_build_object('assignment_key', 'builder-vm-one', 'assignment_version', '1.2.3')
+      jsonb_build_object('assignment_key', 'builder-instance-one', 'assignment_version', '1.2.3')
     )
   ),
   2,
@@ -210,7 +210,7 @@ select extensions.is(
     'test-course-a-local',
     jsonb_build_array(
       jsonb_build_object('assignment_key', 'builder-artifact-one', 'group_key', 'week-1', 'submission_deadline', '2099-01-01T00:00:00Z'),
-      jsonb_build_object('assignment_key', 'builder-vm-one', 'group_key', 'week-1', 'submission_deadline', '2099-01-01T00:00:00Z')
+      jsonb_build_object('assignment_key', 'builder-instance-one', 'group_key', 'week-1', 'submission_deadline', '2099-01-01T00:00:00Z')
     )
   ),
   2,
@@ -224,8 +224,8 @@ select set_config(
   true
 );
 select set_config(
-  'ainigma_builder_test.vm_assignment_id',
-  (select assignment.id::text from private.assignments as assignment where assignment.assignment_key = 'builder-vm-one'),
+  'ainigma_builder_test.instance_assignment_id',
+  (select assignment.id::text from private.assignments as assignment where assignment.assignment_key = 'builder-instance-one'),
   true
 );
 
@@ -347,7 +347,7 @@ select private.register_worker_assignment_support(
 );
 select private.register_worker_assignment_support(
   '70000000-0000-0000-0000-000000000001'::uuid,
-  'vm',
+  'instance',
   '^1.0.0',
   array['artifact:build']::private.assignment_capability[],
   '{"os":"linux"}'::jsonb
@@ -359,7 +359,7 @@ select extensions.is(
     where worker_host_id = '70000000-0000-0000-0000-000000000001'::uuid
   ),
   2,
-  'the builder host advertises separate artifact and VM backend compatibility'
+  'the builder host advertises separate artifact and instance backend compatibility'
 );
 select pg_temp.test_reset_authentication();
 
@@ -517,6 +517,8 @@ select extensions.ok(
     current_setting('ainigma_builder_test.artifact_lease_token')::uuid,
     'assignment',
     'download',
+    'assignment.zip',
+    'application/zip',
     private.assignment_download_object_name(
       current_setting('ainigma_builder_test.artifact_generation_id')::uuid,
       'assignment',
@@ -729,24 +731,24 @@ select pg_temp.test_reset_authentication();
 
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config(
-  'ainigma_builder_test.vm_generation_id',
+  'ainigma_builder_test.instance_generation_id',
   (
     select generation_id::text
     from public.request_assignment_generation(
-      current_setting('ainigma_builder_test.vm_assignment_id')::uuid,
+      current_setting('ainigma_builder_test.instance_assignment_id')::uuid,
       '1.2.3',
-      'builder-vm-generation-1'
+      'builder-instance-generation-1'
     )
   ),
   true
 );
 select pg_temp.test_reset_authentication();
 select set_config(
-  'ainigma_builder_test.vm_operation_id',
+  'ainigma_builder_test.instance_operation_id',
   (
     select operation_id::text
     from private.assignment_generation_operations
-    where generation_id = current_setting('ainigma_builder_test.vm_generation_id')::uuid
+    where generation_id = current_setting('ainigma_builder_test.instance_generation_id')::uuid
       and operation_kind = 'build_assignment_artifact'
   ),
   true
@@ -755,18 +757,18 @@ select extensions.is(
   (
     select status::text
     from private.assignment_generation_operations
-    where operation_id = current_setting('ainigma_builder_test.vm_operation_id')::uuid
+    where operation_id = current_setting('ainigma_builder_test.instance_operation_id')::uuid
   ),
   'queued',
   'instance generation requests use the same queued builder operation'
 );
 set local role ainigma_artifact_builder;
 select set_config(
-  'ainigma_builder_test.vm_lease_token',
+  'ainigma_builder_test.instance_lease_token',
   (
     select lease_token::text
     from private.claim_assignment_artifact_build(
-      current_setting('ainigma_builder_test.vm_operation_id')::uuid,
+      current_setting('ainigma_builder_test.instance_operation_id')::uuid,
       '70000000-0000-0000-0000-000000000001'::uuid,
       300
     )
@@ -776,8 +778,8 @@ select set_config(
 select extensions.ok(
   (
     select private.register_generated_assignment_verifier(
-      current_setting('ainigma_builder_test.vm_operation_id')::uuid,
-      current_setting('ainigma_builder_test.vm_lease_token')::uuid,
+      current_setting('ainigma_builder_test.instance_operation_id')::uuid,
+      current_setting('ainigma_builder_test.instance_lease_token')::uuid,
       'answer',
       'vm-answer',
       current_setting('ainigma_builder_test.pepper_key_id')::uuid
@@ -789,8 +791,8 @@ select extensions.is(
   (
     select operation_status || '/' || generation_status || '/' || slot
     from private.complete_assignment_artifact_build(
-      current_setting('ainigma_builder_test.vm_operation_id')::uuid,
-      current_setting('ainigma_builder_test.vm_lease_token')::uuid,
+      current_setting('ainigma_builder_test.instance_operation_id')::uuid,
+      current_setting('ainigma_builder_test.instance_lease_token')::uuid,
       'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       repeat('c', 64)
     )
@@ -803,7 +805,7 @@ select extensions.is(
   (
     select status::text
     from private.assignment_generation_operations
-    where operation_id = current_setting('ainigma_builder_test.vm_operation_id')::uuid
+    where operation_id = current_setting('ainigma_builder_test.instance_operation_id')::uuid
   ),
   'completed',
   'the instance builder operation is complete before provisioning starts'
@@ -812,8 +814,8 @@ select extensions.is(
   (
     select status::text
     from private.assignment_generation_operations
-    where generation_id = current_setting('ainigma_builder_test.vm_generation_id')::uuid
-      and operation_kind = 'provision_vm'
+    where generation_id = current_setting('ainigma_builder_test.instance_generation_id')::uuid
+      and operation_kind = 'provision_instance'
   ),
   'queued',
   'build completion enqueues exactly one derived instance provisioning operation'
@@ -821,22 +823,22 @@ select extensions.is(
 select extensions.ok(
   exists (
     select 1
-    from pgmq.q_provision_vm as message
-    where message.message ->> 'generation_id' = current_setting('ainigma_builder_test.vm_generation_id')
-      and message.message ->> 'operation' = 'provision_vm'
-      and message.message ->> 'backend' = 'vm'
+    from pgmq.q_provision_instance as message
+    where message.message ->> 'generation_id' = current_setting('ainigma_builder_test.instance_generation_id')
+      and message.message ->> 'operation' = 'provision_instance'
+      and message.message ->> 'backend' = 'instance'
   ),
-  'VM provisioning receives a derived queue envelope only after artifact commit'
+  'instance provisioning receives a derived queue envelope only after artifact commit'
 );
 select extensions.ok(
   exists (
     select 1
     from private.assignment_generations as generation
-    where generation.generation_id = current_setting('ainigma_builder_test.vm_generation_id')::uuid
+    where generation.generation_id = current_setting('ainigma_builder_test.instance_generation_id')::uuid
       and generation.status = 'pending'
       and generation.slot = 'pending'
   ),
-  'the VM candidate remains pending for the later VM-worker readiness transaction'
+  'the instance candidate remains pending for the later instance-worker readiness transaction'
 );
 
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
@@ -865,7 +867,8 @@ select private.register_generated_assignment_verifier(
 select private.register_assignment_generation_output(
   current_setting('ainigma_builder_test.replacement_operation_id')::uuid,
   current_setting('ainigma_builder_test.replacement_token')::uuid,
-  'assignment', 'download', private.assignment_download_object_name(
+  'assignment', 'download', 'assignment.zip', 'application/zip',
+  private.assignment_download_object_name(
     current_setting('ainigma_builder_test.replacement_generation_id')::uuid,
     'assignment', repeat('e', 64)
   ), repeat('e', 64), 2048

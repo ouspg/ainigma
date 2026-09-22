@@ -155,6 +155,26 @@ check (
   and value ~ '^[a-z][a-z0-9_-]{0,63}$'
 );
 
+-- Learner-visible download metadata is validated independently from private
+-- object locators. Names are one safe filename segment; media types are plain
+-- type/subtype values without parameters.
+create domain private.assignment_download_name as text
+check (
+  value = btrim(value)
+  and octet_length(value) between 1 and 255
+  and value not in ('.', '..')
+  and position('/' in value) = 0
+  and position(chr(92) in value) = 0
+  and value !~ '[[:cntrl:]]'
+);
+
+create domain private.assignment_download_media_type as text
+check (
+  value = btrim(value)
+  and octet_length(value) between 3 and 255
+  and value ~ '^[A-Za-z0-9][A-Za-z0-9!#$%&''*+.^_`|~-]*/[A-Za-z0-9][A-Za-z0-9!#$%&''*+.^_`|~-]*$'
+);
+
 -- Keep the SemVer grammar in one function because worker range expressions
 -- validate the same version token after removing their comparison operator.
 create function private.valid_assignment_semver(p_value text)
@@ -204,7 +224,7 @@ check (
 create type private.assignment_backend as enum (
   'static',
   'artifact',
-  'vm'
+  'instance'
 );
 
 create type private.assignment_subpart_type as enum (
@@ -236,7 +256,7 @@ create type private.assignment_availability as enum (
 
 create type private.worker_kind as enum (
   'artifact_builder',
-  'vm_worker'
+  'instance_worker'
 );
 
 create type private.worker_host_status as enum (
@@ -297,7 +317,7 @@ create type private.assignment_completion_source as enum (
 
 create type private.assignment_generation_operation_kind as enum (
   'build_assignment_artifact',
-  'provision_vm'
+  'provision_instance'
 );
 
 create type private.assignment_generation_operation_status as enum (
@@ -313,17 +333,17 @@ create type private.assignment_generation_output_kind as enum (
   'instruction_data'
 );
 
-create type private.assignment_vm_instance_state as enum (
+create type private.assignment_instance_state as enum (
   'provisioning',
   'ready',
   'cleanup_pending',
   'stopped'
 );
 
--- Learner-facing projection of generation and VM orchestration. This is a
--- public contract type because browser RPCs return it; private worker states
--- remain implementation details.
-create type public.assignment_lab_state as enum (
+-- Learner-facing projection shared by generated files and optional instance
+-- orchestration. This is a public contract type because browser RPCs return
+-- it; private worker states remain implementation details.
+create type public.assignment_workspace_state as enum (
   'not_started',
   'building',
   'waiting_for_capacity',
@@ -334,12 +354,12 @@ create type public.assignment_lab_state as enum (
   'failed'
 );
 
-create type private.assignment_vm_control_kind as enum (
+create type private.assignment_instance_control_kind as enum (
   'stop',
   'restart'
 );
 
-create type private.assignment_vm_control_status as enum (
+create type private.assignment_instance_control_status as enum (
   'queued',
   'claimed',
   'completed',

@@ -2,7 +2,7 @@
 -- rows, the learner-assignment lock, and the worker lease own authority.
 
 -- Course membership transitions take this same lock. Always acquire it before
--- operation, learner-state, generation, or VM locks, then read authorization
+-- operation, learner-state, generation, or instance locks, then read authorization
 -- again in a fresh statement. Cleanup is allowed after access is revoked.
 create function private.lock_assignment_execution(
   p_course_id uuid,
@@ -378,18 +378,18 @@ begin
   end if;
 
   if p_operation_kind = 'build_assignment_artifact'
-    and v_generation.backend not in ('artifact', 'vm')
+    and v_generation.backend not in ('artifact', 'instance')
   then
     raise sqlstate 'PT400' using message = 'artifact_operation_backend_mismatch';
-  elsif p_operation_kind = 'provision_vm'
-    and v_generation.backend <> 'vm'
+  elsif p_operation_kind = 'provision_instance'
+    and v_generation.backend <> 'instance'
   then
-    raise sqlstate 'PT400' using message = 'vm_operation_backend_mismatch';
+    raise sqlstate 'PT400' using message = 'instance_operation_backend_mismatch';
   end if;
 
   v_queue := case p_operation_kind
     when 'build_assignment_artifact' then 'build_assignment_artifact'
-    when 'provision_vm' then 'provision_vm'
+    when 'provision_instance' then 'provision_instance'
   end;
 
   select version.assignment_version::text
@@ -448,7 +448,7 @@ $function$;
 comment on table private.assignment_generation_operations is
   'Fenced generation work operations; PGMQ delivery does not grant authority by itself.';
 comment on table private.assignment_generation_artifacts is
-  'Private artifact provenance committed before artifact generations are promoted or VM provisioning is admitted.';
+  'Private artifact provenance committed before artifact generations are promoted or instance provisioning is admitted.';
 comment on function private.assignment_version_satisfies_range(private.assignment_semver, private.assignment_semver_range) is
   'Evaluate the supported worker SemVer range against one exact assignment version.';
 comment on function private.enqueue_assignment_generation_operation(uuid) is

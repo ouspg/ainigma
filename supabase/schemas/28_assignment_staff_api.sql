@@ -191,11 +191,11 @@ begin
   returning * into v_event;
 
   -- Preserve one durable cleanup delivery per incarnation while moving its
-  -- visibility to the earlier of the hard VM lifetime and extended deadline.
+  -- visibility to the earlier of the hard instance lifetime and extended deadline.
   for v_instance in
     select instance.instance_id, instance.expires_at,
       assignment.id as assignment_id, instance.profile_id
-    from private.assignment_vm_instances as instance
+    from private.assignment_instances as instance
     join private.assignments as assignment
       on assignment.id = instance.assignment_id
      and assignment.course_id = instance.course_id
@@ -212,7 +212,7 @@ begin
         )
       ) - clock_timestamp()
     ))::integer);
-    perform private.ensure_assignment_vm_cleanup(v_instance.instance_id, v_cleanup_delay);
+    perform private.ensure_assignment_instance_cleanup(v_instance.instance_id, v_cleanup_delay);
   end loop;
 
   return query

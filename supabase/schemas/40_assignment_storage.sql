@@ -3,8 +3,9 @@
 -- The worker uses a dedicated JWT role which can only insert. Its signed
 -- worker_login claim must identify the same active artifact-builder host that
 -- currently owns the generation's unexpired build lease. Learners use their
--- normal Auth JWT and may GET only an output registered for their current,
--- ready generation. Bucket listing, mutation, and deletion have no policy.
+-- normal Auth JWT and may GET or sign only an output registered for their
+-- current, ready generation. Bucket listing, mutation, and deletion have no
+-- policy.
 
 create function private.can_upload_assignment_download_object(
   p_bucket_id text,
@@ -67,6 +68,13 @@ begin atomic
        and artifact.profile_id = output.profile_id
        and artifact.assignment_id = output.assignment_id
        and artifact.course_id = output.course_id
+      join private.assignments as assignment
+        on assignment.id = output.assignment_id
+       and assignment.assignment_version_id = generation.assignment_version_id
+       and assignment.availability = 'enabled'
+      join public.courses as course
+        on course.id = output.course_id
+       and course.status = 'published'
       join private.auth_user_links as auth_link
         on auth_link.profile_id = output.profile_id
        and auth_link.auth_user_id = private.request_auth_user_id()
@@ -100,7 +108,7 @@ to authenticated
 using (
   bucket_id = 'assignment-downloads'
   and storage.allow_any_operation(
-    array['object.get_authenticated_info', 'object.get_authenticated']
+    array['object.get_authenticated_info', 'object.get_authenticated', 'object.sign']
   )
   and private.can_download_assignment_object(bucket_id, name)
 );

@@ -76,12 +76,12 @@ alter table private.learner_activity_inbox_states enable row level security;
 alter table private.learner_activity_inbox_states force row level security;
 alter table private.assignment_request_limits enable row level security;
 alter table private.assignment_request_limits force row level security;
-alter table private.assignment_vm_capacity enable row level security;
-alter table private.assignment_vm_capacity force row level security;
-alter table private.assignment_vm_instances enable row level security;
-alter table private.assignment_vm_instances force row level security;
-alter table private.assignment_vm_control_operations enable row level security;
-alter table private.assignment_vm_control_operations force row level security;
+alter table private.assignment_instance_capacity enable row level security;
+alter table private.assignment_instance_capacity force row level security;
+alter table private.assignment_instances enable row level security;
+alter table private.assignment_instances force row level security;
+alter table private.assignment_instance_control_operations enable row level security;
+alter table private.assignment_instance_control_operations force row level security;
 alter table private.learner_challenge_credentials enable row level security;
 alter table private.learner_challenge_credentials force row level security;
 alter table private.assignment_ingress_policies enable row level security;
@@ -258,18 +258,18 @@ on private.learner_activity_inbox_states
 for all to ainigma_function_owner
 using (true) with check (true);
 
-create policy assignment_vm_capacity_function_access
-on private.assignment_vm_capacity
+create policy assignment_instance_capacity_function_access
+on private.assignment_instance_capacity
 for all to ainigma_function_owner
 using (true) with check (true);
 
-create policy assignment_vm_instances_function_access
-on private.assignment_vm_instances
+create policy assignment_instances_function_access
+on private.assignment_instances
 for all to ainigma_function_owner
 using (true) with check (true);
 
-create policy assignment_vm_control_operations_function_access
-on private.assignment_vm_control_operations
+create policy assignment_instance_control_operations_function_access
+on private.assignment_instance_control_operations
 for all to ainigma_function_owner
 using (true) with check (true);
 
@@ -358,9 +358,9 @@ grant select, insert, update on private.assignment_generation_operations to aini
 grant select, insert on private.assignment_generation_artifacts to ainigma_function_owner;
 grant select, insert on private.learner_activity_events to ainigma_function_owner;
 grant select, insert, update on private.learner_activity_inbox_states to ainigma_function_owner;
-grant select, insert, update on private.assignment_vm_capacity to ainigma_function_owner;
-grant select, insert, update on private.assignment_vm_instances to ainigma_function_owner;
-grant select, insert, update on private.assignment_vm_control_operations to ainigma_function_owner;
+grant select, insert, update on private.assignment_instance_capacity to ainigma_function_owner;
+grant select, insert, update on private.assignment_instances to ainigma_function_owner;
+grant select, insert, update on private.assignment_instance_control_operations to ainigma_function_owner;
 grant select, insert, update on private.assignment_bookmarks to ainigma_function_owner;
 grant select, insert on private.assignment_verifier_peppers to ainigma_function_owner;
 grant select, insert on private.assignment_verifiers to ainigma_function_owner;
@@ -465,7 +465,7 @@ alter function private.register_assignment_version(uuid, text, private.assignmen
 alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode) owner to ainigma_function_owner;
 alter function private.publish_course_release_assignments(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) owner to ainigma_function_owner;
-alter function private.bind_vm_worker_offering(uuid, uuid) owner to ainigma_function_owner;
+alter function private.bind_instance_worker_offering(uuid, uuid) owner to ainigma_function_owner;
 alter function private.register_worker_assignment_support(uuid, private.assignment_backend, text, private.assignment_capability[], jsonb) owner to ainigma_function_owner;
 alter function private.current_worker_host_id() owner to ainigma_function_owner;
 alter function private.start_worker_process(uuid) owner to ainigma_function_owner;
@@ -485,38 +485,40 @@ alter function private.register_shared_assignment_verifier(uuid, text, text, uui
 alter function private.assignment_version_satisfies_range(private.assignment_semver, private.assignment_semver_range) owner to ainigma_function_owner;
 alter function private.enqueue_assignment_generation_operation(uuid) owner to ainigma_function_owner;
 alter function private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind) owner to ainigma_function_owner;
-alter function private.configure_assignment_vm_capacity(integer, integer, integer, integer, integer) owner to ainigma_function_owner;
-alter function private.assignment_generation_vm_prerequisites_complete(uuid) owner to ainigma_function_owner;
-alter function private.renew_assignment_vm_provision(uuid, uuid, integer) owner to ainigma_function_owner;
-alter function private.claim_assignment_vm_provision(uuid, uuid, integer) owner to ainigma_function_owner;
-alter function private.complete_assignment_vm_provision(uuid, uuid, uuid, uuid, text, text, text, integer) owner to ainigma_function_owner;
-alter function private.fail_assignment_vm_provision(uuid, uuid, uuid, uuid, text) owner to ainigma_function_owner;
+alter function private.configure_assignment_instance_capacity(integer, integer, integer, integer, integer) owner to ainigma_function_owner;
+alter function private.assignment_generation_instance_prerequisites_complete(uuid) owner to ainigma_function_owner;
+alter function private.renew_assignment_instance_provision(uuid, uuid, integer) owner to ainigma_function_owner;
+alter function private.claim_assignment_instance_provision(uuid, uuid, integer) owner to ainigma_function_owner;
+alter function private.complete_assignment_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer) owner to ainigma_function_owner;
+alter function private.fail_assignment_instance_provision(uuid, uuid, uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.lock_assignment_execution(uuid, uuid, boolean) owner to ainigma_function_owner;
 alter function private.sync_assignment_queue_delivery() owner to ainigma_function_owner;
 alter function private.worker_supports_assignment_version(uuid, uuid) owner to ainigma_function_owner;
 alter function private.claim_next_assignment_work(uuid, text, integer) owner to ainigma_function_owner;
 alter function private.get_assignment_work_input(uuid, uuid) owner to ainigma_function_owner;
 alter function private.assignment_download_object_name(uuid, text, text) owner to ainigma_function_owner;
-alter function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, bigint, jsonb) owner to ainigma_function_owner;
+alter function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb) owner to ainigma_function_owner;
 alter function private.can_upload_assignment_download_object(text, text) owner to ainigma_function_owner;
 alter function private.can_download_assignment_object(text, text) owner to ainigma_function_owner;
 alter function public.get_my_assignment_outputs(uuid) owner to ainigma_function_owner;
-alter function public.get_my_assignment_download(uuid) owner to ainigma_function_owner;
+alter function public.get_my_assignment_download(uuid, uuid) owner to ainigma_function_owner;
+alter function public.get_my_assignment_workspace_status(uuid) owner to ainigma_function_owner;
 revoke all on function
   private.assignment_download_object_name(uuid, text, text),
   private.can_upload_assignment_download_object(text, text),
   private.can_download_assignment_object(text, text)
   from public, anon, authenticated, service_role,
     ainigma_maintenance, ainigma_publisher, ainigma_artifact_builder,
-    ainigma_artifact_storage_uploader, ainigma_vm_worker;
+    ainigma_artifact_storage_uploader, ainigma_instance_worker;
 revoke all on function private.sync_assignment_queue_delivery(), private.worker_supports_assignment_version(uuid, uuid),
   private.claim_next_assignment_work(uuid, text, integer), private.get_assignment_work_input(uuid, uuid),
-  private.register_assignment_generation_output(uuid, uuid, text, text, text, text, bigint, jsonb),
-  public.get_my_assignment_outputs(uuid), public.get_my_assignment_download(uuid)
+  private.register_assignment_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb),
+  public.get_my_assignment_outputs(uuid), public.get_my_assignment_download(uuid, uuid),
+  public.get_my_assignment_workspace_status(uuid)
   from public, anon, authenticated, service_role;
 grant execute on function private.claim_next_assignment_work(uuid, text, integer), private.get_assignment_work_input(uuid, uuid)
-  to ainigma_artifact_builder, ainigma_vm_worker;
-grant execute on function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, bigint, jsonb)
+  to ainigma_artifact_builder, ainigma_instance_worker;
+grant execute on function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb)
   to ainigma_artifact_builder;
 grant execute on function private.assignment_download_object_name(uuid, text, text)
   to ainigma_artifact_builder;
@@ -525,7 +527,9 @@ grant execute on function private.can_upload_assignment_download_object(text, te
   to ainigma_artifact_storage_uploader;
 grant execute on function private.can_download_assignment_object(text, text)
   to authenticated;
-grant execute on function public.get_my_assignment_outputs(uuid), public.get_my_assignment_download(uuid)
+grant execute on function public.get_my_assignment_outputs(uuid),
+  public.get_my_assignment_download(uuid, uuid),
+  public.get_my_assignment_workspace_status(uuid)
   to authenticated;
 create policy assignment_generation_outputs_function_access on private.assignment_generation_outputs
 for all to ainigma_function_owner using (true) with check (true);
@@ -571,7 +575,7 @@ revoke all on private.learner_challenge_credentials,
   private.worker_ingress_endpoints,
   private.ingress_allowed_worker_endpoints,
   private.challenge_ingress_sessions
-from public, anon, authenticated, service_role, ainigma_ingress, ainigma_vm_worker;
+from public, anon, authenticated, service_role, ainigma_ingress, ainigma_instance_worker;
 alter function private.assignment_required_answers_complete(uuid, uuid) owner to ainigma_function_owner;
 alter function private.assignment_subpart_scores(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.jsonb_matches_object_shape(jsonb, jsonb, jsonb) owner to ainigma_function_owner;
@@ -624,14 +628,14 @@ revoke all on function private.advance_offering_assignment_contracts(),
 revoke all on function private.lock_assignment_execution(uuid, uuid, boolean) from public;
 alter function private.revoke_assignment_execution() owner to ainigma_function_owner;
 revoke all on function private.revoke_assignment_execution() from public;
-alter function private.cancel_assignment_vm_generation(uuid, text) owner to ainigma_function_owner;
-alter function private.assignment_vm_control_result(uuid, uuid) owner to ainigma_function_owner;
-alter function private.emit_assignment_vm_cleanup(uuid, integer) owner to ainigma_function_owner;
-alter function private.ensure_assignment_vm_cleanup(uuid, integer) owner to ainigma_function_owner;
-alter function private.schedule_assignment_vm_cleanup() owner to ainigma_function_owner;
-alter function private.renew_assignment_vm_cleanup(uuid, uuid, integer) owner to ainigma_function_owner;
-alter function private.claim_assignment_vm_cleanup(uuid, uuid, integer) owner to ainigma_function_owner;
-alter function private.complete_assignment_vm_cleanup(uuid, uuid, uuid, uuid) owner to ainigma_function_owner;
+alter function private.cancel_assignment_instance_generation(uuid, text) owner to ainigma_function_owner;
+alter function private.assignment_instance_control_result(uuid, uuid) owner to ainigma_function_owner;
+alter function private.emit_assignment_instance_cleanup(uuid, integer) owner to ainigma_function_owner;
+alter function private.ensure_assignment_instance_cleanup(uuid, integer) owner to ainigma_function_owner;
+alter function private.schedule_assignment_instance_cleanup() owner to ainigma_function_owner;
+alter function private.renew_assignment_instance_cleanup(uuid, uuid, integer) owner to ainigma_function_owner;
+alter function private.claim_assignment_instance_cleanup(uuid, uuid, integer) owner to ainigma_function_owner;
+alter function private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function public.get_my_assignment_instance(uuid) owner to ainigma_function_owner;
 alter function public.list_my_assignment_instances(text, text) owner to ainigma_function_owner;
 alter function public.request_assignment_instance_stop(uuid, text) owner to ainigma_function_owner;
@@ -676,7 +680,6 @@ alter function private.current_challenge_relay_side() owner to ainigma_function_
 alter function private.renew_challenge_sessions(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.close_challenge_sessions(uuid, jsonb) owner to ainigma_function_owner;
 alter function public.get_my_challenge_connection_status() owner to ainigma_function_owner;
-alter function public.get_my_assignment_lab_status(uuid) owner to ainigma_function_owner;
 alter function private.end_challenge_assignment_execution(uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.close_membership_challenge_sessions() owner to ainigma_function_owner;
 alter function private.close_completed_challenge_execution() owner to ainigma_function_owner;
@@ -706,19 +709,17 @@ revoke all on function
   private.renew_challenge_sessions(uuid, jsonb),
   private.close_challenge_sessions(uuid, jsonb),
   public.get_my_challenge_connection_status(),
-  public.get_my_assignment_lab_status(uuid),
   private.end_challenge_assignment_execution(uuid, uuid, text),
   private.close_membership_challenge_sessions(),
   private.close_completed_challenge_execution(),
   private.close_archived_offering_execution()
 from public, anon, authenticated, service_role, ainigma_maintenance,
-  ainigma_publisher, ainigma_artifact_builder, ainigma_vm_worker, ainigma_ingress;
+  ainigma_publisher, ainigma_artifact_builder, ainigma_instance_worker, ainigma_ingress;
 
 grant execute on function
   public.get_my_challenge_ticket(),
   public.rotate_my_challenge_ticket(integer),
-  public.get_my_challenge_connection_status(),
-  public.get_my_assignment_lab_status(uuid)
+  public.get_my_challenge_connection_status()
 to authenticated;
 
 grant usage on schema private to ainigma_ingress;
@@ -733,7 +734,7 @@ grant execute on function
   private.claim_worker_challenge_session(uuid, uuid),
   private.renew_challenge_sessions(uuid, jsonb),
   private.close_challenge_sessions(uuid, jsonb)
-to ainigma_vm_worker;
+to ainigma_instance_worker;
 
 grant execute on function
   private.backfill_learner_challenge_credentials(uuid, integer),
@@ -821,7 +822,7 @@ revoke all on function
   private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode),
   private.publish_course_release_assignments(uuid, jsonb),
   private.register_worker_host(uuid, name, private.worker_kind, text, uuid),
-  private.bind_vm_worker_offering(uuid, uuid),
+  private.bind_instance_worker_offering(uuid, uuid),
   private.register_worker_assignment_support(uuid, private.assignment_backend, text, private.assignment_capability[], jsonb),
   private.current_worker_host_id(),
   private.start_worker_process(uuid),
@@ -841,20 +842,20 @@ revoke all on function
   private.assignment_version_satisfies_range(private.assignment_semver, private.assignment_semver_range),
   private.enqueue_assignment_generation_operation(uuid),
   private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind),
-  private.configure_assignment_vm_capacity(integer, integer, integer, integer, integer),
-  private.assignment_generation_vm_prerequisites_complete(uuid),
-  private.renew_assignment_vm_provision(uuid, uuid, integer),
-  private.claim_assignment_vm_provision(uuid, uuid, integer),
-  private.complete_assignment_vm_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
-  private.fail_assignment_vm_provision(uuid, uuid, uuid, uuid, text),
-  private.cancel_assignment_vm_generation(uuid, text),
-  private.assignment_vm_control_result(uuid, uuid),
-  private.emit_assignment_vm_cleanup(uuid, integer),
-  private.ensure_assignment_vm_cleanup(uuid, integer),
-  private.schedule_assignment_vm_cleanup(),
-  private.renew_assignment_vm_cleanup(uuid, uuid, integer),
-  private.claim_assignment_vm_cleanup(uuid, uuid, integer),
-  private.complete_assignment_vm_cleanup(uuid, uuid, uuid, uuid),
+  private.configure_assignment_instance_capacity(integer, integer, integer, integer, integer),
+  private.assignment_generation_instance_prerequisites_complete(uuid),
+  private.renew_assignment_instance_provision(uuid, uuid, integer),
+  private.claim_assignment_instance_provision(uuid, uuid, integer),
+  private.complete_assignment_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
+  private.fail_assignment_instance_provision(uuid, uuid, uuid, uuid, text),
+  private.cancel_assignment_instance_generation(uuid, text),
+  private.assignment_instance_control_result(uuid, uuid),
+  private.emit_assignment_instance_cleanup(uuid, integer),
+  private.ensure_assignment_instance_cleanup(uuid, integer),
+  private.schedule_assignment_instance_cleanup(),
+  private.renew_assignment_instance_cleanup(uuid, uuid, integer),
+  private.claim_assignment_instance_cleanup(uuid, uuid, integer),
+  private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid),
   public.get_my_assignment_instance(uuid),
   public.list_my_assignment_instances(text, text),
   public.request_assignment_instance_stop(uuid, text),
@@ -875,7 +876,7 @@ revoke all on function
   private.complete_assignment_artifact_build(uuid, uuid, text, text),
   private.fail_assignment_artifact_build(uuid, uuid, text)
 from public, anon, authenticated, service_role, ainigma_maintenance,
-  ainigma_publisher, ainigma_artifact_builder, ainigma_vm_worker;
+  ainigma_publisher, ainigma_artifact_builder, ainigma_instance_worker;
 
 -- ============================================================================
 -- AUTHENTICATED BROWSER API
@@ -916,7 +917,7 @@ grant execute on function private.record_course_repository_provisioning_failure(
 grant execute on function private.confirm_external_course_access(uuid, uuid, text, text, text, text, text) to ainigma_maintenance;
 grant execute on function private.register_assignment_verifier_pepper(uuid) to ainigma_maintenance;
 grant execute on function private.purge_assignment_submission_answers(integer) to ainigma_maintenance;
-grant execute on function private.configure_assignment_vm_capacity(integer, integer, integer, integer, integer) to ainigma_maintenance;
+grant execute on function private.configure_assignment_instance_capacity(integer, integer, integer, integer, integer) to ainigma_maintenance;
 grant usage on schema private to ainigma_publisher;
 grant execute on function private.configure_github_course_definition(text, text, text, text, text, text) to ainigma_publisher;
 grant execute on function private.provision_live_course_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification, private.course_offering_status) to ainigma_publisher;
@@ -929,10 +930,10 @@ grant execute on function private.publish_course_offering_assignments(text, json
 grant execute on function private.register_shared_assignment_verifier(uuid, text, text, uuid) to ainigma_publisher;
 
 grant execute on function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) to ainigma_maintenance;
-grant execute on function private.bind_vm_worker_offering(uuid, uuid) to ainigma_maintenance;
+grant execute on function private.bind_instance_worker_offering(uuid, uuid) to ainigma_maintenance;
 grant execute on function private.register_worker_assignment_support(uuid, private.assignment_backend, text, private.assignment_capability[], jsonb) to ainigma_maintenance;
-grant usage on schema private to ainigma_artifact_builder, ainigma_vm_worker;
-grant execute on function private.start_worker_process(uuid) to ainigma_artifact_builder, ainigma_vm_worker;
+grant usage on schema private to ainigma_artifact_builder, ainigma_instance_worker;
+grant execute on function private.start_worker_process(uuid) to ainigma_artifact_builder, ainigma_instance_worker;
 grant execute on function private.validate_assignment_bookmark_subpart() to ainigma_function_owner;
 grant execute on function private.normalize_assignment_answer(private.assignment_normalizer, text),
   private.assignment_hmac_digest(uuid, text),
@@ -940,20 +941,20 @@ grant execute on function private.normalize_assignment_answer(private.assignment
   private.assignment_version_satisfies_range(private.assignment_semver, private.assignment_semver_range),
   private.enqueue_assignment_generation_operation(uuid),
   private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind),
-  private.configure_assignment_vm_capacity(integer, integer, integer, integer, integer),
-  private.assignment_generation_vm_prerequisites_complete(uuid),
-  private.renew_assignment_vm_provision(uuid, uuid, integer),
-  private.claim_assignment_vm_provision(uuid, uuid, integer),
-  private.complete_assignment_vm_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
-  private.fail_assignment_vm_provision(uuid, uuid, uuid, uuid, text),
-  private.cancel_assignment_vm_generation(uuid, text),
-  private.assignment_vm_control_result(uuid, uuid),
-  private.emit_assignment_vm_cleanup(uuid, integer),
-  private.ensure_assignment_vm_cleanup(uuid, integer),
-  private.schedule_assignment_vm_cleanup(),
-  private.renew_assignment_vm_cleanup(uuid, uuid, integer),
-  private.claim_assignment_vm_cleanup(uuid, uuid, integer),
-  private.complete_assignment_vm_cleanup(uuid, uuid, uuid, uuid),
+  private.configure_assignment_instance_capacity(integer, integer, integer, integer, integer),
+  private.assignment_generation_instance_prerequisites_complete(uuid),
+  private.renew_assignment_instance_provision(uuid, uuid, integer),
+  private.claim_assignment_instance_provision(uuid, uuid, integer),
+  private.complete_assignment_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
+  private.fail_assignment_instance_provision(uuid, uuid, uuid, uuid, text),
+  private.cancel_assignment_instance_generation(uuid, text),
+  private.assignment_instance_control_result(uuid, uuid),
+  private.emit_assignment_instance_cleanup(uuid, integer),
+  private.ensure_assignment_instance_cleanup(uuid, integer),
+  private.schedule_assignment_instance_cleanup(),
+  private.renew_assignment_instance_cleanup(uuid, uuid, integer),
+  private.claim_assignment_instance_cleanup(uuid, uuid, integer),
+  private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid),
   public.get_my_assignment_instance(uuid),
   public.list_my_assignment_instances(text, text),
   public.request_assignment_instance_stop(uuid, text),
@@ -969,14 +970,14 @@ grant execute on function
 to ainigma_artifact_builder;
 
 grant execute on function
-  private.renew_assignment_vm_provision(uuid, uuid, integer),
-  private.claim_assignment_vm_provision(uuid, uuid, integer),
-  private.complete_assignment_vm_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
-  private.fail_assignment_vm_provision(uuid, uuid, uuid, uuid, text),
-  private.renew_assignment_vm_cleanup(uuid, uuid, integer),
-  private.claim_assignment_vm_cleanup(uuid, uuid, integer),
-  private.complete_assignment_vm_cleanup(uuid, uuid, uuid, uuid)
-to ainigma_vm_worker;
+  private.renew_assignment_instance_provision(uuid, uuid, integer),
+  private.claim_assignment_instance_provision(uuid, uuid, integer),
+  private.complete_assignment_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
+  private.fail_assignment_instance_provision(uuid, uuid, uuid, uuid, text),
+  private.renew_assignment_instance_cleanup(uuid, uuid, integer),
+  private.claim_assignment_instance_cleanup(uuid, uuid, integer),
+  private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid)
+to ainigma_instance_worker;
 
 -- ============================================================================
 -- EXTERNAL PROVISIONING WORKER API
@@ -1175,9 +1176,9 @@ revoke all on private.auth_users,
   private.assignment_generation_artifacts,
   private.learner_activity_events,
   private.learner_activity_inbox_states,
-  private.assignment_vm_capacity,
-  private.assignment_vm_instances,
-  private.assignment_vm_control_operations,
+  private.assignment_instance_capacity,
+  private.assignment_instances,
+  private.assignment_instance_control_operations,
   private.assignment_bookmarks,
   private.assignment_verifier_peppers,
   private.assignment_verifiers,

@@ -119,18 +119,18 @@ try {
     "utf8",
   ).replace("\\ir fixtures/seed_identities.inc", seedIdentities);
   const boundary = fixture.indexOf(
-    "update private.assignment_vm_instances\nset expires_at = clock_timestamp()",
+    "update private.assignment_instances\nset expires_at = clock_timestamp()",
   );
-  assert(boundary > 0, "VM fixture boundary must exist");
+  assert(boundary > 0, "instance fixture boundary must exist");
   const setup = sql(fixture.slice(0, boundary) + "\ncommit;");
-  assert(!setup.includes("not ok"), "VM setup assertions must pass");
+  assert(!setup.includes("not ok"), "instance setup assertions must pass");
   const instance = JSON.parse(
-    sql(`select row_to_json(i) from private.assignment_vm_instances i
-    join private.assignments a on a.id=i.assignment_id where a.assignment_key='delivery-vm';`),
+    sql(`select row_to_json(i) from private.assignment_instances i
+    join private.assignments a on a.id=i.assignment_id where a.assignment_key='delivery-instance';`),
   );
   const processGeneration = sql(`select current_process_generation from private.worker_hosts
     where worker_host_id='${instance.worker_host_id}'`).trim();
-  assert(processGeneration, "the VM fixture must leave an active worker process");
+  assert(processGeneration, "the instance fixture must leave an active worker process");
 
   // Hold the course and learner-state locks at the precise ordering boundary.
   // Without the course-first restart gate, restart can take generation then
@@ -166,7 +166,7 @@ try {
 
   sql(
     `begin; create role ${ownerLogin} login password '${password}'; create role ${otherLogin} login password '${password}';
-    grant ainigma_vm_worker to ${ownerLogin}, ${otherLogin}; commit;`,
+    grant ainigma_instance_worker to ${ownerLogin}, ${otherLogin}; commit;`,
     "postgres",
     "supabase_admin",
   );
@@ -175,7 +175,7 @@ try {
     select private.register_worker_host(
       '71000000-0000-0000-0000-000000000099',
       '${otherLogin}',
-      'vm_worker',
+      'instance_worker',
       'other-test-host',
       '${instance.course_id}'
     );`);
@@ -185,11 +185,11 @@ try {
     otherLogin,
   );
   const control = sql(
-    `select control_operation_id from private.assignment_vm_control_operations where instance_id='${instance.instance_id}' and status='queued'`,
+    `select control_operation_id from private.assignment_instance_control_operations where instance_id='${instance.instance_id}' and status='queued'`,
   ).trim();
   assert.equal(
     sql(
-      "select count(*) from private.claim_next_assignment_work('71000000-0000-0000-0000-000000000199','cleanup_vm');",
+      "select count(*) from private.claim_next_assignment_work('71000000-0000-0000-0000-000000000199','cleanup_instance');",
       database,
       otherLogin,
     ).trim(),
@@ -198,15 +198,15 @@ try {
   assert.throws(
     () =>
       sql(
-        `select private.claim_assignment_vm_cleanup('${control}', '71000000-0000-0000-0000-000000000199');`,
+        `select private.claim_assignment_instance_cleanup('${control}', '71000000-0000-0000-0000-000000000199');`,
         database,
         otherLogin,
       ),
-    /vm_cleanup_host_mismatch/,
+    /instance_cleanup_host_mismatch/,
   );
   const claim = JSON.parse(
     sql(
-      `select row_to_json(c) from private.claim_assignment_vm_cleanup('${control}', '${processGeneration}') c;`,
+      `select row_to_json(c) from private.claim_assignment_instance_cleanup('${control}', '${processGeneration}') c;`,
       database,
       ownerLogin,
     ),
@@ -215,14 +215,14 @@ try {
 
   const maintenance = connection(`begin;
     select private.lock_assignment_execution('${instance.course_id}', '${instance.profile_id}', false);
-    select 1 from private.assignment_vm_instances where instance_id='${instance.instance_id}' for update;
+    select 1 from private.assignment_instances where instance_id='${instance.instance_id}' for update;
     \\echo instance-held
   `);
   sessions.push(maintenance);
   await maintenance.marker("instance-held");
   const completion = connection(
     `set application_name='assignment_cleanup_race'; begin;
-    select private.complete_assignment_vm_cleanup('${control}','${claim.lease_token}',
+    select private.complete_assignment_instance_cleanup('${control}','${claim.lease_token}',
       '${instance.instance_id}','${instance.instance_incarnation}'); commit;
   `,
     ownerLogin,
@@ -243,7 +243,7 @@ try {
   await Promise.all([maintenance.done, completion.done]);
   assert.equal(
     sql(
-      `select state from private.assignment_vm_instances where instance_id='${instance.instance_id}'`,
+      `select state from private.assignment_instances where instance_id='${instance.instance_id}'`,
     ).trim(),
     "stopped",
   );

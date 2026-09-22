@@ -57,12 +57,12 @@ select extensions.ok(
   'anonymous callers cannot use the staff deadline RPC boundary'
 );
 select extensions.ok(
-  has_function_privilege('ainigma_vm_worker', 'private.start_worker_process(uuid)', 'EXECUTE'),
-  'VM capability role can start only its process-registration RPC'
+  has_function_privilege('ainigma_instance_worker', 'private.start_worker_process(uuid)', 'EXECUTE'),
+  'instance capability role can start only its process-registration RPC'
 );
 select extensions.ok(
-  not has_table_privilege('ainigma_vm_worker', 'private.worker_hosts', 'SELECT'),
-  'VM capability role cannot read worker registration tables directly'
+  not has_table_privilege('ainigma_instance_worker', 'private.worker_hosts', 'SELECT'),
+  'instance capability role cannot read worker registration tables directly'
 );
 select extensions.ok(
   exists (
@@ -92,10 +92,10 @@ select set_config(
   private.register_assignment_version(
     current_setting('ainigma_assignment_test.definition_id')::uuid,
     '1.0.0',
-    'vm',
+    'instance',
     5,
     1,
-    array['vm:provision']::private.assignment_capability[],
+    array['instance:provision']::private.assignment_capability[],
     '{"executor":"ctf-tcp-v1"}'::jsonb,
     repeat('c', 64)
   )::text,
@@ -173,7 +173,7 @@ select extensions.is(
 select extensions.throws_ok(
   $$select private.register_assignment_version(
     current_setting('ainigma_assignment_test.definition_id')::uuid,
-    '1.0.0', 'artifact', 5, 1, array['vm:provision']::private.assignment_capability[],
+    '1.0.0', 'artifact', 5, 1, array['instance:provision']::private.assignment_capability[],
     '{"executor":"ctf-tcp-v1"}'::jsonb, repeat('c', 64)
   )$$,
   'PT409',

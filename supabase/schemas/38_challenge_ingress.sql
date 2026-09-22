@@ -250,7 +250,7 @@ create table private.challenge_ingress_sessions (
   ) references private.assignments (id, course_id) on delete restrict,
   constraint challenge_ingress_sessions_instance_fkey foreign key (
     instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id
-  ) references private.assignment_vm_instances (
+  ) references private.assignment_instances (
     instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id
   ) on delete restrict,
   constraint challenge_ingress_sessions_policy_fkey foreign key (
@@ -784,11 +784,11 @@ begin
   if not exists (
     select 1 from private.worker_hosts as host
     where host.worker_host_id = p_worker_host_id
-      and host.worker_kind = 'vm_worker'
+      and host.worker_kind = 'instance_worker'
       and host.course_id is not null
       and host.status <> 'disabled'
   ) then
-    raise sqlstate 'PT404' using message = 'vm_worker_not_found';
+    raise sqlstate 'PT404' using message = 'instance_worker_not_found';
   end if;
   insert into private.worker_ingress_endpoints (
     endpoint_id, worker_host_id, endpoint_generation, transport, enabled,
@@ -974,7 +974,7 @@ create function public.get_my_challenge_connection_status()
 returns table (
   assignment_id uuid,
   assignment_key text,
-  vm_state private.assignment_vm_instance_state,
+  instance_state private.assignment_instance_state,
   connection_host text,
   connection_port integer,
   challenge_enabled boolean,
@@ -1023,7 +1023,7 @@ as $function$
     policy.max_output_bytes,
     latest.outcome,
     latest.updated_at
-  from private.assignment_vm_instances as instance
+  from private.assignment_instances as instance
   join private.assignments as assignment
     on assignment.id = instance.assignment_id
    and assignment.course_id = instance.course_id
@@ -1058,143 +1058,6 @@ as $function$
     and instance.state in ('provisioning', 'ready', 'cleanup_pending')
 $function$;
 
--- Combine learner-owned generation and VM state into the small lifecycle the
--- course UI needs. Worker error text stays private; generation_id is the
--- support correlation reference for terminal failures.
-create function public.get_my_assignment_lab_status(
-  p_assignment_id uuid
-)
-returns table (
-  assignment_id uuid,
-  assignment_key text,
-  assignment_version text,
-  lab_state public.assignment_lab_state,
-  generation_id uuid,
-  instance_id uuid,
-  requested_at timestamptz,
-  failure_code text,
-  support_reference text
-)
-language plpgsql
-stable
-security definer
-set search_path = ''
-as $function$
-declare
-  v_actor_profile_id uuid;
-  v_assignment record;
-  v_generation private.assignment_generations%rowtype;
-  v_instance private.assignment_vm_instances%rowtype;
-  v_build_status private.assignment_generation_operation_status;
-  v_provision_status private.assignment_generation_operation_status;
-  v_lab_state public.assignment_lab_state;
-  v_failure_code text;
-begin
-  v_actor_profile_id := private.current_profile_id();
-
-  select assignment.id,
-         assignment.assignment_key,
-         version.assignment_version
-  into v_assignment
-  from public.courses as course
-  join private.assignments as assignment
-    on assignment.course_id = course.id
-   and assignment.availability = 'enabled'
-  join private.assignment_versions as version
-    on version.id = assignment.assignment_version_id
-   and version.assignment_definition_id = assignment.assignment_definition_id
-   and version.assignment_key = assignment.assignment_key
-   and version.backend = 'vm'
-  join public.course_memberships as membership
-    on membership.course_id = course.id
-   and membership.profile_id = v_actor_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
-  where assignment.id = p_assignment_id;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'assignment_not_found';
-  end if;
-
-  select generation.*
-  into v_generation
-  from private.assignment_generations as generation
-  where generation.profile_id = v_actor_profile_id
-    and generation.assignment_id = v_assignment.id
-    and generation.backend = 'vm'
-  order by generation.requested_at desc, generation.generation_id desc
-  limit 1;
-
-  if not found then
-    return query select
-      v_assignment.id,
-      v_assignment.assignment_key::text,
-      v_assignment.assignment_version::text,
-      'not_started'::public.assignment_lab_state,
-      null::uuid,
-      null::uuid,
-      null::timestamptz,
-      null::text,
-      null::text;
-    return;
-  end if;
-
-  select instance.*
-  into v_instance
-  from private.assignment_vm_instances as instance
-  where instance.generation_id = v_generation.generation_id;
-
-  select operation.status
-  into v_build_status
-  from private.assignment_generation_operations as operation
-  where operation.generation_id = v_generation.generation_id
-    and operation.operation_kind = 'build_assignment_artifact';
-
-  select operation.status
-  into v_provision_status
-  from private.assignment_generation_operations as operation
-  where operation.generation_id = v_generation.generation_id
-    and operation.operation_kind = 'provision_vm';
-
-  if v_instance.state = 'ready' and v_instance.expires_at > clock_timestamp() then
-    v_lab_state := 'ready';
-  elsif v_instance.state = 'cleanup_pending'
-    or (v_instance.state = 'ready' and v_instance.expires_at <= clock_timestamp())
-  then
-    v_lab_state := 'stopping';
-  elsif v_instance.state = 'provisioning' or v_provision_status = 'claimed' then
-    v_lab_state := 'provisioning';
-  elsif v_generation.status = 'failed' then
-    v_lab_state := 'failed';
-    v_failure_code := case
-      when v_provision_status = 'failed' then 'vm_provision_failed'
-      when v_build_status = 'failed' then 'artifact_build_failed'
-      else 'lab_failed'
-    end;
-  elsif v_generation.status in ('cancelled', 'superseded')
-    or v_instance.state = 'stopped'
-    or v_generation.status = 'ready'
-  then
-    v_lab_state := 'stopped';
-  elsif v_provision_status = 'queued' or v_build_status = 'completed' then
-    v_lab_state := 'waiting_for_capacity';
-  else
-    v_lab_state := 'building';
-  end if;
-
-  return query select
-    v_assignment.id,
-    v_assignment.assignment_key::text,
-    v_assignment.assignment_version::text,
-    v_lab_state,
-    v_generation.generation_id,
-    v_instance.instance_id,
-    v_generation.requested_at,
-    v_failure_code,
-    case when v_lab_state = 'failed' then v_generation.generation_id::text else null end;
-end
-$function$;
-
 create function private.end_challenge_assignment_execution(
   p_profile_id uuid,
   p_assignment_id uuid,
@@ -1218,7 +1081,7 @@ begin
     and session.assignment_id = p_assignment_id
     and session.state in ('reserved', 'active');
 
-  update private.assignment_vm_instances as instance
+  update private.assignment_instances as instance
   set state = 'cleanup_pending', failure_reason = p_reason
   where instance.profile_id = p_profile_id
     and instance.assignment_id = p_assignment_id
@@ -1284,7 +1147,7 @@ begin
         close_reason = coalesce(session.close_reason, 'course offering archived')
     where session.course_id = new.id
       and session.state in ('reserved', 'active');
-    update private.assignment_vm_instances as instance
+    update private.assignment_instances as instance
     set state = 'cleanup_pending', failure_reason = 'course offering archived'
     where instance.course_id = new.id
       and instance.state in ('provisioning', 'ready');
@@ -1319,7 +1182,7 @@ set search_path = ''
 as $function$
 declare
   v_is_ingress boolean := pg_catalog.pg_has_role(session_user, 'ainigma_ingress', 'MEMBER');
-  v_is_worker boolean := pg_catalog.pg_has_role(session_user, 'ainigma_vm_worker', 'MEMBER');
+  v_is_worker boolean := pg_catalog.pg_has_role(session_user, 'ainigma_instance_worker', 'MEMBER');
 begin
   if v_is_ingress = v_is_worker then
     raise sqlstate 'PT403' using message = 'challenge_relay_role_required';
@@ -1452,7 +1315,7 @@ begin
           and credential.revoked_at is null
       )
       or not exists (
-        select 1 from private.assignment_vm_instances as instance
+        select 1 from private.assignment_instances as instance
         where instance.instance_id = v_session.instance_id
           and instance.instance_incarnation = v_session.instance_incarnation
           and instance.state = 'ready'
@@ -1718,7 +1581,7 @@ declare
   v_now timestamptz;
   v_ingress private.ingress_hosts%rowtype;
   v_credential private.learner_challenge_credentials%rowtype;
-  v_instance private.assignment_vm_instances%rowtype;
+  v_instance private.assignment_instances%rowtype;
   v_assignment private.assignments%rowtype;
   v_policy private.assignment_ingress_policies%rowtype;
   v_endpoint private.worker_ingress_endpoints%rowtype;
@@ -1762,7 +1625,7 @@ begin
     return;
   end if;
   select instance.* into v_instance
-  from private.assignment_vm_instances as instance
+  from private.assignment_instances as instance
   where instance.profile_id = v_credential.profile_id
     and instance.state = 'ready';
   if not found then
@@ -1788,7 +1651,7 @@ begin
     return;
   end if;
   select instance.* into v_instance
-  from private.assignment_vm_instances as instance
+  from private.assignment_instances as instance
   where instance.profile_id = v_credential.profile_id
     and instance.state = 'ready'
   for update;
@@ -1834,7 +1697,7 @@ begin
   where endpoint.worker_host_id = v_instance.worker_host_id
     and endpoint.enabled
     and endpoint.transport = 'local_unix'
-    and worker.worker_kind = 'vm_worker'
+    and worker.worker_kind = 'instance_worker'
     and worker.status = 'active'
     and worker.course_id = v_instance.course_id;
   if not found then
@@ -2064,7 +1927,7 @@ begin
   end if;
   select host.* into v_worker from private.worker_hosts as host
   where host.worker_host_id = private.current_worker_host_id();
-  if not found or v_worker.status <> 'active' or v_worker.worker_kind <> 'vm_worker' then
+  if not found or v_worker.status <> 'active' or v_worker.worker_kind <> 'instance_worker' then
     raise sqlstate 'PT403' using message = 'worker_host_not_active';
   end if;
   if v_worker.current_process_generation is distinct from p_process_generation then
@@ -2106,7 +1969,7 @@ begin
         and credential.revoked_at is null
     )
     or not exists (
-      select 1 from private.assignment_vm_instances as instance
+      select 1 from private.assignment_instances as instance
       where instance.instance_id = v_session.instance_id
         and instance.instance_incarnation = v_session.instance_incarnation
         and instance.worker_host_id = v_worker.worker_host_id

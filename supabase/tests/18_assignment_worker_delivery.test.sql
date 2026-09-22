@@ -2,27 +2,27 @@ begin;
 \ir fixtures/seed_identities.inc
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_publisher, ainigma_maintenance,
-  ainigma_artifact_builder, ainigma_artifact_storage_uploader, ainigma_vm_worker;
-grant ainigma_maintenance, ainigma_artifact_builder, ainigma_vm_worker to postgres;
+  ainigma_artifact_builder, ainigma_artifact_storage_uploader, ainigma_instance_worker;
+grant ainigma_maintenance, ainigma_artifact_builder, ainigma_instance_worker to postgres;
 select extensions.no_plan();
 select extensions.ok(
-  has_function_privilege('authenticated', 'public.get_my_assignment_download(uuid)', 'EXECUTE')
-    and not has_function_privilege('anon', 'public.get_my_assignment_download(uuid)', 'EXECUTE')
-    and not has_function_privilege('service_role', 'public.get_my_assignment_download(uuid)', 'EXECUTE'),
+  has_function_privilege('authenticated', 'public.get_my_assignment_download(uuid,uuid)', 'EXECUTE')
+    and not has_function_privilege('anon', 'public.get_my_assignment_download(uuid,uuid)', 'EXECUTE')
+    and not has_function_privilege('service_role', 'public.get_my_assignment_download(uuid,uuid)', 'EXECUTE'),
   'only authenticated learner sessions can resolve download locators'
 );
 select extensions.ok(
-  has_function_privilege('authenticated', 'public.get_my_assignment_lab_status(uuid)', 'EXECUTE')
-    and not has_function_privilege('anon', 'public.get_my_assignment_lab_status(uuid)', 'EXECUTE')
-    and not has_function_privilege('service_role', 'public.get_my_assignment_lab_status(uuid)', 'EXECUTE'),
-  'only authenticated learner sessions can read lab lifecycle status'
+  has_function_privilege('authenticated', 'public.get_my_assignment_workspace_status(uuid)', 'EXECUTE')
+    and not has_function_privilege('anon', 'public.get_my_assignment_workspace_status(uuid)', 'EXECUTE')
+    and not has_function_privilege('service_role', 'public.get_my_assignment_workspace_status(uuid)', 'EXECUTE'),
+  'only authenticated learner sessions can read assignment workspace lifecycle status'
 );
 select set_config('delivery.pepper', private.register_assignment_verifier_pepper(
   vault.create_secret('delivery-test-pepper', null, 'Delivery regression', null))::text, true);
 set local role ainigma_publisher;
-select set_config('delivery.vm_version', private.register_assignment_version(
-  private.register_assignment_definition('test-course-a', 'delivery-vm'), '1.0.0', 'vm', 5)::text, true);
-select private.register_assignment_version_subpart(current_setting('delivery.vm_version')::uuid,
+select set_config('delivery.instance_version', private.register_assignment_version(
+  private.register_assignment_definition('test-course-a', 'delivery-instance'), '1.0.0', 'instance', 5)::text, true);
+select private.register_assignment_version_subpart(current_setting('delivery.instance_version')::uuid,
   'answer', 'learner_answer', 5, true, 'trim-v1', 'generated', 128);
 select set_config('delivery.static_version', private.register_assignment_version(
   private.register_assignment_definition('test-course-a', 'delivery-static'), '1.0.0', 'static', 5)::text, true);
@@ -33,37 +33,37 @@ select private.register_shared_assignment_verifier(current_setting('delivery.sta
 select set_config('delivery.other_version', private.register_assignment_version(
   private.register_assignment_definition('test-course-a', 'delivery-other'), '1.0.0', 'static', 0)::text, true);
 select private.register_assignment_version(
-  private.register_assignment_definition('test-course-a', 'delivery-other-vm'), '1.0.0', 'vm', 0);
+  private.register_assignment_definition('test-course-a', 'delivery-other-instance'), '1.0.0', 'instance', 0);
 select private.register_assignment_version(
   private.register_assignment_definition('test-course-a', 'delivery-download'), '1.0.0', 'artifact', 0);
 select private.publish_course_release_assignments(pg_temp.test_course_release_id('test-course-a-local'),
-  '[{"assignment_key":"delivery-vm","assignment_version":"1.0.0"},
+  '[{"assignment_key":"delivery-instance","assignment_version":"1.0.0"},
     {"assignment_key":"delivery-static","assignment_version":"1.0.0"},
     {"assignment_key":"delivery-other","assignment_version":"1.0.0"},
-    {"assignment_key":"delivery-other-vm","assignment_version":"1.0.0"},
+    {"assignment_key":"delivery-other-instance","assignment_version":"1.0.0"},
     {"assignment_key":"delivery-download","assignment_version":"1.0.0"}]');
 select private.publish_course_offering_assignments('test-course-a-local',
-  '[{"assignment_key":"delivery-vm","group_key":"delivery","submission_deadline":"2099-01-01T00:00:00Z"},
+  '[{"assignment_key":"delivery-instance","group_key":"delivery","submission_deadline":"2099-01-01T00:00:00Z"},
     {"assignment_key":"delivery-static","group_key":"delivery"},
     {"assignment_key":"delivery-other","group_key":"delivery"},
-    {"assignment_key":"delivery-other-vm","group_key":"delivery"},
+    {"assignment_key":"delivery-other-instance","group_key":"delivery"},
     {"assignment_key":"delivery-download","group_key":"delivery"}]');
 select pg_temp.test_reset_authentication();
-select set_config('delivery.assignment', (select id::text from private.assignments where assignment_key = 'delivery-vm'), true);
+select set_config('delivery.assignment', (select id::text from private.assignments where assignment_key = 'delivery-instance'), true);
 select set_config('delivery.static', (select id::text from private.assignments where assignment_key = 'delivery-static'), true);
 select set_config('delivery.other', (select id::text from private.assignments where assignment_key = 'delivery-other'), true);
-select set_config('delivery.other_vm', (select id::text from private.assignments where assignment_key = 'delivery-other-vm'), true);
+select set_config('delivery.other_instance', (select id::text from private.assignments where assignment_key = 'delivery-other-instance'), true);
 select set_config('delivery.download_assignment', (select id::text from private.assignments where assignment_key = 'delivery-download'), true);
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
-  (select lab_state::text from public.get_my_assignment_lab_status(current_setting('delivery.assignment')::uuid)),
+  (select workspace_state::text from public.get_my_assignment_workspace_status(current_setting('delivery.assignment')::uuid)),
   'not_started',
   'learner lab status starts without an infrastructure instance'
 );
 select set_config('delivery.generation', (select generation_id::text from public.request_assignment_generation(
   current_setting('delivery.assignment')::uuid, '1.0.0', 'delivery-first')), true);
 select extensions.is(
-  (select lab_state::text from public.get_my_assignment_lab_status(current_setting('delivery.assignment')::uuid)),
+  (select workspace_state::text from public.get_my_assignment_workspace_status(current_setting('delivery.assignment')::uuid)),
   'building',
   'queued artifact work is exposed as preparing lab files'
 );
@@ -78,10 +78,10 @@ select extensions.is((select count(*)::integer from private.claim_next_assignmen
   '71000000-0000-0000-0000-000000000101', 'build_assignment_artifact')), 0,
   'unsupported work is not delivered or consumed');
 select extensions.throws_ok($$select private.claim_next_assignment_work(
-  '71000000-0000-0000-0000-000000000101', 'provision_vm')$$,
-  'PT403', 'worker_capability_required', 'builder cannot dequeue VM provisioning');
+  '71000000-0000-0000-0000-000000000101', 'provision_instance')$$,
+  'PT403', 'worker_capability_required', 'builder cannot dequeue instance provisioning');
 select pg_temp.test_reset_authentication();
-select private.register_worker_assignment_support('71000000-0000-0000-0000-000000000001', 'vm', '1.0.0');
+select private.register_worker_assignment_support('71000000-0000-0000-0000-000000000001', 'instance', '1.0.0');
 select private.register_worker_assignment_support('71000000-0000-0000-0000-000000000001', 'artifact', '1.0.0');
 set local role ainigma_artifact_builder;
 select set_config('delivery.build_op', operation_id::text, true),
@@ -93,9 +93,65 @@ select extensions.ok((select source_ref is not null and image_ref is null
   'builder loads compiler source from the pinned release');
 select extensions.throws_ok($$select private.register_assignment_generation_output(
   current_setting('delivery.build_op')::uuid, current_setting('delivery.build_token')::uuid,
-  'wrong-path', 'download', 'another/generation/object', repeat('a',64), 1)$$,
-  'PT400', 'invalid_assignment_download_object_ref',
+  'Invalid-Key', 'instruction_data', null, null, null, null, null, '{}'::jsonb)$$,
+  'PT400', 'invalid_assignment_output',
+  'worker output keys are validated before table constraints');
+select extensions.throws_ok($$select private.register_assignment_generation_output(
+  current_setting('delivery.build_op')::uuid, current_setting('delivery.build_token')::uuid,
+  'unsafe-name', 'download', '../challenge.bin', 'application/octet-stream',
+  private.assignment_download_object_name(
+    current_setting('delivery.generation')::uuid, 'unsafe-name', repeat('a',64)
+  ), repeat('a',64), 1)$$,
+  'PT400', 'invalid_assignment_download_metadata',
+  'worker download metadata is rejected at the RPC boundary');
+select extensions.throws_ok($$select private.register_assignment_generation_output(
+  current_setting('delivery.build_op')::uuid, current_setting('delivery.build_token')::uuid,
+  'wrong-path', 'download', 'wrong-path.bin', 'application/octet-stream',
+  'another/generation/object', repeat('a',64), 1)$$,
+  'PT400', 'invalid_assignment_download',
   'builder cannot register a noncanonical or cross-generation object');
+select extensions.throws_ok($$do $probe$
+declare
+  v_index integer;
+  v_key text;
+begin
+  for v_index in 1..17 loop
+    v_key := 'count-' || v_index;
+    perform private.register_assignment_generation_output(
+      current_setting('delivery.build_op')::uuid,
+      current_setting('delivery.build_token')::uuid,
+      v_key, 'download', v_key || '.bin', 'application/octet-stream',
+      private.assignment_download_object_name(
+        current_setting('delivery.generation')::uuid, v_key, repeat('b',64)
+      ), repeat('b',64), 0
+    );
+  end loop;
+end
+$probe$;$$,
+  'PT400', 'assignment_download_count_exceeded',
+  'the database independently enforces the per-generation download count limit');
+select extensions.throws_ok($$do $probe$
+declare
+  v_index integer;
+  v_key text;
+  v_size bigint;
+begin
+  for v_index in 1..5 loop
+    v_key := 'size-' || v_index;
+    v_size := case when v_index <= 4 then 52428800 else 1 end;
+    perform private.register_assignment_generation_output(
+      current_setting('delivery.build_op')::uuid,
+      current_setting('delivery.build_token')::uuid,
+      v_key, 'download', v_key || '.bin', 'application/octet-stream',
+      private.assignment_download_object_name(
+        current_setting('delivery.generation')::uuid, v_key, repeat('c',64)
+      ), repeat('c',64), v_size
+    );
+  end loop;
+end
+$probe$;$$,
+  'PT400', 'assignment_download_total_size_exceeded',
+  'the database independently enforces the per-generation total size limit');
 select pg_temp.test_reset_authentication();
 set local role ainigma_artifact_storage_uploader;
 select set_config('request.jwt.claims', jsonb_build_object(
@@ -120,22 +176,26 @@ select private.register_generated_assignment_verifier(current_setting('delivery.
   current_setting('delivery.build_token')::uuid, 'answer', 'unique-flag', current_setting('delivery.pepper')::uuid);
 select set_config('delivery.download_output', private.register_assignment_generation_output(
   current_setting('delivery.build_op')::uuid, current_setting('delivery.build_token')::uuid,
-  'binary', 'download', private.assignment_download_object_name(
+  'binary', 'download', 'challenge.bin', 'application/octet-stream',
+  private.assignment_download_object_name(
     current_setting('delivery.generation')::uuid, 'binary', repeat('a',64)
   ), repeat('a',64), 123)::text, true);
 select set_config('delivery.second_download_output', private.register_assignment_generation_output(
   current_setting('delivery.build_op')::uuid, current_setting('delivery.build_token')::uuid,
-  'starter', 'download', private.assignment_download_object_name(
+  'starter', 'download', 'starter.zip', 'application/zip',
+  private.assignment_download_object_name(
     current_setting('delivery.generation')::uuid, 'starter', repeat('c',64)
   ), repeat('c',64), 456)::text, true);
 select set_config('delivery.instruction_output', private.register_assignment_generation_output(
   current_setting('delivery.build_op')::uuid, current_setting('delivery.build_token')::uuid,
-  'parameters', 'instruction_data', null, null, null, '{"port":1234}')::text, true);
+  'parameters', 'instruction_data', null, null, null, null, null, '{"port":1234}')::text, true);
 select extensions.lives_ok($$select private.register_assignment_generation_output(current_setting('delivery.build_op')::uuid,
-  current_setting('delivery.build_token')::uuid, 'parameters', 'instruction_data', null, null, null, '{"port":1234}')$$,
+  current_setting('delivery.build_token')::uuid, 'parameters', 'instruction_data',
+  null, null, null, null, null, '{"port":1234}')$$,
   'identical output registration is idempotent');
 select extensions.throws_ok($$select private.register_assignment_generation_output(current_setting('delivery.build_op')::uuid,
-  current_setting('delivery.build_token')::uuid, 'parameters', 'instruction_data', null, null, null, '{"port":9999}')$$,
+  current_setting('delivery.build_token')::uuid, 'parameters', 'instruction_data',
+  null, null, null, null, null, '{"port":9999}')$$,
   'PT409', 'assignment_output_conflict', 'published output metadata cannot be replaced');
 select extensions.throws_ok($$do $probe$ begin
   perform private.complete_assignment_artifact_build(current_setting('delivery.build_op')::uuid,
@@ -172,13 +232,15 @@ select extensions.throws_ok($$select private.complete_assignment_artifact_build(
 select set_config('delivery.download_only_first', private.register_assignment_generation_output(
   current_setting('delivery.download_build_op')::uuid,
   current_setting('delivery.download_build_token')::uuid,
-  'archive', 'download', private.assignment_download_object_name(
+  'archive', 'download', 'assignment.tar.gz', 'application/gzip',
+  private.assignment_download_object_name(
     current_setting('delivery.download_generation')::uuid, 'archive', repeat('e',64)
   ), repeat('e',64), 100)::text, true);
 select set_config('delivery.download_only_second', private.register_assignment_generation_output(
   current_setting('delivery.download_build_op')::uuid,
   current_setting('delivery.download_build_token')::uuid,
-  'notes', 'download', private.assignment_download_object_name(
+  'notes', 'download', 'README.txt', 'text/plain',
+  private.assignment_download_object_name(
     current_setting('delivery.download_generation')::uuid, 'notes', repeat('f',64)
   ), repeat('f',64), 200)::text, true);
 select private.complete_assignment_artifact_build(
@@ -201,21 +263,62 @@ select extensions.ok(not private.can_upload_assignment_download_object(
 set local role ainigma_artifact_builder;
 select extensions.throws_ok($$select private.register_assignment_generation_output(
   current_setting('delivery.build_op')::uuid, current_setting('delivery.build_token')::uuid,
-  'late-download', 'download', 'private-object://late.bin', repeat('d',64), 1)$$,
+  'late-download', 'download', 'late.bin', 'application/octet-stream',
+  'private-object://late.bin', repeat('d',64), 1)$$,
   'PT404', 'assignment_work_not_found', 'build completion seals the worker-declared output set');
 select pg_temp.test_reset_authentication();
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
+select extensions.ok(
+  (select workspace_state = 'ready' and not has_instance
+   from public.get_my_assignment_workspace_status(
+     current_setting('delivery.download_assignment')::uuid
+   )),
+  'a completed download-only generation is ready without a remote instance'
+);
 select extensions.is(
-  (select lab_state::text from public.get_my_assignment_lab_status(current_setting('delivery.assignment')::uuid)),
+  (select jsonb_agg(
+    jsonb_build_object(
+      'key', output_key,
+      'name', download_name,
+      'media_type', media_type
+    ) order by output_key
+  ) from public.get_my_assignment_outputs(
+    current_setting('delivery.download_assignment')::uuid
+  ) where output_kind = 'download'),
+  '[{"key":"archive","name":"assignment.tar.gz","media_type":"application/gzip"},
+    {"key":"notes","name":"README.txt","media_type":"text/plain"}]'::jsonb,
+  'download-only output metadata supports multiple named files'
+);
+select extensions.is((select object_ref from public.get_my_assignment_download(
+  current_setting('delivery.download_assignment')::uuid,
+  current_setting('delivery.download_only_first')::uuid)),
+  current_setting('delivery.download_generation') || '/archive/' || repeat('e',64),
+  'download-only output can be resolved after generation readiness');
+select extensions.throws_ok($$select * from public.get_my_assignment_download(
+  current_setting('delivery.assignment')::uuid,
+  current_setting('delivery.download_only_first')::uuid)$$,
+  'PT404', 'assignment_output_not_found',
+  'download resolution binds the output to the assignment route');
+select extensions.ok(
+  (select has_instance
+   from public.get_my_assignment_workspace_status(
+     current_setting('delivery.assignment')::uuid
+   )),
+  'the combined generation identifies that it also has a remote instance'
+);
+select extensions.is(
+  (select workspace_state::text from public.get_my_assignment_workspace_status(current_setting('delivery.assignment')::uuid)),
   'waiting_for_capacity',
-  'a built VM generation waiting for a worker is exposed as waiting for capacity'
+  'a built instance generation waiting for a worker is exposed as waiting for capacity'
 );
 select extensions.is((select count(*)::integer from public.get_my_assignment_outputs(current_setting('delivery.assignment')::uuid)),
   0, 'outputs remain hidden until the instance is ready');
 select extensions.throws_ok($$select * from public.get_my_assignment_download(
+  current_setting('delivery.assignment')::uuid,
   current_setting('delivery.download_output')::uuid)$$,
   'PT404', 'assignment_output_not_found', 'the first download cannot be resolved before instance readiness');
 select extensions.throws_ok($$select * from public.get_my_assignment_download(
+  current_setting('delivery.assignment')::uuid,
   current_setting('delivery.second_download_output')::uuid)$$,
   'PT404', 'assignment_output_not_found', 'the second download cannot be resolved before instance readiness');
 select pg_temp.test_reset_authentication();
@@ -225,49 +328,49 @@ insert into private.worker_hosts (worker_host_id, database_login_role, worker_ki
 values (
   '71000000-0000-0000-0000-000000000002',
   'postgres',
-  'vm_worker',
+  'instance_worker',
   (select id from public.courses where offering_key = 'test-course-a-local'),
-  'delivery-vm'
+  'delivery-instance'
 );
-select private.register_worker_assignment_support('71000000-0000-0000-0000-000000000002', 'vm', '1.0.0');
-set local role ainigma_vm_worker;
+select private.register_worker_assignment_support('71000000-0000-0000-0000-000000000002', 'instance', '1.0.0');
+set local role ainigma_instance_worker;
 select private.start_worker_process('71000000-0000-0000-0000-000000000102');
-select set_config('delivery.vm_op', operation_id::text, true),
-  set_config('delivery.vm_token', claim->>'provision_lease_token', true),
-  set_config('delivery.vm_token_old', claim->>'provision_lease_token', true),
+select set_config('delivery.instance_op', operation_id::text, true),
+  set_config('delivery.instance_token', claim->>'provision_lease_token', true),
+  set_config('delivery.instance_token_old', claim->>'provision_lease_token', true),
   set_config('delivery.instance', claim->>'instance_id', true),
   set_config('delivery.incarnation', claim->>'instance_incarnation', true)
-from private.claim_next_assignment_work('71000000-0000-0000-0000-000000000102', 'provision_vm');
+from private.claim_next_assignment_work('71000000-0000-0000-0000-000000000102', 'provision_instance');
 select extensions.is((select image_ref from private.get_assignment_work_input(
-  current_setting('delivery.vm_op')::uuid, current_setting('delivery.vm_token')::uuid)),
-  'private-image://vm-image', 'VM worker consumes the committed builder image');
+  current_setting('delivery.instance_op')::uuid, current_setting('delivery.instance_token')::uuid)),
+  'private-image://vm-image', 'instance worker consumes the committed builder image');
 select extensions.throws_ok($$select private.get_assignment_work_input(
   current_setting('delivery.build_op')::uuid, current_setting('delivery.build_token')::uuid)$$,
-  'PT404', 'assignment_work_not_found', 'VM worker cannot use a builder lease');
+  'PT404', 'assignment_work_not_found', 'instance worker cannot use a builder lease');
 select extensions.ok(not has_function_privilege(current_user,
-  'private.register_generated_assignment_verifier(uuid,uuid,text,text,uuid)', 'EXECUTE'), 'VM worker cannot register flags');
-select private.renew_assignment_vm_provision(current_setting('delivery.vm_op')::uuid,
-  current_setting('delivery.vm_token')::uuid, 300);
+  'private.register_generated_assignment_verifier(uuid,uuid,text,text,uuid)', 'EXECUTE'), 'instance worker cannot register flags');
+select private.renew_assignment_instance_provision(current_setting('delivery.instance_op')::uuid,
+  current_setting('delivery.instance_token')::uuid, 300);
 select pg_temp.test_reset_authentication();
-select extensions.ok((select vt > clock_timestamp() from pgmq.q_provision_vm
-  where message->>'operation_id' = current_setting('delivery.vm_op')), 'domain renewal extends PGMQ visibility');
+select extensions.ok((select vt > clock_timestamp() from pgmq.q_provision_instance
+  where message->>'operation_id' = current_setting('delivery.instance_op')), 'domain renewal extends PGMQ visibility');
 -- A replacement process on the same worker host fences the predecessor and
 -- recovers its still-invisible delivery immediately. It must not wait for the
 -- predecessor's five-minute PGMQ visibility timeout.
-set local role ainigma_vm_worker;
+set local role ainigma_instance_worker;
 select private.start_worker_process('71000000-0000-0000-0000-000000000103');
-select set_config('delivery.vm_token', claim->>'provision_lease_token', true)
+select set_config('delivery.instance_token', claim->>'provision_lease_token', true)
 from private.claim_next_assignment_work(
-  '71000000-0000-0000-0000-000000000103', 'provision_vm'
+  '71000000-0000-0000-0000-000000000103', 'provision_instance'
 );
 select extensions.ok(
-  current_setting('delivery.vm_token') <> current_setting('delivery.vm_token_old'),
+  current_setting('delivery.instance_token') <> current_setting('delivery.instance_token_old'),
   'a new host-local process generation immediately reclaims the fenced provision delivery'
 );
 select extensions.throws_ok(
-  $$select private.renew_assignment_vm_provision(
-    current_setting('delivery.vm_op')::uuid,
-    current_setting('delivery.vm_token_old')::uuid,
+  $$select private.renew_assignment_instance_provision(
+    current_setting('delivery.instance_op')::uuid,
+    current_setting('delivery.instance_token_old')::uuid,
     300
   )$$,
   'PT409', 'assignment_operation_lease_conflict',
@@ -276,22 +379,22 @@ select extensions.throws_ok(
 select pg_temp.test_reset_authentication();
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
-  (select lab_state::text from public.get_my_assignment_lab_status(current_setting('delivery.assignment')::uuid)),
+  (select workspace_state::text from public.get_my_assignment_workspace_status(current_setting('delivery.assignment')::uuid)),
   'provisioning',
-  'a claimed VM operation is exposed as starting the lab environment'
+  'a claimed instance operation is exposed as starting the lab environment'
 );
 select pg_temp.test_reset_authentication();
-set local role ainigma_vm_worker;
-select private.complete_assignment_vm_provision(current_setting('delivery.vm_op')::uuid,
-  current_setting('delivery.vm_token')::uuid, current_setting('delivery.instance')::uuid,
+set local role ainigma_instance_worker;
+select private.complete_assignment_instance_provision(current_setting('delivery.instance_op')::uuid,
+  current_setting('delivery.instance_token')::uuid, current_setting('delivery.instance')::uuid,
   current_setting('delivery.incarnation')::uuid, 'provider-delivery');
 select pg_temp.test_reset_authentication();
-select extensions.is((select count(*)::integer from pgmq.a_provision_vm
-  where message->>'operation_id' = current_setting('delivery.vm_op')), 1, 'readiness archives the VM delivery atomically');
+select extensions.is((select count(*)::integer from pgmq.a_provision_instance
+  where message->>'operation_id' = current_setting('delivery.instance_op')), 1, 'readiness archives the instance delivery atomically');
 select extensions.ok(exists (
   select 1
-  from private.assignment_vm_control_operations as control
-  join pgmq.q_cleanup_vm as message
+  from private.assignment_instance_control_operations as control
+  join pgmq.q_cleanup_instance as message
     on message.message->>'control_operation_id' = control.control_operation_id::text
   where control.instance_id = current_setting('delivery.instance')::uuid
     and control.status = 'queued'
@@ -304,7 +407,7 @@ select set_config('delivery.activity_event', (
 ), true);
 select extensions.ok(
   current_setting('delivery.activity_event') <> '',
-  'VM readiness records one durable learner activity event'
+  'instance readiness records one durable learner activity event'
 );
 select extensions.ok(
   exists (
@@ -316,13 +419,13 @@ select extensions.ok(
       and message.private
       and (message.payload ->> 'event_id')::bigint = current_setting('delivery.activity_event')::bigint
   ),
-  'VM readiness emits a private Database Broadcast wake-up signal'
+  'instance readiness emits a private Database Broadcast wake-up signal'
 );
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
-  (select lab_state::text from public.get_my_assignment_lab_status(current_setting('delivery.assignment')::uuid)),
+  (select workspace_state::text from public.get_my_assignment_workspace_status(current_setting('delivery.assignment')::uuid)),
   'ready',
-  'a ready VM is exposed as ready to connect'
+  'a ready instance is exposed as ready to connect'
 );
 select extensions.is(
   (
@@ -330,8 +433,8 @@ select extensions.is(
     from public.list_my_activity(null, 50) as activity
     where activity.event_id = current_setting('delivery.activity_event')::bigint
   ),
-  'vm_ready/false',
-  'the owning learner sees the uncleared VM-ready activity'
+  'instance_ready/false',
+  'the owning learner sees the uncleared instance-ready activity'
 );
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
 select extensions.is(
@@ -368,25 +471,25 @@ select extensions.is(
   'clearing the same cursor is idempotent'
 );
 select pg_temp.test_reset_authentication();
-update private.assignment_vm_instances
+update private.assignment_instances
 set expires_at = clock_timestamp()
 where instance_id = current_setting('delivery.instance')::uuid;
 select set_config('delivery.expiry_control', control_operation_id::text, true)
-from private.assignment_vm_control_operations
+from private.assignment_instance_control_operations
 where instance_id = current_setting('delivery.instance')::uuid and status = 'queued';
-set local role ainigma_vm_worker;
+set local role ainigma_instance_worker;
 select set_config('delivery.expiry_token', lease_token::text, true)
-from private.claim_assignment_vm_cleanup(
+from private.claim_assignment_instance_cleanup(
   current_setting('delivery.expiry_control')::uuid,
   '71000000-0000-0000-0000-000000000103'
 );
 select pg_temp.test_reset_authentication();
-select extensions.is((select state::text from private.assignment_vm_instances
+select extensions.is((select state::text from private.assignment_instances
   where instance_id = current_setting('delivery.instance')::uuid), 'cleanup_pending',
   'a due delayed cleanup event atomically starts cleanup');
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
-  (select lab_state::text from public.get_my_assignment_lab_status(current_setting('delivery.assignment')::uuid)),
+  (select workspace_state::text from public.get_my_assignment_workspace_status(current_setting('delivery.assignment')::uuid)),
   'stopping',
   'cleanup in progress is exposed without offering a conflicting restart'
 );
@@ -399,10 +502,12 @@ select extensions.is((select count(*)::integer from public.get_my_assignment_out
 select extensions.ok((select bool_and(not (to_jsonb(output) ? 'object_ref'))
   from public.get_my_assignment_outputs(current_setting('delivery.assignment')::uuid) as output), 'learner API never exposes storage locators');
 select extensions.is((select object_ref from public.get_my_assignment_download(
+  current_setting('delivery.assignment')::uuid,
   current_setting('delivery.download_output')::uuid)),
   current_setting('delivery.generation') || '/binary/' || repeat('a',64),
   'owner can resolve the first downloadable output after readiness');
 select extensions.is((select object_ref from public.get_my_assignment_download(
+  current_setting('delivery.assignment')::uuid,
   current_setting('delivery.second_download_output')::uuid)),
   current_setting('delivery.generation') || '/starter/' || repeat('c',64),
   'owner can resolve the second downloadable output after readiness');
@@ -410,51 +515,53 @@ select extensions.is((select count(*)::integer from public.get_my_assignment_out
   current_setting('delivery.download_assignment')::uuid) where output_kind = 'download'), 2,
   'a download-only generation exposes all of its downloadable outputs without an instance');
 select extensions.throws_ok($$select * from public.get_my_assignment_download(
+  current_setting('delivery.assignment')::uuid,
   current_setting('delivery.instruction_output')::uuid)$$,
   'PT404', 'assignment_output_not_found', 'instruction data cannot be resolved as a download');
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
 select set_config('storage.operation', 'storage.object.get_authenticated', true);
 select extensions.throws_ok(
-  $$select public.get_my_assignment_lab_status(current_setting('delivery.assignment')::uuid)$$,
+  $$select public.get_my_assignment_workspace_status(current_setting('delivery.assignment')::uuid)$$,
   'PT404', 'assignment_not_found',
   'another learner cannot read this lab lifecycle'
 );
 select extensions.throws_ok($$select public.get_my_assignment_outputs(current_setting('delivery.assignment')::uuid)$$,
   'PT404', 'assignment_not_found', 'nonmember cannot read these outputs');
 select extensions.throws_ok($$select * from public.get_my_assignment_download(
+  current_setting('delivery.assignment')::uuid,
   current_setting('delivery.download_output')::uuid)$$,
   'PT404', 'assignment_output_not_found', 'another learner cannot resolve the download');
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config('delivery.stop', (select control_operation_id::text from public.request_assignment_instance_stop(
   current_setting('delivery.instance')::uuid, 'delivery-stop')), true);
 select pg_temp.test_reset_authentication();
-set local role ainigma_vm_worker;
+set local role ainigma_instance_worker;
 select set_config('delivery.cleanup_token', claim->>'lease_token', true)
-from private.claim_next_assignment_work('71000000-0000-0000-0000-000000000103', 'cleanup_vm');
-select private.complete_assignment_vm_cleanup(current_setting('delivery.stop')::uuid,
+from private.claim_next_assignment_work('71000000-0000-0000-0000-000000000103', 'cleanup_instance');
+select private.complete_assignment_instance_cleanup(current_setting('delivery.stop')::uuid,
   current_setting('delivery.cleanup_token')::uuid, current_setting('delivery.instance')::uuid,
   current_setting('delivery.incarnation')::uuid);
 select pg_temp.test_reset_authentication();
-select extensions.is((select count(*)::integer from pgmq.a_cleanup_vm
+select extensions.is((select count(*)::integer from pgmq.a_cleanup_instance
   where message->>'control_operation_id' = current_setting('delivery.stop')), 1, 'cleanup completion archives host-scoped work');
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
-  (select lab_state::text from public.get_my_assignment_lab_status(current_setting('delivery.assignment')::uuid)),
+  (select workspace_state::text from public.get_my_assignment_workspace_status(current_setting('delivery.assignment')::uuid)),
   'stopped',
-  'a cleaned-up VM allows the UI to offer a new lab'
+  'a cleaned-up instance allows the UI to offer a new lab'
 );
 select pg_temp.test_reset_authentication();
 
 -- The domain intentionally permits only one live instance per learner. Test
 -- the instance-only shape after the combined instance has been stopped.
-update private.worker_hosts set database_login_role = 'delivery-vm-login'
+update private.worker_hosts set database_login_role = 'delivery-instance-login'
 where worker_host_id = '71000000-0000-0000-0000-000000000002';
 update private.worker_hosts set database_login_role = 'postgres'
 where worker_host_id = '71000000-0000-0000-0000-000000000001';
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config('delivery.instance_only_generation', (select generation_id::text
   from public.request_assignment_generation(
-    current_setting('delivery.other_vm')::uuid, '1.0.0', 'delivery-instance-only'
+    current_setting('delivery.other_instance')::uuid, '1.0.0', 'delivery-instance-only'
   )), true);
 select pg_temp.test_reset_authentication();
 set local role ainigma_artifact_builder;
@@ -481,36 +588,36 @@ update private.worker_hosts set database_login_role = 'delivery-builder-login'
 where worker_host_id = '71000000-0000-0000-0000-000000000001';
 update private.worker_hosts set database_login_role = 'postgres'
 where worker_host_id = '71000000-0000-0000-0000-000000000002';
-set local role ainigma_vm_worker;
-select set_config('delivery.instance_only_vm_op', operation_id::text, true),
-  set_config('delivery.instance_only_vm_token', claim->>'provision_lease_token', true),
+set local role ainigma_instance_worker;
+select set_config('delivery.instance_only_instance_op', operation_id::text, true),
+  set_config('delivery.instance_only_instance_token', claim->>'provision_lease_token', true),
   set_config('delivery.instance_only_instance', claim->>'instance_id', true),
   set_config('delivery.instance_only_incarnation', claim->>'instance_incarnation', true)
 from private.claim_next_assignment_work(
-  '71000000-0000-0000-0000-000000000103', 'provision_vm'
+  '71000000-0000-0000-0000-000000000103', 'provision_instance'
 );
 select extensions.is(
   (select generation_id::text from private.get_assignment_work_input(
-    current_setting('delivery.instance_only_vm_op')::uuid,
-    current_setting('delivery.instance_only_vm_token')::uuid
+    current_setting('delivery.instance_only_instance_op')::uuid,
+    current_setting('delivery.instance_only_instance_token')::uuid
   )),
   current_setting('delivery.instance_only_generation'),
   'instance worker receives the instance-only generation'
 );
-select private.complete_assignment_vm_provision(
-  current_setting('delivery.instance_only_vm_op')::uuid,
-  current_setting('delivery.instance_only_vm_token')::uuid,
+select private.complete_assignment_instance_provision(
+  current_setting('delivery.instance_only_instance_op')::uuid,
+  current_setting('delivery.instance_only_instance_token')::uuid,
   current_setting('delivery.instance_only_instance')::uuid,
   current_setting('delivery.instance_only_incarnation')::uuid,
   'provider-instance-only'
 );
 select pg_temp.test_reset_authentication();
-select extensions.is((select count(*)::integer from pgmq.a_provision_vm
-  where message->>'operation_id' = current_setting('delivery.instance_only_vm_op')), 1,
+select extensions.is((select count(*)::integer from pgmq.a_provision_instance
+  where message->>'operation_id' = current_setting('delivery.instance_only_instance_op')), 1,
   'instance-only readiness archives its provisioning delivery atomically');
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is((select count(*)::integer from public.get_my_assignment_outputs(
-  current_setting('delivery.other_vm')::uuid)), 0,
+  current_setting('delivery.other_instance')::uuid)), 0,
   'an instance-only generation becomes ready with no downloadable outputs');
 select pg_temp.test_reset_authentication();
 

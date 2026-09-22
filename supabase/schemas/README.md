@@ -29,8 +29,8 @@ These ordered files are the declarative source of truth for the application data
 - `33_assignment_staff_api.sql` — offering-scoped staff grading, feedback, and submission review RPCs.
 - `34_assignment_retention.sql` — bounded raw-answer retention purge with durable evidence preservation.
 - `35_assignment_artifact_builder.sql` — session-bound artifact-builder leases, generated verifiers, provenance completion, and failure fencing.
-- `36_assignment_vm_orchestration.sql` — VM capacity reservations, instance incarnations, and fenced one-time readiness RPCs.
-- `37_assignment_vm_lifecycle.sql` — learner stop/restart intent, delayed expiry cleanup events, and fenced cleanup confirmation.
+- `36_assignment_instance_orchestration.sql` — instance capacity reservations, instance incarnations, and fenced one-time readiness RPCs.
+- `37_assignment_instance_lifecycle.sql` — learner stop/restart intent, delayed expiry cleanup events, and fenced cleanup confirmation.
 - `39_assignment_worker_delivery.sql` — capability-filtered PGMQ delivery that claims one artifact, provision, or cleanup event at a time.
 - `40_assignment_generation_outputs.sql` — immutable learner-visible output metadata for ready generations.
 - `40_assignment_storage.sql` — private Storage upload and learner-download authorization.
@@ -136,10 +136,10 @@ do not displace it. Generated answers cannot reuse any previous answer for the s
 assignment, and subpart, including across pepper rotation; historical pepper secrets must
 remain available to check this. Missing historical pepper material fails closed.
 
-Membership revocation cancels pending work and immediately releases the VM's one durable
-cleanup event. A ready VM gets exactly one delayed PGMQ cleanup event at `expires_at`; when
+Membership revocation cancels pending work and immediately releases the instance's one durable
+cleanup event. A ready instance gets exactly one delayed PGMQ cleanup event at `expires_at`; when
 the owning worker claims that due event, the instance changes to `cleanup_pending` in the
-same transaction. There is no VM-health reporting or lifecycle reconciliation job. PGMQ
+same transaction. There is no instance-health reporting or lifecycle reconciliation job. PGMQ
 visibility timeout/redelivery retries unacknowledged cleanup, and only the owning host may
 confirm physical cleanup. Worker mutations and membership changes acquire the course lock
 before assignment-domain locks, and authorization is re-read after locking. Cleanup remains
@@ -149,7 +149,7 @@ allowed after learner revocation.
 
 Builders and instance provisioners use separate restricted LOGIN identities and capabilities.
 Call `private.claim_next_assignment_work(process_generation, operation_kind)` for
-`build_assignment_artifact`, `provision_vm`, or host-owned `cleanup_vm`. It claims
+`build_assignment_artifact`, `provision_instance`, or host-owned `cleanup_instance`. It claims
 one compatible PGMQ delivery and returns the existing domain claim/lease result.
 Load trusted compiler source or the builder's committed image with
 `private.get_assignment_work_input(operation_id, lease_token)`; queue JSON is not
@@ -159,10 +159,12 @@ Only builders register generated flags. They may register zero or more immutable
 download outputs or learner-visible instruction JSON records with
 `private.register_assignment_generation_output`, then complete the build. The
 legacy `artifact` backend is download-only and requires at least one download;
-the legacy `vm` backend represents an instance and permits zero or many downloads.
+the `instance` backend represents a remotely provisioned environment and permits zero or many downloads.
+Each download has a safe learner-visible filename and media type. A generation
+may publish at most 16 downloads, 50 MiB per object and 200 MiB in total.
 Completing the build seals that worker-declared output set. For an instance it
 also commits the runtime image reference and atomically enqueues the dependent
-`provision_vm` event; the generation remains pending until the sandbox reports
+`provision_instance` event; the generation remains pending until the sandbox reports
 the instance ready. Provisioning and cleanup leases extend queue visibility;
 terminal completion/cancellation archives the delivery in the same transaction.
 There is no independent acknowledgement RPC.
@@ -178,12 +180,20 @@ Storage token remain separate capabilities.
 `public.get_my_assignment_outputs` lists the complete sealed output set only for
 the caller's current ready generation, without private object locators. Thus, a
 combined assignment exposes none of its downloads until its instance is ready.
-`public.get_my_assignment_download(output_id)` re-authorizes the active learner
-and resolves one downloadable object from that generation. Storage independently
-repeats that authorization for authenticated object GETs and rejects listing;
-therefore a stale or guessed locator is insufficient. The builder must upload
+`public.get_my_assignment_download(assignment_id, output_id)` re-authorizes the
+active learner and resolves one downloadable object from that assignment's
+generation. Storage independently repeats that authorization for authenticated
+object GETs and signed-URL creation, while rejecting bucket listing; therefore a
+stale or guessed locator is insufficient. The builder must upload
 every object before registration. Instruction JSON is explicitly learner-visible
 and must not contain verifier secrets.
+
+`public.get_my_assignment_workspace_status(assignment_id)` is the single
+learner-facing lifecycle for both backends. It reports whether the assignment has
+a remote instance, exposes stable preparation/provisioning states and a support
+reference, and never returns private worker errors. Artifact-only work is ready
+when its generated downloads are sealed; instance work is ready only when the instance
+is ready, at which point any downloads become visible as well.
 
 Generation requests share six starts per rolling hour per learner; submissions
 allow two per rolling minute per learner/assignment, across generations. Matching

@@ -17,7 +17,7 @@ begin
       ('ainigma_publisher'::name),
       ('ainigma_artifact_builder'::name),
       ('ainigma_artifact_storage_uploader'::name),
-      ('ainigma_vm_worker'::name),
+      ('ainigma_instance_worker'::name),
       ('ainigma_ingress'::name)
     ) as application_roles(role_name)
   loop

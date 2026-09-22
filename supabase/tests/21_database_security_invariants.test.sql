@@ -203,7 +203,7 @@ select extensions.ok(
   )
   and not has_function_privilege(
     'ainigma_artifact_storage_uploader',
-    'private.register_assignment_generation_output(uuid,uuid,text,text,text,text,bigint,jsonb)',
+    'private.register_assignment_generation_output(uuid,uuid,text,text,text,text,text,text,bigint,jsonb)',
     'EXECUTE'
   ),
   'Storage uploader can insert objects but cannot read, mutate, delete, or use builder SQL RPCs'

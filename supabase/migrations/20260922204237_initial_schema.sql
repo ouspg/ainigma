@@ -271,6 +271,96 @@ ALTER TABLE "private"."assignment_ingress_policies"
 ALTER TABLE "private"."assignment_ingress_policies"
   FORCE ROW LEVEL SECURITY;
 
+CREATE TABLE "private"."assignment_instance_capacity" (
+  "capacity_key" boolean                  NOT NULL DEFAULT true,
+  "updated_at"   timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "assignment_instance_capacity_pkey" PRIMARY KEY (capacity_key),
+  CONSTRAINT "assignment_instance_capacity_singleton_check" CHECK (capacity_key)
+);
+
+ALTER TABLE "private"."assignment_instance_capacity"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."assignment_instance_capacity"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."assignment_instance_control_operations" (
+  "control_operation_id"    uuid                     NOT NULL DEFAULT gen_random_uuid(),
+  "generation_id"           uuid                     NOT NULL,
+  "profile_id"              uuid                     NOT NULL,
+  "assignment_id"           uuid                     NOT NULL,
+  "course_id"               uuid                     NOT NULL,
+  "instance_id"             uuid                     NOT NULL,
+  "instance_incarnation"    uuid                     NOT NULL,
+  "successor_generation_id" uuid,
+  "worker_host_id"          uuid,
+  "process_generation"      uuid,
+  "lease_token"             uuid,
+  "lease_expires_at"        timestamp with time zone,
+  "requested_at"            timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "claimed_at"              timestamp with time zone,
+  "completed_at"            timestamp with time zone,
+  "cancelled_at"            timestamp with time zone,
+  "terminal_reason"         text,
+  "updated_at"              timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "assignment_instance_control_operations_pkey" PRIMARY KEY (control_operation_id),
+  CONSTRAINT "assignment_instance_control_reason_check"
+    CHECK (((terminal_reason IS NULL) OR ((terminal_reason = btrim(terminal_reason)) AND ((char_length(terminal_reason) >= 1) AND (char_length(terminal_reason) <= 2000)))))
+);
+
+ALTER TABLE "private"."assignment_instance_control_operations"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."assignment_instance_control_operations"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."assignment_instances" (
+  "instance_id"              uuid                     NOT NULL DEFAULT gen_random_uuid(),
+  "generation_id"            uuid                     NOT NULL,
+  "profile_id"               uuid                     NOT NULL,
+  "assignment_id"            uuid                     NOT NULL,
+  "course_id"                uuid                     NOT NULL,
+  "operation_id"             uuid                     NOT NULL,
+  "worker_host_id"           uuid                     NOT NULL,
+  "process_generation"       uuid                     NOT NULL,
+  "provision_lease_token"    uuid                     NOT NULL,
+  "instance_incarnation"     uuid                     NOT NULL DEFAULT gen_random_uuid(),
+  "provider_instance_ref"    text,
+  "connection_protocol"      text,
+  "connection_host"          text,
+  "connection_port"          integer,
+  "authorized_at"            timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "provisioning_deadline_at" timestamp with time zone NOT NULL,
+  "expires_at"               timestamp with time zone NOT NULL,
+  "ready_at"                 timestamp with time zone,
+  "stopped_at"               timestamp with time zone,
+  "failure_reason"           text,
+  "created_at"               timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "updated_at"               timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "assignment_instances_connection_check"
+    CHECK
+    ((((connection_protocol IS NULL) AND (connection_host IS NULL) AND (connection_port IS NULL)) OR ((connection_protocol = btrim(connection_protocol)) AND
+    ((char_length(connection_protocol) >= 1) AND (char_length(connection_protocol) <= 32)) AND (connection_protocol ~ '^[A-Za-z][A-Za-z0-9+.-]*$'::text) AND
+    (connection_host = btrim(connection_host)) AND ((char_length(connection_host) >= 1) AND (char_length(connection_host) <= 255)) AND
+    (connection_host !~ '[[:cntrl:][:space:]]'::text) AND ((connection_port >= 1) AND (connection_port <= 65535))))),
+  CONSTRAINT "assignment_instances_expiry_check" CHECK (((provisioning_deadline_at > authorized_at) AND (expires_at > authorized_at))),
+  CONSTRAINT "assignment_instances_failure_reason_check"
+    CHECK (((failure_reason IS NULL) OR ((failure_reason = btrim(failure_reason)) AND ((char_length(failure_reason) >= 1) AND (char_length(failure_reason) <= 2000))))),
+  CONSTRAINT "assignment_instances_generation_unique" UNIQUE (generation_id),
+  CONSTRAINT "assignment_instances_identity_unique" UNIQUE (instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id),
+  CONSTRAINT "assignment_instances_pkey" PRIMARY KEY (instance_id),
+  CONSTRAINT "assignment_instances_provider_ref_check"
+    CHECK
+    (((provider_instance_ref IS NULL) OR ((provider_instance_ref = btrim(provider_instance_ref)) AND ((char_length(provider_instance_ref) >= 1) AND
+    (char_length(provider_instance_ref) <= 255)) AND (provider_instance_ref !~ '[[:cntrl:]]'::text))))
+);
+
+ALTER TABLE "private"."assignment_instances"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."assignment_instances"
+  FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE "private"."assignment_learner_states" (
   "profile_id"           uuid                     NOT NULL,
   "assignment_id"        uuid                     NOT NULL,
@@ -445,96 +535,6 @@ ALTER TABLE "private"."assignment_versions"
   ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE "private"."assignment_versions"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."assignment_vm_capacity" (
-  "capacity_key" boolean                  NOT NULL DEFAULT true,
-  "updated_at"   timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "assignment_vm_capacity_pkey" PRIMARY KEY (capacity_key),
-  CONSTRAINT "assignment_vm_capacity_singleton_check" CHECK (capacity_key)
-);
-
-ALTER TABLE "private"."assignment_vm_capacity"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."assignment_vm_capacity"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."assignment_vm_control_operations" (
-  "control_operation_id"    uuid                     NOT NULL DEFAULT gen_random_uuid(),
-  "generation_id"           uuid                     NOT NULL,
-  "profile_id"              uuid                     NOT NULL,
-  "assignment_id"           uuid                     NOT NULL,
-  "course_id"               uuid                     NOT NULL,
-  "instance_id"             uuid                     NOT NULL,
-  "instance_incarnation"    uuid                     NOT NULL,
-  "successor_generation_id" uuid,
-  "worker_host_id"          uuid,
-  "process_generation"      uuid,
-  "lease_token"             uuid,
-  "lease_expires_at"        timestamp with time zone,
-  "requested_at"            timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  "claimed_at"              timestamp with time zone,
-  "completed_at"            timestamp with time zone,
-  "cancelled_at"            timestamp with time zone,
-  "terminal_reason"         text,
-  "updated_at"              timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "assignment_vm_control_operations_pkey" PRIMARY KEY (control_operation_id),
-  CONSTRAINT "assignment_vm_control_reason_check"
-    CHECK (((terminal_reason IS NULL) OR ((terminal_reason = btrim(terminal_reason)) AND ((char_length(terminal_reason) >= 1) AND (char_length(terminal_reason) <= 2000)))))
-);
-
-ALTER TABLE "private"."assignment_vm_control_operations"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."assignment_vm_control_operations"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."assignment_vm_instances" (
-  "instance_id"              uuid                     NOT NULL DEFAULT gen_random_uuid(),
-  "generation_id"            uuid                     NOT NULL,
-  "profile_id"               uuid                     NOT NULL,
-  "assignment_id"            uuid                     NOT NULL,
-  "course_id"                uuid                     NOT NULL,
-  "operation_id"             uuid                     NOT NULL,
-  "worker_host_id"           uuid                     NOT NULL,
-  "process_generation"       uuid                     NOT NULL,
-  "provision_lease_token"    uuid                     NOT NULL,
-  "instance_incarnation"     uuid                     NOT NULL DEFAULT gen_random_uuid(),
-  "provider_instance_ref"    text,
-  "connection_protocol"      text,
-  "connection_host"          text,
-  "connection_port"          integer,
-  "authorized_at"            timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  "provisioning_deadline_at" timestamp with time zone NOT NULL,
-  "expires_at"               timestamp with time zone NOT NULL,
-  "ready_at"                 timestamp with time zone,
-  "stopped_at"               timestamp with time zone,
-  "failure_reason"           text,
-  "created_at"               timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  "updated_at"               timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "assignment_vm_instances_connection_check"
-    CHECK
-    ((((connection_protocol IS NULL) AND (connection_host IS NULL) AND (connection_port IS NULL)) OR ((connection_protocol = btrim(connection_protocol)) AND
-    ((char_length(connection_protocol) >= 1) AND (char_length(connection_protocol) <= 32)) AND (connection_protocol ~ '^[A-Za-z][A-Za-z0-9+.-]*$'::text) AND
-    (connection_host = btrim(connection_host)) AND ((char_length(connection_host) >= 1) AND (char_length(connection_host) <= 255)) AND
-    (connection_host !~ '[[:cntrl:][:space:]]'::text) AND ((connection_port >= 1) AND (connection_port <= 65535))))),
-  CONSTRAINT "assignment_vm_instances_expiry_check" CHECK (((provisioning_deadline_at > authorized_at) AND (expires_at > authorized_at))),
-  CONSTRAINT "assignment_vm_instances_failure_reason_check"
-    CHECK (((failure_reason IS NULL) OR ((failure_reason = btrim(failure_reason)) AND ((char_length(failure_reason) >= 1) AND (char_length(failure_reason) <= 2000))))),
-  CONSTRAINT "assignment_vm_instances_generation_unique" UNIQUE (generation_id),
-  CONSTRAINT "assignment_vm_instances_identity_unique" UNIQUE (instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id),
-  CONSTRAINT "assignment_vm_instances_pkey" PRIMARY KEY (instance_id),
-  CONSTRAINT "assignment_vm_instances_provider_ref_check"
-    CHECK
-    (((provider_instance_ref IS NULL) OR ((provider_instance_ref = btrim(provider_instance_ref)) AND ((char_length(provider_instance_ref) >= 1) AND
-    (char_length(provider_instance_ref) <= 255)) AND (provider_instance_ref !~ '[[:cntrl:]]'::text))))
-);
-
-ALTER TABLE "private"."assignment_vm_instances"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."assignment_vm_instances"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."assignments" (
@@ -720,6 +720,7 @@ CREATE TABLE "private"."course_membership_events" (
   "actor_profile_id" uuid,
   "reason"           text                     NOT NULL,
   "created_at"       timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "course_membership_events_activity_target_key" UNIQUE (id, profile_id, course_id),
   CONSTRAINT "course_membership_events_pkey" PRIMARY KEY (id),
   CONSTRAINT "course_membership_events_reason_check" CHECK (((reason = btrim(reason)) AND ((char_length(reason) >= 1) AND (char_length(reason) <= 2000))))
 );
@@ -872,13 +873,16 @@ ALTER TABLE "private"."ingress_hosts"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."learner_activity_events" (
-  "event_id"      bigint                   GENERATED ALWAYS AS IDENTITY NOT NULL,
-  "profile_id"    uuid                     NOT NULL,
-  "assignment_id" uuid                     NOT NULL,
-  "course_id"     uuid                     NOT NULL,
-  "generation_id" uuid                     NOT NULL,
-  "occurred_at"   timestamp with time zone NOT NULL,
-  "created_at"    timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "event_id"                   bigint                   GENERATED ALWAYS AS IDENTITY NOT NULL,
+  "profile_id"                 uuid                     NOT NULL,
+  "assignment_id"              uuid,
+  "course_id"                  uuid                     NOT NULL,
+  "generation_id"              uuid,
+  "repository_profile_id"      uuid,
+  "occurred_at"                timestamp with time zone NOT NULL,
+  "created_at"                 timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "course_membership_event_id" bigint,
+  CONSTRAINT "learner_activity_events_course_membership_event_key" UNIQUE (course_membership_event_id),
   CONSTRAINT "learner_activity_events_generation_key" UNIQUE (generation_id),
   CONSTRAINT "learner_activity_events_pkey" PRIMARY KEY (event_id),
   CONSTRAINT "learner_activity_events_profile_event_key" UNIQUE (profile_id, event_id),
@@ -1033,6 +1037,7 @@ CREATE TABLE "public"."courses" (
   CONSTRAINT "courses_external_url_check" CHECK (((external_url IS NULL) OR ((char_length(external_url) <= 2048) AND (external_url ~ '^https?://'::text)))),
   CONSTRAINT "courses_id_definition_key_unique" UNIQUE (id, course_definition_key),
   CONSTRAINT "courses_offering_key_check" CHECK ((offering_key ~ '^[a-z][a-z0-9-]{2,127}$'::text)),
+  CONSTRAINT "courses_offering_key_definition_prefix_check" CHECK ((offering_key ~ (('^'::text || course_definition_key) || '-[a-z0-9]+(-[a-z0-9]+)*$'::text))),
   CONSTRAINT "courses_offering_key_key" UNIQUE (offering_key),
   CONSTRAINT "courses_pkey" PRIMARY KEY (id),
   CONSTRAINT "courses_time_window_check" CHECK (((ends_at IS NULL) OR (starts_at IS NULL) OR (ends_at > starts_at)))
@@ -1075,6 +1080,22 @@ ALTER TABLE "private"."assignment_versions"
 ALTER TABLE "private"."worker_assignment_support"
   ADD COLUMN "capabilities" private.assignment_capability[] NOT NULL DEFAULT '{}'::private.assignment_capability[];
 
+CREATE DOMAIN "private"."assignment_download_media_type" AS text CONSTRAINT "assignment_download_media_type_check"
+  CHECK
+    (((VALUE = btrim(VALUE)) AND ((octet_length(VALUE) >= 3) AND (octet_length(VALUE) <= 255)) AND (VALUE ~
+    '^[A-Za-z0-9][A-Za-z0-9!#$%&''*+.^_`|~-]*/[A-Za-z0-9][A-Za-z0-9!#$%&''*+.^_`|~-]*$'::text)));
+
+ALTER TABLE "private"."assignment_generation_outputs"
+  ADD COLUMN "media_type" private.assignment_download_media_type;
+
+CREATE DOMAIN "private"."assignment_download_name" AS text CONSTRAINT "assignment_download_name_check"
+  CHECK
+    (((VALUE = btrim(VALUE)) AND ((octet_length(VALUE) >= 1) AND (octet_length(VALUE) <= 255)) AND (VALUE <> ALL (ARRAY['.'::text, '..'::text])) AND (POSITION(('/'::text) IN
+    (VALUE)) = 0) AND (POSITION((chr(92)) IN (VALUE)) = 0) AND (VALUE !~ '[[:cntrl:]]'::text)));
+
+ALTER TABLE "private"."assignment_generation_outputs"
+  ADD COLUMN "download_name" private.assignment_download_name;
+
 CREATE DOMAIN "private"."assignment_group_key" AS text CONSTRAINT "assignment_group_key_check"
   CHECK (((VALUE = btrim(VALUE)) AND (VALUE ~ '^[a-z][a-z0-9_-]{1,63}$'::text)));
 
@@ -1093,11 +1114,11 @@ ALTER TABLE "private"."assignment_grading_events"
 ALTER TABLE "private"."assignment_group_deadline_events"
   ADD COLUMN "idempotency_key" private.assignment_idempotency_key NOT NULL;
 
+ALTER TABLE "private"."assignment_instance_control_operations"
+  ADD COLUMN "request_idempotency_key" private.assignment_idempotency_key NOT NULL;
+
 ALTER TABLE "private"."assignment_submissions"
   ADD COLUMN "idempotency_key" private.assignment_idempotency_key NOT NULL;
-
-ALTER TABLE "private"."assignment_vm_control_operations"
-  ADD COLUMN "request_idempotency_key" private.assignment_idempotency_key NOT NULL;
 
 CREATE DOMAIN "private"."assignment_key" AS text CONSTRAINT "assignment_key_check"
   CHECK (((VALUE = btrim(VALUE)) AND (VALUE ~ '^[a-z][a-z0-9_-]{2,127}$'::text)));
@@ -1264,7 +1285,7 @@ ALTER TABLE "private"."assignment_generation_operations"
 ALTER TABLE "private"."assignment_ingress_accounting"
   ADD COLUMN "strikes" private.nonnegative_integer NOT NULL DEFAULT 0;
 
-ALTER TABLE "private"."assignment_vm_control_operations"
+ALTER TABLE "private"."assignment_instance_control_operations"
   ADD COLUMN "attempt_count" private.nonnegative_integer NOT NULL DEFAULT 0;
 
 ALTER TABLE "private"."course_repository_provisioning"
@@ -1333,26 +1354,26 @@ ALTER TABLE "private"."assignment_ingress_policies"
 ALTER TABLE "private"."assignment_ingress_policies"
   ADD COLUMN "strike_decay_seconds" private.positive_integer NOT NULL;
 
-ALTER TABLE "private"."assignment_submissions"
-  ADD COLUMN "attempt_number" private.positive_integer NOT NULL;
-
-ALTER TABLE "private"."assignment_vm_capacity"
+ALTER TABLE "private"."assignment_instance_capacity"
   ADD COLUMN "global_resource_limit" private.positive_integer NOT NULL DEFAULT 20;
 
-ALTER TABLE "private"."assignment_vm_capacity"
+ALTER TABLE "private"."assignment_instance_capacity"
   ADD COLUMN "max_concurrent_provisioning" private.positive_integer NOT NULL DEFAULT 2;
 
-ALTER TABLE "private"."assignment_vm_capacity"
+ALTER TABLE "private"."assignment_instance_capacity"
   ADD COLUMN "provisioning_timeout_seconds" private.positive_integer NOT NULL DEFAULT 120;
 
-ALTER TABLE "private"."assignment_vm_capacity"
+ALTER TABLE "private"."assignment_instance_capacity"
   ADD COLUMN "max_lifetime_seconds" private.positive_integer NOT NULL DEFAULT 2700;
 
-ALTER TABLE "private"."assignment_vm_capacity"
+ALTER TABLE "private"."assignment_instance_capacity"
   ADD COLUMN "max_absolute_lifetime_seconds" private.positive_integer NOT NULL DEFAULT 7200;
 
-ALTER TABLE "private"."assignment_vm_instances"
+ALTER TABLE "private"."assignment_instances"
   ADD COLUMN "resource_units" private.positive_integer NOT NULL DEFAULT 1;
+
+ALTER TABLE "private"."assignment_submissions"
+  ADD COLUMN "attempt_number" private.positive_integer NOT NULL;
 
 ALTER TABLE "private"."assignments"
   ADD COLUMN "ingress_policy_revision" private.positive_integer;
@@ -1405,7 +1426,7 @@ ALTER TABLE "private"."assignments"
 CREATE TYPE "private"."assignment_backend" AS ENUM (
   'static',
   'artifact',
-  'vm'
+  'instance'
 );
 
 ALTER TABLE "private"."assignment_generations"
@@ -1425,7 +1446,7 @@ CREATE TYPE "private"."assignment_completion_source" AS ENUM (
 
 CREATE TYPE "private"."assignment_generation_operation_kind" AS ENUM (
   'build_assignment_artifact',
-  'provision_vm'
+  'provision_instance'
 );
 
 ALTER TABLE "private"."assignment_generation_artifacts"
@@ -1437,8 +1458,8 @@ ALTER TABLE "private"."assignment_generation_operations"
 ALTER TABLE "private"."assignment_generation_outputs"
   ADD COLUMN "operation_kind" private.assignment_generation_operation_kind NOT NULL DEFAULT 'build_assignment_artifact'::private.assignment_generation_operation_kind;
 
-ALTER TABLE "private"."assignment_vm_instances"
-  ADD COLUMN "operation_kind" private.assignment_generation_operation_kind NOT NULL DEFAULT 'provision_vm'::private.assignment_generation_operation_kind;
+ALTER TABLE "private"."assignment_instances"
+  ADD COLUMN "operation_kind" private.assignment_generation_operation_kind NOT NULL DEFAULT 'provision_instance'::private.assignment_generation_operation_kind;
 
 CREATE TYPE "private"."assignment_generation_operation_status" AS ENUM (
   'queued',
@@ -1495,6 +1516,34 @@ CREATE TYPE "private"."assignment_grading_mode" AS ENUM (
 
 ALTER TABLE "private"."assignment_version_subparts"
   ADD COLUMN "grading_mode" private.assignment_grading_mode NOT NULL DEFAULT 'automatic'::private.assignment_grading_mode;
+
+CREATE TYPE "private"."assignment_instance_control_kind" AS ENUM (
+  'stop',
+  'restart'
+);
+
+ALTER TABLE "private"."assignment_instance_control_operations"
+  ADD COLUMN "control_kind" private.assignment_instance_control_kind NOT NULL;
+
+CREATE TYPE "private"."assignment_instance_control_status" AS ENUM (
+  'queued',
+  'claimed',
+  'completed',
+  'cancelled'
+);
+
+ALTER TABLE "private"."assignment_instance_control_operations"
+  ADD COLUMN "status" private.assignment_instance_control_status NOT NULL DEFAULT 'queued'::private.assignment_instance_control_status;
+
+CREATE TYPE "private"."assignment_instance_state" AS ENUM (
+  'provisioning',
+  'ready',
+  'cleanup_pending',
+  'stopped'
+);
+
+ALTER TABLE "private"."assignment_instances"
+  ADD COLUMN "state" private.assignment_instance_state NOT NULL;
 
 CREATE TYPE "private"."assignment_normalizer" AS ENUM (
   'exact-v1',
@@ -1579,34 +1628,6 @@ CREATE TYPE "private"."assignment_verifier_pepper_status" AS ENUM (
 
 ALTER TABLE "private"."assignment_verifier_peppers"
   ADD COLUMN "status" private.assignment_verifier_pepper_status NOT NULL DEFAULT 'active'::private.assignment_verifier_pepper_status;
-
-CREATE TYPE "private"."assignment_vm_control_kind" AS ENUM (
-  'stop',
-  'restart'
-);
-
-ALTER TABLE "private"."assignment_vm_control_operations"
-  ADD COLUMN "control_kind" private.assignment_vm_control_kind NOT NULL;
-
-CREATE TYPE "private"."assignment_vm_control_status" AS ENUM (
-  'queued',
-  'claimed',
-  'completed',
-  'cancelled'
-);
-
-ALTER TABLE "private"."assignment_vm_control_operations"
-  ADD COLUMN "status" private.assignment_vm_control_status NOT NULL DEFAULT 'queued'::private.assignment_vm_control_status;
-
-CREATE TYPE "private"."assignment_vm_instance_state" AS ENUM (
-  'provisioning',
-  'ready',
-  'cleanup_pending',
-  'stopped'
-);
-
-ALTER TABLE "private"."assignment_vm_instances"
-  ADD COLUMN "state" private.assignment_vm_instance_state NOT NULL;
 
 CREATE TYPE "private"."challenge_ingress_session_state" AS ENUM (
   'reserved',
@@ -1758,7 +1779,9 @@ ALTER TABLE "private"."worker_ingress_endpoints"
 
 CREATE TYPE "private"."learner_activity_kind" AS ENUM (
   'artifact_ready',
-  'vm_ready'
+  'instance_ready',
+  'repository_ready',
+  'course_access_granted'
 );
 
 ALTER TABLE "private"."learner_activity_events"
@@ -1808,11 +1831,22 @@ ALTER TABLE "private"."worker_hosts"
 
 CREATE TYPE "private"."worker_kind" AS ENUM (
   'artifact_builder',
-  'vm_worker'
+  'instance_worker'
 );
 
 ALTER TABLE "private"."worker_hosts"
   ADD COLUMN "worker_kind" private.worker_kind NOT NULL;
+
+CREATE TYPE "public"."assignment_workspace_state" AS ENUM (
+  'not_started',
+  'building',
+  'waiting_for_capacity',
+  'provisioning',
+  'ready',
+  'stopping',
+  'stopped',
+  'failed'
+);
 
 CREATE TYPE "public"."course_access_request_status" AS ENUM (
   'pending',
@@ -2037,7 +2071,7 @@ declare
   v_now timestamptz;
   v_ingress private.ingress_hosts%rowtype;
   v_credential private.learner_challenge_credentials%rowtype;
-  v_instance private.assignment_vm_instances%rowtype;
+  v_instance private.assignment_instances%rowtype;
   v_assignment private.assignments%rowtype;
   v_policy private.assignment_ingress_policies%rowtype;
   v_endpoint private.worker_ingress_endpoints%rowtype;
@@ -2081,7 +2115,7 @@ begin
     return;
   end if;
   select instance.* into v_instance
-  from private.assignment_vm_instances as instance
+  from private.assignment_instances as instance
   where instance.profile_id = v_credential.profile_id
     and instance.state = 'ready';
   if not found then
@@ -2107,7 +2141,7 @@ begin
     return;
   end if;
   select instance.* into v_instance
-  from private.assignment_vm_instances as instance
+  from private.assignment_instances as instance
   where instance.profile_id = v_credential.profile_id
     and instance.state = 'ready'
   for update;
@@ -2153,7 +2187,7 @@ begin
   where endpoint.worker_host_id = v_instance.worker_host_id
     and endpoint.enabled
     and endpoint.transport = 'local_unix'
-    and worker.worker_kind = 'vm_worker'
+    and worker.worker_kind = 'instance_worker'
     and worker.status = 'active'
     and worker.course_id = v_instance.course_id;
   if not found then
@@ -2411,7 +2445,23 @@ $function$;
 
 ALTER FUNCTION "private"."advance_open_course_offerings_to_release"(uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.assignment_generation_vm_prerequisites_complete (
+CREATE OR REPLACE FUNCTION private.assignment_download_object_name (
+  p_generation_id uuid,
+  p_output_key    text,
+  p_object_digest text
+)
+  RETURNS text
+  LANGUAGE sql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT (((((p_generation_id)::text || '/'::text) || p_output_key) || '/'::text) || p_object_digest);
+END;
+
+ALTER FUNCTION "private"."assignment_download_object_name"(uuid, text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.assignment_generation_instance_prerequisites_complete (
   p_generation_id uuid
 )
   RETURNS boolean
@@ -2432,8 +2482,9 @@ BEGIN ATOMIC
                 'build_assignment_artifact'::private.assignment_generation_operation_kind) AND
                 (builder_operation.status = 'completed'::private.assignment_generation_operation_status))))
            WHERE
-             ((generation.generation_id = assignment_generation_vm_prerequisites_complete.p_generation_id) AND (generation.backend = 'vm'::private.assignment_backend) AND
-             (generation.slot = 'pending'::private.assignment_generation_slot) AND (generation.status = 'pending'::private.assignment_generation_status) AND (NOT (EXISTS ( SELECT 1
+             ((generation.generation_id = assignment_generation_instance_prerequisites_complete.p_generation_id) AND (generation.backend = 'instance'::private.assignment_backend)
+             AND (generation.slot = 'pending'::private.assignment_generation_slot) AND (generation.status = 'pending'::private.assignment_generation_status) AND
+             (NOT (EXISTS ( SELECT 1
                     FROM private.assignment_version_subparts subpart
                    WHERE
                      ((subpart.assignment_version_id = generation.assignment_version_id) AND (subpart.assignment_definition_id = generation.assignment_definition_id) AND
@@ -2453,7 +2504,7 @@ BEGIN ATOMIC
   AS "exists";
 END;
 
-ALTER FUNCTION "private"."assignment_generation_vm_prerequisites_complete"(uuid) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."assignment_generation_instance_prerequisites_complete"(uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.assignment_hmac_digest (
   p_pepper_key_id     uuid,
@@ -2473,6 +2524,45 @@ BEGIN ATOMIC
 END;
 
 ALTER FUNCTION "private"."assignment_hmac_digest"(uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.assignment_instance_control_result (
+  p_control_operation_id uuid,
+  p_profile_id           uuid
+)
+  RETURNS TABLE (
+    control_operation_id        uuid,
+    instance_id                 uuid,
+    generation_id               uuid,
+    control_kind                private.assignment_instance_control_kind,
+    control_status              private.assignment_instance_control_status,
+    successor_generation_id     uuid,
+    successor_generation_status private.assignment_generation_status,
+    instance_state              private.assignment_instance_state,
+    requested_at                timestamp with time zone,
+    completed_at                timestamp with time zone
+  )
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT control.control_operation_id,
+     control.instance_id,
+     control.generation_id,
+     control.control_kind,
+     control.status,
+     control.successor_generation_id,
+     successor.status,
+     instance.state,
+     control.requested_at,
+     control.completed_at
+    FROM ((private.assignment_instance_control_operations control
+      JOIN private.assignment_instances instance ON (((instance.instance_id = control.instance_id) AND (instance.instance_incarnation = control.instance_incarnation))))
+      LEFT JOIN private.assignment_generations successor ON ((successor.generation_id = control.successor_generation_id)))
+   WHERE ((control.control_operation_id = assignment_instance_control_result.p_control_operation_id) AND (control.profile_id = assignment_instance_control_result.p_profile_id));
+END;
+
+ALTER FUNCTION "private"."assignment_instance_control_result"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.assignment_progress_status (
   p_required_total     integer,
@@ -2505,11 +2595,11 @@ CREATE OR REPLACE FUNCTION private.assignment_queue_delivery (
   SET search_path TO ''
   AS $function$
 declare
-  v_key text := case when p_queue = 'cleanup_vm' then 'control_operation_id' else 'operation_id' end;
+  v_key text := case when p_queue = 'cleanup_instance' then 'control_operation_id' else 'operation_id' end;
   v_message_id bigint;
   v_found boolean := false;
 begin
-  if p_queue not in ('build_assignment_artifact', 'provision_vm', 'cleanup_vm')
+  if p_queue not in ('build_assignment_artifact', 'provision_instance', 'cleanup_instance')
     or p_action not in ('read', 'exists', 'renew', 'release', 'archive')
     or p_operation_id is null or p_visibility is null or p_visibility not between 1 and 3600
   then
@@ -2717,45 +2807,6 @@ $function$;
 
 ALTER FUNCTION "private"."assignment_version_subpart_points"(uuid, uuid, numeric, numeric) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.assignment_vm_control_result (
-  p_control_operation_id uuid,
-  p_profile_id           uuid
-)
-  RETURNS TABLE (
-    control_operation_id        uuid,
-    instance_id                 uuid,
-    generation_id               uuid,
-    control_kind                private.assignment_vm_control_kind,
-    control_status              private.assignment_vm_control_status,
-    successor_generation_id     uuid,
-    successor_generation_status private.assignment_generation_status,
-    instance_state              private.assignment_vm_instance_state,
-    requested_at                timestamp with time zone,
-    completed_at                timestamp with time zone
-  )
-  LANGUAGE sql
-  STABLE
-  SECURITY DEFINER
-  SET search_path TO ''
-BEGIN ATOMIC
- SELECT control.control_operation_id,
-     control.instance_id,
-     control.generation_id,
-     control.control_kind,
-     control.status,
-     control.successor_generation_id,
-     successor.status,
-     instance.state,
-     control.requested_at,
-     control.completed_at
-    FROM ((private.assignment_vm_control_operations control
-      JOIN private.assignment_vm_instances instance ON (((instance.instance_id = control.instance_id) AND (instance.instance_incarnation = control.instance_incarnation))))
-      LEFT JOIN private.assignment_generations successor ON ((successor.generation_id = control.successor_generation_id)))
-   WHERE ((control.control_operation_id = assignment_vm_control_result.p_control_operation_id) AND (control.profile_id = assignment_vm_control_result.p_profile_id));
-END;
-
-ALTER FUNCTION "private"."assignment_vm_control_result"(uuid, uuid) OWNER TO "ainigma_function_owner";
-
 CREATE OR REPLACE FUNCTION private.backfill_assignment_ingress_policies (
   p_after_assignment_id uuid    DEFAULT NULL::uuid,
   p_limit               integer DEFAULT 500
@@ -2847,7 +2898,7 @@ $function$;
 
 ALTER FUNCTION "private"."bind_ingress_worker_endpoint"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.bind_vm_worker_offering (
+CREATE OR REPLACE FUNCTION private.bind_instance_worker_offering (
   p_worker_host_id uuid,
   p_course_id      uuid
 )
@@ -2873,8 +2924,8 @@ begin
   where host.worker_host_id = p_worker_host_id
   for update;
 
-  if not found or v_worker.worker_kind <> 'vm_worker' then
-    raise sqlstate 'PT404' using message = 'vm_worker_not_found';
+  if not found or v_worker.worker_kind <> 'instance_worker' then
+    raise sqlstate 'PT404' using message = 'instance_worker_not_found';
   end if;
 
   if v_worker.course_id = p_course_id then
@@ -2887,7 +2938,7 @@ begin
 
   if exists (
     select 1
-    from private.assignment_vm_instances as instance
+    from private.assignment_instances as instance
     where instance.worker_host_id = p_worker_host_id
       and instance.course_id <> p_course_id
   ) then
@@ -2902,7 +2953,7 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."bind_vm_worker_offering"(uuid, uuid) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."bind_instance_worker_offering"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.branch_course_offering (
   p_offering_key                 text,
@@ -2989,6 +3040,60 @@ $function$;
 ALTER FUNCTION "private"."branch_course_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp
   WITH time zone, text, private.course_membership_verification) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.build_course_repository_name (
+  p_offering_key text,
+  p_user_handle  text
+)
+  RETURNS text
+  LANGUAGE sql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+  AS $function$
+  select case
+    when char_length('submissions-' || p_offering_key || '-' || p_user_handle) <= 100
+      then 'submissions-' || p_offering_key || '-' || p_user_handle
+    else 'submissions-' || left(p_offering_key, 58) || '-' ||
+      right(encode(extensions.digest(p_offering_key || ':' || p_user_handle, 'sha256'), 'hex'), 8) || '-' ||
+      left(p_user_handle, 20)
+  end
+$function$;
+
+ALTER FUNCTION "private"."build_course_repository_name"(text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.can_upload_assignment_download_object (
+  p_bucket_id   text,
+  p_object_name text
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT
+   COALESCE(((p_bucket_id = 'assignment-downloads'::text) AND (p_object_name ~
+   '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[a-z][a-z0-9_-]{0,63}/[0-9a-f]{64}$'::text) AND (EXISTS ( SELECT 1
+            FROM ((private.assignment_generation_operations operation
+              JOIN private.assignment_generations generation
+                ON
+                (((generation.generation_id = operation.generation_id) AND (generation.profile_id = operation.profile_id) AND (generation.assignment_id = operation.assignment_id)
+                AND (generation.course_id = operation.course_id))))
+              JOIN private.worker_hosts host ON ((host.worker_host_id = operation.worker_host_id)))
+           WHERE
+             ((operation.operation_kind = 'build_assignment_artifact'::private.assignment_generation_operation_kind) AND (operation.status =
+             'claimed'::private.assignment_generation_operation_status) AND (operation.lease_expires_at > statement_timestamp()) AND
+             (operation.process_generation = host.current_process_generation) AND (host.status = 'active'::private.worker_host_status) AND
+             (host.worker_kind = 'artifact_builder'::private.worker_kind) AND ((host.database_login_role)::text = (auth.jwt() ->> 'worker_login'::text)) AND
+             (generation.slot = 'pending'::private.assignment_generation_slot) AND (generation.status = 'pending'::private.assignment_generation_status) AND
+             (can_upload_assignment_download_object.p_object_name = private.assignment_download_object_name(generation.generation_id,
+             split_part(can_upload_assignment_download_object.p_object_name, '/'::text, 2),
+             split_part(can_upload_assignment_download_object.p_object_name, '/'::text, 3))))))), false)
+  AS "coalesce";
+END;
+
+ALTER FUNCTION "private"."can_upload_assignment_download_object"(text, text) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.can_view_profile (
   p_profile_id uuid
 )
@@ -3026,7 +3131,7 @@ $function$;
 
 ALTER FUNCTION "private"."can_view_profile"(uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.cancel_assignment_vm_generation (
+CREATE OR REPLACE FUNCTION private.cancel_assignment_instance_generation (
   p_generation_id uuid,
   p_reason        text
 )
@@ -3038,15 +3143,15 @@ CREATE OR REPLACE FUNCTION private.cancel_assignment_vm_generation (
 declare v_reason text;
 begin
   if p_generation_id is null or p_reason is null then
-    raise sqlstate 'PT400' using message = 'vm_generation_cancellation_required';
+    raise sqlstate 'PT400' using message = 'instance_generation_cancellation_required';
   end if;
   v_reason := btrim(p_reason);
   if char_length(v_reason) not between 1 and 2000 then
-    raise sqlstate 'PT400' using message = 'invalid_vm_generation_cancellation_reason';
+    raise sqlstate 'PT400' using message = 'invalid_instance_generation_cancellation_reason';
   end if;
   update private.assignment_generations as generation
   set slot = null, status = 'cancelled', cancelled_at = clock_timestamp(), terminal_reason = v_reason
-  where generation.generation_id = p_generation_id and generation.backend = 'vm'
+  where generation.generation_id = p_generation_id and generation.backend = 'instance'
     and generation.slot = 'pending' and generation.status = 'pending';
   if found then
     update private.assignment_generation_operations as operation
@@ -3056,7 +3161,7 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."cancel_assignment_vm_generation"(uuid, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."cancel_assignment_instance_generation"(uuid, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.challenge_execution_eligible (
   p_profile_id    uuid,
@@ -3265,7 +3370,7 @@ $function$;
 
 ALTER FUNCTION "private"."claim_assignment_artifact_build"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.claim_assignment_vm_cleanup (
+CREATE OR REPLACE FUNCTION private.claim_assignment_instance_cleanup (
   p_control_operation_id uuid,
   p_process_generation   uuid,
   p_lease_seconds        integer DEFAULT 300
@@ -3287,29 +3392,29 @@ CREATE OR REPLACE FUNCTION private.claim_assignment_vm_cleanup (
   AS $function$
 declare
   v_worker_host_id uuid; v_host private.worker_hosts%rowtype;
-  v_control private.assignment_vm_control_operations%rowtype;
-  v_instance private.assignment_vm_instances%rowtype;
+  v_control private.assignment_instance_control_operations%rowtype;
+  v_instance private.assignment_instances%rowtype;
 begin
   perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
-  from private.assignment_vm_control_operations as target where target.control_operation_id = p_control_operation_id;
+  from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
-  then raise sqlstate 'PT400' using message = 'invalid_vm_cleanup_claim'; end if;
+  then raise sqlstate 'PT400' using message = 'invalid_instance_cleanup_claim'; end if;
   v_worker_host_id := private.current_worker_host_id();
   select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'vm_worker' then
+  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
     raise sqlstate 'PT403' using message = 'worker_host_not_active';
   end if;
   if v_host.current_process_generation <> p_process_generation then
     raise sqlstate 'PT409' using message = 'worker_process_fenced';
   end if;
-  select control.* into v_control from private.assignment_vm_control_operations as control
+  select control.* into v_control from private.assignment_instance_control_operations as control
   where control.control_operation_id = p_control_operation_id for update;
-  if not found then raise sqlstate 'PT404' using message = 'vm_control_operation_not_found'; end if;
-  select instance.* into v_instance from private.assignment_vm_instances as instance
+  if not found then raise sqlstate 'PT404' using message = 'instance_control_operation_not_found'; end if;
+  select instance.* into v_instance from private.assignment_instances as instance
   where instance.instance_id = v_control.instance_id and instance.instance_incarnation = v_control.instance_incarnation
     and instance.worker_host_id = v_worker_host_id for update;
-  if not found then raise sqlstate 'PT403' using message = 'vm_cleanup_host_mismatch'; end if;
+  if not found then raise sqlstate 'PT403' using message = 'instance_cleanup_host_mismatch'; end if;
   if v_control.status = 'claimed' and v_control.worker_host_id = v_worker_host_id
     and v_control.process_generation = p_process_generation and v_control.lease_expires_at > clock_timestamp()
   then
@@ -3322,7 +3427,7 @@ begin
     or (v_control.status = 'claimed' and v_control.lease_expires_at > clock_timestamp()
       and (v_control.worker_host_id is distinct from v_worker_host_id
         or v_control.process_generation = p_process_generation))
-  then raise sqlstate 'PT409' using message = 'vm_cleanup_not_claimable'; end if;
+  then raise sqlstate 'PT409' using message = 'instance_cleanup_not_claimable'; end if;
   if v_instance.state = 'ready'
     and v_instance.expires_at > clock_timestamp()
     and private.challenge_execution_eligible(
@@ -3330,7 +3435,7 @@ begin
     )
   then
     perform private.assignment_queue_delivery(
-      'cleanup_vm', v_control.control_operation_id, 'renew',
+      'cleanup_instance', v_control.control_operation_id, 'renew',
       least(3600, greatest(1, ceil(extract(epoch from
         least(
           v_instance.expires_at,
@@ -3343,16 +3448,16 @@ begin
     return;
   end if;
   if v_instance.state not in ('ready', 'cleanup_pending') then
-    raise sqlstate 'PT409' using message = 'vm_cleanup_not_claimable';
+    raise sqlstate 'PT409' using message = 'instance_cleanup_not_claimable';
   end if;
-  update private.assignment_vm_control_operations as control
+  update private.assignment_instance_control_operations as control
   set status = 'claimed', worker_host_id = v_worker_host_id, process_generation = p_process_generation,
       lease_token = gen_random_uuid(), lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds),
       attempt_count = control.attempt_count + 1, claimed_at = clock_timestamp(),
       completed_at = null, cancelled_at = null, terminal_reason = null
   where control.control_operation_id = v_control.control_operation_id returning control.* into v_control;
   if v_instance.state = 'ready' then
-    update private.assignment_vm_instances as instance
+    update private.assignment_instances as instance
     set state = 'cleanup_pending'
     where instance.instance_id = v_instance.instance_id
       and instance.instance_incarnation = v_instance.instance_incarnation
@@ -3364,9 +3469,9 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."claim_assignment_vm_cleanup"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."claim_assignment_instance_cleanup"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.claim_assignment_vm_provision (
+CREATE OR REPLACE FUNCTION private.claim_assignment_instance_provision (
   p_operation_id       uuid,
   p_process_generation uuid,
   p_lease_seconds      integer DEFAULT 300
@@ -3393,8 +3498,8 @@ declare
   v_generation private.assignment_generations%rowtype;
   v_state private.assignment_learner_states%rowtype;
   v_assignment_version private.assignment_versions%rowtype;
-  v_instance private.assignment_vm_instances%rowtype;
-  v_capacity private.assignment_vm_capacity%rowtype;
+  v_instance private.assignment_instances%rowtype;
+  v_capacity private.assignment_instance_capacity%rowtype;
   v_reserved_units bigint;
   v_provisioning_count bigint;
   v_deadline timestamptz;
@@ -3406,10 +3511,10 @@ begin
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
-  then raise sqlstate 'PT400' using message = 'invalid_vm_provision_claim'; end if;
+  then raise sqlstate 'PT400' using message = 'invalid_instance_provision_claim'; end if;
   v_worker_host_id := private.current_worker_host_id();
   select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'vm_worker' then
+  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
     raise sqlstate 'PT403' using message = 'worker_host_not_active';
   end if;
   if v_host.current_process_generation <> p_process_generation then
@@ -3418,21 +3523,21 @@ begin
   select operation.* into v_operation from private.assignment_generation_operations as operation
   where operation.operation_id = p_operation_id for update;
   if not found then raise sqlstate 'PT404' using message = 'assignment_operation_not_found'; end if;
-  if v_operation.operation_kind <> 'provision_vm' then
-    raise sqlstate 'PT403' using message = 'vm_provision_operation_required';
+  if v_operation.operation_kind <> 'provision_instance' then
+    raise sqlstate 'PT403' using message = 'instance_provision_operation_required';
   end if;
   if v_host.course_id is distinct from v_operation.course_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
-  select instance.* into v_instance from private.assignment_vm_instances as instance
+  select instance.* into v_instance from private.assignment_instances as instance
   where instance.operation_id = v_operation.operation_id for update;
 
   if found then
     if v_instance.worker_host_id <> v_worker_host_id then
-      raise sqlstate 'PT409' using message = 'vm_instance_host_conflict';
+      raise sqlstate 'PT409' using message = 'instance_instance_host_conflict';
     end if;
     if v_instance.state <> 'provisioning' then
-      raise sqlstate 'PT409' using message = 'vm_instance_state_conflict';
+      raise sqlstate 'PT409' using message = 'instance_instance_state_conflict';
     end if;
     if v_operation.status = 'claimed' and v_operation.worker_host_id = v_worker_host_id
       and v_operation.process_generation = p_process_generation
@@ -3458,7 +3563,7 @@ begin
         attempt_count = operation.attempt_count + 1, claimed_at = clock_timestamp(),
         completed_at = null, failed_at = null, cancelled_at = null, terminal_reason = null
     where operation.operation_id = v_operation.operation_id returning operation.* into v_operation;
-    update private.assignment_vm_instances as instance
+    update private.assignment_instances as instance
     set worker_host_id = v_worker_host_id, process_generation = p_process_generation,
         provision_lease_token = v_lease_token
     where instance.instance_id = v_instance.instance_id returning instance.* into v_instance;
@@ -3484,43 +3589,43 @@ begin
   end if;
   select generation.* into v_generation from private.assignment_generations as generation
   where generation.generation_id = v_operation.generation_id for update;
-  if not found or v_generation.backend <> 'vm' or v_generation.slot <> 'pending'
+  if not found or v_generation.backend <> 'instance' or v_generation.slot <> 'pending'
     or v_generation.status <> 'pending'
   then raise sqlstate 'PT409' using message = 'assignment_generation_not_pending'; end if;
-  if not private.assignment_generation_vm_prerequisites_complete(v_generation.generation_id) then
-    raise sqlstate 'PT409' using message = 'vm_generation_prerequisites_incomplete';
+  if not private.assignment_generation_instance_prerequisites_complete(v_generation.generation_id) then
+    raise sqlstate 'PT409' using message = 'instance_generation_prerequisites_incomplete';
   end if;
   if not private.worker_supports_assignment_version(v_worker_host_id, v_generation.assignment_version_id) then
     raise sqlstate 'PT409' using message = 'worker_assignment_compatibility_mismatch';
   end if;
-  if exists (select 1 from private.assignment_vm_instances as instance
+  if exists (select 1 from private.assignment_instances as instance
     where instance.profile_id = v_generation.profile_id
       and instance.state in ('provisioning', 'ready', 'cleanup_pending')) then
-    raise sqlstate 'PT409' using message = 'learner_vm_instance_exists';
+    raise sqlstate 'PT409' using message = 'learner_instance_instance_exists';
   end if;
-  insert into private.assignment_vm_capacity (capacity_key) values (true)
+  insert into private.assignment_instance_capacity (capacity_key) values (true)
   on conflict (capacity_key) do nothing;
-  select capacity.* into v_capacity from private.assignment_vm_capacity as capacity
+  select capacity.* into v_capacity from private.assignment_instance_capacity as capacity
   where capacity.capacity_key for update;
   select coalesce(sum(instance.resource_units), 0)::bigint,
     coalesce(sum(case when instance.state = 'provisioning' then 1 else 0 end), 0)::bigint
   into v_reserved_units, v_provisioning_count
-  from private.assignment_vm_instances as instance
+  from private.assignment_instances as instance
   where instance.state in ('provisioning', 'ready', 'cleanup_pending');
   if v_reserved_units + 1 > v_capacity.global_resource_limit then
-    raise sqlstate 'PT409' using message = 'vm_capacity_unavailable';
+    raise sqlstate 'PT409' using message = 'instance_capacity_unavailable';
   end if;
   if v_provisioning_count >= v_capacity.max_concurrent_provisioning then
-    raise sqlstate 'PT409' using message = 'vm_provisioning_capacity_unavailable';
+    raise sqlstate 'PT409' using message = 'instance_provisioning_capacity_unavailable';
   end if;
   v_deadline := private.effective_assignment_deadline(v_generation.assignment_id, v_generation.course_id, v_generation.profile_id);
   if v_deadline is null or v_deadline <= clock_timestamp() then
-    raise sqlstate 'PT409' using message = 'vm_execution_deadline_required';
+    raise sqlstate 'PT409' using message = 'instance_execution_deadline_required';
   end if;
   v_now := clock_timestamp();
   v_expires_at := least(v_now + pg_catalog.make_interval(secs => v_capacity.max_lifetime_seconds),
     v_now + pg_catalog.make_interval(secs => v_capacity.max_absolute_lifetime_seconds), v_deadline);
-  if v_expires_at <= v_now then raise sqlstate 'PT409' using message = 'vm_execution_window_closed'; end if;
+  if v_expires_at <= v_now then raise sqlstate 'PT409' using message = 'instance_execution_window_closed'; end if;
   select version.* into v_assignment_version from private.assignment_versions as version
   where version.id = v_generation.assignment_version_id;
   if not found then raise sqlstate 'PT409' using message = 'assignment_version_not_found'; end if;
@@ -3531,7 +3636,7 @@ begin
       attempt_count = operation.attempt_count + 1, claimed_at = v_now,
       completed_at = null, failed_at = null, cancelled_at = null, terminal_reason = null
   where operation.operation_id = v_operation.operation_id returning operation.* into v_operation;
-  insert into private.assignment_vm_instances (
+  insert into private.assignment_instances (
     generation_id, profile_id, assignment_id, course_id, operation_id, operation_kind,
     worker_host_id, process_generation, provision_lease_token, state, resource_units,
     authorized_at, provisioning_deadline_at, expires_at
@@ -3548,7 +3653,7 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."claim_assignment_vm_provision"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."claim_assignment_instance_provision"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.claim_course_repository_provisioning (
   p_limit         integer DEFAULT 25,
@@ -3647,12 +3752,10 @@ begin
     update private.course_repository_provisioning r
     set state = 'provisioning', lease_token = gen_random_uuid(), work_receipt = v_work.receipt,
       attempt_count = r.attempt_count + 1, last_error = null,
-      repository_name = coalesce(r.repository_name,
-        case when char_length('submissions-' || v_context.offering_key || '-' || v_context.user_handle) <= 100
-          then 'submissions-' || v_context.offering_key || '-' || v_context.user_handle
-          else 'submissions-' || left(v_context.offering_key, 58) || '-' ||
-            right(encode(extensions.digest(v_context.offering_key || ':' || v_context.user_handle, 'sha256'), 'hex'), 8) || '-' ||
-            left(v_context.user_handle, 20) end)
+      repository_name = coalesce(
+        r.repository_name,
+        private.build_course_repository_name(v_context.offering_key, v_context.user_handle)
+      )
     where r.course_id = v_job.course_id and r.profile_id = v_job.profile_id
     returning r.* into v_job;
 
@@ -3785,7 +3888,7 @@ declare
   v_claim jsonb;
 begin
   if p_process_generation is null or p_operation_kind is null
-    or p_operation_kind not in ('build_assignment_artifact', 'provision_vm', 'cleanup_vm')
+    or p_operation_kind not in ('build_assignment_artifact', 'provision_instance', 'cleanup_instance')
     or not private.valid_worker_lease_seconds(p_lease_seconds) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_delivery_request';
   end if;
@@ -3793,7 +3896,7 @@ begin
   where worker_host_id = private.current_worker_host_id();
   if not found or v_host.status <> 'active'
     or (p_operation_kind = 'build_assignment_artifact' and v_host.worker_kind <> 'artifact_builder')
-    or (p_operation_kind <> 'build_assignment_artifact' and v_host.worker_kind <> 'vm_worker') then
+    or (p_operation_kind <> 'build_assignment_artifact' and v_host.worker_kind <> 'instance_worker') then
     raise sqlstate 'PT403' using message = 'worker_capability_required';
   end if;
   if v_host.current_process_generation is distinct from p_process_generation then
@@ -3804,7 +3907,7 @@ begin
     select operation.operation_id as id, operation.course_id, operation.requested_at
     from private.assignment_generation_operations as operation
     join private.assignment_generations as generation using (generation_id)
-    where p_operation_kind <> 'cleanup_vm'
+    where p_operation_kind <> 'cleanup_instance'
       and operation.operation_kind::text = p_operation_kind
       and (operation.status = 'queued' or
         (operation.status = 'claimed' and (
@@ -3817,17 +3920,17 @@ begin
         )))
       and generation.slot = 'pending' and generation.status = 'pending'
       and (
-        p_operation_kind <> 'provision_vm'
+        p_operation_kind <> 'provision_instance'
         or generation.course_id = v_host.course_id
       )
       and private.worker_supports_assignment_version(v_host.worker_host_id, generation.assignment_version_id)
     union all
     select control.control_operation_id, control.course_id, control.requested_at
-    from private.assignment_vm_control_operations as control
-    join private.assignment_vm_instances as instance
+    from private.assignment_instance_control_operations as control
+    join private.assignment_instances as instance
       on instance.instance_id = control.instance_id
      and instance.instance_incarnation = control.instance_incarnation
-    where p_operation_kind = 'cleanup_vm' and instance.worker_host_id = v_host.worker_host_id
+    where p_operation_kind = 'cleanup_instance' and instance.worker_host_id = v_host.worker_host_id
       and (control.status = 'queued' or
         (control.status = 'claimed' and (
           control.lease_expires_at <= clock_timestamp()
@@ -3845,10 +3948,10 @@ begin
       -- reading, so recovery is immediate instead of waiting for the old
       -- visibility timeout. A lease belonging to another host is never
       -- released here.
-      if p_operation_kind = 'cleanup_vm' then
+      if p_operation_kind = 'cleanup_instance' then
         if exists (
           select 1
-          from private.assignment_vm_control_operations as control
+          from private.assignment_instance_control_operations as control
           where control.control_operation_id = v_candidate.id
             and control.status = 'claimed'
             and control.worker_host_id = v_host.worker_host_id
@@ -3872,12 +3975,12 @@ begin
       if p_operation_kind = 'build_assignment_artifact' then
         select to_jsonb(result) into v_claim
         from private.claim_assignment_artifact_build(v_candidate.id, p_process_generation, p_lease_seconds) as result;
-      elsif p_operation_kind = 'provision_vm' then
+      elsif p_operation_kind = 'provision_instance' then
         select to_jsonb(result) into v_claim
-        from private.claim_assignment_vm_provision(v_candidate.id, p_process_generation, p_lease_seconds) as result;
+        from private.claim_assignment_instance_provision(v_candidate.id, p_process_generation, p_lease_seconds) as result;
       else
         select to_jsonb(result) into v_claim
-        from private.claim_assignment_vm_cleanup(v_candidate.id, p_process_generation, p_lease_seconds) as result;
+        from private.claim_assignment_instance_cleanup(v_candidate.id, p_process_generation, p_lease_seconds) as result;
       end if;
       if v_claim is null then
         continue;
@@ -3926,7 +4029,7 @@ begin
   end if;
   select host.* into v_worker from private.worker_hosts as host
   where host.worker_host_id = private.current_worker_host_id();
-  if not found or v_worker.status <> 'active' or v_worker.worker_kind <> 'vm_worker' then
+  if not found or v_worker.status <> 'active' or v_worker.worker_kind <> 'instance_worker' then
     raise sqlstate 'PT403' using message = 'worker_host_not_active';
   end if;
   if v_worker.current_process_generation is distinct from p_process_generation then
@@ -3968,7 +4071,7 @@ begin
         and credential.revoked_at is null
     )
     or not exists (
-      select 1 from private.assignment_vm_instances as instance
+      select 1 from private.assignment_instances as instance
       where instance.instance_id = v_session.instance_id
         and instance.instance_incarnation = v_session.instance_incarnation
         and instance.worker_host_id = v_worker.worker_host_id
@@ -4018,7 +4121,7 @@ begin
         close_reason = coalesce(session.close_reason, 'course offering archived')
     where session.course_id = new.id
       and session.state in ('reserved', 'active');
-    update private.assignment_vm_instances as instance
+    update private.assignment_instances as instance
     set state = 'cleanup_pending', failure_reason = 'course offering archived'
     where instance.course_id = new.id
       and instance.state in ('provisioning', 'ready');
@@ -4491,10 +4594,10 @@ begin
   where operation.operation_id = v_operation.operation_id
   returning operation.* into v_operation;
 
-  if v_generation.backend = 'vm' then
+  if v_generation.backend = 'instance' then
     perform private.enqueue_assignment_operation(
       v_generation.generation_id,
-      'provision_vm'
+      'provision_instance'
     );
   end if;
 
@@ -4510,7 +4613,7 @@ $function$;
 
 ALTER FUNCTION "private"."complete_assignment_artifact_build"(uuid, uuid, text, text) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.complete_assignment_vm_cleanup (
+CREATE OR REPLACE FUNCTION private.complete_assignment_instance_cleanup (
   p_control_operation_id uuid,
   p_lease_token          uuid,
   p_instance_id          uuid,
@@ -4531,31 +4634,31 @@ CREATE OR REPLACE FUNCTION private.complete_assignment_vm_cleanup (
   AS $function$
 declare
   v_worker_host_id uuid; v_host private.worker_hosts%rowtype;
-  v_control private.assignment_vm_control_operations%rowtype;
-  v_instance private.assignment_vm_instances%rowtype;
+  v_control private.assignment_instance_control_operations%rowtype;
+  v_instance private.assignment_instances%rowtype;
 begin
   perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
-  from private.assignment_vm_control_operations as target where target.control_operation_id = p_control_operation_id;
+  from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null or p_instance_id is null or p_instance_incarnation is null
-  then raise sqlstate 'PT400' using message = 'vm_cleanup_completion_required'; end if;
+  then raise sqlstate 'PT400' using message = 'instance_cleanup_completion_required'; end if;
   v_worker_host_id := private.current_worker_host_id();
   select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'vm_worker' then
+  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
     raise sqlstate 'PT403' using message = 'worker_host_not_active';
   end if;
-  select control.* into v_control from private.assignment_vm_control_operations as control
+  select control.* into v_control from private.assignment_instance_control_operations as control
   where control.control_operation_id = p_control_operation_id for update;
-  if not found then raise sqlstate 'PT404' using message = 'vm_control_operation_not_found'; end if;
+  if not found then raise sqlstate 'PT404' using message = 'instance_control_operation_not_found'; end if;
   if v_control.worker_host_id <> v_worker_host_id or v_control.process_generation <> v_host.current_process_generation
     or v_control.lease_token <> p_lease_token
-  then raise sqlstate 'PT409' using message = 'vm_cleanup_lease_conflict'; end if;
-  select instance.* into v_instance from private.assignment_vm_instances as instance
+  then raise sqlstate 'PT409' using message = 'instance_cleanup_lease_conflict'; end if;
+  select instance.* into v_instance from private.assignment_instances as instance
   where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
     and instance.instance_id = v_control.instance_id and instance.instance_incarnation = v_control.instance_incarnation
   for update;
-  if not found then raise sqlstate 'PT409' using message = 'vm_instance_not_found'; end if;
+  if not found then raise sqlstate 'PT409' using message = 'instance_instance_not_found'; end if;
   if v_control.status = 'completed' then
-    if v_instance.state <> 'stopped' then raise sqlstate 'PT409' using message = 'vm_cleanup_completion_conflict'; end if;
+    if v_instance.state <> 'stopped' then raise sqlstate 'PT409' using message = 'instance_cleanup_completion_conflict'; end if;
     return query select v_control.control_operation_id, v_instance.instance_id, v_instance.generation_id,
       v_control.control_kind::text, v_control.status::text, v_instance.state::text,
       v_control.successor_generation_id;
@@ -4563,11 +4666,11 @@ begin
   end if;
   if v_control.status <> 'claimed' or v_control.lease_expires_at <= clock_timestamp()
     or v_instance.state <> 'cleanup_pending'
-  then raise sqlstate 'PT409' using message = 'vm_cleanup_lease_expired'; end if;
-  update private.assignment_vm_instances as instance
+  then raise sqlstate 'PT409' using message = 'instance_cleanup_lease_expired'; end if;
+  update private.assignment_instances as instance
   set state = 'stopped', stopped_at = coalesce(instance.stopped_at, clock_timestamp()), failure_reason = null
   where instance.instance_id = v_instance.instance_id returning instance.* into v_instance;
-  update private.assignment_vm_control_operations as control
+  update private.assignment_instance_control_operations as control
   set status = 'completed', completed_at = clock_timestamp()
   where control.control_operation_id = v_control.control_operation_id returning control.* into v_control;
   return query select v_control.control_operation_id, v_instance.instance_id, v_instance.generation_id,
@@ -4576,9 +4679,9 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."complete_assignment_vm_cleanup"(uuid, uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."complete_assignment_instance_cleanup"(uuid, uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.complete_assignment_vm_provision (
+CREATE OR REPLACE FUNCTION private.complete_assignment_instance_provision (
   p_operation_id          uuid,
   p_provision_lease_token uuid,
   p_instance_id           uuid,
@@ -4613,13 +4716,13 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
   v_state private.assignment_learner_states%rowtype;
-  v_instance private.assignment_vm_instances%rowtype;
+  v_instance private.assignment_instances%rowtype;
 begin
   perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_provider_instance_ref is null
-  then raise sqlstate 'PT400' using message = 'vm_provision_completion_required'; end if;
+  then raise sqlstate 'PT400' using message = 'instance_provision_completion_required'; end if;
   if p_provider_instance_ref <> btrim(p_provider_instance_ref)
     or char_length(p_provider_instance_ref) not between 1 and 255
     or p_provider_instance_ref ~ '[[:cntrl:]]'
@@ -4633,10 +4736,10 @@ begin
       or p_connection_host ~ '[[:cntrl:][:space:]]'
       or p_connection_port not between 1 and 65535
     ))
-  then raise sqlstate 'PT400' using message = 'invalid_vm_connection_descriptor'; end if;
+  then raise sqlstate 'PT400' using message = 'invalid_instance_connection_descriptor'; end if;
   v_worker_host_id := private.current_worker_host_id();
   select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'vm_worker' then
+  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
     raise sqlstate 'PT403' using message = 'worker_host_not_active';
   end if;
   select operation.* into v_operation from private.assignment_generation_operations as operation
@@ -4645,14 +4748,14 @@ begin
   if v_host.course_id is distinct from v_operation.course_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
-  if v_operation.operation_kind <> 'provision_vm' or v_operation.worker_host_id <> v_worker_host_id
+  if v_operation.operation_kind <> 'provision_instance' or v_operation.worker_host_id <> v_worker_host_id
     or v_operation.process_generation <> v_host.current_process_generation
     or v_operation.lease_token <> p_provision_lease_token
   then raise sqlstate 'PT409' using message = 'assignment_operation_lease_conflict'; end if;
-  select instance.* into v_instance from private.assignment_vm_instances as instance
+  select instance.* into v_instance from private.assignment_instances as instance
   where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
     and instance.operation_id = v_operation.operation_id for update;
-  if not found then raise sqlstate 'PT409' using message = 'vm_instance_not_found'; end if;
+  if not found then raise sqlstate 'PT409' using message = 'instance_instance_not_found'; end if;
   select generation.* into v_generation from private.assignment_generations as generation
   where generation.generation_id = v_operation.generation_id for update;
   if not found then raise sqlstate 'PT409' using message = 'assignment_generation_not_pending'; end if;
@@ -4661,7 +4764,7 @@ begin
       or v_instance.connection_protocol is distinct from p_connection_protocol
       or v_instance.connection_host is distinct from p_connection_host
       or v_instance.connection_port is distinct from p_connection_port
-    then raise sqlstate 'PT409' using message = 'vm_completion_conflict'; end if;
+    then raise sqlstate 'PT409' using message = 'instance_completion_conflict'; end if;
     return query select v_instance.instance_id, v_operation.operation_id, v_operation.generation_id,
       v_operation.status::text, v_generation.status::text, v_generation.slot::text,
       v_instance.state::text, v_instance.instance_incarnation, v_instance.expires_at,
@@ -4673,10 +4776,10 @@ begin
     or v_instance.state <> 'provisioning' or v_instance.provision_lease_token <> p_provision_lease_token
     or v_instance.provisioning_deadline_at <= clock_timestamp() or v_instance.expires_at <= clock_timestamp()
   then raise sqlstate 'PT409' using message = 'assignment_operation_not_claimed'; end if;
-  if v_generation.backend <> 'vm' or v_generation.slot <> 'pending' or v_generation.status <> 'pending'
+  if v_generation.backend <> 'instance' or v_generation.slot <> 'pending' or v_generation.status <> 'pending'
   then raise sqlstate 'PT409' using message = 'assignment_generation_not_pending'; end if;
-  if not private.assignment_generation_vm_prerequisites_complete(v_generation.generation_id) then
-    raise sqlstate 'PT409' using message = 'vm_generation_prerequisites_incomplete';
+  if not private.assignment_generation_instance_prerequisites_complete(v_generation.generation_id) then
+    raise sqlstate 'PT409' using message = 'instance_generation_prerequisites_incomplete';
   end if;
   select state.* into v_state from private.assignment_learner_states as state
   where state.profile_id = v_operation.profile_id and state.assignment_id = v_operation.assignment_id
@@ -4687,9 +4790,9 @@ begin
   if not private.challenge_execution_eligible(
     v_operation.profile_id, v_operation.assignment_id, v_operation.course_id, clock_timestamp()
   ) then
-    raise sqlstate 'PT409' using message = 'vm_execution_window_closed';
+    raise sqlstate 'PT409' using message = 'instance_execution_window_closed';
   end if;
-  update private.assignment_vm_instances as instance
+  update private.assignment_instances as instance
   set state = 'ready', provider_instance_ref = p_provider_instance_ref,
       connection_protocol = p_connection_protocol, connection_host = p_connection_host,
       connection_port = p_connection_port, ready_at = clock_timestamp(), failure_reason = null
@@ -4712,7 +4815,7 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."complete_assignment_vm_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."complete_assignment_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.complete_course_repository_provisioning (
   p_course_id               uuid,
@@ -4875,7 +4978,7 @@ $function$;
 
 ALTER FUNCTION "private"."complete_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.configure_assignment_vm_capacity (
+CREATE OR REPLACE FUNCTION private.configure_assignment_instance_capacity (
   p_global_resource_limit         integer,
   p_max_concurrent_provisioning   integer,
   p_provisioning_timeout_seconds  integer,
@@ -4899,12 +5002,12 @@ begin
     or p_max_absolute_lifetime_seconds not between 60 and 7200
     or p_max_lifetime_seconds > p_max_absolute_lifetime_seconds
   then
-    raise sqlstate 'PT400' using message = 'invalid_vm_capacity_configuration';
+    raise sqlstate 'PT400' using message = 'invalid_instance_capacity_configuration';
   end if;
 
-  insert into private.assignment_vm_capacity (capacity_key)
+  insert into private.assignment_instance_capacity (capacity_key)
   values (true) on conflict (capacity_key) do nothing;
-  update private.assignment_vm_capacity as capacity
+  update private.assignment_instance_capacity as capacity
   set global_resource_limit = p_global_resource_limit,
       max_concurrent_provisioning = p_max_concurrent_provisioning,
       provisioning_timeout_seconds = p_provisioning_timeout_seconds,
@@ -4915,7 +5018,91 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."configure_assignment_vm_capacity"(integer, integer, integer, integer, integer) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."configure_assignment_instance_capacity"(integer, integer, integer, integer, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.configure_github_course_definition (
+  p_course_definition_key     text,
+  p_external_group_id         text,
+  p_external_group_handle     text,
+  p_repository_template_owner text,
+  p_repository_template_name  text,
+  p_invitation_email_domain   text DEFAULT NULL::text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_definition private.course_definition_external_groups%rowtype;
+begin
+  if p_course_definition_key is null or p_course_definition_key = '' then
+    raise sqlstate 'PT400' using message = 'course_definition_key_required';
+  end if;
+
+  if num_nulls(
+    p_external_group_id,
+    p_external_group_handle,
+    p_repository_template_owner,
+    p_repository_template_name
+  ) > 0 then
+    raise sqlstate 'PT400' using message = 'github_configuration_incomplete';
+  end if;
+
+  if p_external_group_id !~ '^[1-9][0-9]*$' then
+    raise sqlstate 'PT400' using message = 'github_external_group_id_invalid';
+  end if;
+
+  insert into private.course_definition_external_groups (
+    course_definition_key,
+    provider_kind,
+    provider_issuer,
+    external_group_id,
+    external_group_handle,
+    repository_template_owner,
+    repository_template_name
+  )
+  values (
+    p_course_definition_key,
+    'github',
+    'https://api.github.com',
+    p_external_group_id,
+    p_external_group_handle,
+    p_repository_template_owner,
+    p_repository_template_name
+  )
+  on conflict (course_definition_key) do nothing;
+
+  select definition.*
+  into strict v_definition
+  from private.course_definition_external_groups as definition
+  where definition.course_definition_key = p_course_definition_key;
+
+  if v_definition.provider_kind <> 'github'
+    or v_definition.provider_issuer <> 'https://api.github.com'
+    or v_definition.external_group_id <> p_external_group_id
+    or v_definition.external_group_handle <> p_external_group_handle
+    or v_definition.repository_template_owner <> p_repository_template_owner
+    or v_definition.repository_template_name <> p_repository_template_name
+  then
+    raise sqlstate 'PT409' using message = 'course_definition_external_configuration_conflict';
+  end if;
+
+  if p_invitation_email_domain is not null then
+    insert into private.course_definition_external_email_domains (
+      course_definition_key,
+      domain_suffix
+    )
+    values (
+      p_course_definition_key,
+      lower(btrim(p_invitation_email_domain))
+    )
+    on conflict (course_definition_key, domain_suffix) do nothing;
+  end if;
+end
+$function$;
+
+ALTER FUNCTION "private"."configure_github_course_definition"(text, text, text, text, text, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.confirm_external_course_access (
   p_course_id              uuid,
@@ -5155,7 +5342,7 @@ CREATE OR REPLACE FUNCTION private.current_challenge_relay_side()
   AS $function$
 declare
   v_is_ingress boolean := pg_catalog.pg_has_role(session_user, 'ainigma_ingress', 'MEMBER');
-  v_is_worker boolean := pg_catalog.pg_has_role(session_user, 'ainigma_vm_worker', 'MEMBER');
+  v_is_worker boolean := pg_catalog.pg_has_role(session_user, 'ainigma_instance_worker', 'MEMBER');
 begin
   if v_is_ingress = v_is_worker then
     raise sqlstate 'PT403' using message = 'challenge_relay_role_required';
@@ -5278,7 +5465,7 @@ ALTER FUNCTION "private"."effective_assignment_deadline"(uuid, uuid, uuid) OWNER
 
 ALTER FUNCTION "private"."effective_assignment_group_deadline"(uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.emit_assignment_vm_cleanup (
+CREATE OR REPLACE FUNCTION private.emit_assignment_instance_cleanup (
   p_control_operation_id uuid,
   p_delay_seconds        integer DEFAULT 0
 )
@@ -5287,34 +5474,34 @@ CREATE OR REPLACE FUNCTION private.emit_assignment_vm_cleanup (
   SECURITY DEFINER
   SET search_path TO ''
   AS $function$
-declare v_control private.assignment_vm_control_operations%rowtype;
+declare v_control private.assignment_instance_control_operations%rowtype;
 begin
   if p_control_operation_id is null or p_delay_seconds is null or p_delay_seconds < 0 then
-    raise sqlstate 'PT400' using message = 'invalid_vm_cleanup_delivery';
+    raise sqlstate 'PT400' using message = 'invalid_instance_cleanup_delivery';
   end if;
-  select control.* into v_control from private.assignment_vm_control_operations as control
+  select control.* into v_control from private.assignment_instance_control_operations as control
   where control.control_operation_id = p_control_operation_id for update;
   if not found or v_control.status not in ('queued', 'claimed') then return; end if;
-  if not private.assignment_queue_delivery('cleanup_vm', v_control.control_operation_id, 'exists') then
-    perform private.send_work('cleanup_vm', pg_catalog.jsonb_build_object(
+  if not private.assignment_queue_delivery('cleanup_instance', v_control.control_operation_id, 'exists') then
+    perform private.send_work('cleanup_instance', pg_catalog.jsonb_build_object(
       'queue_message_schema_version', 1,
       'control_operation_id', v_control.control_operation_id,
       'instance_id', v_control.instance_id,
       'instance_incarnation', v_control.instance_incarnation,
-      'operation', 'cleanup_vm'
+      'operation', 'cleanup_instance'
     ), p_delay_seconds);
   elsif p_delay_seconds = 0 and v_control.status = 'queued' then
-    perform private.assignment_queue_delivery('cleanup_vm', v_control.control_operation_id, 'release');
+    perform private.assignment_queue_delivery('cleanup_instance', v_control.control_operation_id, 'release');
   elsif p_delay_seconds > 0 and v_control.status = 'queued' then
     perform private.assignment_queue_delivery(
-      'cleanup_vm', v_control.control_operation_id, 'renew',
+      'cleanup_instance', v_control.control_operation_id, 'renew',
       least(3600, greatest(1, p_delay_seconds))
     );
   end if;
 end
 $function$;
 
-ALTER FUNCTION "private"."emit_assignment_vm_cleanup"(uuid, integer) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."emit_assignment_instance_cleanup"(uuid, integer) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.end_challenge_assignment_execution (
   p_profile_id    uuid,
@@ -5339,7 +5526,7 @@ begin
     and session.assignment_id = p_assignment_id
     and session.state in ('reserved', 'active');
 
-  update private.assignment_vm_instances as instance
+  update private.assignment_instances as instance
   set state = 'cleanup_pending', failure_reason = p_reason
   where instance.profile_id = p_profile_id
     and instance.assignment_id = p_assignment_id
@@ -5392,18 +5579,18 @@ begin
   end if;
 
   if p_operation_kind = 'build_assignment_artifact'
-    and v_generation.backend not in ('artifact', 'vm')
+    and v_generation.backend not in ('artifact', 'instance')
   then
     raise sqlstate 'PT400' using message = 'artifact_operation_backend_mismatch';
-  elsif p_operation_kind = 'provision_vm'
-    and v_generation.backend <> 'vm'
+  elsif p_operation_kind = 'provision_instance'
+    and v_generation.backend <> 'instance'
   then
-    raise sqlstate 'PT400' using message = 'vm_operation_backend_mismatch';
+    raise sqlstate 'PT400' using message = 'instance_operation_backend_mismatch';
   end if;
 
   v_queue := case p_operation_kind
     when 'build_assignment_artifact' then 'build_assignment_artifact'
-    when 'provision_vm' then 'provision_vm'
+    when 'provision_instance' then 'provision_instance'
   end;
 
   select version.assignment_version::text
@@ -5558,7 +5745,7 @@ $function$;
 
 ALTER FUNCTION "private"."enqueue_course_repository_provisioning"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.ensure_assignment_vm_cleanup (
+CREATE OR REPLACE FUNCTION private.ensure_assignment_instance_cleanup (
   p_instance_id   uuid,
   p_delay_seconds integer DEFAULT 0
 )
@@ -5568,41 +5755,41 @@ CREATE OR REPLACE FUNCTION private.ensure_assignment_vm_cleanup (
   SET search_path TO ''
   AS $function$
 declare
-  v_instance private.assignment_vm_instances%rowtype;
-  v_control private.assignment_vm_control_operations%rowtype;
+  v_instance private.assignment_instances%rowtype;
+  v_control private.assignment_instance_control_operations%rowtype;
   v_key private.assignment_idempotency_key;
 begin
   if p_instance_id is null or p_delay_seconds is null or p_delay_seconds < 0 then
-    raise sqlstate 'PT400' using message = 'invalid_vm_cleanup_request';
+    raise sqlstate 'PT400' using message = 'invalid_instance_cleanup_request';
   end if;
-  select instance.* into v_instance from private.assignment_vm_instances as instance
+  select instance.* into v_instance from private.assignment_instances as instance
   where instance.instance_id = p_instance_id for update;
-  if not found then raise sqlstate 'PT404' using message = 'vm_instance_not_found'; end if;
-  select control.* into v_control from private.assignment_vm_control_operations as control
+  if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
+  select control.* into v_control from private.assignment_instance_control_operations as control
   where control.instance_id = v_instance.instance_id
     and control.instance_incarnation = v_instance.instance_incarnation
     and control.status in ('queued', 'claimed')
   for update;
   if found then
-    perform private.emit_assignment_vm_cleanup(v_control.control_operation_id, p_delay_seconds);
+    perform private.emit_assignment_instance_cleanup(v_control.control_operation_id, p_delay_seconds);
     return v_control.control_operation_id;
   end if;
   v_key := ('cleanup-' || pg_catalog.md5(
     v_instance.instance_id::text || ':' || v_instance.instance_incarnation::text
   ))::private.assignment_idempotency_key;
-  insert into private.assignment_vm_control_operations (
+  insert into private.assignment_instance_control_operations (
     generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
     control_kind, status, request_idempotency_key
   ) values (
     v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
     v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'queued', v_key
   ) returning * into v_control;
-  perform private.emit_assignment_vm_cleanup(v_control.control_operation_id, p_delay_seconds);
+  perform private.emit_assignment_instance_cleanup(v_control.control_operation_id, p_delay_seconds);
   return v_control.control_operation_id;
 end
 $function$;
 
-ALTER FUNCTION "private"."ensure_assignment_vm_cleanup"(uuid, integer) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."ensure_assignment_instance_cleanup"(uuid, integer) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.ensure_auth_user_profile (
   p_auth_user_id uuid
@@ -5865,7 +6052,7 @@ $function$;
 
 ALTER FUNCTION "private"."fail_assignment_artifact_build"(uuid, uuid, text) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.fail_assignment_vm_provision (
+CREATE OR REPLACE FUNCTION private.fail_assignment_instance_provision (
   p_operation_id          uuid,
   p_provision_lease_token uuid,
   p_instance_id           uuid,
@@ -5889,21 +6076,21 @@ declare
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_instance private.assignment_vm_instances%rowtype;
+  v_instance private.assignment_instances%rowtype;
   v_reason text;
 begin
   perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_reason is null
-  then raise sqlstate 'PT400' using message = 'vm_provision_failure_required'; end if;
+  then raise sqlstate 'PT400' using message = 'instance_provision_failure_required'; end if;
   v_reason := btrim(p_reason);
   if char_length(v_reason) not between 1 and 2000 then
-    raise sqlstate 'PT400' using message = 'invalid_vm_failure_reason';
+    raise sqlstate 'PT400' using message = 'invalid_instance_failure_reason';
   end if;
   v_worker_host_id := private.current_worker_host_id();
   select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'vm_worker' then
+  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
     raise sqlstate 'PT403' using message = 'worker_host_not_active';
   end if;
   select operation.* into v_operation from private.assignment_generation_operations as operation
@@ -5912,14 +6099,14 @@ begin
   if v_host.course_id is distinct from v_operation.course_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
-  if v_operation.operation_kind <> 'provision_vm' or v_operation.worker_host_id <> v_worker_host_id
+  if v_operation.operation_kind <> 'provision_instance' or v_operation.worker_host_id <> v_worker_host_id
     or v_operation.process_generation <> v_host.current_process_generation
     or v_operation.lease_token <> p_provision_lease_token
   then raise sqlstate 'PT409' using message = 'assignment_operation_lease_conflict'; end if;
-  select instance.* into v_instance from private.assignment_vm_instances as instance
+  select instance.* into v_instance from private.assignment_instances as instance
   where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
     and instance.operation_id = v_operation.operation_id for update;
-  if not found then raise sqlstate 'PT409' using message = 'vm_instance_not_found'; end if;
+  if not found then raise sqlstate 'PT409' using message = 'instance_instance_not_found'; end if;
   select generation.* into v_generation from private.assignment_generations as generation
   where generation.generation_id = v_operation.generation_id for update;
   if v_operation.status = 'failed' then
@@ -5930,7 +6117,7 @@ begin
   if v_operation.status <> 'claimed' or v_operation.lease_expires_at <= clock_timestamp()
     or v_instance.state <> 'provisioning'
   then raise sqlstate 'PT409' using message = 'assignment_operation_not_claimed'; end if;
-  update private.assignment_vm_instances as instance
+  update private.assignment_instances as instance
   set state = 'cleanup_pending', failure_reason = v_reason
   where instance.instance_id = v_instance.instance_id returning instance.* into v_instance;
   update private.assignment_generations as generation
@@ -5944,7 +6131,7 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."fail_assignment_vm_provision"(uuid, uuid, uuid, uuid, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."fail_assignment_instance_provision"(uuid, uuid, uuid, uuid, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.finish_work (
   p_queue      text,
@@ -6002,15 +6189,15 @@ begin
     and operation.lease_token = p_lease_token and operation.lease_expires_at > clock_timestamp()
     and v_host.status = 'active'
     and ((v_host.worker_kind = 'artifact_builder' and operation.operation_kind = 'build_assignment_artifact')
-      or (v_host.worker_kind = 'vm_worker' and operation.operation_kind = 'provision_vm'));
+      or (v_host.worker_kind = 'instance_worker' and operation.operation_kind = 'provision_instance'));
   if not found then raise sqlstate 'PT404' using message = 'assignment_work_not_found'; end if;
   return query
   select 1, generation.generation_id, generation.assignment_key::text,
     version.assignment_version::text, generation.backend::text,
     case when v_host.worker_kind = 'artifact_builder' then release.artifact_ref end,
     case when v_host.worker_kind = 'artifact_builder' then release.course_release_digest end,
-    case when v_host.worker_kind = 'vm_worker' then artifact.artifact_ref end,
-    case when v_host.worker_kind = 'vm_worker' then artifact.artifact_digest end
+    case when v_host.worker_kind = 'instance_worker' then artifact.artifact_ref end,
+    case when v_host.worker_kind = 'instance_worker' then artifact.artifact_digest end
   from private.assignment_generations as generation
   join private.assignment_versions as version on version.id = generation.assignment_version_id
   join private.course_definition_releases as release on release.id = generation.course_definition_release_id
@@ -6018,7 +6205,7 @@ begin
   where generation.generation_id = v_operation.generation_id
     and generation.slot = 'pending' and generation.status = 'pending'
     and (
-      v_host.worker_kind <> 'vm_worker'
+      v_host.worker_kind <> 'instance_worker'
       or generation.course_id = v_host.course_id
     )
     and private.worker_supports_assignment_version(v_host.worker_host_id, version.id);
@@ -6346,7 +6533,7 @@ begin
 
   -- Serialize retries for one offering key before checking and inserting the row.
   perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended(p_offering_key, 0)
+    pg_catalog.hashtextextended('course-offering:' || p_offering_key, 0)
   );
 
   if not exists (
@@ -7209,6 +7396,42 @@ $function$;
 
 ALTER FUNCTION "private"."reconcile_auth_users"() OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.record_course_access_granted_activity()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_event_id bigint;
+begin
+  insert into private.learner_activity_events (
+    profile_id,
+    course_id,
+    event_kind,
+    occurred_at,
+    course_membership_event_id
+  )
+  values (
+    new.profile_id,
+    new.course_id,
+    'course_access_granted',
+    new.created_at,
+    new.id
+  )
+  on conflict on constraint learner_activity_events_course_membership_event_key do nothing
+  returning event_id into v_event_id;
+
+  if v_event_id is not null then
+    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+  end if;
+
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_course_access_granted_activity"() OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.record_course_repository_provisioning_failure (
   p_course_id   uuid,
   p_profile_id  uuid,
@@ -7673,7 +7896,7 @@ declare
 begin
   v_event_kind := case new.backend
     when 'artifact' then 'artifact_ready'::private.learner_activity_kind
-    when 'vm' then 'vm_ready'::private.learner_activity_kind
+    when 'instance' then 'instance_ready'::private.learner_activity_kind
   end;
 
   insert into private.learner_activity_events (
@@ -7704,6 +7927,44 @@ end
 $function$;
 
 ALTER FUNCTION "private"."record_ready_assignment_activity"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_ready_repository_activity()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_event_id bigint;
+begin
+  insert into private.learner_activity_events (
+    profile_id,
+    course_id,
+    repository_profile_id,
+    event_kind,
+    occurred_at
+  )
+  values (
+    new.profile_id,
+    new.course_id,
+    new.profile_id,
+    'repository_ready',
+    new.updated_at
+  )
+  on conflict (course_id, repository_profile_id)
+    where repository_profile_id is not null
+    do nothing
+  returning event_id into v_event_id;
+
+  if v_event_id is not null then
+    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+  end if;
+
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_ready_repository_activity"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.reduce_rational (
   p_numerator   numeric,
@@ -7801,6 +8062,8 @@ CREATE OR REPLACE FUNCTION private.register_assignment_generation_output (
   p_lease_token      uuid,
   p_output_key       text,
   p_output_kind      text,
+  p_download_name    text   DEFAULT NULL::text,
+  p_media_type       text   DEFAULT NULL::text,
   p_object_ref       text   DEFAULT NULL::text,
   p_object_digest    text   DEFAULT NULL::text,
   p_size_bytes       bigint DEFAULT NULL::bigint,
@@ -7815,6 +8078,10 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_output private.assignment_generation_outputs%rowtype;
   v_output_kind private.assignment_generation_output_kind;
+  v_download_name private.assignment_download_name;
+  v_media_type private.assignment_download_media_type;
+  v_download_count integer;
+  v_download_size bigint;
 begin
   begin
     v_output_kind := p_output_kind::private.assignment_generation_output_kind;
@@ -7823,31 +8090,102 @@ begin
       raise sqlstate 'PT400' using message = 'invalid_assignment_output';
   end;
 
+  if v_output_kind is null
+    or p_output_key is null
+    or p_output_key !~ '^[a-z][a-z0-9_-]{0,63}$'
+  then
+    raise sqlstate 'PT400' using message = 'invalid_assignment_output';
+  end if;
+
   perform 1 from private.get_assignment_work_input(p_operation_id, p_lease_token);
   select * into v_operation from private.assignment_generation_operations
-  where operation_id = p_operation_id and operation_kind = 'build_assignment_artifact';
+  where operation_id = p_operation_id and operation_kind = 'build_assignment_artifact'
+  for update;
   if not found then raise sqlstate 'PT404' using message = 'assignment_work_not_found'; end if;
-  insert into private.assignment_generation_outputs (
-    generation_id, profile_id, assignment_id, course_id, operation_id,
-    output_key, output_kind, object_ref, object_digest, size_bytes, instruction_data
-  ) values (v_operation.generation_id, v_operation.profile_id, v_operation.assignment_id,
-    v_operation.course_id, v_operation.operation_id, p_output_key, v_output_kind,
-    p_object_ref, p_object_digest, p_size_bytes, p_instruction_data)
-  on conflict (generation_id, output_key) do nothing returning * into v_output;
-  if not found then
-    select * into strict v_output from private.assignment_generation_outputs
-    where generation_id = v_operation.generation_id and output_key = p_output_key;
-    if v_output.output_kind is distinct from v_output_kind or v_output.object_ref is distinct from p_object_ref
-      or v_output.object_digest is distinct from p_object_digest or v_output.size_bytes is distinct from p_size_bytes
-      or v_output.instruction_data is distinct from p_instruction_data then
+
+  if v_output_kind = 'download' then
+    begin
+      v_download_name := p_download_name::private.assignment_download_name;
+      v_media_type := p_media_type::private.assignment_download_media_type;
+    exception
+      when check_violation then
+        raise sqlstate 'PT400' using message = 'invalid_assignment_download_metadata';
+    end;
+
+    if v_download_name is null
+      or v_media_type is null
+      or p_object_digest is null
+      or not private.valid_sha256_hex(p_object_digest)
+      or p_object_ref is distinct from private.assignment_download_object_name(
+        v_operation.generation_id, p_output_key, p_object_digest
+      )
+      or p_size_bytes is null
+      or p_size_bytes not between 0 and 52428800
+      or p_instruction_data is not null
+    then
+      raise sqlstate 'PT400' using message = 'invalid_assignment_download';
+    end if;
+  elsif p_download_name is not null
+    or p_media_type is not null
+    or p_object_ref is not null
+    or p_object_digest is not null
+    or p_size_bytes is not null
+    or p_instruction_data is null
+    or jsonb_typeof(p_instruction_data) <> 'object'
+    or octet_length(p_instruction_data::text) > 65536
+  then
+    raise sqlstate 'PT400' using message = 'invalid_assignment_instruction_output';
+  end if;
+
+  -- Matching retries remain successful even after the generation has reached
+  -- its output limits. Conflicting retries cannot replace sealed metadata.
+  select * into v_output
+  from private.assignment_generation_outputs as output
+  where output.generation_id = v_operation.generation_id
+    and output.output_key = p_output_key;
+  if found then
+    if v_output.output_kind is distinct from v_output_kind
+      or v_output.download_name is distinct from v_download_name
+      or v_output.media_type is distinct from v_media_type
+      or v_output.object_ref is distinct from p_object_ref
+      or v_output.object_digest is distinct from p_object_digest
+      or v_output.size_bytes is distinct from p_size_bytes
+      or v_output.instruction_data is distinct from p_instruction_data
+    then
       raise sqlstate 'PT409' using message = 'assignment_output_conflict';
     end if;
+    return v_output.output_id;
   end if;
+
+  if v_output_kind = 'download' then
+    select count(*)::integer, coalesce(sum(output.size_bytes), 0)::bigint
+    into v_download_count, v_download_size
+    from private.assignment_generation_outputs as output
+    where output.generation_id = v_operation.generation_id
+      and output.output_kind = 'download';
+
+    if v_download_count >= 16 then
+      raise sqlstate 'PT400' using message = 'assignment_download_count_exceeded';
+    end if;
+    if v_download_size + p_size_bytes > 209715200 then
+      raise sqlstate 'PT400' using message = 'assignment_download_total_size_exceeded';
+    end if;
+  end if;
+
+  insert into private.assignment_generation_outputs (
+    generation_id, profile_id, assignment_id, course_id, operation_id,
+    output_key, output_kind, download_name, media_type, object_ref, object_digest,
+    size_bytes, instruction_data
+  ) values (v_operation.generation_id, v_operation.profile_id, v_operation.assignment_id,
+    v_operation.course_id, v_operation.operation_id, p_output_key, v_output_kind,
+    v_download_name, v_media_type, p_object_ref, p_object_digest, p_size_bytes,
+    p_instruction_data)
+  returning * into v_output;
   return v_output.output_id;
 end
 $function$;
 
-ALTER FUNCTION "private"."register_assignment_generation_output"(uuid, uuid, text, text, text, text, bigint, jsonb) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."register_assignment_generation_output"(uuid, uuid, text, text, text, text, text, text, bigint, jsonb) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.register_assignment_verifier_pepper (
   p_vault_secret_id uuid
@@ -8628,7 +8966,7 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_worker_registration';
   end if;
 
-  if (p_worker_kind = 'vm_worker' and p_course_id is null)
+  if (p_worker_kind = 'instance_worker' and p_course_id is null)
     or (p_worker_kind = 'artifact_builder' and p_course_id is not null)
   then
     raise sqlstate 'PT400' using message = 'invalid_worker_offering_scope';
@@ -8642,7 +8980,7 @@ begin
 
   v_capability_role := case p_worker_kind
     when 'artifact_builder' then 'ainigma_artifact_builder'
-    when 'vm_worker' then 'ainigma_vm_worker'
+    when 'instance_worker' then 'ainigma_instance_worker'
   end;
 
   select role_row.oid
@@ -8742,11 +9080,11 @@ begin
   if not exists (
     select 1 from private.worker_hosts as host
     where host.worker_host_id = p_worker_host_id
-      and host.worker_kind = 'vm_worker'
+      and host.worker_kind = 'instance_worker'
       and host.course_id is not null
       and host.status <> 'disabled'
   ) then
-    raise sqlstate 'PT404' using message = 'vm_worker_not_found';
+    raise sqlstate 'PT404' using message = 'instance_worker_not_found';
   end if;
   insert into private.worker_ingress_endpoints (
     endpoint_id, worker_host_id, endpoint_generation, transport, enabled,
@@ -8876,7 +9214,7 @@ $function$;
 
 ALTER FUNCTION "private"."renew_assignment_artifact_build"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.renew_assignment_vm_cleanup (
+CREATE OR REPLACE FUNCTION private.renew_assignment_instance_cleanup (
   p_control_operation_id uuid,
   p_lease_token          uuid,
   p_lease_seconds        integer DEFAULT 300
@@ -8889,29 +9227,29 @@ CREATE OR REPLACE FUNCTION private.renew_assignment_vm_cleanup (
 declare v_worker_host_id uuid; v_host private.worker_hosts%rowtype; v_expires_at timestamptz;
 begin
   perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
-  from private.assignment_vm_control_operations as target where target.control_operation_id = p_control_operation_id;
+  from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
-  then raise sqlstate 'PT400' using message = 'invalid_vm_cleanup_renewal'; end if;
+  then raise sqlstate 'PT400' using message = 'invalid_instance_cleanup_renewal'; end if;
   v_worker_host_id := private.current_worker_host_id();
   select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'vm_worker' then
+  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
     raise sqlstate 'PT403' using message = 'worker_host_not_active';
   end if;
-  update private.assignment_vm_control_operations as control
+  update private.assignment_instance_control_operations as control
   set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
   where control.control_operation_id = p_control_operation_id and control.status = 'claimed'
     and control.worker_host_id = v_worker_host_id and control.process_generation = v_host.current_process_generation
     and control.lease_token = p_lease_token and control.lease_expires_at > clock_timestamp()
   returning control.lease_expires_at into v_expires_at;
-  if not found then raise sqlstate 'PT409' using message = 'vm_cleanup_lease_conflict'; end if;
+  if not found then raise sqlstate 'PT409' using message = 'instance_cleanup_lease_conflict'; end if;
   return v_expires_at;
 end
 $function$;
 
-ALTER FUNCTION "private"."renew_assignment_vm_cleanup"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."renew_assignment_instance_cleanup"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.renew_assignment_vm_provision (
+CREATE OR REPLACE FUNCTION private.renew_assignment_instance_provision (
   p_operation_id          uuid,
   p_provision_lease_token uuid,
   p_lease_seconds         integer DEFAULT 300
@@ -8930,11 +9268,11 @@ begin
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
-  then raise sqlstate 'PT400' using message = 'invalid_vm_provision_renewal'; end if;
+  then raise sqlstate 'PT400' using message = 'invalid_instance_provision_renewal'; end if;
   v_worker_host_id := private.current_worker_host_id();
   select host.* into v_host from private.worker_hosts as host
   where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'vm_worker' then
+  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
     raise sqlstate 'PT403' using message = 'worker_host_not_active';
   end if;
   if v_host.course_id is distinct from (
@@ -8946,7 +9284,7 @@ begin
   end if;
   update private.assignment_generation_operations as operation
   set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
-  where operation.operation_id = p_operation_id and operation.operation_kind = 'provision_vm'
+  where operation.operation_id = p_operation_id and operation.operation_kind = 'provision_instance'
     and operation.status = 'claimed' and operation.worker_host_id = v_worker_host_id
     and operation.process_generation = v_host.current_process_generation
     and operation.lease_token = p_provision_lease_token
@@ -8957,7 +9295,7 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."renew_assignment_vm_provision"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."renew_assignment_instance_provision"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.renew_challenge_sessions (
   p_process_generation uuid,
@@ -9083,7 +9421,7 @@ begin
           and credential.revoked_at is null
       )
       or not exists (
-        select 1 from private.assignment_vm_instances as instance
+        select 1 from private.assignment_instances as instance
         where instance.instance_id = v_session.instance_id
           and instance.instance_incarnation = v_session.instance_incarnation
           and instance.state = 'ready'
@@ -9190,6 +9528,44 @@ BEGIN ATOMIC
   AS uid;
 END;
 
+CREATE OR REPLACE FUNCTION private.can_download_assignment_object (
+  p_bucket_id   text,
+  p_object_name text
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT COALESCE(((p_bucket_id = 'assignment-downloads'::text) AND (EXISTS ( SELECT 1
+            FROM ((((((private.assignment_generation_outputs output
+              JOIN private.assignment_generations generation
+                ON
+                (((generation.generation_id = output.generation_id) AND (generation.profile_id = output.profile_id) AND (generation.assignment_id = output.assignment_id) AND
+                (generation.course_id = output.course_id))))
+              JOIN private.assignment_generation_artifacts artifact
+                ON
+                (((artifact.generation_id = output.generation_id) AND (artifact.profile_id = output.profile_id) AND (artifact.assignment_id = output.assignment_id) AND
+                (artifact.course_id = output.course_id))))
+              JOIN private.assignments assignment
+                ON
+                (((assignment.id = output.assignment_id) AND (assignment.assignment_version_id = generation.assignment_version_id) AND (assignment.availability =
+                'enabled'::private.assignment_availability))))
+              JOIN public.courses course ON (((course.id = output.course_id) AND (course.status = 'published'::private.course_offering_status))))
+              JOIN private.auth_user_links auth_link ON (((auth_link.profile_id = output.profile_id) AND (auth_link.auth_user_id = private.request_auth_user_id()))))
+              JOIN public.course_memberships membership
+                ON
+                (((membership.course_id = output.course_id) AND (membership.profile_id = output.profile_id) AND (membership.role = 'learner'::private.course_membership_role) AND
+                (membership.status = 'active'::private.course_membership_status))))
+           WHERE
+             ((output.output_kind = 'download'::private.assignment_generation_output_kind) AND (output.object_ref = can_download_assignment_object.p_object_name) AND
+             (generation.slot = 'current'::private.assignment_generation_slot) AND (generation.status = 'ready'::private.assignment_generation_status))))), false)
+  AS "coalesce";
+END;
+
+ALTER FUNCTION "private"."can_download_assignment_object"(text, text) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.revoke_assignment_execution()
   RETURNS TRIGGER
   LANGUAGE plpgsql
@@ -9213,7 +9589,7 @@ begin
     set status = 'cancelled', cancelled_at = clock_timestamp(), terminal_reason = 'assignment membership revoked'
     where operation.generation_id in (select generation_id from cancelled)
       and operation.status in ('queued', 'claimed');
-    update private.assignment_vm_instances as instance
+    update private.assignment_instances as instance
     set state = 'cleanup_pending', failure_reason = 'assignment membership revoked'
     where instance.course_id = new.course_id and instance.profile_id = new.profile_id
       and instance.state in ('provisioning', 'ready', 'cleanup_pending');
@@ -9224,7 +9600,7 @@ $function$;
 
 ALTER FUNCTION "private"."revoke_assignment_execution"() OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.schedule_assignment_vm_cleanup()
+CREATE OR REPLACE FUNCTION private.schedule_assignment_instance_cleanup()
   RETURNS TRIGGER
   LANGUAGE plpgsql
   SECURITY DEFINER
@@ -9242,15 +9618,15 @@ begin
       least(new.expires_at, coalesce(v_effective_deadline, new.expires_at))
       - clock_timestamp()
     ))::integer);
-    perform private.ensure_assignment_vm_cleanup(new.instance_id, v_delay_seconds);
+    perform private.ensure_assignment_instance_cleanup(new.instance_id, v_delay_seconds);
   elsif new.state = 'cleanup_pending' and old.state is distinct from 'cleanup_pending' then
-    perform private.ensure_assignment_vm_cleanup(new.instance_id, 0);
+    perform private.ensure_assignment_instance_cleanup(new.instance_id, 0);
   end if;
   return new;
 end
 $function$;
 
-ALTER FUNCTION "private"."schedule_assignment_vm_cleanup"() OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."schedule_assignment_instance_cleanup"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.schedule_course_repository()
   RETURNS TRIGGER
@@ -9519,8 +9895,8 @@ declare
   v_queue text;
   v_id uuid;
 begin
-  if tg_table_name = 'assignment_vm_control_operations' then
-    v_queue := 'cleanup_vm';
+  if tg_table_name = 'assignment_instance_control_operations' then
+    v_queue := 'cleanup_instance';
     v_id := new.control_operation_id;
   else
     v_queue := new.operation_kind::text;
@@ -9553,6 +9929,7 @@ declare
   v_external_user_id text;
   v_username text;
   v_username_candidates text[];
+  v_display_name text;
   v_email text;
 begin
   perform pg_catalog.pg_advisory_xact_lock(
@@ -9581,6 +9958,28 @@ begin
   ));
   if v_provider_issuer = '' then
     raise invalid_parameter_value using message = 'identity_issuer_required';
+  end if;
+
+  select candidate
+  into v_display_name
+  from unnest(array[
+    v_identity.identity_data ->> 'name',
+    v_identity.identity_data ->> 'full_name',
+    v_identity.identity_data ->> 'preferred_username',
+    v_identity.identity_data ->> 'user_name',
+    v_identity.identity_data ->> 'login',
+    v_identity.identity_data ->> 'username'
+  ]) with ordinality as candidates(candidate, position)
+  where nullif(btrim(candidate), '') is not null
+    and char_length(btrim(candidate)) between 1 and 100
+  order by position
+  limit 1;
+
+  if v_display_name is not null then
+    update public.profiles
+    set display_name = btrim(v_display_name)
+    where id = v_profile_id
+      and display_name is distinct from btrim(v_display_name);
   end if;
 
   perform private.upsert_verified_identifier(
@@ -11085,11 +11484,11 @@ begin
   returning * into v_event;
 
   -- Preserve one durable cleanup delivery per incarnation while moving its
-  -- visibility to the earlier of the hard VM lifetime and extended deadline.
+  -- visibility to the earlier of the hard instance lifetime and extended deadline.
   for v_instance in
     select instance.instance_id, instance.expires_at,
       assignment.id as assignment_id, instance.profile_id
-    from private.assignment_vm_instances as instance
+    from private.assignment_instances as instance
     join private.assignments as assignment
       on assignment.id = instance.assignment_id
      and assignment.course_id = instance.course_id
@@ -11106,7 +11505,7 @@ begin
         )
       ) - clock_timestamp()
     ))::integer);
-    perform private.ensure_assignment_vm_cleanup(v_instance.instance_id, v_cleanup_delay);
+    perform private.ensure_assignment_instance_cleanup(v_instance.instance_id, v_cleanup_delay);
   end loop;
 
   return query
@@ -11225,6 +11624,67 @@ $function$;
 
 ALTER FUNCTION "public"."get_course_assignment_submission"(text, uuid) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION public.get_my_assignment_download (
+  p_assignment_id uuid,
+  p_output_id     uuid
+)
+  RETURNS TABLE (
+    output_id     uuid,
+    output_key    text,
+    download_name text,
+    media_type    text,
+    object_ref    text,
+    object_digest text,
+    size_bytes    bigint
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+begin
+  return query
+  select output.output_id,
+         output.output_key,
+         coalesce(output.download_name::text, output.output_key),
+         coalesce(output.media_type::text, 'application/octet-stream'),
+         output.object_ref,
+         output.object_digest,
+         output.size_bytes
+  from private.assignment_generation_outputs as output
+  join private.assignment_generations as generation
+    on generation.generation_id = output.generation_id
+  join private.assignment_generation_artifacts as artifact
+    on artifact.generation_id = output.generation_id
+  join private.assignments as assignment
+    on assignment.id = output.assignment_id
+   and assignment.assignment_version_id = generation.assignment_version_id
+   and assignment.availability = 'enabled'
+  join public.courses as course
+    on course.id = output.course_id
+   and course.status = 'published'
+  join public.course_memberships as membership
+    on membership.course_id = output.course_id
+   and membership.profile_id = v_profile_id
+   and membership.role = 'learner'
+   and membership.status = 'active'
+  where output.output_id = p_output_id
+    and output.assignment_id = p_assignment_id
+    and output.output_kind = 'download'
+    and output.profile_id = v_profile_id
+    and generation.slot = 'current'
+    and generation.status = 'ready';
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'assignment_output_not_found';
+  end if;
+end
+$function$;
+
+ALTER FUNCTION "public"."get_my_assignment_download"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION public.get_my_assignment_generation (
   p_assignment_id uuid
 )
@@ -11316,7 +11776,7 @@ CREATE OR REPLACE FUNCTION public.get_my_assignment_instance (
     assignment_id            uuid,
     assignment_key           text,
     assignment_version       text,
-    state                    private.assignment_vm_instance_state,
+    state                    private.assignment_instance_state,
     authorized_at            timestamp with time zone,
     provisioning_deadline_at timestamp with time zone,
     expires_at               timestamp with time zone,
@@ -11339,13 +11799,13 @@ begin
     version.assignment_version::text, instance.state, instance.authorized_at,
     instance.provisioning_deadline_at, instance.expires_at, instance.ready_at, instance.stopped_at,
     instance.connection_protocol, instance.connection_host, instance.connection_port
-  from private.assignment_vm_instances as instance
+  from private.assignment_instances as instance
   join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.course_id = instance.course_id
   join private.assignment_versions as version on version.id = assignment.assignment_version_id
   join public.course_memberships as membership on membership.course_id = instance.course_id
     and membership.profile_id = instance.profile_id and membership.role = 'learner' and membership.status = 'active'
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id;
-  if not found then raise sqlstate 'PT404' using message = 'vm_instance_not_found'; end if;
+  if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
 end
 $function$;
 
@@ -11355,9 +11815,12 @@ CREATE OR REPLACE FUNCTION public.get_my_assignment_outputs (
   p_assignment_id uuid
 )
   RETURNS TABLE (
+    generation_id    uuid,
     output_id        uuid,
     output_key       text,
     output_kind      private.assignment_generation_output_kind,
+    download_name    text,
+    media_type       text,
     object_digest    text,
     size_bytes       bigint,
     instruction_data jsonb
@@ -11376,11 +11839,24 @@ begin
     where assignment.id = p_assignment_id
   ) then raise sqlstate 'PT404' using message = 'assignment_not_found'; end if;
   return query
-  select output.output_id, output.output_key, output.output_kind,
+  select output.generation_id, output.output_id, output.output_key, output.output_kind,
+    case when output.output_kind = 'download'
+      then coalesce(output.download_name::text, output.output_key)
+    end,
+    case when output.output_kind = 'download'
+      then coalesce(output.media_type::text, 'application/octet-stream')
+    end,
     output.object_digest, output.size_bytes, output.instruction_data
   from private.assignment_generation_outputs as output
   join private.assignment_generations as generation on generation.generation_id = output.generation_id
   join private.assignment_generation_artifacts as artifact on artifact.generation_id = output.generation_id
+  join private.assignments as assignment
+    on assignment.id = output.assignment_id
+   and assignment.assignment_version_id = generation.assignment_version_id
+   and assignment.availability = 'enabled'
+  join public.courses as course
+    on course.id = output.course_id
+   and course.status = 'published'
   where output.profile_id = v_profile_id and output.assignment_id = p_assignment_id
     and generation.slot = 'current' and generation.status = 'ready'
   order by output.output_key;
@@ -11627,11 +12103,176 @@ $function$;
 
 ALTER FUNCTION "public"."get_my_assignment_submission"(uuid) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION public.get_my_assignment_workspace_status (
+  p_assignment_id uuid
+)
+  RETURNS TABLE (
+    assignment_id      uuid,
+    assignment_key     text,
+    assignment_version text,
+    has_instance       boolean,
+    workspace_state    public.assignment_workspace_state,
+    generation_id      uuid,
+    instance_id        uuid,
+    requested_at       timestamp with time zone,
+    failure_code       text,
+    support_reference  text
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid := private.current_profile_id();
+  v_assignment record;
+  v_generation private.assignment_generations%rowtype;
+  v_instance private.assignment_instances%rowtype;
+  v_build_status private.assignment_generation_operation_status;
+  v_provision_status private.assignment_generation_operation_status;
+  v_workspace_state public.assignment_workspace_state;
+  v_failure_code text;
+begin
+  select assignment.id,
+         assignment.assignment_key,
+         assignment.assignment_version_id,
+         version.assignment_version,
+         version.backend
+  into v_assignment
+  from public.courses as course
+  join private.assignments as assignment
+    on assignment.course_id = course.id
+   and assignment.availability = 'enabled'
+  join private.assignment_versions as version
+    on version.id = assignment.assignment_version_id
+   and version.assignment_definition_id = assignment.assignment_definition_id
+   and version.assignment_key = assignment.assignment_key
+   and version.backend in ('artifact', 'instance')
+  join public.course_memberships as membership
+    on membership.course_id = course.id
+   and membership.profile_id = v_actor_profile_id
+   and membership.role = 'learner'
+   and membership.status = 'active'
+  where assignment.id = p_assignment_id
+    and course.status = 'published';
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'assignment_not_found';
+  end if;
+
+  -- A pending replacement is what the learner is waiting for. Otherwise the
+  -- current usable generation wins over historical terminal attempts.
+  select generation.*
+  into v_generation
+  from private.assignment_generations as generation
+  where generation.profile_id = v_actor_profile_id
+    and generation.assignment_id = v_assignment.id
+    and generation.assignment_version_id = v_assignment.assignment_version_id
+    and generation.backend = v_assignment.backend
+  order by case generation.slot
+      when 'pending' then 0
+      when 'current' then 1
+      else 2
+    end,
+    generation.requested_at desc,
+    generation.generation_id desc
+  limit 1;
+
+  if not found then
+    return query select
+      v_assignment.id,
+      v_assignment.assignment_key::text,
+      v_assignment.assignment_version::text,
+      v_assignment.backend = 'instance',
+      'not_started'::public.assignment_workspace_state,
+      null::uuid,
+      null::uuid,
+      null::timestamptz,
+      null::text,
+      null::text;
+    return;
+  end if;
+
+  select operation.status
+  into v_build_status
+  from private.assignment_generation_operations as operation
+  where operation.generation_id = v_generation.generation_id
+    and operation.operation_kind = 'build_assignment_artifact';
+
+  if v_assignment.backend = 'artifact' then
+    if v_generation.status = 'ready' and v_generation.slot = 'current' then
+      v_workspace_state := 'ready';
+    elsif v_generation.status = 'failed' then
+      v_workspace_state := 'failed';
+      v_failure_code := 'artifact_build_failed';
+    elsif v_generation.status in ('cancelled', 'superseded') then
+      v_workspace_state := 'stopped';
+    else
+      v_workspace_state := 'building';
+    end if;
+  else
+    select instance.*
+    into v_instance
+    from private.assignment_instances as instance
+    where instance.generation_id = v_generation.generation_id;
+
+    select operation.status
+    into v_provision_status
+    from private.assignment_generation_operations as operation
+    where operation.generation_id = v_generation.generation_id
+      and operation.operation_kind = 'provision_instance';
+
+    if v_instance.state = 'ready' and v_instance.expires_at > statement_timestamp() then
+      v_workspace_state := 'ready';
+    elsif v_instance.state = 'cleanup_pending'
+      or (v_instance.state = 'ready' and v_instance.expires_at <= statement_timestamp())
+    then
+      v_workspace_state := 'stopping';
+    elsif v_instance.state = 'provisioning' or v_provision_status = 'claimed' then
+      v_workspace_state := 'provisioning';
+    elsif v_generation.status = 'failed' then
+      v_workspace_state := 'failed';
+      v_failure_code := case
+        when v_provision_status = 'failed' then 'instance_provision_failed'
+        when v_build_status = 'failed' then 'artifact_build_failed'
+        else 'workspace_failed'
+      end;
+    elsif v_generation.status in ('cancelled', 'superseded')
+      or v_instance.state = 'stopped'
+      or v_generation.status = 'ready'
+    then
+      v_workspace_state := 'stopped';
+    elsif v_provision_status = 'queued' or v_build_status = 'completed' then
+      v_workspace_state := 'waiting_for_capacity';
+    else
+      v_workspace_state := 'building';
+    end if;
+  end if;
+
+  return query select
+    v_assignment.id,
+    v_assignment.assignment_key::text,
+    v_assignment.assignment_version::text,
+    v_assignment.backend = 'instance',
+    v_workspace_state,
+    v_generation.generation_id,
+    v_instance.instance_id,
+    v_generation.requested_at,
+    v_failure_code,
+    case when v_workspace_state = 'failed'
+      then v_generation.generation_id::text
+      else null
+    end;
+end
+$function$;
+
+ALTER FUNCTION "public"."get_my_assignment_workspace_status"(uuid) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION public.get_my_challenge_connection_status()
   RETURNS TABLE (
     assignment_id            uuid,
     assignment_key           text,
-    vm_state                 private.assignment_vm_instance_state,
+    instance_state           private.assignment_instance_state,
     connection_host          text,
     connection_port          integer,
     challenge_enabled        boolean,
@@ -11680,7 +12321,7 @@ CREATE OR REPLACE FUNCTION public.get_my_challenge_connection_status()
     policy.max_output_bytes,
     latest.outcome,
     latest.updated_at
-  from private.assignment_vm_instances as instance
+  from private.assignment_instances as instance
   join private.assignments as assignment
     on assignment.id = instance.assignment_id
    and assignment.course_id = instance.course_id
@@ -11827,10 +12468,19 @@ CREATE OR REPLACE FUNCTION public.get_my_course_repository (
 declare
   v_profile_id uuid := private.current_profile_id();
   v_course_id uuid;
+  v_course_status private.course_offering_status;
+  v_repository_available boolean;
   v_repository private.course_repository_provisioning%rowtype;
 begin
-  select course.id
-  into v_course_id
+  select
+    course.id,
+    course.status,
+    exists (
+      select 1
+      from private.course_definition_external_groups as external_group
+      where external_group.course_definition_key = course.course_definition_key
+    )
+  into v_course_id, v_course_status, v_repository_available
   from public.courses as course
   join public.course_memberships as membership
     on membership.course_id = course.id
@@ -11853,7 +12503,10 @@ begin
   if not found then
     return jsonb_build_object(
       'offering_key', p_offering_key,
-      'state', 'not_requested'
+      'state', case
+        when v_course_status = 'published' and v_repository_available then 'not_requested'
+        else 'unavailable'
+      end
     );
   end if;
 
@@ -12540,7 +13193,7 @@ begin
     activity.occurred_at,
     activity.event_id <= coalesce(inbox.cleared_through_event_id, 0)
   from private.learner_activity_events as activity
-  join private.assignment_generations as generation
+  left join private.assignment_generations as generation
     on generation.generation_id = activity.generation_id
    and generation.profile_id = activity.profile_id
    and generation.assignment_id = activity.assignment_id
@@ -12572,7 +13225,7 @@ CREATE OR REPLACE FUNCTION public.list_my_assignment_instances (
     assignment_id            uuid,
     assignment_key           text,
     assignment_version       text,
-    state                    private.assignment_vm_instance_state,
+    state                    private.assignment_instance_state,
     authorized_at            timestamp with time zone,
     provisioning_deadline_at timestamp with time zone,
     expires_at               timestamp with time zone,
@@ -12601,7 +13254,7 @@ begin
     version.assignment_version::text, instance.state, instance.authorized_at,
     instance.provisioning_deadline_at, instance.expires_at, instance.ready_at, instance.stopped_at,
     instance.connection_protocol, instance.connection_host, instance.connection_port
-  from private.assignment_vm_instances as instance
+  from private.assignment_instances as instance
   join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.course_id = instance.course_id
   join private.assignment_versions as version on version.id = assignment.assignment_version_id
   where instance.profile_id = v_profile_id and instance.course_id = v_course_id
@@ -13113,10 +13766,10 @@ begin
     raise sqlstate 'PT409' using message = 'generation_already_pending';
   end if;
 
-  if v_backend = 'vm' then
+  if v_backend = 'instance' then
     perform pg_catalog.pg_advisory_xact_lock(
       pg_catalog.hashtextextended(
-        'pending-vm-generation:' || v_actor_profile_id::text,
+        'pending-instance-generation:' || v_actor_profile_id::text,
         0
       )
     );
@@ -13125,10 +13778,10 @@ begin
       select 1
       from private.assignment_generations as generation
       where generation.profile_id = v_actor_profile_id
-        and generation.backend = 'vm'
+        and generation.backend = 'instance'
         and generation.slot = 'pending'
     ) then
-      raise sqlstate 'PT409' using message = 'vm_generation_already_pending';
+      raise sqlstate 'PT409' using message = 'instance_generation_already_pending';
     end if;
   end if;
 
@@ -13173,7 +13826,7 @@ begin
   returning * into v_generation;
 
   -- Static assignments have no external work, so their candidate is
-  -- completed and promoted within this same transaction. Artifact and VM
+  -- completed and promoted within this same transaction. Artifact and instance
   -- candidates remain pending until the orchestration stage completes them.
   if v_backend = 'static' then
     if v_current_generation.generation_id is not null then
@@ -13217,11 +13870,11 @@ CREATE OR REPLACE FUNCTION public.request_assignment_instance_restart (
     control_operation_id        uuid,
     instance_id                 uuid,
     generation_id               uuid,
-    control_kind                private.assignment_vm_control_kind,
-    control_status              private.assignment_vm_control_status,
+    control_kind                private.assignment_instance_control_kind,
+    control_status              private.assignment_instance_control_status,
     successor_generation_id     uuid,
     successor_generation_status private.assignment_generation_status,
-    instance_state              private.assignment_vm_instance_state,
+    instance_state              private.assignment_instance_state,
     requested_at                timestamp with time zone,
     completed_at                timestamp with time zone
   )
@@ -13232,40 +13885,40 @@ CREATE OR REPLACE FUNCTION public.request_assignment_instance_restart (
 declare
   v_profile_id uuid;
   v_key private.assignment_idempotency_key;
-  v_instance private.assignment_vm_instances%rowtype;
+  v_instance private.assignment_instances%rowtype;
   v_generation private.assignment_generations%rowtype;
   v_state private.assignment_learner_states%rowtype;
-  v_control private.assignment_vm_control_operations%rowtype;
-  v_existing private.assignment_vm_control_operations%rowtype;
+  v_control private.assignment_instance_control_operations%rowtype;
+  v_existing private.assignment_instance_control_operations%rowtype;
   v_version text;
   v_successor_generation_id uuid;
   v_successor_key private.assignment_idempotency_key;
 begin
   perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
-  from private.assignment_vm_instances as target where target.instance_id = p_instance_id;
+  from private.assignment_instances as target where target.instance_id = p_instance_id;
   if p_instance_id is null or p_idempotency_key is null then
     raise sqlstate 'PT400' using message = 'instance_restart_request_required';
   end if;
   v_profile_id := private.current_profile_id();
   v_key := p_idempotency_key::private.assignment_idempotency_key;
-  select instance.* into v_instance from private.assignment_vm_instances as instance
+  select instance.* into v_instance from private.assignment_instances as instance
   join public.course_memberships as membership on membership.course_id = instance.course_id
     and membership.profile_id = instance.profile_id and membership.role = 'learner' and membership.status = 'active'
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
-  if not found then raise sqlstate 'PT404' using message = 'vm_instance_not_found'; end if;
-  select control.* into v_existing from private.assignment_vm_control_operations as control
+  if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
+  select control.* into v_existing from private.assignment_instance_control_operations as control
   where control.profile_id = v_profile_id and control.request_idempotency_key = v_key;
   if found then
     if v_existing.instance_id <> v_instance.instance_id or v_existing.control_kind <> 'restart' then
-      raise sqlstate 'PT409' using message = 'vm_control_idempotency_conflict';
+      raise sqlstate 'PT409' using message = 'instance_control_idempotency_conflict';
     end if;
-    return query select * from private.assignment_vm_control_result(v_existing.control_operation_id, v_profile_id);
+    return query select * from private.assignment_instance_control_result(v_existing.control_operation_id, v_profile_id);
     return;
   end if;
   select generation.* into v_generation from private.assignment_generations as generation
   where generation.generation_id = v_instance.generation_id for update;
   if not found or v_generation.status <> 'ready' or v_generation.slot <> 'current' then
-    raise sqlstate 'PT409' using message = 'vm_instance_not_current';
+    raise sqlstate 'PT409' using message = 'instance_instance_not_current';
   end if;
   select state.* into v_state from private.assignment_learner_states as state
   where state.profile_id = v_profile_id and state.assignment_id = v_instance.assignment_id
@@ -13274,11 +13927,11 @@ begin
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
   end if;
   if v_instance.state = 'cleanup_pending' then
-    raise sqlstate 'PT409' using message = 'vm_cleanup_pending';
+    raise sqlstate 'PT409' using message = 'instance_cleanup_pending';
   end if;
   if exists (select 1 from private.assignment_generations as generation
-    where generation.profile_id = v_profile_id and generation.backend = 'vm' and generation.slot = 'pending') then
-    raise sqlstate 'PT409' using message = 'vm_generation_already_pending';
+    where generation.profile_id = v_profile_id and generation.backend = 'instance' and generation.slot = 'pending') then
+    raise sqlstate 'PT409' using message = 'instance_generation_already_pending';
   end if;
   select version.assignment_version::text into v_version from private.assignment_versions as version
   where version.id = v_generation.assignment_version_id;
@@ -13286,7 +13939,7 @@ begin
   select successor.generation_id into v_successor_generation_id
   from public.request_assignment_generation(v_instance.assignment_id, v_version, v_successor_key::text) as successor;
   if v_instance.state = 'stopped' then
-    insert into private.assignment_vm_control_operations (
+    insert into private.assignment_instance_control_operations (
       generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
       control_kind, status, successor_generation_id, request_idempotency_key, completed_at
     ) values (
@@ -13295,15 +13948,15 @@ begin
       v_successor_generation_id, v_key, clock_timestamp()
     ) returning * into v_control;
   else
-    for v_existing in select control.* from private.assignment_vm_control_operations as control
+    for v_existing in select control.* from private.assignment_instance_control_operations as control
       where control.instance_id = v_instance.instance_id and control.instance_incarnation = v_instance.instance_incarnation
         and control.status in ('queued', 'claimed') for update
     loop
-      update private.assignment_vm_control_operations as control
+      update private.assignment_instance_control_operations as control
       set status = 'cancelled', cancelled_at = clock_timestamp(), terminal_reason = 'superseded by restart request'
       where control.control_operation_id = v_existing.control_operation_id;
     end loop;
-    insert into private.assignment_vm_control_operations (
+    insert into private.assignment_instance_control_operations (
       generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
       control_kind, status, successor_generation_id, request_idempotency_key
     ) values (
@@ -13311,11 +13964,11 @@ begin
       v_instance.instance_id, v_instance.instance_incarnation, 'restart', 'queued',
       v_successor_generation_id, v_key
     ) returning * into v_control;
-    update private.assignment_vm_instances as instance set state = 'cleanup_pending'
+    update private.assignment_instances as instance set state = 'cleanup_pending'
     where instance.instance_id = v_instance.instance_id;
-    perform private.emit_assignment_vm_cleanup(v_control.control_operation_id, 0);
+    perform private.emit_assignment_instance_cleanup(v_control.control_operation_id, 0);
   end if;
-  return query select * from private.assignment_vm_control_result(v_control.control_operation_id, v_profile_id);
+  return query select * from private.assignment_instance_control_result(v_control.control_operation_id, v_profile_id);
 end
 $function$;
 
@@ -13329,11 +13982,11 @@ CREATE OR REPLACE FUNCTION public.request_assignment_instance_stop (
     control_operation_id        uuid,
     instance_id                 uuid,
     generation_id               uuid,
-    control_kind                private.assignment_vm_control_kind,
-    control_status              private.assignment_vm_control_status,
+    control_kind                private.assignment_instance_control_kind,
+    control_status              private.assignment_instance_control_status,
     successor_generation_id     uuid,
     successor_generation_status private.assignment_generation_status,
-    instance_state              private.assignment_vm_instance_state,
+    instance_state              private.assignment_instance_state,
     requested_at                timestamp with time zone,
     completed_at                timestamp with time zone
   )
@@ -13344,39 +13997,39 @@ CREATE OR REPLACE FUNCTION public.request_assignment_instance_stop (
 declare
   v_profile_id uuid;
   v_key private.assignment_idempotency_key;
-  v_instance private.assignment_vm_instances%rowtype;
-  v_control private.assignment_vm_control_operations%rowtype;
-  v_existing private.assignment_vm_control_operations%rowtype;
+  v_instance private.assignment_instances%rowtype;
+  v_control private.assignment_instance_control_operations%rowtype;
+  v_existing private.assignment_instance_control_operations%rowtype;
   v_pending_generation_id uuid;
 begin
   perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
-  from private.assignment_vm_instances as target where target.instance_id = p_instance_id;
+  from private.assignment_instances as target where target.instance_id = p_instance_id;
   if p_instance_id is null or p_idempotency_key is null then
     raise sqlstate 'PT400' using message = 'instance_stop_request_required';
   end if;
   v_profile_id := private.current_profile_id();
   v_key := p_idempotency_key::private.assignment_idempotency_key;
-  select instance.* into v_instance from private.assignment_vm_instances as instance
+  select instance.* into v_instance from private.assignment_instances as instance
   join public.course_memberships as membership on membership.course_id = instance.course_id
     and membership.profile_id = instance.profile_id and membership.role = 'learner' and membership.status = 'active'
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
-  if not found then raise sqlstate 'PT404' using message = 'vm_instance_not_found'; end if;
-  select control.* into v_existing from private.assignment_vm_control_operations as control
+  if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
+  select control.* into v_existing from private.assignment_instance_control_operations as control
   where control.profile_id = v_profile_id and control.request_idempotency_key = v_key;
   if found then
     if v_existing.instance_id <> v_instance.instance_id or v_existing.control_kind <> 'stop' then
-      raise sqlstate 'PT409' using message = 'vm_control_idempotency_conflict';
+      raise sqlstate 'PT409' using message = 'instance_control_idempotency_conflict';
     end if;
-    return query select * from private.assignment_vm_control_result(v_existing.control_operation_id, v_profile_id);
+    return query select * from private.assignment_instance_control_result(v_existing.control_operation_id, v_profile_id);
     return;
   end if;
   for v_pending_generation_id in select generation.generation_id from private.assignment_generations as generation
     where generation.profile_id = v_profile_id and generation.assignment_id = v_instance.assignment_id
-      and generation.course_id = v_instance.course_id and generation.backend = 'vm'
+      and generation.course_id = v_instance.course_id and generation.backend = 'instance'
       and generation.slot = 'pending' for update
-  loop perform private.cancel_assignment_vm_generation(v_pending_generation_id, 'stop requested'); end loop;
+  loop perform private.cancel_assignment_instance_generation(v_pending_generation_id, 'stop requested'); end loop;
   if v_instance.state = 'stopped' then
-    insert into private.assignment_vm_control_operations (
+    insert into private.assignment_instance_control_operations (
       generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
       control_kind, status, request_idempotency_key, completed_at
     ) values (
@@ -13384,30 +14037,30 @@ begin
       v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'completed', v_key, clock_timestamp()
     ) returning * into v_control;
   else
-    for v_existing in select control.* from private.assignment_vm_control_operations as control
+    for v_existing in select control.* from private.assignment_instance_control_operations as control
       where control.instance_id = v_instance.instance_id and control.instance_incarnation = v_instance.instance_incarnation
         and control.status in ('queued', 'claimed') for update
     loop
       if v_existing.successor_generation_id is not null then
-        perform private.cancel_assignment_vm_generation(v_existing.successor_generation_id, 'superseded by stop request');
+        perform private.cancel_assignment_instance_generation(v_existing.successor_generation_id, 'superseded by stop request');
       end if;
-      update private.assignment_vm_control_operations as control
+      update private.assignment_instance_control_operations as control
       set status = 'cancelled', cancelled_at = clock_timestamp(), terminal_reason = 'superseded by stop request'
       where control.control_operation_id = v_existing.control_operation_id;
     end loop;
-    insert into private.assignment_vm_control_operations (
+    insert into private.assignment_instance_control_operations (
       generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
       control_kind, status, request_idempotency_key
     ) values (
       v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
       v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'queued', v_key
     ) returning * into v_control;
-    update private.assignment_vm_instances as instance
+    update private.assignment_instances as instance
     set state = 'cleanup_pending'
     where instance.instance_id = v_instance.instance_id;
-    perform private.emit_assignment_vm_cleanup(v_control.control_operation_id, 0);
+    perform private.emit_assignment_instance_cleanup(v_control.control_operation_id, 0);
   end if;
-  return query select * from private.assignment_vm_control_result(v_control.control_operation_id, v_profile_id);
+  return query select * from private.assignment_instance_control_result(v_control.control_operation_id, v_profile_id);
 end
 $function$;
 
@@ -14884,6 +15537,77 @@ ALTER TABLE "private"."assignment_ingress_accounting"
   ADD CONSTRAINT "assignment_ingress_accounting_policy_fkey" FOREIGN KEY (assignment_id, applied_revision) REFERENCES private.assignment_ingress_policies(assignment_id, revision)
     ON DELETE RESTRICT;
 
+ALTER TABLE "private"."assignment_instance_capacity"
+  ADD CONSTRAINT "assignment_instance_capacity_global_limit_check" CHECK ((((global_resource_limit)::integer >= 1) AND ((global_resource_limit)::integer <= 1000)));
+
+ALTER TABLE "private"."assignment_instance_capacity"
+  ADD CONSTRAINT "assignment_instance_capacity_lifetime_check"
+    CHECK
+    ((((max_lifetime_seconds)::integer >= 60) AND ((max_lifetime_seconds)::integer <= 7200) AND ((max_absolute_lifetime_seconds)::integer >= 60) AND
+    ((max_absolute_lifetime_seconds)::integer <= 7200) AND ((max_lifetime_seconds)::integer <= (max_absolute_lifetime_seconds)::integer)));
+
+ALTER TABLE "private"."assignment_instance_capacity"
+  ADD CONSTRAINT "assignment_instance_capacity_provisioning_limit_check"
+    CHECK
+    ((((max_concurrent_provisioning)::integer >= 1) AND ((max_concurrent_provisioning)::integer <= 20) AND ((max_concurrent_provisioning)::integer <=
+    (global_resource_limit)::integer)));
+
+ALTER TABLE "private"."assignment_instance_capacity"
+  ADD CONSTRAINT "assignment_instance_capacity_provisioning_timeout_check"
+    CHECK ((((provisioning_timeout_seconds)::integer >= 30) AND ((provisioning_timeout_seconds)::integer <= 900)));
+
+ALTER TABLE "private"."assignment_instance_control_operations"
+  ADD CONSTRAINT "assignment_instance_control_lifecycle_check"
+    CHECK
+    ((((status = 'queued'::private.assignment_instance_control_status) AND (worker_host_id IS NULL) AND (process_generation IS NULL) AND (lease_token IS NULL) AND (lease_expires_at
+    IS NULL) AND (claimed_at IS NULL) AND (completed_at IS NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR
+    ((status = 'claimed'::private.assignment_instance_control_status) AND (worker_host_id IS NOT NULL) AND (process_generation IS NOT NULL) AND (lease_token IS
+    NOT NULL) AND (lease_expires_at IS NOT NULL) AND (claimed_at IS
+    NOT NULL) AND (completed_at IS NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR
+    ((status = 'completed'::private.assignment_instance_control_status) AND (completed_at IS
+    NOT NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR ((status = 'cancelled'::private.assignment_instance_control_status) AND (cancelled_at IS
+    NOT NULL) AND (completed_at IS NULL) AND (terminal_reason IS NOT NULL))));
+
+ALTER TABLE "private"."assignment_instance_control_operations"
+  ADD CONSTRAINT "assignment_instance_control_request_unique" UNIQUE (profile_id, request_idempotency_key);
+
+ALTER TABLE "private"."assignment_instance_control_operations"
+  ADD CONSTRAINT "assignment_instance_control_successor_generation_fkey" FOREIGN KEY (successor_generation_id) REFERENCES private.assignment_generations(generation_id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."assignment_instance_control_operations"
+  ADD CONSTRAINT "assignment_instance_control_successor_kind_check"
+    CHECK
+    ((((control_kind = 'stop'::private.assignment_instance_control_kind) AND (successor_generation_id IS NULL)) OR ((control_kind =
+    'restart'::private.assignment_instance_control_kind) AND (successor_generation_id IS NOT NULL))));
+
+ALTER TABLE "private"."assignment_instances"
+  ADD CONSTRAINT "assignment_instances_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id)
+    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."assignment_instance_control_operations"
+  ADD CONSTRAINT "assignment_instance_control_instance_fkey" FOREIGN KEY (instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id)
+    REFERENCES private.assignment_instances(instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."assignment_instances"
+  ADD CONSTRAINT "assignment_instances_lifecycle_check"
+    CHECK
+    ((((state = 'provisioning'::private.assignment_instance_state) AND (provider_instance_ref IS NULL) AND (connection_protocol IS NULL) AND (connection_host IS NULL) AND
+    (connection_port IS NULL) AND (ready_at IS NULL) AND (stopped_at IS NULL)) OR ((state = 'ready'::private.assignment_instance_state) AND (provider_instance_ref IS
+    NOT NULL) AND (ready_at IS
+    NOT NULL) AND (stopped_at IS NULL)) OR ((state = 'cleanup_pending'::private.assignment_instance_state) AND (stopped_at IS NULL)) OR
+    ((state = 'stopped'::private.assignment_instance_state) AND (stopped_at IS NOT NULL))));
+
+ALTER TABLE "private"."assignment_instances"
+  ADD CONSTRAINT "assignment_instances_operation_fkey" FOREIGN KEY (operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind)
+    REFERENCES private.assignment_generation_operations(operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."assignment_instances"
+  ADD CONSTRAINT "assignment_instances_operation_kind_check" CHECK ((operation_kind = 'provision_instance'::private.assignment_generation_operation_kind));
+
+ALTER TABLE "private"."assignment_instances"
+  ADD CONSTRAINT "assignment_instances_operation_unique" UNIQUE (operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind);
+
 ALTER TABLE "private"."assignment_generations"
   ADD CONSTRAINT "assignment_generations_state_fkey" FOREIGN KEY (profile_id, assignment_id, course_id)
     REFERENCES private.assignment_learner_states(profile_id, assignment_id, course_id) ON DELETE RESTRICT;
@@ -14986,75 +15710,6 @@ ALTER TABLE "private"."assignment_version_subparts"
   ADD CONSTRAINT "assignment_version_subparts_version_fkey" FOREIGN KEY (assignment_version_id, assignment_definition_id, assignment_key)
     REFERENCES private.assignment_versions(id, assignment_definition_id, assignment_key) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."assignment_vm_capacity"
-  ADD CONSTRAINT "assignment_vm_capacity_global_limit_check" CHECK ((((global_resource_limit)::integer >= 1) AND ((global_resource_limit)::integer <= 1000)));
-
-ALTER TABLE "private"."assignment_vm_capacity"
-  ADD CONSTRAINT "assignment_vm_capacity_lifetime_check"
-    CHECK
-    ((((max_lifetime_seconds)::integer >= 60) AND ((max_lifetime_seconds)::integer <= 7200) AND ((max_absolute_lifetime_seconds)::integer >= 60) AND
-    ((max_absolute_lifetime_seconds)::integer <= 7200) AND ((max_lifetime_seconds)::integer <= (max_absolute_lifetime_seconds)::integer)));
-
-ALTER TABLE "private"."assignment_vm_capacity"
-  ADD CONSTRAINT "assignment_vm_capacity_provisioning_limit_check"
-    CHECK
-    ((((max_concurrent_provisioning)::integer >= 1) AND ((max_concurrent_provisioning)::integer <= 20) AND ((max_concurrent_provisioning)::integer <=
-    (global_resource_limit)::integer)));
-
-ALTER TABLE "private"."assignment_vm_capacity"
-  ADD CONSTRAINT "assignment_vm_capacity_provisioning_timeout_check" CHECK ((((provisioning_timeout_seconds)::integer >= 30) AND ((provisioning_timeout_seconds)::integer <= 900)));
-
-ALTER TABLE "private"."assignment_vm_control_operations"
-  ADD CONSTRAINT "assignment_vm_control_lifecycle_check"
-    CHECK
-    ((((status = 'queued'::private.assignment_vm_control_status) AND (worker_host_id IS NULL) AND (process_generation IS NULL) AND (lease_token IS NULL) AND (lease_expires_at IS
-    NULL) AND (claimed_at IS NULL) AND (completed_at IS NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR
-    ((status = 'claimed'::private.assignment_vm_control_status) AND (worker_host_id IS NOT NULL) AND (process_generation IS NOT NULL) AND (lease_token IS
-    NOT NULL) AND (lease_expires_at IS NOT NULL) AND (claimed_at IS
-    NOT NULL) AND (completed_at IS NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR
-    ((status = 'completed'::private.assignment_vm_control_status) AND (completed_at IS
-    NOT NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR ((status = 'cancelled'::private.assignment_vm_control_status) AND (cancelled_at IS
-    NOT NULL) AND (completed_at IS NULL) AND (terminal_reason IS NOT NULL))));
-
-ALTER TABLE "private"."assignment_vm_control_operations"
-  ADD CONSTRAINT "assignment_vm_control_request_unique" UNIQUE (profile_id, request_idempotency_key);
-
-ALTER TABLE "private"."assignment_vm_control_operations"
-  ADD CONSTRAINT "assignment_vm_control_successor_generation_fkey" FOREIGN KEY (successor_generation_id) REFERENCES private.assignment_generations(generation_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."assignment_vm_control_operations"
-  ADD CONSTRAINT "assignment_vm_control_successor_kind_check"
-    CHECK
-    ((((control_kind = 'stop'::private.assignment_vm_control_kind) AND (successor_generation_id IS NULL)) OR ((control_kind = 'restart'::private.assignment_vm_control_kind) AND
-    (successor_generation_id IS NOT NULL))));
-
-ALTER TABLE "private"."assignment_vm_instances"
-  ADD CONSTRAINT "assignment_vm_instances_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."assignment_vm_control_operations"
-  ADD CONSTRAINT "assignment_vm_control_instance_fkey" FOREIGN KEY (instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_vm_instances(instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."assignment_vm_instances"
-  ADD CONSTRAINT "assignment_vm_instances_lifecycle_check"
-    CHECK
-    ((((state = 'provisioning'::private.assignment_vm_instance_state) AND (provider_instance_ref IS NULL) AND (connection_protocol IS NULL) AND (connection_host IS NULL) AND
-    (connection_port IS NULL) AND (ready_at IS NULL) AND (stopped_at IS NULL)) OR ((state = 'ready'::private.assignment_vm_instance_state) AND (provider_instance_ref IS
-    NOT NULL) AND (ready_at IS
-    NOT NULL) AND (stopped_at IS NULL)) OR ((state = 'cleanup_pending'::private.assignment_vm_instance_state) AND (stopped_at IS NULL)) OR
-    ((state = 'stopped'::private.assignment_vm_instance_state) AND (stopped_at IS NOT NULL))));
-
-ALTER TABLE "private"."assignment_vm_instances"
-  ADD CONSTRAINT "assignment_vm_instances_operation_fkey" FOREIGN KEY (operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind)
-    REFERENCES private.assignment_generation_operations(operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."assignment_vm_instances"
-  ADD CONSTRAINT "assignment_vm_instances_operation_kind_check" CHECK ((operation_kind = 'provision_vm'::private.assignment_generation_operation_kind));
-
-ALTER TABLE "private"."assignment_vm_instances"
-  ADD CONSTRAINT "assignment_vm_instances_operation_unique" UNIQUE (operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind);
-
 ALTER TABLE "private"."assignments"
   ADD CONSTRAINT "assignments_course_key_unique" UNIQUE (course_id, assignment_key);
 
@@ -15116,7 +15771,7 @@ ALTER TABLE "private"."challenge_ingress_sessions"
 
 ALTER TABLE "private"."challenge_ingress_sessions"
   ADD CONSTRAINT "challenge_ingress_sessions_instance_fkey" FOREIGN KEY (instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_vm_instances(instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+    REFERENCES private.assignment_instances(instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."challenge_ingress_sessions"
   ADD CONSTRAINT "challenge_ingress_sessions_lifecycle_check"
@@ -15280,8 +15935,26 @@ ALTER TABLE "private"."ingress_allowed_worker_endpoints"
   ADD CONSTRAINT "ingress_allowed_worker_endpoints_ingress_host_id_fkey" FOREIGN KEY (ingress_host_id) REFERENCES private.ingress_hosts(ingress_host_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."learner_activity_events"
+  ADD CONSTRAINT "learner_activity_events_course_membership_event_fkey" FOREIGN KEY (course_membership_event_id, profile_id, course_id)
+    REFERENCES private.course_membership_events(id, profile_id, course_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."learner_activity_events"
   ADD CONSTRAINT "learner_activity_events_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id)
     REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."learner_activity_events"
+  ADD CONSTRAINT "learner_activity_events_repository_fkey" FOREIGN KEY (course_id, repository_profile_id) REFERENCES private.course_repository_provisioning(course_id, profile_id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."learner_activity_events"
+  ADD CONSTRAINT "learner_activity_events_target_check"
+    CHECK ((((event_kind = ANY (ARRAY['artifact_ready'::private.learner_activity_kind, 'instance_ready'::private.learner_activity_kind])) AND (assignment_id IS
+    NOT NULL) AND (generation_id IS
+    NOT NULL) AND (repository_profile_id IS NULL) AND (course_membership_event_id IS NULL)) OR
+    ((event_kind = 'repository_ready'::private.learner_activity_kind) AND (assignment_id IS NULL) AND (generation_id IS NULL) AND (repository_profile_id IS
+    NOT NULL) AND (repository_profile_id = profile_id) AND (course_membership_event_id IS NULL)) OR
+    ((event_kind = 'course_access_granted'::private.learner_activity_kind) AND (assignment_id IS NULL) AND (generation_id IS NULL) AND (repository_profile_id IS NULL) AND
+    (course_membership_event_id IS NOT NULL))));
 
 ALTER TABLE "private"."learner_activity_inbox_states"
   ADD CONSTRAINT "learner_activity_inbox_states_cursor_fkey" FOREIGN KEY (profile_id, cleared_through_event_id) REFERENCES private.learner_activity_events(profile_id, event_id)
@@ -15299,16 +15972,16 @@ ALTER TABLE "private"."worker_assignment_support"
 
 ALTER TABLE "private"."worker_hosts"
   ADD CONSTRAINT "worker_hosts_offering_scope_check"
-    CHECK (((worker_kind = 'vm_worker'::private.worker_kind) OR ((worker_kind = 'artifact_builder'::private.worker_kind) AND (course_id IS NULL))));
+    CHECK (((worker_kind = 'instance_worker'::private.worker_kind) OR ((worker_kind = 'artifact_builder'::private.worker_kind) AND (course_id IS NULL))));
 
 ALTER TABLE "private"."assignment_generation_operations"
   ADD CONSTRAINT "assignment_generation_operations_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."assignment_vm_control_operations"
-  ADD CONSTRAINT "assignment_vm_control_operations_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+ALTER TABLE "private"."assignment_instance_control_operations"
+  ADD CONSTRAINT "assignment_instance_control_operations_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."assignment_vm_instances"
-  ADD CONSTRAINT "assignment_vm_instances_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+ALTER TABLE "private"."assignment_instances"
+  ADD CONSTRAINT "assignment_instances_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."challenge_ingress_sessions"
   ADD CONSTRAINT "challenge_ingress_sessions_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
@@ -15527,6 +16200,9 @@ CREATE INDEX assignment_generation_operations_claim_idx ON private.assignment_ge
 
 CREATE INDEX assignment_generation_operations_worker_idx ON private.assignment_generation_operations USING btree (worker_host_id, status, lease_expires_at);
 
+CREATE UNIQUE INDEX assignment_generation_outputs_download_object_ref_key ON private.assignment_generation_outputs USING btree (object_ref)
+  WHERE (output_kind = 'download'::private.assignment_generation_output_kind);
+
 CREATE INDEX assignment_generations_assignment_profile_idx ON private.assignment_generations USING btree (assignment_id, profile_id, created_at DESC);
 
 CREATE INDEX assignment_generations_course_profile_idx ON private.assignment_generations USING btree (course_id, profile_id, created_at DESC);
@@ -15534,14 +16210,14 @@ CREATE INDEX assignment_generations_course_profile_idx ON private.assignment_gen
 CREATE UNIQUE INDEX assignment_generations_current_uidx ON private.assignment_generations USING btree (profile_id, assignment_id)
   WHERE (slot = 'current'::private.assignment_generation_slot);
 
+CREATE INDEX assignment_generations_pending_instance_profile_idx ON private.assignment_generations USING btree (profile_id, created_at DESC)
+  WHERE ((backend = 'instance'::private.assignment_backend) AND (slot = 'pending'::private.assignment_generation_slot));
+
+CREATE UNIQUE INDEX assignment_generations_pending_instance_profile_uidx ON private.assignment_generations USING btree (profile_id)
+  WHERE ((backend = 'instance'::private.assignment_backend) AND (slot = 'pending'::private.assignment_generation_slot));
+
 CREATE UNIQUE INDEX assignment_generations_pending_uidx ON private.assignment_generations USING btree (profile_id, assignment_id)
   WHERE (slot = 'pending'::private.assignment_generation_slot);
-
-CREATE INDEX assignment_generations_pending_vm_profile_idx ON private.assignment_generations USING btree (profile_id, created_at DESC)
-  WHERE ((backend = 'vm'::private.assignment_backend) AND (slot = 'pending'::private.assignment_generation_slot));
-
-CREATE UNIQUE INDEX assignment_generations_pending_vm_profile_uidx ON private.assignment_generations USING btree (profile_id)
-  WHERE ((backend = 'vm'::private.assignment_backend) AND (slot = 'pending'::private.assignment_generation_slot));
 
 CREATE UNIQUE INDEX assignment_grading_events_award_uidx ON private.assignment_grading_events USING btree (profile_id, assignment_id, subpart_key)
   WHERE (event_kind = 'award'::private.assignment_grading_event_kind);
@@ -15572,6 +16248,23 @@ CREATE INDEX assignment_group_deadline_events_target_idx ON private.assignment_g
 CREATE INDEX assignment_group_extensions_profile_idx ON private.assignment_group_learner_extensions USING btree (course_id, profile_id, assignment_group_id);
 
 CREATE INDEX assignment_groups_course_idx ON private.assignment_groups USING btree (course_id, group_key);
+
+CREATE INDEX assignment_instance_control_instance_idx ON private.assignment_instance_control_operations USING btree (instance_id, instance_incarnation, requested_at DESC);
+
+CREATE UNIQUE INDEX assignment_instance_control_open_instance_uidx ON private.assignment_instance_control_operations USING btree (instance_id, instance_incarnation)
+  WHERE (status = ANY (ARRAY['queued'::private.assignment_instance_control_status, 'claimed'::private.assignment_instance_control_status]));
+
+CREATE INDEX assignment_instance_control_worker_idx ON private.assignment_instance_control_operations USING btree (worker_host_id, status, lease_expires_at);
+
+CREATE INDEX assignment_instances_generation_idx ON private.assignment_instances USING btree (generation_id, created_at DESC);
+
+CREATE UNIQUE INDEX assignment_instances_open_profile_uidx ON private.assignment_instances USING btree (profile_id)
+  WHERE (state = ANY (ARRAY['provisioning'::private.assignment_instance_state, 'ready'::private.assignment_instance_state, 'cleanup_pending'::private.assignment_instance_state]));
+
+CREATE UNIQUE INDEX assignment_instances_provider_ref_uidx ON private.assignment_instances USING btree (provider_instance_ref)
+  WHERE (provider_instance_ref IS NOT NULL);
+
+CREATE INDEX assignment_instances_worker_state_idx ON private.assignment_instances USING btree (worker_host_id, state, expires_at);
 
 CREATE INDEX assignment_learner_states_course_profile_idx ON private.assignment_learner_states USING btree (course_id, profile_id, assignment_id);
 
@@ -15620,25 +16313,6 @@ ALTER TABLE "private"."assignment_subpart_progress"
 ALTER TABLE "private"."assignment_verifiers"
   ADD CONSTRAINT "assignment_verifiers_subpart_fkey" FOREIGN KEY (subpart_id, assignment_version_id, assignment_definition_id, assignment_key, subpart_key)
     REFERENCES private.assignment_version_subparts(id, assignment_version_id, assignment_definition_id, assignment_key, subpart_key) ON DELETE RESTRICT;
-
-CREATE INDEX assignment_vm_control_instance_idx ON private.assignment_vm_control_operations USING btree (instance_id, instance_incarnation, requested_at DESC);
-
-CREATE UNIQUE INDEX assignment_vm_control_open_instance_uidx ON private.assignment_vm_control_operations USING btree (instance_id, instance_incarnation)
-  WHERE (status = ANY (ARRAY['queued'::private.assignment_vm_control_status, 'claimed'::private.assignment_vm_control_status]));
-
-CREATE INDEX assignment_vm_control_worker_idx ON private.assignment_vm_control_operations USING btree (worker_host_id, status, lease_expires_at);
-
-CREATE INDEX assignment_vm_instances_generation_idx ON private.assignment_vm_instances USING btree (generation_id, created_at DESC);
-
-CREATE UNIQUE INDEX assignment_vm_instances_open_profile_uidx ON private.assignment_vm_instances USING btree (profile_id)
-  WHERE
-    (state = ANY (ARRAY['provisioning'::private.assignment_vm_instance_state, 'ready'::private.assignment_vm_instance_state,
-    'cleanup_pending'::private.assignment_vm_instance_state]));
-
-CREATE UNIQUE INDEX assignment_vm_instances_provider_ref_uidx ON private.assignment_vm_instances USING btree (provider_instance_ref)
-  WHERE (provider_instance_ref IS NOT NULL);
-
-CREATE INDEX assignment_vm_instances_worker_state_idx ON private.assignment_vm_instances USING btree (worker_host_id, state, expires_at);
 
 CREATE INDEX assignments_course_group_idx ON private.assignments USING btree (course_id, assignment_group_id, assignment_key);
 
@@ -15697,6 +16371,9 @@ CREATE UNIQUE INDEX external_course_access_work_uidx ON private.external_course_
 
 CREATE UNIQUE INDEX external_platform_webhook_work_uidx ON private.external_platform_webhook_events USING btree (work_message_id);
 
+CREATE UNIQUE INDEX learner_activity_events_repository_key ON private.learner_activity_events USING btree (course_id, repository_profile_id)
+  WHERE (repository_profile_id IS NOT NULL);
+
 CREATE UNIQUE INDEX profile_identifiers_active_external_user_uidx ON private.profile_identifiers USING btree (profile_id, issuer, scheme_version)
   WHERE ((kind = 'external_user_id'::private.profile_identifier_kind) AND (revoked_at IS NULL));
 
@@ -15715,7 +16392,7 @@ CREATE INDEX profile_identifiers_source_auth_user_idx ON private.profile_identif
 CREATE INDEX worker_assignment_support_backend_idx ON private.worker_assignment_support USING btree (assignment_backend, worker_host_id);
 
 CREATE INDEX worker_hosts_course_status_idx ON private.worker_hosts USING btree (course_id, status, worker_host_id)
-  WHERE (worker_kind = 'vm_worker'::private.worker_kind);
+  WHERE (worker_kind = 'instance_worker'::private.worker_kind);
 
 CREATE INDEX worker_hosts_status_idx ON private.worker_hosts USING btree (status, worker_host_id);
 
@@ -15778,7 +16455,7 @@ CREATE TRIGGER assignment_generations_record_ready_activity
   FOR EACH ROW
   WHEN
     (((old.status = 'pending'::private.assignment_generation_status) AND (new.status = 'ready'::private.assignment_generation_status) AND (new.backend = ANY
-    (ARRAY['artifact'::private.assignment_backend, 'vm'::private.assignment_backend]))))
+    (ARRAY['artifact'::private.assignment_backend, 'instance'::private.assignment_backend]))))
   EXECUTE FUNCTION private.record_ready_assignment_activity();
 
 CREATE TRIGGER assignment_grading_events_reject_mutation
@@ -15810,6 +16487,26 @@ CREATE TRIGGER assignment_ingress_policies_reject_mutation
   BEFORE DELETE OR UPDATE ON private.assignment_ingress_policies
   FOR EACH ROW
   EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER assignment_controls_sync_delivery
+  AFTER UPDATE OF status, lease_expires_at ON private.assignment_instance_control_operations
+  FOR EACH ROW
+  EXECUTE FUNCTION private.sync_assignment_queue_delivery();
+
+CREATE TRIGGER assignment_instance_control_operations_set_updated_at
+  BEFORE UPDATE ON private.assignment_instance_control_operations
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER assignment_instances_schedule_cleanup
+  AFTER UPDATE OF state ON private.assignment_instances
+  FOR EACH ROW
+  EXECUTE FUNCTION private.schedule_assignment_instance_cleanup();
+
+CREATE TRIGGER assignment_instances_set_updated_at
+  BEFORE UPDATE ON private.assignment_instances
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
 
 CREATE TRIGGER assignment_learner_states_close_completed_execution
   AFTER UPDATE OF generation_locked_at ON private.assignment_learner_states
@@ -15851,26 +16548,6 @@ CREATE TRIGGER assignment_versions_reject_mutation
   FOR EACH ROW
   EXECUTE FUNCTION private.reject_mutation();
 
-CREATE TRIGGER assignment_controls_sync_delivery
-  AFTER UPDATE OF status, lease_expires_at ON private.assignment_vm_control_operations
-  FOR EACH ROW
-  EXECUTE FUNCTION private.sync_assignment_queue_delivery();
-
-CREATE TRIGGER assignment_vm_control_operations_set_updated_at
-  BEFORE UPDATE ON private.assignment_vm_control_operations
-  FOR EACH ROW
-  EXECUTE FUNCTION private.set_updated_at();
-
-CREATE TRIGGER assignment_vm_instances_schedule_cleanup
-  AFTER UPDATE OF state ON private.assignment_vm_instances
-  FOR EACH ROW
-  EXECUTE FUNCTION private.schedule_assignment_vm_cleanup();
-
-CREATE TRIGGER assignment_vm_instances_set_updated_at
-  BEFORE UPDATE ON private.assignment_vm_instances
-  FOR EACH ROW
-  EXECUTE FUNCTION private.set_updated_at();
-
 CREATE TRIGGER assignments_initialize_ingress_policy
   AFTER INSERT ON private.assignments
   FOR EACH ROW
@@ -15902,6 +16579,14 @@ CREATE TRIGGER course_definition_releases_reject_mutation
   FOR EACH ROW
   EXECUTE FUNCTION private.reject_mutation();
 
+CREATE TRIGGER course_membership_events_record_access_granted_activity
+  AFTER INSERT ON private.course_membership_events
+  FOR EACH ROW
+  WHEN
+    (((new.new_role = 'learner'::private.course_membership_role) AND (new.new_status = 'active'::private.course_membership_status) AND ((new.previous_status IS NULL) OR
+    (new.previous_status <> 'active'::private.course_membership_status))))
+  EXECUTE FUNCTION private.record_course_access_granted_activity();
+
 CREATE TRIGGER course_membership_events_reject_mutation
   BEFORE DELETE OR UPDATE ON private.course_membership_events
   FOR EACH ROW
@@ -15921,6 +16606,12 @@ CREATE TRIGGER course_repository_enqueue
   AFTER INSERT OR UPDATE OF access_request_id ON private.course_repository_provisioning
   FOR EACH ROW
   EXECUTE FUNCTION private.schedule_course_repository();
+
+CREATE TRIGGER course_repository_provisioning_record_ready_activity
+  AFTER UPDATE OF state ON private.course_repository_provisioning
+  FOR EACH ROW
+  WHEN (((old.state <> 'ready'::private.repository_provisioning_state) AND (new.state = 'ready'::private.repository_provisioning_state)))
+  EXECUTE FUNCTION private.record_ready_repository_activity();
 
 CREATE TRIGGER course_repository_provisioning_set_updated_at
   BEFORE UPDATE ON private.course_repository_provisioning
@@ -16079,6 +16770,24 @@ CREATE POLICY "assignment_ingress_policies_function_access" ON "private"."assign
   USING (true)
   WITH CHECK (true);
 
+CREATE POLICY "assignment_instance_capacity_function_access" ON "private"."assignment_instance_capacity"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "assignment_instance_control_operations_function_access" ON "private"."assignment_instance_control_operations"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "assignment_instances_function_access" ON "private"."assignment_instances"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
 CREATE POLICY "assignment_learner_states_function_access" ON "private"."assignment_learner_states"
   FOR ALL
   TO "ainigma_function_owner"
@@ -16128,24 +16837,6 @@ CREATE POLICY "assignment_version_subparts_function_access" ON "private"."assign
   WITH CHECK (true);
 
 CREATE POLICY "assignment_versions_function_access" ON "private"."assignment_versions"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "assignment_vm_capacity_function_access" ON "private"."assignment_vm_capacity"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "assignment_vm_control_operations_function_access" ON "private"."assignment_vm_control_operations"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "assignment_vm_instances_function_access" ON "private"."assignment_vm_instances"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
@@ -16356,6 +17047,18 @@ CREATE POLICY "learner_activity_broadcast_receive" ON "realtime"."messages"
   TO "authenticated"
   USING (((EXTENSION = 'broadcast'::text) AND (( SELECT realtime.topic() AS topic) = ('user:'::text || (( SELECT auth.uid() AS uid))::text))));
 
+CREATE POLICY "assignment_downloads_learner_download" ON "storage"."objects"
+  FOR SELECT
+  TO "authenticated"
+  USING
+    (((bucket_id = 'assignment-downloads'::text) AND storage.allow_any_operation(ARRAY['object.get_authenticated_info'::text, 'object.get_authenticated'::text,
+    'object.sign'::text]) AND private.can_download_assignment_object(bucket_id, name)));
+
+CREATE POLICY "assignment_downloads_worker_upload" ON "storage"."objects"
+  FOR INSERT
+  TO "ainigma_artifact_storage_uploader"
+  WITH CHECK (((bucket_id = 'assignment-downloads'::text) AND private.can_upload_assignment_download_object(bucket_id, name)));
+
 COMMENT ON COLUMN "private"."course_definition_external_groups"."email_domain_enforced" IS 'Whether email invitation targets must match the configured domain suffixes.';
 
 COMMENT ON COLUMN "private"."course_definition_external_groups"."external_group_handle" IS 'Current provider group handle for diagnostics and display; external_group_id is authoritative.';
@@ -16396,41 +17099,43 @@ COMMENT ON COLUMN "public"."courses"."course_definition_release_id" IS 'Latest c
 
 COMMENT ON COLUMN "public"."courses"."membership_verification" IS 'Post-approval course membership gate: external_membership requires the configured provider group; approval_only relies on first-party identity and request approval.';
 
-COMMENT ON COLUMN "public"."courses"."offering_key" IS 'Globally unique immutable key for one term, cohort, or operational course space.';
+COMMENT ON COLUMN "public"."courses"."offering_key" IS 'Globally unique immutable key for one term, cohort, or operational course space. It is namespaced as <course_definition_key>-<instance>.';
 
 COMMENT ON EXTENSION "pg_cron" IS 'Job scheduler for PostgreSQL';
 
 COMMENT ON EXTENSION "pgmq" IS 'A lightweight message queue. Like AWS SQS and RSMQ but on Postgres.';
 
-COMMENT ON FUNCTION "private"."assignment_generation_vm_prerequisites_complete"(uuid) IS 'Check that a pending VM generation has committed artifact provenance and every verifier.';
+COMMENT ON FUNCTION "private"."assignment_generation_instance_prerequisites_complete"(uuid) IS 'Check that a pending instance generation has committed artifact provenance and every verifier.';
 
 COMMENT ON FUNCTION "private"."claim_assignment_artifact_build"(uuid, uuid, integer) IS 'Claim a queued artifact build using the session-bound builder host and process lease.';
 
-COMMENT ON FUNCTION "private"."claim_assignment_vm_cleanup"(uuid, uuid, integer) IS 'Claim one cleanup event on the worker that owns the resource.';
+COMMENT ON FUNCTION "private"."claim_assignment_instance_cleanup"(uuid, uuid, integer) IS 'Claim one cleanup event on the worker that owns the resource.';
 
-COMMENT ON FUNCTION "private"."claim_assignment_vm_provision"(uuid, uuid, integer) IS 'Claim or recover one fenced, idempotent VM provision operation.';
+COMMENT ON FUNCTION "private"."claim_assignment_instance_provision"(uuid, uuid, integer) IS 'Claim or recover one fenced, idempotent instance provision operation.';
 
-COMMENT ON FUNCTION "private"."complete_assignment_artifact_build"(uuid, uuid, text, text) IS 'Commit artifact provenance and promote only complete artifact generations; VM candidates remain pending.';
+COMMENT ON FUNCTION "private"."complete_assignment_artifact_build"(uuid, uuid, text, text) IS 'Commit build provenance and promote only complete download-only generations; instance candidates remain pending.';
 
-COMMENT ON FUNCTION "private"."complete_assignment_vm_cleanup"(uuid, uuid, uuid, uuid) IS 'Commit idempotent VM destruction; an already-missing VM is a worker success.';
+COMMENT ON FUNCTION "private"."complete_assignment_instance_cleanup"(uuid, uuid, uuid, uuid) IS 'Commit idempotent instance destruction; an already-missing instance is a worker success.';
 
-COMMENT ON FUNCTION "private"."complete_assignment_vm_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) IS 'Commit one verified VM readiness event and a non-secret connection descriptor.';
+COMMENT ON FUNCTION "private"."complete_assignment_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) IS 'Commit one verified instance readiness event and a non-secret connection descriptor.';
 
-COMMENT ON FUNCTION "private"."configure_assignment_vm_capacity"(integer, integer, integer, integer, integer) IS 'Set bounded VM fleet capacity, provisioning timeout, and execution lifetime.';
+COMMENT ON FUNCTION "private"."configure_assignment_instance_capacity"(integer, integer, integer, integer, integer) IS 'Set bounded instance fleet capacity, provisioning timeout, and execution lifetime.';
+
+COMMENT ON FUNCTION "private"."configure_github_course_definition"(text, text, text, text, text, text) IS 'Publisher-only, retry-safe admission of GitHub adapter configuration into the provider-neutral course-definition target. The identity issuer is the exact Supabase GitHub issuer https://api.github.com. Exact retries are no-ops and this operation never retargets an existing definition.';
 
 COMMENT ON FUNCTION "private"."current_worker_host_id"() IS 'Resolve worker authority from session_user; caller-supplied host IDs are not accepted.';
 
-COMMENT ON FUNCTION "private"."emit_assignment_vm_cleanup"(uuid, integer) IS 'Create or release exactly one PGMQ cleanup delivery for one control operation.';
+COMMENT ON FUNCTION "private"."emit_assignment_instance_cleanup"(uuid, integer) IS 'Create or release exactly one PGMQ cleanup delivery for one control operation.';
 
 COMMENT ON FUNCTION "private"."enqueue_assignment_generation_operation"(uuid) IS 'Create one durable artifact-build operation and enqueue a versioned PGMQ envelope for a pending non-static generation.';
 
 COMMENT ON FUNCTION "private"."enqueue_assignment_operation"(uuid, private.assignment_generation_operation_kind) IS 'Create one durable generation operation and enqueue its derived capability-specific PGMQ envelope.';
 
-COMMENT ON FUNCTION "private"."ensure_assignment_vm_cleanup"(uuid, integer) IS 'Persist one idempotent automatic cleanup control and its delayed PGMQ delivery.';
+COMMENT ON FUNCTION "private"."ensure_assignment_instance_cleanup"(uuid, integer) IS 'Persist one idempotent automatic cleanup control and its delayed PGMQ delivery.';
 
 COMMENT ON FUNCTION "private"."fail_assignment_artifact_build"(uuid, uuid, text) IS 'Fence and fail one claimed artifact build while preserving any current generation.';
 
-COMMENT ON FUNCTION "private"."fail_assignment_vm_provision"(uuid, uuid, uuid, uuid, text) IS 'Record a terminal provisioning failure; a later event trigger queues cleanup.';
+COMMENT ON FUNCTION "private"."fail_assignment_instance_provision"(uuid, uuid, uuid, uuid, text) IS 'Record a terminal provisioning failure; a later event trigger queues cleanup.';
 
 COMMENT ON FUNCTION "private"."provision_live_course_offering"(text, text, text, uuid, timestamp with time zone, timestamp
   with time zone, text, private.course_membership_verification, private.course_offering_status) IS 'Publisher-only, retry-safe registration of a rolling offering and its initial owner. A new offering starts without a synthetic release, follows deployed web content, and advances when a real compiler release is published. Auth user creation remains outside SQL, and assignment publication remains release-backed.';
@@ -16449,11 +17154,11 @@ COMMENT ON FUNCTION "private"."register_shared_assignment_verifier"(uuid, text, 
 
 COMMENT ON FUNCTION "private"."renew_assignment_artifact_build"(uuid, uuid, integer) IS 'Renew an active artifact-build lease without accepting a caller-supplied host identity.';
 
-COMMENT ON FUNCTION "private"."renew_assignment_vm_cleanup"(uuid, uuid, integer) IS 'Renew a running cleanup operation lease; this is not VM health reporting.';
+COMMENT ON FUNCTION "private"."renew_assignment_instance_cleanup"(uuid, uuid, integer) IS 'Renew a running cleanup operation lease; this is not instance health reporting.';
 
-COMMENT ON FUNCTION "private"."renew_assignment_vm_provision"(uuid, uuid, integer) IS 'Renew an active provisioning lease; this is not VM health reporting.';
+COMMENT ON FUNCTION "private"."renew_assignment_instance_provision"(uuid, uuid, integer) IS 'Renew an active provisioning lease; this is not instance health reporting.';
 
-COMMENT ON FUNCTION "private"."schedule_assignment_vm_cleanup"() IS 'Schedule expiry cleanup or immediately release cleanup after an explicit event.';
+COMMENT ON FUNCTION "private"."schedule_assignment_instance_cleanup"() IS 'Schedule expiry cleanup or immediately release cleanup after an explicit event.';
 
 COMMENT ON FUNCTION "private"."start_worker_process"(uuid) IS 'Install a host-local process fencing epoch. This is not a health lease: a newer epoch fences and may recover only that host''s in-flight work; per-operation leases remain authoritative.';
 
@@ -16467,13 +17172,17 @@ COMMENT ON FUNCTION "public"."extend_assignment_group_deadline"(text, text, time
 
 COMMENT ON FUNCTION "public"."get_course_assignment_submission"(text, uuid) IS 'Return one retained answer and latest review to an active owner/instructor of the same offering.';
 
+COMMENT ON FUNCTION "public"."get_my_assignment_download"(uuid, uuid) IS 'Authorize one learner-owned download from the current ready generation and return its private storage locator to the delivery layer.';
+
 COMMENT ON FUNCTION "public"."get_my_assignment_generation"(uuid) IS 'Return only the authenticated learner current/pending generation summary.';
 
-COMMENT ON FUNCTION "public"."get_my_assignment_instance"(uuid) IS 'Return one authorized VM record and a non-secret connection descriptor.';
+COMMENT ON FUNCTION "public"."get_my_assignment_instance"(uuid) IS 'Return one authorized instance record and a non-secret connection descriptor.';
 
 COMMENT ON FUNCTION "public"."get_my_assignment_progress"(text, text) IS 'Return the assignment identity, current learner subpart completion, points, bookmark state, deadline, and generation-lock summary.';
 
 COMMENT ON FUNCTION "public"."get_my_assignment_submission"(uuid) IS 'Return one active learner own retained answer payload and latest review outcome.';
+
+COMMENT ON FUNCTION "public"."get_my_assignment_workspace_status"(uuid) IS 'Return the authenticated learner lifecycle for generated files and an optional remote instance without exposing worker errors.';
 
 COMMENT ON FUNCTION "public"."get_my_course_progress"(text) IS 'Return current offering totals, repricing stable completed subparts using published points without rewriting award history.';
 
@@ -16485,7 +17194,7 @@ COMMENT ON FUNCTION "public"."list_course_assignment_submissions"(text, text, ti
 
 COMMENT ON FUNCTION "public"."list_my_activity"(bigint, integer) IS 'Return one bounded keyset page of the authenticated learner activity history.';
 
-COMMENT ON FUNCTION "public"."list_my_assignment_instances"(text, text) IS 'List learner-owned VM records and their non-secret connection descriptors.';
+COMMENT ON FUNCTION "public"."list_my_assignment_instances"(text, text) IS 'List learner-owned instance records and their non-secret connection descriptors.';
 
 COMMENT ON FUNCTION "public"."list_my_assignment_submissions"(text, text, timestamp with time zone, uuid, integer) IS 'List the active learner own submission outcomes and latest review metadata without returning answer payloads.';
 
@@ -16505,7 +17214,7 @@ COMMENT ON TABLE "private"."assignment_bookmarks" IS 'Learner-controlled complet
 
 COMMENT ON TABLE "private"."assignment_definitions" IS 'Stable authored assignment identities within a reusable course definition.';
 
-COMMENT ON TABLE "private"."assignment_generation_artifacts" IS 'Private artifact provenance committed before artifact generations are promoted or VM provisioning is admitted.';
+COMMENT ON TABLE "private"."assignment_generation_artifacts" IS 'Private artifact provenance committed before artifact generations are promoted or instance provisioning is admitted.';
 
 COMMENT ON TABLE "private"."assignment_generation_operations" IS 'Fenced generation work operations; PGMQ delivery does not grant authority by itself.';
 
@@ -16523,6 +17232,12 @@ COMMENT ON TABLE "private"."assignment_ingress_accounting" IS 'Durable teaching 
 
 COMMENT ON TABLE "private"."assignment_ingress_policies" IS 'Immutable resolved challenge-ingress policy revisions for offering assignments.';
 
+COMMENT ON TABLE "private"."assignment_instance_capacity" IS 'Operator-managed instance capacity, provisioning timeout, and bounded lifetime.';
+
+COMMENT ON TABLE "private"."assignment_instance_control_operations" IS 'Durable stop/restart requests and fenced cleanup outcomes.';
+
+COMMENT ON TABLE "private"."assignment_instances" IS 'Fenced instance reservations; ready means verified during provisioning only.';
+
 COMMENT ON TABLE "private"."assignment_learner_states" IS 'One serialized learner-assignment state row; generation requests, promotion, and grading lock this row.';
 
 COMMENT ON TABLE "private"."assignment_submission_answers" IS 'Separately retained raw/normalized answer payloads subject to bounded cleanup.';
@@ -16538,12 +17253,6 @@ COMMENT ON TABLE "private"."assignment_verifiers" IS 'HMAC verifier material sco
 COMMENT ON TABLE "private"."assignment_version_subparts" IS 'Immutable version-scoped interaction and scoring contracts.';
 
 COMMENT ON TABLE "private"."assignment_versions" IS 'Immutable exact-SemVer assignment contracts. A version is not a content digest.';
-
-COMMENT ON TABLE "private"."assignment_vm_capacity" IS 'Operator-managed VM capacity, provisioning timeout, and bounded lifetime.';
-
-COMMENT ON TABLE "private"."assignment_vm_control_operations" IS 'Durable stop/restart requests and fenced cleanup outcomes.';
-
-COMMENT ON TABLE "private"."assignment_vm_instances" IS 'Fenced VM reservations; ready means verified during provisioning only.';
 
 COMMENT ON TABLE "private"."assignments" IS 'Stable offering assignment identities with current release/version pointers; evidence is independently pinned. A rolling offering with a NULL course release cannot publish assignments until its first release is published.';
 
@@ -16565,13 +17274,13 @@ COMMENT ON TABLE "private"."external_platform_webhook_events" IS 'Durable, dedup
 
 COMMENT ON TABLE "private"."ingress_hosts" IS 'Operator-managed ingress identities derived from dedicated PostgreSQL logins.';
 
-COMMENT ON TABLE "private"."learner_activity_events" IS 'Immutable learner-visible assignment readiness history; Broadcast is derived delivery only.';
+COMMENT ON TABLE "private"."learner_activity_events" IS 'Immutable learner-visible course and readiness history. Each event kind has a constrained relational target; Broadcast is derived delivery only.';
 
 COMMENT ON TABLE "private"."learner_activity_inbox_states" IS 'One monotonic per-profile cursor hiding recent notifications without deleting activity history.';
 
 COMMENT ON TABLE "private"."learner_challenge_credentials" IS 'One reusable opaque account ticket; plaintext is available only through owner-scoped HTTPS RPCs.';
 
-COMMENT ON TABLE "private"."worker_hosts" IS 'Operator-managed bindings between worker hosts, dedicated database login roles, and one offering per active VM worker; legacy unbound VM workers are denied new work until bound.';
+COMMENT ON TABLE "private"."worker_hosts" IS 'Operator-managed bindings between worker hosts, dedicated database login roles, and one offering per active instance worker; legacy unbound instance workers are denied new work until bound.';
 
 COMMENT ON TABLE "private"."worker_ingress_endpoints" IS 'Versioned worker transport endpoints; remote mTLS rows are disabled metadata only.';
 
@@ -16584,6 +17293,10 @@ REVOKE ALL ON FUNCTION "private"."rational_sum"(numeric, numeric) FROM PUBLIC;
 GRANT USAGE ON TYPE "private"."assignment_answer_byte_limit" TO "postgres";
 
 GRANT USAGE ON TYPE "private"."assignment_capability" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."assignment_download_media_type" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."assignment_download_name" TO "postgres";
 
 GRANT USAGE ON TYPE "private"."assignment_group_key" TO "postgres";
 
@@ -16649,9 +17362,15 @@ REVOKE ALL ON FUNCTION "private"."advance_open_course_offerings_to_release"(uuid
 
 GRANT EXECUTE ON FUNCTION "private"."advance_open_course_offerings_to_release"(uuid) TO "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."assignment_generation_vm_prerequisites_complete"(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."assignment_download_object_name"(uuid, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."assignment_download_object_name"(uuid, text, text) TO "ainigma_artifact_builder";
+
+REVOKE ALL ON FUNCTION "private"."assignment_generation_instance_prerequisites_complete"(uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."assignment_hmac_digest"(uuid, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."assignment_instance_control_result"(uuid, uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."assignment_progress_status"(integer, integer, boolean) FROM PUBLIC;
 
@@ -16667,8 +17386,6 @@ REVOKE ALL ON FUNCTION "private"."assignment_subpart_scores"(uuid, uuid, uuid) F
 
 REVOKE ALL ON FUNCTION "private"."assignment_version_subpart_points"(uuid, uuid, numeric, numeric) FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."assignment_vm_control_result"(uuid, uuid) FROM PUBLIC;
-
 REVOKE ALL ON FUNCTION "private"."backfill_assignment_ingress_policies"(uuid, integer) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."backfill_assignment_ingress_policies"(uuid, integer) TO "ainigma_maintenance";
@@ -16681,9 +17398,9 @@ REVOKE ALL ON FUNCTION "private"."bind_ingress_worker_endpoint"(uuid, uuid) FROM
 
 GRANT EXECUTE ON FUNCTION "private"."bind_ingress_worker_endpoint"(uuid, uuid) TO "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."bind_vm_worker_offering"(uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."bind_instance_worker_offering"(uuid, uuid) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."bind_vm_worker_offering"(uuid, uuid) TO "ainigma_maintenance";
+GRANT EXECUTE ON FUNCTION "private"."bind_instance_worker_offering"(uuid, uuid) TO "ainigma_maintenance";
 
 REVOKE ALL
   ON FUNCTION "private"."branch_course_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text, private.course_membership_verification)
@@ -16693,11 +17410,21 @@ GRANT EXECUTE
   ON FUNCTION "private"."branch_course_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text, private.course_membership_verification)
   TO "ainigma_maintenance";
 
+REVOKE ALL ON FUNCTION "private"."build_course_repository_name"(text, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."can_download_assignment_object"(text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."can_download_assignment_object"(text, text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "private"."can_upload_assignment_download_object"(text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."can_upload_assignment_download_object"(text, text) TO "ainigma_artifact_storage_uploader";
+
 REVOKE ALL ON FUNCTION "private"."can_view_profile"(uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."can_view_profile"(uuid) TO "authenticated";
 
-REVOKE ALL ON FUNCTION "private"."cancel_assignment_vm_generation"(uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."cancel_assignment_instance_generation"(uuid, text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."challenge_execution_eligible"(uuid, uuid, uuid, timestamp WITH time zone) FROM PUBLIC;
 
@@ -16705,13 +17432,13 @@ REVOKE ALL ON FUNCTION "private"."claim_assignment_artifact_build"(uuid, uuid, i
 
 GRANT EXECUTE ON FUNCTION "private"."claim_assignment_artifact_build"(uuid, uuid, integer) TO "ainigma_artifact_builder";
 
-REVOKE ALL ON FUNCTION "private"."claim_assignment_vm_cleanup"(uuid, uuid, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."claim_assignment_instance_cleanup"(uuid, uuid, integer) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."claim_assignment_vm_cleanup"(uuid, uuid, integer) TO "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."claim_assignment_instance_cleanup"(uuid, uuid, integer) TO "ainigma_instance_worker";
 
-REVOKE ALL ON FUNCTION "private"."claim_assignment_vm_provision"(uuid, uuid, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."claim_assignment_instance_provision"(uuid, uuid, integer) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."claim_assignment_vm_provision"(uuid, uuid, integer) TO "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."claim_assignment_instance_provision"(uuid, uuid, integer) TO "ainigma_instance_worker";
 
 REVOKE ALL ON FUNCTION "private"."claim_course_repository_provisioning"(integer, uuid, uuid, text) FROM PUBLIC;
 
@@ -16727,17 +17454,17 @@ GRANT EXECUTE ON FUNCTION "private"."claim_external_platform_webhook"(private.ex
 
 REVOKE ALL ON FUNCTION "private"."claim_next_assignment_work"(uuid, text, integer) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."claim_next_assignment_work"(uuid, text, integer) TO "ainigma_artifact_builder", "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."claim_next_assignment_work"(uuid, text, integer) TO "ainigma_artifact_builder", "ainigma_instance_worker";
 
 REVOKE ALL ON FUNCTION "private"."claim_worker_challenge_session"(uuid, uuid) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."claim_worker_challenge_session"(uuid, uuid) TO "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."claim_worker_challenge_session"(uuid, uuid) TO "ainigma_instance_worker";
 
 REVOKE ALL ON FUNCTION "private"."close_archived_offering_execution"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."close_challenge_sessions"(uuid, jsonb) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."close_challenge_sessions"(uuid, jsonb) TO "ainigma_ingress", "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."close_challenge_sessions"(uuid, jsonb) TO "ainigma_ingress", "ainigma_instance_worker";
 
 REVOKE ALL ON FUNCTION "private"."close_completed_challenge_execution"() FROM PUBLIC;
 
@@ -16747,13 +17474,13 @@ REVOKE ALL ON FUNCTION "private"."complete_assignment_artifact_build"(uuid, uuid
 
 GRANT EXECUTE ON FUNCTION "private"."complete_assignment_artifact_build"(uuid, uuid, text, text) TO "ainigma_artifact_builder";
 
-REVOKE ALL ON FUNCTION "private"."complete_assignment_vm_cleanup"(uuid, uuid, uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."complete_assignment_instance_cleanup"(uuid, uuid, uuid, uuid) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."complete_assignment_vm_cleanup"(uuid, uuid, uuid, uuid) TO "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."complete_assignment_instance_cleanup"(uuid, uuid, uuid, uuid) TO "ainigma_instance_worker";
 
-REVOKE ALL ON FUNCTION "private"."complete_assignment_vm_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."complete_assignment_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."complete_assignment_vm_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) TO "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."complete_assignment_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) TO "ainigma_instance_worker";
 
 REVOKE ALL ON FUNCTION "private"."complete_course_repository_provisioning"(uuid, uuid, uuid, text, text, text) FROM PUBLIC;
 
@@ -16769,9 +17496,13 @@ GRANT EXECUTE
   ON FUNCTION "private"."complete_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, uuid)
   TO "ainigma_external_provisioning_worker";
 
-REVOKE ALL ON FUNCTION "private"."configure_assignment_vm_capacity"(integer, integer, integer, integer, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."configure_assignment_instance_capacity"(integer, integer, integer, integer, integer) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."configure_assignment_vm_capacity"(integer, integer, integer, integer, integer) TO "ainigma_maintenance";
+GRANT EXECUTE ON FUNCTION "private"."configure_assignment_instance_capacity"(integer, integer, integer, integer, integer) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."configure_github_course_definition"(text, text, text, text, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."configure_github_course_definition"(text, text, text, text, text, text) TO "ainigma_publisher";
 
 REVOKE ALL ON FUNCTION "private"."confirm_external_course_access"(uuid, uuid, text, text, text, text, text) FROM PUBLIC;
 
@@ -16793,7 +17524,7 @@ REVOKE ALL ON FUNCTION "private"."effective_assignment_deadline"(uuid, uuid, uui
 
 REVOKE ALL ON FUNCTION "private"."effective_assignment_group_deadline"(uuid, uuid, uuid) FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."emit_assignment_vm_cleanup"(uuid, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."emit_assignment_instance_cleanup"(uuid, integer) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."end_challenge_assignment_execution"(uuid, uuid, text) FROM PUBLIC;
 
@@ -16805,7 +17536,7 @@ REVOKE ALL ON FUNCTION "private"."enqueue_course_repository_provisioning"(uuid, 
 
 GRANT EXECUTE ON FUNCTION "private"."enqueue_course_repository_provisioning"(uuid, uuid) TO "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."ensure_assignment_vm_cleanup"(uuid, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."ensure_assignment_instance_cleanup"(uuid, integer) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."ensure_auth_user_profile"(uuid) FROM PUBLIC;
 
@@ -16819,9 +17550,9 @@ REVOKE ALL ON FUNCTION "private"."fail_assignment_artifact_build"(uuid, uuid, te
 
 GRANT EXECUTE ON FUNCTION "private"."fail_assignment_artifact_build"(uuid, uuid, text) TO "ainigma_artifact_builder";
 
-REVOKE ALL ON FUNCTION "private"."fail_assignment_vm_provision"(uuid, uuid, uuid, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."fail_assignment_instance_provision"(uuid, uuid, uuid, uuid, text) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."fail_assignment_vm_provision"(uuid, uuid, uuid, uuid, text) TO "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."fail_assignment_instance_provision"(uuid, uuid, uuid, uuid, text) TO "ainigma_instance_worker";
 
 REVOKE ALL ON FUNCTION "private"."finish_work"(text, bigint, integer, integer) FROM PUBLIC;
 
@@ -16829,7 +17560,7 @@ GRANT EXECUTE ON FUNCTION "private"."finish_work"(text, bigint, integer, integer
 
 REVOKE ALL ON FUNCTION "private"."get_assignment_work_input"(uuid, uuid) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."get_assignment_work_input"(uuid, uuid) TO "ainigma_artifact_builder", "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."get_assignment_work_input"(uuid, uuid) TO "ainigma_artifact_builder", "ainigma_instance_worker";
 
 REVOKE ALL ON FUNCTION "private"."handle_auth_identity_changed"() FROM PUBLIC;
 
@@ -16911,6 +17642,8 @@ REVOKE ALL ON FUNCTION "private"."reconcile_auth_users"() FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."reconcile_auth_users"() TO "ainigma_maintenance";
 
+REVOKE ALL ON FUNCTION "private"."record_course_access_granted_activity"() FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."record_course_repository_provisioning_failure"(uuid, uuid, uuid, text, boolean) FROM PUBLIC;
 
 GRANT EXECUTE
@@ -16937,6 +17670,8 @@ GRANT EXECUTE
 
 REVOKE ALL ON FUNCTION "private"."record_ready_assignment_activity"() FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."record_ready_repository_activity"() FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."reduce_rational"(numeric, numeric) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."refresh_assignment_generation_locks"() FROM PUBLIC;
@@ -16945,9 +17680,9 @@ REVOKE ALL ON FUNCTION "private"."register_assignment_definition"(text, text) FR
 
 GRANT EXECUTE ON FUNCTION "private"."register_assignment_definition"(text, text) TO "ainigma_publisher";
 
-REVOKE ALL ON FUNCTION "private"."register_assignment_generation_output"(uuid, uuid, text, text, text, text, bigint, jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."register_assignment_generation_output"(uuid, uuid, text, text, text, text, text, text, bigint, jsonb) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."register_assignment_generation_output"(uuid, uuid, text, text, text, text, bigint, jsonb) TO "ainigma_artifact_builder";
+GRANT EXECUTE ON FUNCTION "private"."register_assignment_generation_output"(uuid, uuid, text, text, text, text, text, text, bigint, jsonb) TO "ainigma_artifact_builder";
 
 REVOKE ALL ON FUNCTION "private"."register_assignment_verifier_pepper"(uuid) FROM PUBLIC;
 
@@ -17009,17 +17744,17 @@ REVOKE ALL ON FUNCTION "private"."renew_assignment_artifact_build"(uuid, uuid, i
 
 GRANT EXECUTE ON FUNCTION "private"."renew_assignment_artifact_build"(uuid, uuid, integer) TO "ainigma_artifact_builder";
 
-REVOKE ALL ON FUNCTION "private"."renew_assignment_vm_cleanup"(uuid, uuid, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."renew_assignment_instance_cleanup"(uuid, uuid, integer) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."renew_assignment_vm_cleanup"(uuid, uuid, integer) TO "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."renew_assignment_instance_cleanup"(uuid, uuid, integer) TO "ainigma_instance_worker";
 
-REVOKE ALL ON FUNCTION "private"."renew_assignment_vm_provision"(uuid, uuid, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."renew_assignment_instance_provision"(uuid, uuid, integer) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."renew_assignment_vm_provision"(uuid, uuid, integer) TO "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."renew_assignment_instance_provision"(uuid, uuid, integer) TO "ainigma_instance_worker";
 
 REVOKE ALL ON FUNCTION "private"."renew_challenge_sessions"(uuid, jsonb) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."renew_challenge_sessions"(uuid, jsonb) TO "ainigma_ingress", "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."renew_challenge_sessions"(uuid, jsonb) TO "ainigma_ingress", "ainigma_instance_worker";
 
 REVOKE ALL ON FUNCTION "private"."report_identity_anomalies"() FROM PUBLIC;
 
@@ -17035,7 +17770,7 @@ GRANT EXECUTE ON FUNCTION "private"."request_auth_user_id"() TO "ainigma_functio
 
 REVOKE ALL ON FUNCTION "private"."revoke_assignment_execution"() FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."schedule_assignment_vm_cleanup"() FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."schedule_assignment_instance_cleanup"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."schedule_course_repository"() FROM PUBLIC;
 
@@ -17065,7 +17800,7 @@ GRANT EXECUTE ON FUNCTION "private"."start_ingress_process"(uuid) TO "ainigma_in
 
 REVOKE ALL ON FUNCTION "private"."start_worker_process"(uuid) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."start_worker_process"(uuid) TO "ainigma_artifact_builder", "ainigma_vm_worker";
+GRANT EXECUTE ON FUNCTION "private"."start_worker_process"(uuid) TO "ainigma_artifact_builder", "ainigma_instance_worker";
 
 REVOKE ALL ON FUNCTION "private"."sync_assignment_queue_delivery"() FROM PUBLIC;
 
@@ -17163,6 +17898,14 @@ GRANT EXECUTE ON FUNCTION "public"."get_course_assignment_submission"(text, uuid
 
 GRANT EXECUTE ON FUNCTION "public"."get_course_assignment_submission"(text, uuid) TO "authenticated";
 
+REVOKE ALL ON FUNCTION "public"."get_my_assignment_download"(uuid, uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "public"."get_my_assignment_download"(uuid, uuid) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_assignment_download"(uuid, uuid) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_assignment_download"(uuid, uuid) TO "authenticated";
+
 REVOKE ALL ON FUNCTION "public"."get_my_assignment_generation"(uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "public"."get_my_assignment_generation"(uuid) FROM "ainigma_function_owner";
@@ -17202,6 +17945,14 @@ REVOKE ALL ON FUNCTION "public"."get_my_assignment_submission"(uuid) FROM "ainig
 GRANT EXECUTE ON FUNCTION "public"."get_my_assignment_submission"(uuid) TO "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."get_my_assignment_submission"(uuid) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_assignment_workspace_status"(uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "public"."get_my_assignment_workspace_status"(uuid) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_assignment_workspace_status"(uuid) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_assignment_workspace_status"(uuid) TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."get_my_challenge_connection_status"() FROM PUBLIC;
 
@@ -17455,6 +18206,10 @@ REVOKE ALL ON SCHEMA "private" FROM "ainigma_artifact_builder";
 
 GRANT USAGE ON SCHEMA "private" TO "ainigma_artifact_builder";
 
+REVOKE ALL ON SCHEMA "private" FROM "ainigma_artifact_storage_uploader";
+
+GRANT USAGE ON SCHEMA "private" TO "ainigma_artifact_storage_uploader";
+
 REVOKE ALL ON SCHEMA "private" FROM "ainigma_external_provisioning_worker";
 
 GRANT USAGE ON SCHEMA "private" TO "ainigma_external_provisioning_worker";
@@ -17463,6 +18218,10 @@ REVOKE ALL ON SCHEMA "private" FROM "ainigma_ingress";
 
 GRANT USAGE ON SCHEMA "private" TO "ainigma_ingress";
 
+REVOKE ALL ON SCHEMA "private" FROM "ainigma_instance_worker";
+
+GRANT USAGE ON SCHEMA "private" TO "ainigma_instance_worker";
+
 REVOKE ALL ON SCHEMA "private" FROM "ainigma_maintenance";
 
 GRANT USAGE ON SCHEMA "private" TO "ainigma_maintenance";
@@ -17470,10 +18229,6 @@ GRANT USAGE ON SCHEMA "private" TO "ainigma_maintenance";
 REVOKE ALL ON SCHEMA "private" FROM "ainigma_publisher";
 
 GRANT USAGE ON SCHEMA "private" TO "ainigma_publisher";
-
-REVOKE ALL ON SCHEMA "private" FROM "ainigma_vm_worker";
-
-GRANT USAGE ON SCHEMA "private" TO "ainigma_vm_worker";
 
 REVOKE ALL ON SCHEMA "private" FROM "service_role";
 
@@ -17527,6 +18282,18 @@ GRANT INSERT, SELECT ON TABLE "private"."assignment_ingress_policies" TO "ainigm
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."assignment_ingress_policies" TO "postgres";
 
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_instance_capacity" TO "ainigma_function_owner";
+
+GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."assignment_instance_capacity" TO "postgres";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_instance_control_operations" TO "ainigma_function_owner";
+
+GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."assignment_instance_control_operations" TO "postgres";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_instances" TO "ainigma_function_owner";
+
+GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."assignment_instances" TO "postgres";
+
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_learner_states" TO "ainigma_function_owner";
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."assignment_learner_states" TO "postgres";
@@ -17563,18 +18330,6 @@ GRANT INSERT, SELECT ON TABLE "private"."assignment_versions" TO "ainigma_functi
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."assignment_versions" TO "postgres";
 
-GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_vm_capacity" TO "ainigma_function_owner";
-
-GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."assignment_vm_capacity" TO "postgres";
-
-GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_vm_control_operations" TO "ainigma_function_owner";
-
-GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."assignment_vm_control_operations" TO "postgres";
-
-GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_vm_instances" TO "ainigma_function_owner";
-
-GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."assignment_vm_instances" TO "postgres";
-
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignments" TO "ainigma_function_owner";
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."assignments" TO "postgres";
@@ -17599,7 +18354,7 @@ GRANT SELECT ("course_definition_key") ON TABLE "private"."course_definition_ext
 
 GRANT SELECT ("domain_suffix") ON TABLE "private"."course_definition_external_email_domains" TO "ainigma_external_provisioning_worker";
 
-GRANT SELECT ON TABLE "private"."course_definition_external_email_domains" TO "ainigma_function_owner";
+GRANT INSERT, SELECT ON TABLE "private"."course_definition_external_email_domains" TO "ainigma_function_owner";
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."course_definition_external_email_domains" TO "postgres";
 
@@ -17607,7 +18362,7 @@ GRANT SELECT ("course_definition_key") ON TABLE "private"."course_definition_ext
 
 GRANT SELECT ("email_domain_enforced") ON TABLE "private"."course_definition_external_groups" TO "ainigma_external_provisioning_worker";
 
-GRANT SELECT ON TABLE "private"."course_definition_external_groups" TO "ainigma_function_owner";
+GRANT INSERT, SELECT ON TABLE "private"."course_definition_external_groups" TO "ainigma_function_owner";
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "private"."course_definition_external_groups" TO "postgres";
 
@@ -17713,6 +18468,12 @@ GRANT USAGE ON TYPE "private"."assignment_grading_event_kind" TO "postgres";
 
 GRANT USAGE ON TYPE "private"."assignment_grading_mode" TO "postgres";
 
+GRANT USAGE ON TYPE "private"."assignment_instance_control_kind" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."assignment_instance_control_status" TO "postgres";
+
+GRANT USAGE ON TYPE "private"."assignment_instance_state" TO "postgres";
+
 GRANT USAGE ON TYPE "private"."assignment_normalizer" TO "postgres";
 
 GRANT USAGE ON TYPE "private"."assignment_progress_source" TO "postgres";
@@ -17730,12 +18491,6 @@ GRANT USAGE ON TYPE "private"."assignment_verifier_algorithm" TO "postgres";
 GRANT USAGE ON TYPE "private"."assignment_verifier_kind" TO "postgres";
 
 GRANT USAGE ON TYPE "private"."assignment_verifier_pepper_status" TO "postgres";
-
-GRANT USAGE ON TYPE "private"."assignment_vm_control_kind" TO "postgres";
-
-GRANT USAGE ON TYPE "private"."assignment_vm_control_status" TO "postgres";
-
-GRANT USAGE ON TYPE "private"."assignment_vm_instance_state" TO "postgres";
 
 GRANT USAGE ON TYPE "private"."challenge_ingress_session_state" TO "postgres";
 
@@ -17778,6 +18533,8 @@ GRANT USAGE ON TYPE "private"."repository_provisioning_state" TO "postgres";
 GRANT USAGE ON TYPE "private"."worker_host_status" TO "postgres";
 
 GRANT USAGE ON TYPE "private"."worker_kind" TO "postgres";
+
+GRANT USAGE ON TYPE "public"."assignment_workspace_state" TO "postgres";
 
 GRANT USAGE ON TYPE "public"."course_access_request_status" TO "postgres";
 
@@ -18099,10 +18856,12 @@ ALTER TABLE "private"."assignment_generation_artifacts"
 ALTER TABLE "private"."assignment_generation_outputs"
   ADD CONSTRAINT "assignment_generation_outputs_check" CHECK ((((output_kind = 'download'::private.assignment_generation_output_kind) AND (object_ref IS
     NOT NULL) AND (object_ref = btrim(object_ref)) AND ((char_length(object_ref) >= 1) AND (char_length(object_ref) <= 2048)) AND (object_ref !~ '[[:cntrl:]]'::text) AND
-    private.valid_sha256_hex(object_digest) AND (object_digest IS NOT NULL) AND (size_bytes IS
-    NOT NULL) AND (size_bytes >= 0) AND (instruction_data IS NULL)) OR
-    ((output_kind = 'instruction_data'::private.assignment_generation_output_kind) AND (object_ref IS NULL) AND (object_digest IS NULL) AND (size_bytes IS NULL) AND
-    (instruction_data IS NOT NULL) AND (jsonb_typeof(instruction_data) = 'object'::text) AND (octet_length((instruction_data)::text) <= 65536))));
+    private.valid_sha256_hex(object_digest) AND (object_ref = private.assignment_download_object_name(generation_id, output_key, object_digest)) AND (object_digest IS
+    NOT NULL) AND ((size_bytes >= 0) AND (size_bytes <= 52428800)) AND (((download_name IS NULL) AND (media_type IS NULL)) OR ((download_name IS NOT NULL) AND (media_type IS
+    NOT NULL))) AND (instruction_data IS NULL)) OR
+    ((output_kind = 'instruction_data'::private.assignment_generation_output_kind) AND (object_ref IS NULL) AND (object_digest IS NULL) AND (size_bytes IS NULL) AND (download_name
+    IS NULL) AND (media_type IS NULL) AND (instruction_data IS
+    NOT NULL) AND (jsonb_typeof(instruction_data) = 'object'::text) AND (octet_length((instruction_data)::text) <= 65536))));
 
 ALTER TABLE "private"."assignment_grading_events"
   ADD CONSTRAINT "assignment_grading_events_credit_check"

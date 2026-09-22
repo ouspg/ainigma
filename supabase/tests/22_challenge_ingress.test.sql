@@ -95,7 +95,7 @@ set local role ainigma_publisher;
 select set_config('ingress.version_id', private.register_assignment_version(
   private.register_assignment_definition('test-course-a', 'ingress-contract'),
   '1.0.0',
-  'vm',
+  'instance',
   1
 )::text, true);
 select private.register_assignment_version_subpart(
@@ -146,8 +146,8 @@ select extensions.throws_ok(
 );
 select pg_temp.test_reset_authentication();
 
-create role ainigma_vm_ingress_pgtap login;
-grant ainigma_vm_worker to ainigma_vm_ingress_pgtap;
+create role ainigma_instance_ingress_pgtap login;
+grant ainigma_instance_worker to ainigma_instance_ingress_pgtap;
 select set_config('ingress.course_id', (
   select id::text from public.courses where offering_key = 'test-course-a-local'
 ), true);
@@ -155,13 +155,13 @@ set local role ainigma_maintenance;
 select extensions.is(
   private.register_worker_host(
     '72000000-0000-0000-0000-000000000001',
-    'ainigma_vm_ingress_pgtap',
-    'vm_worker',
+    'ainigma_instance_ingress_pgtap',
+    'instance_worker',
     'ingress-test-worker',
     current_setting('ingress.course_id')::uuid
   ),
   '72000000-0000-0000-0000-000000000001'::uuid,
-  'new VM workers require and retain an explicit offering scope'
+  'new instance workers require and retain an explicit offering scope'
 );
 select extensions.throws_ok(
   $$select private.register_worker_ingress_endpoint(

@@ -654,7 +654,7 @@ create table private.worker_hosts (
     and pg_catalog.char_length(host_label) between 1 and 128
   ),
   constraint worker_hosts_offering_scope_check check (
-    worker_kind = 'vm_worker'
+    worker_kind = 'instance_worker'
     or (worker_kind = 'artifact_builder' and course_id is null)
   )
 );
@@ -684,7 +684,7 @@ create index worker_hosts_status_idx
   on private.worker_hosts (status, worker_host_id);
 create index worker_hosts_course_status_idx
   on private.worker_hosts (course_id, status, worker_host_id)
-  where worker_kind = 'vm_worker';
+  where worker_kind = 'instance_worker';
 
 create trigger worker_hosts_set_updated_at
 before update on private.worker_hosts
@@ -713,7 +713,7 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_worker_registration';
   end if;
 
-  if (p_worker_kind = 'vm_worker' and p_course_id is null)
+  if (p_worker_kind = 'instance_worker' and p_course_id is null)
     or (p_worker_kind = 'artifact_builder' and p_course_id is not null)
   then
     raise sqlstate 'PT400' using message = 'invalid_worker_offering_scope';
@@ -727,7 +727,7 @@ begin
 
   v_capability_role := case p_worker_kind
     when 'artifact_builder' then 'ainigma_artifact_builder'
-    when 'vm_worker' then 'ainigma_vm_worker'
+    when 'instance_worker' then 'ainigma_instance_worker'
   end;
 
   select role_row.oid
@@ -798,11 +798,11 @@ begin
 end
 $function$;
 
--- Existing VM workers predate offering-scoped routing. They may remain
+-- Existing instance workers predate offering-scoped routing. They may remain
 -- unbound while an operator audits their owned instances, but all new
--- registrations require a course and every VM admission/claim path rejects an
+-- registrations require a course and every instance admission/claim path rejects an
 -- unbound worker. This idempotent transition RPC refuses ambiguous ownership.
-create function private.bind_vm_worker_offering(
+create function private.bind_instance_worker_offering(
   p_worker_host_id uuid,
   p_course_id uuid
 )
@@ -828,8 +828,8 @@ begin
   where host.worker_host_id = p_worker_host_id
   for update;
 
-  if not found or v_worker.worker_kind <> 'vm_worker' then
-    raise sqlstate 'PT404' using message = 'vm_worker_not_found';
+  if not found or v_worker.worker_kind <> 'instance_worker' then
+    raise sqlstate 'PT404' using message = 'instance_worker_not_found';
   end if;
 
   if v_worker.course_id = p_course_id then
@@ -842,7 +842,7 @@ begin
 
   if exists (
     select 1
-    from private.assignment_vm_instances as instance
+    from private.assignment_instances as instance
     where instance.worker_host_id = p_worker_host_id
       and instance.course_id <> p_course_id
   ) then
@@ -968,6 +968,6 @@ comment on table private.assignment_version_subparts is
 comment on table private.course_release_assignments is
   'Exact assignment-version mappings included in one compiler release.';
 comment on table private.worker_hosts is
-  'Operator-managed bindings between worker hosts, dedicated database login roles, and one offering per active VM worker; legacy unbound VM workers are denied new work until bound.';
+  'Operator-managed bindings between worker hosts, dedicated database login roles, and one offering per active instance worker; legacy unbound instance workers are denied new work until bound.';
 comment on function private.current_worker_host_id() is
   'Resolve worker authority from session_user; caller-supplied host IDs are not accepted.';

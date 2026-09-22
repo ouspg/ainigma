@@ -75,8 +75,8 @@ select extensions.ok(
   'artifact builders cannot read learner lock rows directly'
 );
 select extensions.ok(
-  not has_table_privilege('ainigma_vm_worker', 'private.assignment_generations', 'SELECT'),
-  'VM workers cannot read generation rows directly'
+  not has_table_privilege('ainigma_instance_worker', 'private.assignment_generations', 'SELECT'),
+  'instance workers cannot read generation rows directly'
 );
 
 select extensions.ok(
@@ -211,26 +211,26 @@ select private.register_assignment_version_subpart(
 );
 
 select set_config(
-  'ainigma_generation_test.vm_definition_id',
-  private.register_assignment_definition('test-course-a', 'vm-one')::text,
+  'ainigma_generation_test.instance_definition_id',
+  private.register_assignment_definition('test-course-a', 'instance-one')::text,
   true
 );
 select set_config(
-  'ainigma_generation_test.vm_version_id',
+  'ainigma_generation_test.instance_version_id',
   private.register_assignment_version(
-    current_setting('ainigma_generation_test.vm_definition_id')::uuid,
+    current_setting('ainigma_generation_test.instance_definition_id')::uuid,
     '1.0.0',
-    'vm',
+    'instance',
     5,
     1,
-    array['vm:provision']::private.assignment_capability[],
+    array['instance:provision']::private.assignment_capability[],
     '{}'::jsonb,
     null
   )::text,
   true
 );
 select private.register_assignment_version_subpart(
-  current_setting('ainigma_generation_test.vm_version_id')::uuid,
+  current_setting('ainigma_generation_test.instance_version_id')::uuid,
   'answer',
   'learner_answer',
   5,
@@ -276,7 +276,7 @@ select extensions.is(
     jsonb_build_array(
       jsonb_build_object('assignment_key', 'static-one', 'assignment_version', '1.0.0'),
       jsonb_build_object('assignment_key', 'artifact-one', 'assignment_version', '1.0.0'),
-      jsonb_build_object('assignment_key', 'vm-one', 'assignment_version', '1.0.0'),
+      jsonb_build_object('assignment_key', 'instance-one', 'assignment_version', '1.0.0'),
       jsonb_build_object('assignment_key', 'expired-one', 'assignment_version', '1.0.0')
     )
   ),
@@ -301,7 +301,7 @@ select extensions.is(
         'submission_deadline', '2099-01-01T00:00:00Z'
       ),
       jsonb_build_object(
-        'assignment_key', 'vm-one',
+        'assignment_key', 'instance-one',
         'group_key', 'week-1',
         'submission_deadline', '2099-01-01T00:00:00Z'
       ),
@@ -328,8 +328,8 @@ select set_config(
   true
 );
 select set_config(
-  'ainigma_generation_test.vm_assignment_id',
-  (select assignment.id::text from private.assignments as assignment where assignment.assignment_key = 'vm-one'),
+  'ainigma_generation_test.instance_assignment_id',
+  (select assignment.id::text from private.assignments as assignment where assignment.assignment_key = 'instance-one'),
   true
 );
 select set_config(
@@ -543,13 +543,13 @@ select extensions.throws_ok(
 );
 
 select set_config(
-  'ainigma_generation_test.vm_generation_id',
+  'ainigma_generation_test.instance_generation_id',
   (
     select generation_id::text
     from public.request_assignment_generation(
-      current_setting('ainigma_generation_test.vm_assignment_id')::uuid,
+      current_setting('ainigma_generation_test.instance_assignment_id')::uuid,
       '1.0.0',
-      'generation-vm-1'
+      'generation-instance-1'
     )
   ),
   true
@@ -558,11 +558,11 @@ select extensions.is(
   (
     select pending_status
     from public.get_my_assignment_generation(
-      current_setting('ainigma_generation_test.vm_assignment_id')::uuid
+      current_setting('ainigma_generation_test.instance_assignment_id')::uuid
     )
   ),
   'pending',
-  'VM generation requests use the same durable pending contract'
+  'instance generation requests use the same durable pending contract'
 );
 select extensions.throws_ok(
   $$select * from public.request_assignment_generation(

@@ -3,7 +3,7 @@
 
 create type private.learner_activity_kind as enum (
   'artifact_ready',
-  'vm_ready',
+  'instance_ready',
   'repository_ready',
   'course_access_granted'
 );
@@ -54,7 +54,7 @@ create table private.learner_activity_events (
   ) on delete restrict,
   constraint learner_activity_events_target_check check (
     (
-      event_kind in ('artifact_ready', 'vm_ready')
+      event_kind in ('artifact_ready', 'instance_ready')
       and assignment_id is not null
       and generation_id is not null
       and repository_profile_id is null
@@ -154,7 +154,7 @@ declare
 begin
   v_event_kind := case new.backend
     when 'artifact' then 'artifact_ready'::private.learner_activity_kind
-    when 'vm' then 'vm_ready'::private.learner_activity_kind
+    when 'instance' then 'instance_ready'::private.learner_activity_kind
   end;
 
   insert into private.learner_activity_events (
@@ -190,7 +190,7 @@ for each row
 when (
   old.status = 'pending'
   and new.status = 'ready'
-  and new.backend in ('artifact', 'vm')
+  and new.backend in ('artifact', 'instance')
 )
 execute function private.record_ready_assignment_activity();
 

@@ -1,5 +1,5 @@
 -- Learner-facing generation and bookmark APIs.
--- Generation orchestration for artifact and VM backends will attach worker
+-- Generation orchestration for artifact and instance backends will attach worker
 -- operations in a later stage; this stage makes their pending candidate and
 -- learner-assignment serialization durable.
 
@@ -164,10 +164,10 @@ begin
     raise sqlstate 'PT409' using message = 'generation_already_pending';
   end if;
 
-  if v_backend = 'vm' then
+  if v_backend = 'instance' then
     perform pg_catalog.pg_advisory_xact_lock(
       pg_catalog.hashtextextended(
-        'pending-vm-generation:' || v_actor_profile_id::text,
+        'pending-instance-generation:' || v_actor_profile_id::text,
         0
       )
     );
@@ -176,10 +176,10 @@ begin
       select 1
       from private.assignment_generations as generation
       where generation.profile_id = v_actor_profile_id
-        and generation.backend = 'vm'
+        and generation.backend = 'instance'
         and generation.slot = 'pending'
     ) then
-      raise sqlstate 'PT409' using message = 'vm_generation_already_pending';
+      raise sqlstate 'PT409' using message = 'instance_generation_already_pending';
     end if;
   end if;
 
@@ -224,7 +224,7 @@ begin
   returning * into v_generation;
 
   -- Static assignments have no external work, so their candidate is
-  -- completed and promoted within this same transaction. Artifact and VM
+  -- completed and promoted within this same transaction. Artifact and instance
   -- candidates remain pending until the orchestration stage completes them.
   if v_backend = 'static' then
     if v_current_generation.generation_id is not null then

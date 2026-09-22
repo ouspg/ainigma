@@ -768,10 +768,10 @@ begin
   where operation.operation_id = v_operation.operation_id
   returning operation.* into v_operation;
 
-  if v_generation.backend = 'vm' then
+  if v_generation.backend = 'instance' then
     perform private.enqueue_assignment_operation(
       v_generation.generation_id,
-      'provision_vm'
+      'provision_instance'
     );
   end if;
 

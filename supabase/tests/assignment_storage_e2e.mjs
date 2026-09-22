@@ -1,12 +1,12 @@
 // Run manually: vp run supabase:test:storage
 //
-// Clones the local database, applies the pending private-Storage migration,
+// Clones the current local database, verifies its private Storage contract,
 // starts a temporary Storage API against that clone, and removes every
 // database/container/volume it created. The development database and its
 // object volume are never written.
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
 const databaseContainer = process.env.SUPABASE_DB_CONTAINER || "supabase_db_supabase";
@@ -149,35 +149,17 @@ try {
   );
   psql(readFileSync(new URL("../roles.sql", import.meta.url), "utf8"), database, "supabase_admin");
 
-  const migrations = readdirSync(new URL("../migrations", import.meta.url))
-    .filter((name) => name.endsWith("_assignment_private_storage.sql"))
-    .sort();
-  assert.equal(migrations.length, 1, "expected one private Storage migration");
-  const migration = readFileSync(
-    new URL(`../migrations/${migrations[0]}`, import.meta.url),
-    "utf8",
-  );
   const storageSchemaPresent =
     psql(
       "select to_regprocedure('private.can_upload_assignment_download_object(text,text)') is not null;",
     ).trim() === "t";
-  if (!storageSchemaPresent) psql(`begin;\n${migration}\ncommit;`);
+  assert(storageSchemaPresent, "current schema must contain the private Storage upload contract");
 
-  const lookupMigrations = readdirSync(new URL("../migrations", import.meta.url))
-    .filter((name) => name.endsWith("_assignment_download_object_lookup_index.sql"))
-    .sort();
-  assert.equal(lookupMigrations.length, 1, "expected one download object lookup migration");
   const lookupIndexPresent =
     psql(
       "select to_regclass('private.assignment_generation_outputs_download_object_ref_key') is not null;",
     ).trim() === "t";
-  if (!lookupIndexPresent) {
-    const lookupMigration = readFileSync(
-      new URL(`../migrations/${lookupMigrations[0]}`, import.meta.url),
-      "utf8",
-    );
-    psql(`begin;\n${lookupMigration}\ncommit;`);
-  }
+  assert(lookupIndexPresent, "current schema must contain the download object lookup index");
   psql(`
     insert into storage.buckets (id, name, public, file_size_limit)
     values ('assignment-downloads', 'assignment-downloads', false, 52428800)
@@ -319,6 +301,7 @@ try {
   const outputKey = "e2e-download";
   const objectName = `${context.generation_id}/${outputKey}/${digest}`;
   const objectUrl = `${origin}/object/assignment-downloads/${objectName}`;
+  const signObjectUrl = `${origin}/object/sign/assignment-downloads/${objectName}`;
   const unregisteredObjectUrl = `${origin}/object/assignment-downloads/${context.generation_id}/unregistered/${digest}`;
   const upload = () =>
     fetch(objectUrl, {
@@ -328,6 +311,12 @@ try {
         "x-upsert": "false",
       }),
       body,
+    });
+  const signObject = (token) =>
+    fetch(signObjectUrl, {
+      method: "POST",
+      headers: authHeaders(apiKey, token, { "content-type": "application/json" }),
+      body: JSON.stringify({ expiresIn: 60 }),
     });
 
   let response = await fetch(
@@ -375,6 +364,7 @@ try {
     );
     select private.register_assignment_generation_output(
       '${context.operation_id}', '${context.lease_token}', '${outputKey}', 'download',
+      'assignment.bin', 'application/octet-stream',
       '${objectName}', '${digest}', ${body.length}, null
     );
     select private.complete_assignment_artifact_build(
@@ -398,6 +388,8 @@ try {
   assert(!response.ok, "worker upload authority must end with build completion");
   response = await fetch(objectUrl, { headers: authHeaders(apiKey, ownerToken) });
   assert(!response.ok, "combined download must remain hidden until its instance is ready");
+  response = await signObject(ownerToken);
+  assert(!response.ok, "learner must not sign a combined download before instance readiness");
 
   psql(`
     update private.worker_hosts
@@ -406,24 +398,24 @@ try {
     insert into private.worker_hosts (
       worker_host_id, database_login_role, worker_kind, course_id, host_label
     ) values (
-      '72000000-0000-0000-0000-000000000001', 'postgres', 'vm_worker',
+      '72000000-0000-0000-0000-000000000001', 'postgres', 'instance_worker',
       '${context.course_id}', 'storage-e2e-instance-worker'
     );
     select private.register_worker_assignment_support(
-      '72000000-0000-0000-0000-000000000001', 'vm', '1.0.0'
+      '72000000-0000-0000-0000-000000000001', 'instance', '1.0.0'
     );
     begin;
-    set local role ainigma_vm_worker;
+    set local role ainigma_instance_worker;
     select private.start_worker_process('72000000-0000-0000-0000-000000000101');
     commit;
   `);
   const provision = JSON.parse(
     psql(`
       begin;
-      set local role ainigma_vm_worker;
+      set local role ainigma_instance_worker;
       select row_to_json(work)
       from private.claim_next_assignment_work(
-        '72000000-0000-0000-0000-000000000101', 'provision_vm'
+        '72000000-0000-0000-0000-000000000101', 'provision_instance'
       ) as work;
       commit;
     `),
@@ -431,8 +423,8 @@ try {
   assert.equal(provision.claim.generation_id, context.generation_id);
   psql(`
     begin;
-    set local role ainigma_vm_worker;
-    select private.complete_assignment_vm_provision(
+    set local role ainigma_instance_worker;
+    select private.complete_assignment_instance_provision(
       '${provision.operation_id}', '${provision.claim.provision_lease_token}',
       '${provision.claim.instance_id}', '${provision.claim.instance_incarnation}',
       'storage-e2e-provider'
@@ -443,6 +435,17 @@ try {
   response = await fetch(objectUrl, { headers: authHeaders(apiKey, ownerToken) });
   assert(response.ok, `intended learner download failed: ${response.status}`);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), body);
+  response = await signObject(ownerToken);
+  if (!response.ok) {
+    throw new Error(`intended learner signing failed: ${response.status} ${await response.text()}`);
+  }
+  const signed = await response.json();
+  assert.equal(typeof signed.signedURL, "string", "Storage must return a signed object URL");
+  response = await fetch(new URL(signed.signedURL, origin));
+  assert(response.ok, `signed learner download failed: ${response.status}`);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), body);
+  response = await signObject(otherToken);
+  assert(!response.ok, "another learner must not sign the object");
   response = await fetch(unregisteredObjectUrl, { headers: authHeaders(apiKey, ownerToken) });
   assert(!response.ok, "an unregistered object must remain private after generation readiness");
   response = await fetch(objectUrl, { headers: authHeaders(apiKey, otherToken) });

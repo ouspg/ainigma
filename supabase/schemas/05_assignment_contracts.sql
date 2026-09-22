@@ -30,7 +30,7 @@ as $function$
 $function$;
 
 -- Worker leases share one bounded retry/recovery contract across artifact and
--- VM operations. Keep the bound here instead of copying it into each RPC.
+-- instance operations. Keep the bound here instead of copying it into each RPC.
 create function private.valid_worker_lease_seconds(p_lease_seconds integer)
 returns boolean
 language sql immutable set search_path = ''

@@ -10,8 +10,8 @@ declare
   v_queue text;
   v_id uuid;
 begin
-  if tg_table_name = 'assignment_vm_control_operations' then
-    v_queue := 'cleanup_vm';
+  if tg_table_name = 'assignment_instance_control_operations' then
+    v_queue := 'cleanup_instance';
     v_id := new.control_operation_id;
   else
     v_queue := new.operation_kind::text;
@@ -31,7 +31,7 @@ create trigger assignment_operations_sync_delivery
 after update of status, lease_expires_at on private.assignment_generation_operations
 for each row execute function private.sync_assignment_queue_delivery();
 create trigger assignment_controls_sync_delivery
-after update of status, lease_expires_at on private.assignment_vm_control_operations
+after update of status, lease_expires_at on private.assignment_instance_control_operations
 for each row execute function private.sync_assignment_queue_delivery();
 
 create function private.worker_supports_assignment_version(p_worker_host_id uuid, p_version_id uuid)
@@ -67,7 +67,7 @@ declare
   v_claim jsonb;
 begin
   if p_process_generation is null or p_operation_kind is null
-    or p_operation_kind not in ('build_assignment_artifact', 'provision_vm', 'cleanup_vm')
+    or p_operation_kind not in ('build_assignment_artifact', 'provision_instance', 'cleanup_instance')
     or not private.valid_worker_lease_seconds(p_lease_seconds) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_delivery_request';
   end if;
@@ -75,7 +75,7 @@ begin
   where worker_host_id = private.current_worker_host_id();
   if not found or v_host.status <> 'active'
     or (p_operation_kind = 'build_assignment_artifact' and v_host.worker_kind <> 'artifact_builder')
-    or (p_operation_kind <> 'build_assignment_artifact' and v_host.worker_kind <> 'vm_worker') then
+    or (p_operation_kind <> 'build_assignment_artifact' and v_host.worker_kind <> 'instance_worker') then
     raise sqlstate 'PT403' using message = 'worker_capability_required';
   end if;
   if v_host.current_process_generation is distinct from p_process_generation then
@@ -86,7 +86,7 @@ begin
     select operation.operation_id as id, operation.course_id, operation.requested_at
     from private.assignment_generation_operations as operation
     join private.assignment_generations as generation using (generation_id)
-    where p_operation_kind <> 'cleanup_vm'
+    where p_operation_kind <> 'cleanup_instance'
       and operation.operation_kind::text = p_operation_kind
       and (operation.status = 'queued' or
         (operation.status = 'claimed' and (
@@ -99,17 +99,17 @@ begin
         )))
       and generation.slot = 'pending' and generation.status = 'pending'
       and (
-        p_operation_kind <> 'provision_vm'
+        p_operation_kind <> 'provision_instance'
         or generation.course_id = v_host.course_id
       )
       and private.worker_supports_assignment_version(v_host.worker_host_id, generation.assignment_version_id)
     union all
     select control.control_operation_id, control.course_id, control.requested_at
-    from private.assignment_vm_control_operations as control
-    join private.assignment_vm_instances as instance
+    from private.assignment_instance_control_operations as control
+    join private.assignment_instances as instance
       on instance.instance_id = control.instance_id
      and instance.instance_incarnation = control.instance_incarnation
-    where p_operation_kind = 'cleanup_vm' and instance.worker_host_id = v_host.worker_host_id
+    where p_operation_kind = 'cleanup_instance' and instance.worker_host_id = v_host.worker_host_id
       and (control.status = 'queued' or
         (control.status = 'claimed' and (
           control.lease_expires_at <= clock_timestamp()
@@ -127,10 +127,10 @@ begin
       -- reading, so recovery is immediate instead of waiting for the old
       -- visibility timeout. A lease belonging to another host is never
       -- released here.
-      if p_operation_kind = 'cleanup_vm' then
+      if p_operation_kind = 'cleanup_instance' then
         if exists (
           select 1
-          from private.assignment_vm_control_operations as control
+          from private.assignment_instance_control_operations as control
           where control.control_operation_id = v_candidate.id
             and control.status = 'claimed'
             and control.worker_host_id = v_host.worker_host_id
@@ -154,12 +154,12 @@ begin
       if p_operation_kind = 'build_assignment_artifact' then
         select to_jsonb(result) into v_claim
         from private.claim_assignment_artifact_build(v_candidate.id, p_process_generation, p_lease_seconds) as result;
-      elsif p_operation_kind = 'provision_vm' then
+      elsif p_operation_kind = 'provision_instance' then
         select to_jsonb(result) into v_claim
-        from private.claim_assignment_vm_provision(v_candidate.id, p_process_generation, p_lease_seconds) as result;
+        from private.claim_assignment_instance_provision(v_candidate.id, p_process_generation, p_lease_seconds) as result;
       else
         select to_jsonb(result) into v_claim
-        from private.claim_assignment_vm_cleanup(v_candidate.id, p_process_generation, p_lease_seconds) as result;
+        from private.claim_assignment_instance_cleanup(v_candidate.id, p_process_generation, p_lease_seconds) as result;
       end if;
       if v_claim is null then
         continue;
@@ -176,7 +176,7 @@ end
 $function$;
 
 -- Inputs are resolved from committed catalog/provenance, never queue JSON.
--- The builder reads the compiler output; the VM worker reads its finished image.
+-- The builder reads the compiler output; the instance worker reads its finished image.
 create function private.get_assignment_work_input(p_operation_id uuid, p_lease_token uuid)
 returns table (
   input_schema_version integer, generation_id uuid, assignment_key text,
@@ -200,15 +200,15 @@ begin
     and operation.lease_token = p_lease_token and operation.lease_expires_at > clock_timestamp()
     and v_host.status = 'active'
     and ((v_host.worker_kind = 'artifact_builder' and operation.operation_kind = 'build_assignment_artifact')
-      or (v_host.worker_kind = 'vm_worker' and operation.operation_kind = 'provision_vm'));
+      or (v_host.worker_kind = 'instance_worker' and operation.operation_kind = 'provision_instance'));
   if not found then raise sqlstate 'PT404' using message = 'assignment_work_not_found'; end if;
   return query
   select 1, generation.generation_id, generation.assignment_key::text,
     version.assignment_version::text, generation.backend::text,
     case when v_host.worker_kind = 'artifact_builder' then release.artifact_ref end,
     case when v_host.worker_kind = 'artifact_builder' then release.course_release_digest end,
-    case when v_host.worker_kind = 'vm_worker' then artifact.artifact_ref end,
-    case when v_host.worker_kind = 'vm_worker' then artifact.artifact_digest end
+    case when v_host.worker_kind = 'instance_worker' then artifact.artifact_ref end,
+    case when v_host.worker_kind = 'instance_worker' then artifact.artifact_digest end
   from private.assignment_generations as generation
   join private.assignment_versions as version on version.id = generation.assignment_version_id
   join private.course_definition_releases as release on release.id = generation.course_definition_release_id
@@ -216,7 +216,7 @@ begin
   where generation.generation_id = v_operation.generation_id
     and generation.slot = 'pending' and generation.status = 'pending'
     and (
-      v_host.worker_kind <> 'vm_worker'
+      v_host.worker_kind <> 'instance_worker'
       or generation.course_id = v_host.course_id
     )
     and private.worker_supports_assignment_version(v_host.worker_host_id, version.id);

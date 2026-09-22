@@ -101,15 +101,18 @@ select extensions.ok(
   ) like '%completion_source private.assignment_completion_source%'
   and pg_catalog.pg_get_function_result(
     'public.get_my_assignment_instance(uuid)'::regprocedure
-  ) like '%state private.assignment_vm_instance_state%'
+  ) like '%state private.assignment_instance_state%'
   and pg_catalog.pg_get_function_result(
     'public.get_my_assignment_outputs(uuid)'::regprocedure
-  ) like '%output_kind private.assignment_generation_output_kind%',
+  ) like '%output_kind private.assignment_generation_output_kind%'
+  and pg_catalog.pg_get_function_result(
+    'public.get_my_assignment_workspace_status(uuid)'::regprocedure
+  ) like '%workspace_state assignment_workspace_state%',
   'finite public RPC states retain enum-backed contracts'
 );
 select extensions.ok(not has_function_privilege('authenticated', 'private.assignment_subpart_scores(uuid,uuid,uuid)', 'execute')
   and not has_function_privilege('service_role', 'private.publish_assignment_release(text,uuid,jsonb,uuid)', 'execute')
-  and not has_function_privilege('ainigma_vm_worker', 'private.publish_assignment_release(text,uuid,jsonb,uuid)', 'execute'),
+  and not has_function_privilege('ainigma_instance_worker', 'private.publish_assignment_release(text,uuid,jsonb,uuid)', 'execute'),
   'internal scoring and publication have no browser/service/worker execution grants');
 select extensions.ok(
   has_function_privilege(

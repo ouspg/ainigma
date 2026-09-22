@@ -94,9 +94,9 @@ select extensions.ok(
 select extensions.ok(
   not has_table_privilege('ainigma_artifact_builder', 'private.assignment_verifiers', 'SELECT')
     and not has_table_privilege('ainigma_artifact_builder', 'private.assignment_submissions', 'INSERT')
-    and not has_table_privilege('ainigma_vm_worker', 'private.assignment_verifiers', 'SELECT')
-    and not has_table_privilege('ainigma_vm_worker', 'private.assignment_submission_answers', 'INSERT'),
-  'artifact and VM capability roles cannot access grading tables directly'
+    and not has_table_privilege('ainigma_instance_worker', 'private.assignment_verifiers', 'SELECT')
+    and not has_table_privilege('ainigma_instance_worker', 'private.assignment_submission_answers', 'INSERT'),
+  'artifact and instance capability roles cannot access grading tables directly'
 );
 
 select extensions.ok(
@@ -137,7 +137,7 @@ select extensions.ok(
       'EXECUTE'
     )
     and not has_function_privilege(
-      'ainigma_vm_worker',
+      'ainigma_instance_worker',
       'public.submit_assignment_answer(uuid, text, text, text)',
       'EXECUTE'
     ),
@@ -168,7 +168,7 @@ select extensions.ok(
       'EXECUTE'
     )
     and not has_function_privilege(
-      'ainigma_vm_worker',
+      'ainigma_instance_worker',
       'private.register_assignment_verifier_pepper(uuid)',
       'EXECUTE'
     ),
@@ -193,7 +193,7 @@ select extensions.ok(
 select extensions.ok(
   not has_schema_privilege('authenticated', 'vault', 'USAGE')
     and not has_schema_privilege('ainigma_artifact_builder', 'vault', 'USAGE')
-    and not has_schema_privilege('ainigma_vm_worker', 'vault', 'USAGE')
+    and not has_schema_privilege('ainigma_instance_worker', 'vault', 'USAGE')
     and not has_function_privilege(
       'anon',
       'vault.create_secret(text, text, text, uuid)',
@@ -205,7 +205,7 @@ select extensions.ok(
       'EXECUTE'
     )
     and not has_function_privilege(
-      'ainigma_vm_worker',
+      'ainigma_instance_worker',
       'vault.create_secret(text, text, text, uuid)',
       'EXECUTE'
     ),

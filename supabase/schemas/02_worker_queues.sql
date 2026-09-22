@@ -89,11 +89,11 @@ create function private.assignment_queue_delivery(
 )
 returns boolean language plpgsql security definer set search_path = '' as $function$
 declare
-  v_key text := case when p_queue = 'cleanup_vm' then 'control_operation_id' else 'operation_id' end;
+  v_key text := case when p_queue = 'cleanup_instance' then 'control_operation_id' else 'operation_id' end;
   v_message_id bigint;
   v_found boolean := false;
 begin
-  if p_queue not in ('build_assignment_artifact', 'provision_vm', 'cleanup_vm')
+  if p_queue not in ('build_assignment_artifact', 'provision_instance', 'cleanup_instance')
     or p_action not in ('read', 'exists', 'renew', 'release', 'archive')
     or p_operation_id is null or p_visibility is null or p_visibility not between 1 and 3600
   then

@@ -100,25 +100,25 @@ Run these commands from `docs/`:
 
 ```sh
 # See available registry components
-npx nimbus-docs list --type ui
+vp exec nimbus-docs list --type ui
 
 # Rebuild nimbus.json from the components already in src/components/ui
-npx nimbus-docs init --force
+vp exec nimbus-docs init --force
 
 # Verify the manifest, environment, and types
-npx nimbus-docs check --env --types --json
+vp exec nimbus-docs check --env --types --json
 
 # Run the full Astro/Nimbus project check
 vp run check:docs
 
 # Compare tracked components and starter files with the registry
-npx nimbus-docs outdated
+vp exec nimbus-docs outdated
 
 # Add a new component (also records it in nimbus.json)
-npx nimbus-docs add accordion
+vp exec nimbus-docs add accordion
 
 # Upgrade an installed component; review the diff afterward
-npx nimbus-docs add accordion --overwrite
+vp exec nimbus-docs add accordion --overwrite
 ```
 
 `init --force` can record components as unverified when the registry is not

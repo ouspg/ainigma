@@ -36,16 +36,18 @@ const nimbusConfig = defineNimbusConfig({
     },
   ],
   sidebar: {
-    // Each first-level directory is a documentation site with its own rail.
-    // Section scoping keeps unrelated product areas out of the current page.
-    scope: "section",
+    // The content filesystem owns group membership; this config supplies
+    // root landing links and labels while product tabs stay in sites.mjs.
+    scope: "full",
     overviewLabel: "Overview",
     items: [
       { label: "Overview", link: "/" },
-      // Root-level pages form the landing-page rail. Product-site groups
-      // below are only shown when a page inside that site is active.
       { label: "Core philosophy", link: "/core-philosophy/" },
-      { label: "Architecture", link: "/architecture/" },
+      {
+        label: "Architecture",
+        items: [{ autogenerate: { directory: "architecture" } }],
+        landing: "/architecture/",
+      },
       ...docsSites.map(({ slug, label }) => ({
         label,
         autogenerate: { directory: slug },

@@ -16,6 +16,7 @@ import type { GetStaticPaths } from "astro";
 import { docsVersions, withDocsBase, withoutDocsBase } from "../../config/versions.mjs";
 import { docsSites } from "../../config/sites.mjs";
 import { prefixNavigationItems, prefixPrevNext } from "../lib/versioned-navigation.mjs";
+import type { SidebarItem } from "@cloudflare/nimbus-docs/types";
 
 export const prerender = true;
 export const getStaticPaths: GetStaticPaths = async (options) => {
@@ -33,19 +34,36 @@ const currentSlug =
   withoutDocsBase(Astro.url.pathname, docsVersions.current.base).replace(/\/$/, "") || "/";
 
 const { sidebar: sidebarOn, tableOfContents: tocOn } = await getRouteFlags(entry);
-
-const rawSidebar = sidebarOn
-  ? await getSidebar(currentSlug, { collection: entry.collection })
-  : false;
-// Nimbus cannot infer a section for root-level pages, so its section scope
-// falls back to the full tree. Keep those pages on the explicit root rail;
-// product pages continue to receive their directory-scoped group.
 const isRootPage = !docsSites.some(
   ({ slug }) => currentSlug === `/${slug}` || currentSlug.startsWith(`/${slug}/`),
 );
-const rootSidebar = rawSidebar !== false && isRootPage
-  ? rawSidebar.filter((item) => item.type === "link")
-  : rawSidebar;
+
+function hasCurrentPage(item: SidebarItem): boolean {
+  if (item.type === "link") return Boolean(item.isCurrent);
+  if (item.type === "group") {
+    return Boolean(item.indexIsCurrent) || item.children.some(hasCurrentPage);
+  }
+  return false;
+}
+
+function selectRootSidebar(tree: SidebarItem[], includeRootLinks: boolean): SidebarItem[] {
+  const rootLinks = tree.filter((item) => item.type === "link");
+  const groups = tree.filter((item) => item.type === "group");
+  const selectedGroup = groups.find(hasCurrentPage) ?? groups[0];
+
+  return [
+    ...(includeRootLinks ? rootLinks : []),
+    ...(selectedGroup ? [selectedGroup] : []),
+  ];
+}
+
+const rawSidebar = sidebarOn
+  ? await getSidebar(currentSlug, {
+      collection: entry.collection,
+      transform: ({ tree }) => selectRootSidebar(tree, isRootPage),
+    })
+  : false;
+const rootSidebar = rawSidebar;
 const rawPrevNext = await getPrevNext(currentSlug, {
   sidebarTree: rootSidebar === false ? [] : rootSidebar,
   overrides: { prev: entry.data.prev, next: entry.data.next },

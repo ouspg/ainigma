@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import { parseCourseOfferingKey } from "../learning/identifiers";
-import { loadChallengeConnection, revealChallengeTicket, rotateChallengeTicket } from "./client";
+import {
+  loadChallengeConnection,
+  revealChallengeTicket,
+  rotateChallengeTicket,
+  startChallengeLab,
+} from "./client";
 import { challengeConnectionExamples } from "./examples";
 
 const offeringKey = parseCourseOfferingKey("test-course-a-local");
@@ -28,6 +33,17 @@ const ticket = {
   createdAt: "2026-09-19T10:00:00Z",
   rotatedAt: "2026-09-19T11:00:00Z",
 };
+const lab = {
+  assignmentId: status.assignmentId,
+  assignmentKey,
+  assignmentVersion: "1.0.0",
+  state: "ready" as const,
+  generationId: "70000000-0000-4000-8000-000000000002",
+  instanceId: "70000000-0000-4000-8000-000000000003",
+  requestedAt: "2026-09-19T09:55:00Z",
+  failureCode: null,
+  supportReference: null,
+};
 
 function jsonResponse(body: unknown, statusCode = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -42,12 +58,32 @@ describe("challenge connection client", () => {
     const result = await loadChallengeConnection(offeringKey, assignmentKey, async (input) => {
       requested =
         typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      return jsonResponse({ status });
+      return jsonResponse({ lab, status });
     });
     expect(requested).toBe(
       "/api/courses/test-course-a-local/challenge-connection?assignmentKey=packet-triage",
     );
-    expect(result).toEqual({ status });
+    expect(result).toEqual({ lab, status });
+  });
+
+  it("starts a lab with the caller-owned idempotency key", async () => {
+    let body: unknown;
+    const result = await startChallengeLab(
+      offeringKey,
+      assignmentKey,
+      "lab-request-0001",
+      async (_input, init) => {
+        if (typeof init?.body !== "string") throw new Error("expected a JSON request body");
+        body = JSON.parse(init.body);
+        return jsonResponse({ lab: { ...lab, state: "building" }, status: null });
+      },
+    );
+    expect(body).toEqual({
+      action: "start",
+      assignmentKey,
+      idempotencyKey: "lab-request-0001",
+    });
+    expect(result?.lab.state).toBe("building");
   });
 
   it("reveals and rotates only through explicit same-origin JSON mutations", async () => {
@@ -75,8 +111,5 @@ describe("challenge connection client", () => {
       expect(example.command).not.toContain(ticket.ticket);
       expect(example.command).toContain("AINIGMA_TICKET");
     }
-    expect(commands.find((example) => example.label.startsWith("curl"))?.note).toContain(
-      "backend itself speaks TLS",
-    );
   });
 });

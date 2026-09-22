@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 const dependencies = vi.hoisted(() => ({
   createServerSupabaseClient: vi.fn(),
   getClaims: vi.fn(),
+  signOut: vi.fn(),
 }));
 
 vi.mock("./lib/supabase/server", () => ({
@@ -78,8 +79,9 @@ function traceEvents(spy: { readonly mock: { readonly calls: readonly (readonly 
 beforeEach(() => {
   vi.clearAllMocks();
   dependencies.getClaims.mockResolvedValue({ data: { claims: null }, error: null });
+  dependencies.signOut.mockResolvedValue({ error: null });
   dependencies.createServerSupabaseClient.mockReturnValue({
-    auth: { getClaims: dependencies.getClaims },
+    auth: { getClaims: dependencies.getClaims, signOut: dependencies.signOut },
   });
 });
 
@@ -115,10 +117,11 @@ describe("ordered request middleware", () => {
     );
 
     expect(response.status).toBe(302);
-    expect(response.headers.get("Location")).toBe("/login/?next=%2Fdesk%2F");
+    expect(response.headers.get("Location")).toBe("/login/?next=%2Fdesk%2F&reason=session_invalid");
     expect(response.headers.get("Cache-Control")).toBe(PRIVATE_NO_STORE_CACHE_CONTROL);
     expect(dependencies.createServerSupabaseClient).toHaveBeenCalledOnce();
     expect(dependencies.getClaims).toHaveBeenCalledOnce();
+    expect(dependencies.signOut).toHaveBeenCalledWith({ scope: "local" });
     expect(next).not.toHaveBeenCalled();
   });
 

@@ -140,28 +140,28 @@ function getWeekContentSummary(week: CourseInfo["weeks"][number]): string {
             </VStack>
           </Card>
 
-          {repository?.state === "ready" || course.catalogUrl ? (
+          {repository?.state === "ready" ? (
+            <CourseRepositoryCard
+              compact
+              copy={copy.repository}
+              offeringKey={course.offeringKey}
+              {repository}
+            />
+          ) : null}
+
+          {course.catalogUrl ? (
             <VStack as="nav" aria-label={copy.resources} gap={2}>
-              {repository?.state === "ready" ? (
-                <Link
-                  href={repository.repositoryUrl}
-                  isExternalLink
-                  isStandalone
-                  newTabLabel={copy.opensInNewTab}
-                >
-                  {copy.repository.open}
-                </Link>
-              ) : null}
-              {course.catalogUrl ? (
-                <Link
-                  href={course.catalogUrl}
-                  isExternalLink
-                  isStandalone
-                  newTabLabel={copy.opensInNewTab}
-                >
-                  {copy.peppi}
-                </Link>
-              ) : null}
+              <Text type="supporting" color="secondary" weight="medium">
+                {copy.resources}
+              </Text>
+              <Link
+                href={course.catalogUrl}
+                isExternalLink
+                isStandalone
+                newTabLabel={copy.opensInNewTab}
+              >
+                {copy.peppi}
+              </Link>
             </VStack>
           ) : null}
         </VStack>
@@ -170,6 +170,16 @@ function getWeekContentSummary(week: CourseInfo["weeks"][number]): string {
 
     <LayoutContent isScrollable={false} label={copy.overview} padding={0}>
       <VStack gap={8}>
+        {learner && repository?.state === "ready" ? (
+          <VStack className="course-repository-collapsed">
+            <CourseRepositoryCard
+              copy={copy.repository}
+              offeringKey={course.offeringKey}
+              {repository}
+            />
+          </VStack>
+        ) : null}
+
         {learner && repository && repository.state !== "ready" ? (
           <CourseRepositoryCard
             copy={copy.repository}
@@ -217,6 +227,7 @@ function getWeekContentSummary(week: CourseInfo["weeks"][number]): string {
         {!learner ? (
           <CourseAccessGate
             {accessState}
+            compact
             {locale}
             nextPath={course.href}
             offeringKey={course.offeringKey}
@@ -224,7 +235,7 @@ function getWeekContentSummary(week: CourseInfo["weeks"][number]): string {
         ) : null}
 
         {course.weeks.length > 0 && (
-          <Card padding={5}>
+          <Card className="course-map-card" padding={5}>
             <VStack as="section" aria-labelledby="course-map-heading" gap={3}>
               <VStack gap={1}>
                 <Heading id="course-map-heading" level={2}>

@@ -12,9 +12,10 @@ interface Props {
   copy: AppMessages["course"]["repository"];
   offeringKey: CourseOfferingKey;
   repository: CourseRepositoryPanelState;
+  compact?: boolean;
 }
 
-const { copy, offeringKey, repository } = Astro.props;
+const { copy, offeringKey, repository, compact = false } = Astro.props;
 const statusTone =
   repository.state === "ready"
     ? "success"
@@ -40,8 +41,11 @@ const statusDescription =
 ---
 
 {repository.state !== "unavailable" ? (
-  <Card className={`course-repository-card is-${statusTone}`} padding={5}>
-    <VStack as="section" gap={3}>
+  <Card
+    className={`course-repository-card is-${statusTone}${compact ? " is-compact" : ""}`}
+    padding={compact ? 4 : 5}
+  >
+    <VStack as="section" gap={compact ? 2 : 3}>
       <VStack gap={1}>
         <Text type="supporting" color="secondary" weight="medium">
           {copy.eyebrow}
@@ -63,7 +67,7 @@ const statusDescription =
           <Text className="course-repository-status is-success" type="supporting" weight="medium">
             {copy.ready}
           </Text>
-          <Text type="code" maxLines={1}>{repository.repositoryName}</Text>
+          {!compact ? <Text type="code" maxLines={1}>{repository.repositoryName}</Text> : null}
           <Button
             href={repository.repositoryUrl}
             label={copy.open}

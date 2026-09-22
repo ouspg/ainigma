@@ -5,7 +5,7 @@ import { routes } from "../routes";
 import {
   challengeConnectionResponseSchema,
   challengeTicketResponseSchema,
-  type ChallengeConnectionStatus,
+  type ChallengeConnectionResponse,
   type ChallengeTicket,
 } from "./contract";
 
@@ -25,7 +25,7 @@ export async function loadChallengeConnection(
   offeringKey: CourseOfferingKey,
   assignmentKey: string,
   fetcher: ConnectionFetcher = globalThis.fetch,
-): Promise<{ status: ChallengeConnectionStatus | null } | null> {
+): Promise<ChallengeConnectionResponse | null> {
   try {
     const endpoint = routes.courseChallengeConnection.path({ offeringKey });
     const response = await withFetchTimeout(fetcher, 15_000)(
@@ -34,6 +34,32 @@ export async function loadChallengeConnection(
     );
     const result = await parseResponse(response, challengeConnectionResponseSchema);
     return result ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function createLabIdempotencyKey(): string {
+  return `lab-${globalThis.crypto.randomUUID()}`;
+}
+
+export async function startChallengeLab(
+  offeringKey: CourseOfferingKey,
+  assignmentKey: string,
+  idempotencyKey: string,
+  fetcher: ConnectionFetcher = globalThis.fetch,
+): Promise<ChallengeConnectionResponse | null> {
+  try {
+    const response = await withFetchTimeout(fetcher, 15_000)(
+      routes.courseChallengeConnection.path({ offeringKey }),
+      {
+        body: JSON.stringify({ action: "start", assignmentKey, idempotencyKey }),
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      },
+    );
+    return parseResponse(response, challengeConnectionResponseSchema);
   } catch {
     return null;
   }

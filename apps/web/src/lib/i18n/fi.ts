@@ -167,7 +167,7 @@ export const fi = {
     peppi: "Peppi-opas",
     overview: "Kurssin yleiskatsaus",
     updates: "Kurssipäivitykset",
-    resources: "Kurssimateriaalit",
+    resources: "Kurssilinkit",
     opensInNewTab: "(avautuu uuteen välilehteen)",
     next: "Seuraava tehtävä",
     continue: "Jatka",

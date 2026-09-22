@@ -100,6 +100,11 @@ function filesIn(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true })
     .flatMap((entry) => {
       const fullPath = path.join(directory, entry.name);
+      // Course assets are declared by assignment frontmatter and are not
+      // authored content entries. Auxiliary README files are likewise not
+      // course pages and do not need entry frontmatter.
+      if (entry.isDirectory() && entry.name === authoredAssetsDirectory) return [];
+      if (entry.isFile() && entry.name === "README.md") return [];
       return entry.isDirectory()
         ? filesIn(fullPath)
         : /\.(md|mdx)$/.test(entry.name)

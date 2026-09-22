@@ -720,6 +720,15 @@ a {
   border-inline-start-color: var(--color-success);
 }
 
+.course-repository-card.is-compact .astryx-button {
+  width: 100%;
+}
+
+.course-repository-collapsed {
+  display: none !important;
+  width: min(100%, var(--ainigma-reading-width));
+}
+
 .course-repository-status.is-neutral {
   color: var(--color-text-secondary);
 }
@@ -1331,6 +1340,28 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
   background: var(--color-accent-muted);
 }
 
+.course-access-gate.is-compact {
+  width: min(100%, var(--ainigma-reading-width));
+  margin-block: 0;
+  border-color: var(--color-border);
+  border-inline-start: var(--spacing-1) solid var(--color-accent);
+  background: var(--color-background-card);
+}
+
+.course-access-gate-copy {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.course-access-gate-action {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
+.course-map-card {
+  width: min(100%, var(--ainigma-reading-width));
+}
+
 .lesson-navigation {
   margin-block-start: var(--spacing-10);
   padding-block-start: var(--spacing-5);
@@ -1402,6 +1433,10 @@ html[data-appearance-theme="terminal"] .login-title {
   .course-overview-panel,
   .reading-outline-panel {
     display: none !important;
+  }
+
+  .course-repository-collapsed {
+    display: flex !important;
   }
 
   .assignment-files-mobile {

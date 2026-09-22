@@ -1,10 +1,12 @@
 import type { APIRoute } from "astro";
 import {
+  loadAssignmentLabStatus,
   loadChallengeConnectionStatus,
+  requestAssignmentLab,
   revealChallengeTicket,
   rotateChallengeTicket,
 } from "../../../../lib/challenge-connection/repository";
-import { challengeTicketMutationSchema } from "../../../../lib/challenge-connection/contract";
+import { challengeConnectionMutationSchema } from "../../../../lib/challenge-connection/contract";
 import { assignmentKeySchema } from "../../../../lib/challenges/submission";
 import {
   jsonResponse,
@@ -37,8 +39,11 @@ export const GET: APIRoute = async (context) => {
       offeringKey,
       assignmentKey.data,
     );
-    const status = await loadChallengeConnectionStatus(authorized.supabase, progress.assignmentId);
-    return markPrivateNoStore(jsonResponse({ status }));
+    const [lab, status] = await Promise.all([
+      loadAssignmentLabStatus(authorized.supabase, progress.assignmentId),
+      loadChallengeConnectionStatus(authorized.supabase, progress.assignmentId),
+    ]);
+    return markPrivateNoStore(jsonResponse({ lab, status }));
   } catch (error) {
     return mapAssignmentError(error);
   }
@@ -53,15 +58,33 @@ export const POST: APIRoute = async (context) => {
   if (authorized instanceof Response) return authorized;
   const body = await readBoundedJson(context.request, 1_024);
   if ("response" in body) return body.response;
-  const mutation = challengeTicketMutationSchema.safeParse(body.data);
+  const mutation = challengeConnectionMutationSchema.safeParse(body.data);
   if (!mutation.success) {
     return jsonResponse({ error: "invalid_challenge_request" }, 400);
   }
 
   try {
-    // Bind ticket access to an assignment in the authorized offering; ticket
-    // RPCs themselves deliberately remain account-scoped and reusable.
-    await loadAssignmentProgress(authorized.supabase, offeringKey, mutation.data.assignmentKey);
+    const progress = await loadAssignmentProgress(
+      authorized.supabase,
+      offeringKey,
+      mutation.data.assignmentKey,
+    );
+    if (mutation.data.action === "start") {
+      await requestAssignmentLab(
+        authorized.supabase,
+        progress.assignmentId,
+        progress.assignmentVersion,
+        mutation.data.idempotencyKey,
+      );
+      const [lab, status] = await Promise.all([
+        loadAssignmentLabStatus(authorized.supabase, progress.assignmentId),
+        loadChallengeConnectionStatus(authorized.supabase, progress.assignmentId),
+      ]);
+      return markPrivateNoStore(jsonResponse({ lab, status }));
+    }
+
+    // Ticket RPCs deliberately remain account-scoped and reusable. Loading
+    // progress above binds this request to an assignment in the offering.
     const ticket =
       mutation.data.action === "reveal"
         ? await revealChallengeTicket(authorized.supabase)

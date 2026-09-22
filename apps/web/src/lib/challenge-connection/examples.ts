@@ -8,16 +8,11 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
-function authority(host: string, port: number): string {
-  return `${host.includes(":") ? `[${host}]` : host}:${port}`;
-}
-
 export function challengeConnectionExamples(
   host: string,
   port: number,
 ): readonly ConnectionExample[] {
   const destination = `${shellQuote(host)} ${port}`;
-  const publicAuthority = authority(host, port);
   return [
     {
       label: "netcat",

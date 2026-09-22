@@ -7,7 +7,9 @@ const courses = defineCollection({
   loader: glob({
     base: "../../courses",
     generateId: ({ entry }) => canonicalCourseEntryId(entry),
-    pattern: "**/*.{md,mdx}",
+    // README files are operational notes, and assignment assets are declared
+    // separately in assignment frontmatter rather than as content entries.
+    pattern: ["**/*.{md,mdx}", "!**/README.md", "!**/assets/**"],
     retainBody: false,
   }),
   schema: courseEntrySchema,

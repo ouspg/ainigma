@@ -5,7 +5,7 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { createElement } from "react";
-import { Bell, ChevronRight, Download, GitFork, Server } from "lucide-react";
+import { Bell, BookOpenCheck, ChevronRight, Download, GitFork, Server } from "lucide-react";
 import { getMessages, type Locale } from "../../lib/i18n";
 import {
   formatActivityDescription,
@@ -26,6 +26,7 @@ const activityIcons = {
   artifact: Download,
   instance: Server,
   repository: GitFork,
+  "course-access": BookOpenCheck,
 } as const;
 
 const { activities, courses, locale, olderHref } = Astro.props;
@@ -53,7 +54,7 @@ const emptyStateIcon = createElement(Bell, { size: 22 });
                   {formatActivityDescription(activity, copy.description)}
                 </Text>
                 <Text type="supporting" color="secondary">
-                  {course?.code} · {course?.title}
+                  {course ? `${course.code} · ${course.title}` : activity.offeringKey}
                 </Text>
                 <Text
                   className="activity-history-mobile-meta"

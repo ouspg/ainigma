@@ -31,6 +31,7 @@ const databaseActivityKindSchema = exhaustiveStringEnumSchema<DatabaseActivityKi
   "artifact_ready",
   "vm_ready",
   "repository_ready",
+  "course_access_granted",
 ]);
 const fractionPartSchema = z.string().regex(/^(0|[1-9]\d*)$/);
 const positiveFractionPartSchema = z.string().regex(/^[1-9]\d*$/);
@@ -46,7 +47,7 @@ const assignmentActivitySchema = z.strictObject({
   ...activityBaseSchema,
   assignment_id: z.uuid(),
   assignment_key: z.string().regex(/^[a-z][a-z0-9_-]{2,127}$/),
-  activity_kind: databaseActivityKindSchema.exclude(["repository_ready"]),
+  activity_kind: databaseActivityKindSchema.exclude(["repository_ready", "course_access_granted"]),
 });
 const repositoryActivitySchema = z.strictObject({
   ...activityBaseSchema,
@@ -54,9 +55,16 @@ const repositoryActivitySchema = z.strictObject({
   assignment_key: z.null(),
   activity_kind: z.literal("repository_ready"),
 });
+const courseAccessActivitySchema = z.strictObject({
+  ...activityBaseSchema,
+  assignment_id: z.null(),
+  assignment_key: z.null(),
+  activity_kind: z.literal("course_access_granted"),
+});
 const activitySchema = z.discriminatedUnion("activity_kind", [
   assignmentActivitySchema,
   repositoryActivitySchema,
+  courseAccessActivitySchema,
 ]) satisfies z.ZodType<DatabaseActivityRow>;
 
 const workspaceResponseSchema = z.strictObject({
@@ -122,12 +130,17 @@ export type LearningActivitySnapshot = LearningActivitySnapshotBase &
     | {
         readonly assignmentId: string;
         readonly assignmentKey: string;
-        readonly kind: Exclude<DatabaseActivityKind, "repository_ready">;
+        readonly kind: Exclude<DatabaseActivityKind, "repository_ready" | "course_access_granted">;
       }
     | {
         readonly assignmentId: null;
         readonly assignmentKey: null;
         readonly kind: Extract<DatabaseActivityKind, "repository_ready">;
+      }
+    | {
+        readonly assignmentId: null;
+        readonly assignmentKey: null;
+        readonly kind: Extract<DatabaseActivityKind, "course_access_granted">;
       }
   );
 
@@ -163,7 +176,7 @@ function activitySnapshot(row: z.output<typeof activitySchema>): LearningActivit
     isCleared: row.is_cleared,
   };
 
-  if (row.activity_kind === "repository_ready") {
+  if (row.activity_kind === "repository_ready" || row.activity_kind === "course_access_granted") {
     return {
       ...base,
       assignmentId: null,

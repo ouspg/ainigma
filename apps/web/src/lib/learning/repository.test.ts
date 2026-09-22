@@ -48,6 +48,15 @@ const response = {
       occurred_at: "2026-09-18T11:56:00+00:00",
       is_cleared: false,
     },
+    {
+      event_id: 44,
+      offering_key: "test-course-a-local",
+      assignment_id: null,
+      assignment_key: null,
+      activity_kind: "course_access_granted",
+      occurred_at: "2026-09-18T11:57:00+00:00",
+      is_cleared: false,
+    },
   ],
 };
 
@@ -77,6 +86,15 @@ describe("learning workspace repository", () => {
       assignmentKey: null,
       kind: "repository_ready",
       occurredAt: "2026-09-18T11:56:00+00:00",
+      isCleared: false,
+    });
+    expect(snapshot.activity[2]).toEqual({
+      eventId: 44,
+      offeringKey: "test-course-a-local",
+      assignmentId: null,
+      assignmentKey: null,
+      kind: "course_access_granted",
+      occurredAt: "2026-09-18T11:57:00+00:00",
       isCleared: false,
     });
   });

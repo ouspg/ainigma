@@ -1,7 +1,7 @@
 # Worker logins
 
 Separate Pulumi project: role/password changes never deploy OpenStack resources.
-Requires Node 24+, Pulumi CLI, `psql` 17+, and the repository's npm dependencies.
+Requires Node 24+, Pulumi CLI, `psql` 17+, `jq`, and the repository's npm dependencies.
 Postgres must be 17+ with the Ainigma capability roles already installed.
 
 ## Connect and configure
@@ -34,10 +34,31 @@ pulumi config set --path 'workers.ainigma_vm_worker_staging_host01.profile' vm_w
 pulumi config set --path 'workers.ainigma_vm_worker_staging_host01.passwordVersion' 1
 pulumi config set --path 'workers.ainigma_ingress_staging_host01.profile' ingress
 pulumi config set --path 'workers.ainigma_ingress_staging_host01.passwordVersion' 1
+pulumi config set --path 'workers.ainigma_publisher_staging.profile' publisher
+pulumi config set --path 'workers.ainigma_publisher_staging.passwordVersion' 1
 pulumi preview --refresh
 pulumi up --refresh
 vp -C .. run worker-secrets:sync staging
 ```
+
+The publisher is an operator credential, so it is deliberately excluded from
+worker-host SOPS synchronization. With the SSH tunnel above still running,
+decrypt only this Pulumi output directly into the current shell; do not commit
+it or print it into terminal scrollback:
+
+```sh
+export AINIGMA_DATABASE_URL="$(pulumi stack output publisherCredentials \
+  --show-secrets --json | jq -er \
+  'if length == 1 then .[0].databaseUrl else error("expected one publisher credential") end')"
+vp -C ../../../packages/publisher run ainigma offering create --help
+```
+
+The generated URL uses the restricted publisher login and the configured
+loopback tunnel (`127.0.0.1:15432` in this example) with `sslmode=disable`.
+Plaintext database transport is accepted only on loopback because SSH provides
+the encrypted and authenticated outer transport. Tailscale access can use the
+same restricted login, but must terminate in a local tunnel before using this
+non-TLS URL.
 
 After selecting the pilot offering, manage the database-owned host and local
 endpoint identities in this same stack. Generate and commit stable UUIDs in the
@@ -75,13 +96,16 @@ generates 48-character worker passwords with stable `RandomPassword` resources;
 unchanged updates reuse the value. Increment only that login's `passwordVersion`
 to request rotation. Configure the Pulumi secrets provider/backend first and keep
 state plus its decryption keys protected. Losing state generates new passwords on
-the next update. Do not use `--show-secrets` or verbose provider logging manually.
+the next update. Use `--show-secrets` only in the scoped command above (or when
+placing the URL directly in the team password manager), and avoid verbose provider
+logging.
 The provider receives plaintext passwords over the protected connection; unlike
 the former Python tool, this does not perform client-side SCRAM hashing.
 
 Other profiles: `github` → `ainigma_external_provisioning_worker`,
 `vm_worker` → `ainigma_vm_worker`, `ingress` → `ainigma_ingress`,
-`artifact_builder` → `ainigma_artifact_builder`.
+`artifact_builder` → `ainigma_artifact_builder`, and `publisher` →
+`ainigma_publisher`.
 Every entry has an explicit, unique `ainigma_` login name, profile and positive
 `passwordVersion`. Optional `connectionLimit` defaults to 10 (1–100).
 For local Supabase use port 54322 instead of the SSH-forwarded port.

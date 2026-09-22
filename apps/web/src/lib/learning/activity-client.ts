@@ -39,7 +39,7 @@ function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
     throw new Error("Activity endpoint returned an invalid event.");
   }
 
-  if (kind === "repository_ready") {
+  if (kind === "repository_ready" || kind === "course_access_granted") {
     if (assignmentId !== null || assignmentKey !== null) {
       throw new Error("Activity endpoint returned an invalid event.");
     }

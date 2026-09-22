@@ -6,6 +6,7 @@ import test from "node:test";
 import { createWorkerPassword } from "../src/worker-logins.ts";
 import { syncWorkerSecretFiles } from "../src/worker-secret-files.ts";
 import {
+  publisherDatabaseUrl,
   workerDatabaseUrl,
   workerSecretPath,
   type WorkerCredential,
@@ -40,6 +41,41 @@ void test("worker URLs use the private session pooler and isolate secret files",
     ["10.0.0.3", "tenant", "bad/database"],
   ] as const)
     assert.throws(() => workerDatabaseUrl(worker, address, tenant, database), /Invalid/);
+});
+
+void test("publisher URLs use a direct restricted login through the operator tunnel", () => {
+  const publisher = {
+    ...worker,
+    name: "ainigma_publisher_staging",
+    profile: "publisher" as const,
+  };
+  const url = new URL(
+    publisherDatabaseUrl(publisher, {
+      host: "127.0.0.1",
+      port: 15_432,
+      database: "postgres",
+      sslmode: "disable",
+    }),
+  );
+  assert.equal(url.username, publisher.name);
+  assert.equal(decodeURIComponent(url.password), publisher.password);
+  assert.equal(url.host, "127.0.0.1:15432");
+  assert.equal(url.searchParams.get("sslmode"), "disable");
+  assert.throws(
+    () =>
+      publisherDatabaseUrl(publisher, {
+        host: "10.0.0.3",
+        port: 5432,
+        database: "postgres",
+        sslmode: "disable",
+      }),
+    /loopback tunnel/,
+  );
+  assert.throws(
+    () => workerDatabaseUrl(publisher, "10.0.0.3", "tenant", "postgres"),
+    /Operator credentials/,
+  );
+  assert.throws(() => workerSecretPath("/repo", "staging", publisher), /Operator credentials/);
 });
 
 void test(
@@ -108,9 +144,15 @@ void test(
           name: "ainigma_ingress_staging_host01",
           profile: "ingress" as const,
         },
+        {
+          ...worker,
+          name: "ainigma_publisher_staging",
+          profile: "publisher" as const,
+        },
       ],
     };
     const paths = syncWorkerSecretFiles(bundle, directory);
+    assert.equal(paths.length, 3, "publisher credentials must not enter host SOPS files");
     const encrypted = paths.map((path) => readFileSync(path, "utf8"));
     assert.ok(
       encrypted.every(

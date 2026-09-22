@@ -24,14 +24,16 @@ export function syncWorkerSecretFiles(value: unknown, root: string) {
   const settings = `${root}/infra/nix/supabase.${bundle.environment}.env`;
   const tenantId = setting(settings, "POOLER_TENANT_ID");
   const database = setting(settings, "POSTGRES_DB");
-  return bundle.credentials.map((worker) => {
-    const path = workerSecretPath(root, bundle.environment, worker);
-    setEncryptedValue(
-      root,
-      path,
-      workerProfiles[worker.profile].environmentVariable,
-      workerDatabaseUrl(worker, bundle.databasePrivateIpv4, tenantId, database),
-    );
-    return path;
-  });
+  return bundle.credentials
+    .filter((worker) => workerProfiles[worker.profile].delivery === "host")
+    .map((worker) => {
+      const path = workerSecretPath(root, bundle.environment, worker);
+      setEncryptedValue(
+        root,
+        path,
+        workerProfiles[worker.profile].environmentVariable,
+        workerDatabaseUrl(worker, bundle.databasePrivateIpv4, tenantId, database),
+      );
+      return path;
+    });
 }

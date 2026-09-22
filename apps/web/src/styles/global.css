@@ -603,6 +603,12 @@ a {
   color: var(--color-icon-blue);
 }
 
+.activity-kind-icon.kind-course-access {
+  border-color: var(--color-border-green);
+  background: var(--color-background-green);
+  color: var(--color-icon-green);
+}
+
 .activity-kind-icon.history {
   width: var(--ainigma-course-mark);
   height: var(--ainigma-course-mark);
@@ -682,6 +688,56 @@ a {
   width: var(--ainigma-outline-width) !important;
   margin-inline-start: var(--spacing-10);
   overflow: visible !important;
+}
+
+.course-overview-panel {
+  position: sticky;
+  inset-block-start: calc(var(--_app-shell-header-height) + var(--spacing-4));
+  align-self: flex-start;
+}
+
+.course-repository-card {
+  border-inline-start-width: var(--spacing-1) !important;
+}
+
+.course-repository-card.is-neutral {
+  border-inline-start-color: var(--color-border-emphasized);
+}
+
+.course-repository-card.is-accent {
+  border-inline-start-color: var(--color-accent);
+}
+
+.course-repository-card.is-warning {
+  border-inline-start-color: var(--color-warning);
+}
+
+.course-repository-card.is-error {
+  border-inline-start-color: var(--color-error);
+}
+
+.course-repository-card.is-success {
+  border-inline-start-color: var(--color-success);
+}
+
+.course-repository-status.is-neutral {
+  color: var(--color-text-secondary);
+}
+
+.course-repository-status.is-accent {
+  color: var(--color-text-accent);
+}
+
+.course-repository-status.is-warning {
+  color: var(--color-warning);
+}
+
+.course-repository-status.is-error {
+  color: var(--color-error);
+}
+
+.course-repository-status.is-success {
+  color: var(--color-success);
 }
 
 .reading-resource-panel > .astryx-stack {
@@ -1447,6 +1503,7 @@ html[data-appearance-theme="terminal"] .login-title {
 
   .course-map-meta {
     min-width: 0;
+    align-items: flex-start !important;
   }
 }
 

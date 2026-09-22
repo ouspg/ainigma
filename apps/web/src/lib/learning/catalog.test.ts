@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { AvailableCourseOffering } from "../auth/course-access";
+import { buildLearnerActivity } from "./activity";
 import {
   buildOutlineSections,
   buildCourseCatalog,
@@ -225,6 +226,37 @@ describe("getLearningWorkspace", () => {
         assignmentKey: null,
         kind: "repository",
         occurredAt: "2026-09-18T11:56:00+00:00",
+        href: "/courses/test-course-a-local/",
+        isCleared: false,
+      },
+    ]);
+  });
+
+  it("maps newly granted access before the browser course list refreshes", () => {
+    expect(
+      buildLearnerActivity(
+        [
+          {
+            eventId: 44,
+            offeringKey: courseAOfferingKey,
+            assignmentId: null,
+            assignmentKey: null,
+            kind: "course_access_granted",
+            occurredAt: "2026-09-18T11:57:00+00:00",
+            isCleared: false,
+          },
+        ],
+        [],
+      ),
+    ).toEqual([
+      {
+        id: "44",
+        eventId: 44,
+        offeringKey: courseAOfferingKey,
+        assignmentId: null,
+        assignmentKey: null,
+        kind: "course-access",
+        occurredAt: "2026-09-18T11:57:00+00:00",
         href: "/courses/test-course-a-local/",
         isCleared: false,
       },

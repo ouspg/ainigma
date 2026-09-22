@@ -15,6 +15,16 @@ interface Props {
 }
 
 const { copy, offeringKey, repository } = Astro.props;
+const statusTone =
+  repository.state === "ready"
+    ? "success"
+    : repository.state === "blocked" || repository.state === "load_error"
+      ? "error"
+      : repository.state === "retry_wait"
+        ? "warning"
+        : repository.state === "queued" || repository.state === "provisioning"
+          ? "accent"
+          : "neutral";
 const statusDescription =
   repository.state === "queued"
     ? copy.queued
@@ -30,7 +40,7 @@ const statusDescription =
 ---
 
 {repository.state !== "unavailable" ? (
-  <Card padding={5}>
+  <Card className={`course-repository-card is-${statusTone}`} padding={5}>
     <VStack as="section" gap={3}>
       <VStack gap={1}>
         <Text type="supporting" color="secondary" weight="medium">
@@ -41,14 +51,18 @@ const statusDescription =
 
       {repository.state === "not_requested" ? (
         <>
-          <Text type="supporting" color="secondary">{copy.notRequested}</Text>
+          <Text className="course-repository-status is-neutral" type="supporting">
+            {copy.notRequested}
+          </Text>
           <form method="post" action={routes.courseRepository.path({ offeringKey })}>
             <Button type="submit" label={copy.request} variant="secondary" />
           </form>
         </>
       ) : repository.state === "ready" ? (
         <>
-          <Text type="supporting" color="secondary">{copy.ready}</Text>
+          <Text className="course-repository-status is-success" type="supporting" weight="medium">
+            {copy.ready}
+          </Text>
           <Text type="code" maxLines={1}>{repository.repositoryName}</Text>
           <Button
             href={repository.repositoryUrl}
@@ -59,7 +73,13 @@ const statusDescription =
           />
         </>
       ) : (
-        <Text type="supporting" color="secondary">{statusDescription}</Text>
+        <Text
+          className={`course-repository-status is-${statusTone}`}
+          type="supporting"
+          weight="medium"
+        >
+          {statusDescription}
+        </Text>
       )}
     </VStack>
   </Card>

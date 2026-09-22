@@ -3,20 +3,16 @@ import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Divider } from "@astryxdesign/core/Divider";
 import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
-import { List, ListItem } from "@astryxdesign/core/List";
+import { Link } from "@astryxdesign/core/Link";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import {
   ArrowRight,
-  BookMarked,
-  CalendarDays,
   Check,
-  ChevronRight,
   Circle,
   Clock3,
-  ExternalLink,
 } from "lucide-react";
 import CourseAccessGate from "../content/CourseAccessGate.astro";
 import CourseRepositoryCard from "../content/CourseRepositoryCard.astro";
@@ -47,6 +43,24 @@ const completedWeeks = learner
   : 0;
 const copy = getMessages(locale).course;
 const labels = copy.status;
+
+function getWeekContentSummary(week: CourseInfo["weeks"][number]): string {
+  const parts: string[] = [];
+
+  if (week.assignments.length > 0) {
+    parts.push(
+      `${week.assignments.length} ${week.assignments.length === 1 ? copy.activity : copy.activities}`,
+    );
+  }
+
+  if (week.readings.length > 0) {
+    parts.push(
+      `${week.readings.length} ${week.readings.length === 1 ? copy.reading : copy.readings}`,
+    );
+  }
+
+  return parts.join(" · ") || copy.comingSoon;
+}
 ---
 
 <VStack className="course-workspace" gap={8} padding={8}>
@@ -82,7 +96,7 @@ const labels = copy.status;
         padding={0}
         width={240}
       >
-        <VStack gap={6}>
+        <VStack gap={4}>
           <Card padding={5}>
             <VStack gap={4}>
               <VStack gap={1}>
@@ -126,47 +140,44 @@ const labels = copy.status;
             </VStack>
           </Card>
 
-          {repository ? (
-            <CourseRepositoryCard
-              copy={copy.repository}
-              offeringKey={course.offeringKey}
-              {repository}
-            />
-          ) : null}
-
-          {(course.pages.length > 0 || course.catalogUrl) && (
-            <VStack as="section" gap={3}>
-              <Heading level={2}>{copy.links}</Heading>
-              <List density="compact" hasDividers>
-                <Text slot="header" className="visually-hidden">{copy.courseLinks}</Text>
-                {course.pages.map((page) => (
-                  <ListItem
-                    href={localizedPath(locale, page.href)}
-                    label={page.label}
-                  >
-                    <BookMarked slot="startContent" size={17} aria-hidden="true" />
-                    <ChevronRight slot="endContent" size={16} aria-hidden="true" />
-                  </ListItem>
-                ))}
-                {course.catalogUrl ? (
-                  <ListItem
-                    href={course.catalogUrl}
-                    label={copy.peppi}
-                    target="_blank"
-                  >
-                    <CalendarDays slot="startContent" size={17} aria-hidden="true" />
-                    <ExternalLink slot="endContent" size={15} aria-hidden="true" />
-                  </ListItem>
-                ) : null}
-              </List>
+          {repository?.state === "ready" || course.catalogUrl ? (
+            <VStack as="nav" aria-label={copy.resources} gap={2}>
+              {repository?.state === "ready" ? (
+                <Link
+                  href={repository.repositoryUrl}
+                  isExternalLink
+                  isStandalone
+                  newTabLabel={copy.opensInNewTab}
+                >
+                  {copy.repository.open}
+                </Link>
+              ) : null}
+              {course.catalogUrl ? (
+                <Link
+                  href={course.catalogUrl}
+                  isExternalLink
+                  isStandalone
+                  newTabLabel={copy.opensInNewTab}
+                >
+                  {copy.peppi}
+                </Link>
+              ) : null}
             </VStack>
-          )}
+          ) : null}
         </VStack>
       </LayoutPanel>
     ) : null}
 
     <LayoutContent isScrollable={false} label={copy.overview} padding={0}>
       <VStack gap={8}>
+        {learner && repository && repository.state !== "ready" ? (
+          <CourseRepositoryCard
+            copy={copy.repository}
+            offeringKey={course.offeringKey}
+            {repository}
+          />
+        ) : null}
+
         {learner && features.nextActivity ? (
           <VStack as="section" aria-labelledby="next-activity-heading" gap={3}>
             <Heading id="next-activity-heading" level={2}>
@@ -213,57 +224,49 @@ const labels = copy.status;
         ) : null}
 
         {course.weeks.length > 0 && (
-          <VStack as="section" aria-labelledby="course-map-heading" gap={3}>
-            <VStack gap={1}>
-              <Heading id="course-map-heading" level={2}>
-                {copy.map}
-              </Heading>
-              <Text type="supporting" color="secondary">
-                {copy.mapDescription}
-              </Text>
-            </VStack>
-            <nav class="course-map" aria-label={copy.map}>
-              {course.weeks.map((week) => {
-                const weekStatus = learner?.weekStatuses[week.slug];
-                return (
-                  <a class="course-map-row" href={localizedPath(locale, week.href)}>
-                    <HStack gap={4} vAlign="start">
-                      {weekStatus ? (
-                        <span class={`week-state is-${weekStatus}`} aria-hidden="true">
-                          {weekStatus === "completed" ? <Check size={16} /> : <Circle size={13} />}
-                        </span>
-                      ) : null}
-                      <VStack gap={1}>
-                        <Text type="supporting" color="secondary" weight="medium">
-                          {copy.week}{" "}{week.number}
-                        </Text>
-                        <Heading level={3}>{week.title}</Heading>
+          <Card padding={5}>
+            <VStack as="section" aria-labelledby="course-map-heading" gap={3}>
+              <VStack gap={1}>
+                <Heading id="course-map-heading" level={2}>
+                  {copy.map}
+                </Heading>
+                <Text type="supporting" color="secondary">
+                  {copy.mapDescription}
+                </Text>
+              </VStack>
+              <nav class="course-map" aria-label={copy.map}>
+                {course.weeks.map((week) => {
+                  const weekStatus = learner?.weekStatuses[week.slug];
+                  return (
+                    <a class="course-map-row" href={localizedPath(locale, week.href)}>
+                      <HStack gap={4} vAlign="start">
+                        {weekStatus ? (
+                          <span class={`week-state is-${weekStatus}`} aria-hidden="true">
+                            {weekStatus === "completed" ? <Check size={16} /> : <Circle size={13} />}
+                          </span>
+                        ) : null}
+                        <VStack gap={1}>
+                          <Text type="supporting" color="secondary" weight="medium">
+                            {copy.week}{" "}{week.number}
+                            {weekStatus ? <> · {labels[weekStatus]}</> : null}
+                          </Text>
+                          <Heading level={3}>{week.title}</Heading>
+                          <Text type="supporting" color="secondary">
+                            {week.summary}
+                          </Text>
+                        </VStack>
+                      </HStack>
+                      <VStack className="course-map-meta" gap={1} hAlign="end">
                         <Text type="supporting" color="secondary">
-                          {week.summary}
+                          {getWeekContentSummary(week)}
                         </Text>
                       </VStack>
-                    </HStack>
-                    <VStack className="course-map-meta" gap={1} hAlign="end">
-                      {weekStatus ? (
-                        <Text type="supporting" weight="medium">
-                          {labels[weekStatus]}
-                        </Text>
-                      ) : null}
-                      <Text type="supporting" color="secondary">
-                        {week.assignments.length}{" "}{week.assignments.length === 1 ? copy.activity : copy.activities}
-                        {week.readings.length > 0 ? (
-                          <>
-                            {" · "}{week.readings.length}{" "}
-                            {week.readings.length === 1 ? copy.reading : copy.readings}
-                          </>
-                        ) : null}
-                      </Text>
-                    </VStack>
-                  </a>
-                );
-              })}
-            </nav>
-          </VStack>
+                    </a>
+                  );
+                })}
+              </nav>
+            </VStack>
+          </Card>
         )}
 
         <VStack as="section" aria-labelledby="about-course-heading" gap={4}>

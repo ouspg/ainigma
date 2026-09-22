@@ -1,10 +1,11 @@
 import type { Locale } from "../i18n";
+import { routes } from "../routes";
 import type { LearningActivitySnapshot } from "./repository";
 import type { ActivityKind, CourseInfo, LearnerActivity } from "./types";
 
 function assignmentActivityKind(
-  kind: Exclude<LearningActivitySnapshot["kind"], "repository_ready">,
-): Exclude<ActivityKind, "repository"> {
+  kind: Exclude<LearningActivitySnapshot["kind"], "repository_ready" | "course_access_granted">,
+): Exclude<ActivityKind, "repository" | "course-access"> {
   switch (kind) {
     case "artifact_ready":
       return "artifact";
@@ -21,7 +22,21 @@ export function buildLearnerActivity(
     courses.map((course) => [course.offeringKey, course] as const),
   );
 
-  return snapshots.map((snapshot) => {
+  return snapshots.map((snapshot): LearnerActivity => {
+    if (snapshot.kind === "course_access_granted") {
+      return {
+        id: String(snapshot.eventId),
+        eventId: snapshot.eventId,
+        offeringKey: snapshot.offeringKey,
+        occurredAt: snapshot.occurredAt,
+        href: routes.course.path({ offeringKey: snapshot.offeringKey }),
+        isCleared: snapshot.isCleared,
+        assignmentId: null,
+        assignmentKey: null,
+        kind: "course-access",
+      };
+    }
+
     const course = courseByOfferingKey.get(snapshot.offeringKey);
     if (!course) {
       throw new Error(
@@ -61,9 +76,15 @@ export function formatActivityDescription(
   descriptions: Readonly<Record<ActivityKind, string>>,
 ): string {
   const description = descriptions[activity.kind];
-  return activity.kind === "repository"
-    ? description
-    : description.replace("{assignment}", activity.assignmentKey);
+  switch (activity.kind) {
+    case "repository":
+      return description;
+    case "course-access":
+      return description.replace("{offering}", activity.offeringKey);
+    case "artifact":
+    case "instance":
+      return description.replace("{assignment}", activity.assignmentKey);
+  }
 }
 
 export function formatActivityTimestamp(occurredAt: string, locale: Locale): string {

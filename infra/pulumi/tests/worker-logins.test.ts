@@ -30,20 +30,9 @@ void test("worker configuration validates untrusted values before declaring reso
     { ainigma_test: null },
     { ainigma_test: { profile: "github", passwordVersion: 0 } },
   ])
-    assert.throws(
-      () => parse(value),
-      /workers|Workers|profile|passwordVersion/,
-    );
-  for (const name of [
-    "bad",
-    "ainigma_Upper",
-    "ainigma_x;sql",
-    "ainigma_" + "x".repeat(56),
-  ])
-    assert.throws(
-      () => validateLogins([{ ...worker, name }], 10),
-      /login names/,
-    );
+    assert.throws(() => parse(value), /workers|Workers|profile|passwordVersion/);
+  for (const name of ["bad", "ainigma_Upper", "ainigma_x;sql", "ainigma_" + "x".repeat(56)])
+    assert.throws(() => validateLogins([{ ...worker, name }], 10), /login names/);
   assert.throws(() => validateLogins([...workers, ...workers], 10), /unique/);
   for (const limit of [0, 101, 1.5, NaN])
     assert.throws(() => validateLogins(workers, limit), /connectionLimit/);
@@ -55,10 +44,7 @@ void test("TLS mode, host and certificate must form a valid transport", () => {
     host: "db.internal",
     sslmode: "verify-full",
   });
-  assert.equal(
-    databaseTransport("db.internal", "verify-full", "/ca.pem").sslrootcert,
-    "/ca.pem",
-  );
+  assert.equal(databaseTransport("db.internal", "verify-full", "/ca.pem").sslrootcert, "/ca.pem");
   for (const host of ["localhost", "127.0.0.1", "::1"])
     assert.equal(databaseTransport(host, "disable").sslmode, "disable");
   for (const [host, mode, cert] of [
@@ -89,26 +75,17 @@ void test(
     };
     const prefix = `ainigma_pulumi_${randomBytes(5).toString("hex")}`;
     const workers = (
-      ["github", "vm_worker", "ingress", "artifact_builder"] as const
+      ["github", "vm_worker", "ingress", "artifact_builder", "publisher"] as const
     ).map((profile) => ({
       name: `${prefix}_${profile}`,
       profile,
       passwordVersion: 1,
       password: randomBytes(32).toString("hex"),
     }));
-    const query = (
-      statement: string,
-      login = { name: db.username, password: db.password },
-    ) =>
+    const query = (statement: string, login = { name: db.username, password: db.password }) =>
       execFileSync(
         "psql",
-        [
-          "-XAtw",
-          "--set=ON_ERROR_STOP=1",
-          "--set=VERBOSITY=verbose",
-          "-c",
-          statement,
-        ],
+        ["-XAtw", "--set=ON_ERROR_STOP=1", "--set=VERBOSITY=verbose", "-c", statement],
         {
           encoding: "utf8",
           stdio: ["ignore", "pipe", "pipe"],
@@ -145,12 +122,10 @@ void test(
         vm_worker: "ainigma_vm_worker",
         ingress: "ainigma_ingress",
         artifact_builder: "ainigma_artifact_builder",
+        publisher: "ainigma_publisher",
       };
       for (const worker of workers) {
-        assert.ok(
-          !result.stdout.includes(worker.password),
-          "password leaked to Pulumi output",
-        );
+        assert.ok(!result.stdout.includes(worker.password), "password leaked to Pulumi output");
         assert.equal(query("select session_user", worker), worker.name);
         assert.equal(
           query(
@@ -170,48 +145,55 @@ void test(
           `create role ${prefix}_forbidden`,
         ])
           assert.throws(() => query(sql, worker), /42501:/);
+        if (worker.profile === "publisher") {
+          assert.equal(
+            query(
+              "select has_function_privilege(current_user, 'private.provision_live_course_offering(text,text,text,uuid,timestamp with time zone,timestamp with time zone,text,private.course_membership_verification,private.course_offering_status)', 'EXECUTE')",
+              worker,
+            ),
+            "t",
+          );
+          assert.equal(
+            query("select has_table_privilege(current_user, 'public.courses', 'INSERT')", worker),
+            "f",
+          );
+          assert.equal(
+            query(
+              "select has_function_privilege(current_user, 'private.ensure_auth_user_profile(uuid)', 'EXECUTE')",
+              worker,
+            ),
+            "f",
+          );
+        }
       }
     });
     await t.test("host RPCs resolve dedicated logins", async () => {
-      const courseId = query(
-        "select id from public.courses order by offering_key limit 1",
-      );
+      const courseId = query("select id from public.courses order by offering_key limit 1");
       for (const worker of workers.filter(
-        (worker) => worker.profile !== "github",
+        (worker) => worker.profile !== "github" && worker.profile !== "publisher",
       )) {
         const host = randomUUID();
         if (worker.profile === "ingress") {
           workspace.defer(() =>
-            query(
-              `delete from private.ingress_hosts where ingress_host_id='${host}'`,
-            ),
+            query(`delete from private.ingress_hosts where ingress_host_id='${host}'`),
           );
           query(
             `select private.register_ingress_host('${host}', '${worker.name}', '${prefix}', 620)`,
           );
           assert.equal(
-            query(
-              `select private.start_ingress_process('${randomUUID()}')`,
-              worker,
-            ),
+            query(`select private.start_ingress_process('${randomUUID()}')`, worker),
             host,
           );
         } else {
           workspace.defer(() =>
-            query(
-              `delete from private.worker_hosts where worker_host_id='${host}'`,
-            ),
+            query(`delete from private.worker_hosts where worker_host_id='${host}'`),
           );
-          const courseScope =
-            worker.profile === "vm_worker" ? `'${courseId}'` : "null";
+          const courseScope = worker.profile === "vm_worker" ? `'${courseId}'` : "null";
           query(
             `select private.register_worker_host('${host}', '${worker.name}', '${worker.profile}', '${prefix}', ${courseScope})`,
           );
           assert.equal(
-            query(
-              `select private.start_worker_process('${randomUUID()}')`,
-              worker,
-            ),
+            query(`select private.start_worker_process('${randomUUID()}')`, worker),
             host,
           );
         }
@@ -240,10 +222,7 @@ void test(
       const workingPassword = worker.password;
       worker.password = randomBytes(32).toString("hex");
       try {
-        await assert.rejects(
-          stack.up(),
-          /worker_login_has_unexpected_authority/,
-        );
+        await assert.rejects(stack.up(), /worker_login_has_unexpected_authority/);
         assert.equal(
           query("select session_user", {
             ...worker,

@@ -4,4 +4,4 @@ runtime:
   options:
     packagemanager: npm
 main: index.ts
-description: Restricted worker DB logins; independent of the OpenStack lifecycle
+description: Restricted service and publisher DB logins; independent of the OpenStack lifecycle

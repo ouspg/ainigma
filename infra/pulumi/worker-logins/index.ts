@@ -8,7 +8,7 @@ import {
   databaseTransport,
   configuredWorkers,
 } from "../src/worker-logins.ts";
-import { workerEnvironment } from "../src/worker-secrets.ts";
+import { publisherDatabaseUrl, workerEnvironment, workerProfiles } from "../src/worker-secrets.ts";
 import {
   configuredChallengeRegistration,
   createChallengeRegistration,
@@ -17,9 +17,7 @@ import {
 const config = new pulumi.Config();
 const database = new pulumi.Config("postgresql");
 const environment = workerEnvironment(pulumi.getStack());
-const infrastructure = new pulumi.StackReference(
-  config.require("infrastructureStack"),
-);
+const infrastructure = new pulumi.StackReference(config.require("infrastructureStack"));
 const databasePrivateIpv4 = infrastructure.requireOutput("databasePrivateIpv4");
 const definitions = configuredWorkers(config.requireObject<unknown>("workers"));
 const workers = definitions.map((worker) => ({
@@ -44,6 +42,33 @@ export const loginNames = createWorkerLogins(
   config.getNumber("connectionLimit") ?? 10,
 );
 
+const publisherLogins = workers.filter((worker) => worker.profile === "publisher");
+export const publisherCredentials = pulumi.secret(
+  pulumi.all(
+    publisherLogins.map((worker) =>
+      pulumi.output(worker.password).apply((password) => {
+        const credential = {
+          name: worker.name,
+          profile: worker.profile,
+          passwordVersion: worker.passwordVersion,
+          password,
+        };
+        return {
+          login: credential.name,
+          environmentVariable: workerProfiles[credential.profile].environmentVariable,
+          databaseUrl: publisherDatabaseUrl(credential, {
+            host: db.host,
+            port: db.port,
+            database: db.database,
+            sslmode: db.sslmode,
+            ...(db.sslrootcert === undefined ? {} : { sslrootcert: db.sslrootcert }),
+          }),
+        };
+      }),
+    ),
+  ),
+);
+
 const challengeRegistration = configuredChallengeRegistration(
   config.getObject<unknown>("challengeRouting"),
   definitions,
@@ -60,8 +85,7 @@ export const challengeRegistrationId = createChallengeRegistration(
     ...(db.sslrootcert === undefined ? {} : { PGSSLROOTCERT: db.sslrootcert }),
     PGCONNECT_TIMEOUT: "10",
     PGAPPNAME: "ainigma-challenge-registration",
-    PGOPTIONS:
-      "-c search_path=pg_catalog -c statement_timeout=30000 -c lock_timeout=10000",
+    PGOPTIONS: "-c search_path=pg_catalog -c statement_timeout=30000 -c lock_timeout=10000",
   },
   loginNames,
 )?.id;
@@ -70,6 +94,10 @@ export const workerSecrets = pulumi.secret(
   pulumi.all({
     environment,
     databasePrivateIpv4,
-    credentials: pulumi.all(workers.map((worker) => pulumi.all(worker))),
+    credentials: pulumi.all(
+      workers
+        .filter((worker) => workerProfiles[worker.profile].delivery === "host")
+        .map((worker) => pulumi.all(worker)),
+    ),
   }),
 );

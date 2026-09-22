@@ -24,11 +24,7 @@ export function safeNextPath(value: string | null | undefined): AppPath {
 
 export type SignInReason = "session_invalid";
 
-export function signInPath(
-  locale: Locale,
-  requestUrl: URL,
-  reason?: SignInReason,
-): AppPath {
+export function signInPath(locale: Locale, requestUrl: URL, reason?: SignInReason): AppPath {
   const next = safeNextPath(`${requestUrl.pathname}${requestUrl.search}`);
   const reasonParam = reason ? `&reason=${reason}` : "";
   return `${localizedPath(locale, routes.login.path())}?next=${encodeURIComponent(next)}${reasonParam}` as AppPath;

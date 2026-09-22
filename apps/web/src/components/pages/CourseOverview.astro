@@ -19,16 +19,19 @@ import {
   ExternalLink,
 } from "lucide-react";
 import CourseAccessGate from "../content/CourseAccessGate.astro";
+import CourseRepositoryCard from "../content/CourseRepositoryCard.astro";
 import type { CourseAccessState } from "../../lib/auth/course-access";
 import { features } from "../../lib/features";
 import { getMessages, type Locale } from "../../lib/i18n";
 import type { CourseInfo, CourseStatus } from "../../lib/learning/types";
+import type { CourseRepositoryPanelState } from "../../lib/learning/course-repository";
 import { localizedPath } from "../../lib/routes";
 
 interface Props {
   accessState: CourseAccessState;
   course: CourseInfo;
   locale: Locale;
+  repository: CourseRepositoryPanelState | null;
 }
 
 const statusVariants: Record<CourseStatus, "neutral" | "accent" | "success"> = {
@@ -37,7 +40,7 @@ const statusVariants: Record<CourseStatus, "neutral" | "accent" | "success"> = {
   completed: "success",
 };
 
-const { accessState, course, locale } = Astro.props;
+const { accessState, course, locale, repository } = Astro.props;
 const learner = course.learner;
 const completedWeeks = learner
   ? course.weeks.filter((week) => learner.weekStatuses[week.slug] === "completed").length
@@ -122,6 +125,14 @@ const labels = copy.status;
               </HStack>
             </VStack>
           </Card>
+
+          {repository ? (
+            <CourseRepositoryCard
+              copy={copy.repository}
+              offeringKey={course.offeringKey}
+              {repository}
+            />
+          ) : null}
 
           {(course.pages.length > 0 || course.catalogUrl) && (
             <VStack as="section" gap={3}>

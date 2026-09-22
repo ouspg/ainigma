@@ -1,8 +1,4 @@
-import {
-  isAuthError,
-  isAuthSessionMissingError,
-  type PostgrestError,
-} from "@supabase/supabase-js";
+import { isAuthError, isAuthSessionMissingError, type PostgrestError } from "@supabase/supabase-js";
 
 const invalidSessionAuthCodes = [
   "bad_jwt",
@@ -28,12 +24,9 @@ const sessionInvalidatingRpcErrors = [
   { code: "PT403", message: "profile_not_provisioned" },
 ] as const satisfies ReadonlyArray<Pick<PostgrestError, "code" | "message">>;
 
-export type SessionInvalidatingRpcError =
-  (typeof sessionInvalidatingRpcErrors)[number];
+export type SessionInvalidatingRpcError = (typeof sessionInvalidatingRpcErrors)[number];
 
-function isRpcError(
-  value: unknown,
-): value is Pick<PostgrestError, "code" | "message"> {
+function isRpcError(value: unknown): value is Pick<PostgrestError, "code" | "message"> {
   return (
     typeof value === "object" &&
     value !== null &&
@@ -49,23 +42,16 @@ export function isSessionInvalidatingError(error: unknown): boolean {
   if (
     isAuthSessionMissingError(error) ||
     (isAuthError(error) &&
-      (error.status === 401 ||
-        (error.code !== undefined && isInvalidSessionAuthCode(error.code))))
+      (error.status === 401 || (error.code !== undefined && isInvalidSessionAuthCode(error.code))))
   ) {
     return true;
   }
 
-  const candidate = isRpcError(error)
-    ? error
-    : error instanceof Error
-      ? error.cause
-      : null;
+  const candidate = isRpcError(error) ? error : error instanceof Error ? error.cause : null;
   return (
     isRpcError(candidate) &&
     sessionInvalidatingRpcErrors.some(
-      (expected) =>
-        expected.code === candidate.code &&
-        expected.message === candidate.message,
+      (expected) => expected.code === candidate.code && expected.message === candidate.message,
     )
   );
 }

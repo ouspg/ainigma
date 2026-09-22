@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "astro/zod";
 import type { CourseOfferingReference } from "../auth/course-access";
 import type { Database } from "@ainigma/supabase-types/public";
+import type { Tables as PrivateTables } from "@ainigma/supabase-types/private";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
 import type { CourseOfferingKey } from "./identifiers";
 import {
@@ -12,7 +13,14 @@ import {
 import type { CourseStatus } from "./types";
 
 type DatabaseProgressStatus = PublicRpcRow<"get_my_course_progress">["progress_status"];
-type DatabaseActivityKind = PublicRpcRow<"list_my_activity">["activity_kind"];
+type GeneratedActivityRow = PublicRpcRow<"list_my_activity">;
+type ActivityEventRow = PrivateTables<{ schema: "private" }, "learner_activity_events">;
+type AssignmentGenerationRow = PrivateTables<{ schema: "private" }, "assignment_generations">;
+type DatabaseActivityKind = ActivityEventRow["event_kind"];
+type DatabaseActivityRow = Omit<GeneratedActivityRow, "assignment_id" | "assignment_key"> & {
+  assignment_id: ActivityEventRow["assignment_id"];
+  assignment_key: AssignmentGenerationRow["assignment_key"] | null;
+};
 
 const databaseProgressStatusSchema = exhaustiveStringEnumSchema<DatabaseProgressStatus>()([
   "not_started",
@@ -22,20 +30,34 @@ const databaseProgressStatusSchema = exhaustiveStringEnumSchema<DatabaseProgress
 const databaseActivityKindSchema = exhaustiveStringEnumSchema<DatabaseActivityKind>()([
   "artifact_ready",
   "vm_ready",
+  "repository_ready",
 ]);
 const fractionPartSchema = z.string().regex(/^(0|[1-9]\d*)$/);
 const positiveFractionPartSchema = z.string().regex(/^[1-9]\d*$/);
 const eventIdSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const activityPageSizeSchema = z.number().int().min(1).max(100);
-const activitySchema = z.strictObject({
+const activityBaseSchema = {
   event_id: eventIdSchema,
   offering_key: courseOfferingKeySchema,
-  assignment_id: z.uuid(),
-  assignment_key: z.string().regex(/^[a-z][a-z0-9_-]{2,127}$/),
-  activity_kind: databaseActivityKindSchema,
   occurred_at: z.iso.datetime({ offset: true }),
   is_cleared: z.boolean(),
+} as const;
+const assignmentActivitySchema = z.strictObject({
+  ...activityBaseSchema,
+  assignment_id: z.uuid(),
+  assignment_key: z.string().regex(/^[a-z][a-z0-9_-]{2,127}$/),
+  activity_kind: databaseActivityKindSchema.exclude(["repository_ready"]),
 });
+const repositoryActivitySchema = z.strictObject({
+  ...activityBaseSchema,
+  assignment_id: z.null(),
+  assignment_key: z.null(),
+  activity_kind: z.literal("repository_ready"),
+});
+const activitySchema = z.discriminatedUnion("activity_kind", [
+  assignmentActivitySchema,
+  repositoryActivitySchema,
+]) satisfies z.ZodType<DatabaseActivityRow>;
 
 const workspaceResponseSchema = z.strictObject({
   as_of: z.iso.datetime({ offset: true }),
@@ -88,15 +110,26 @@ export interface LearningAnnouncementSnapshot {
   readonly publishedAt: string;
 }
 
-export interface LearningActivitySnapshot {
+interface LearningActivitySnapshotBase {
   readonly eventId: number;
   readonly offeringKey: CourseOfferingKey;
-  readonly assignmentId: string;
-  readonly assignmentKey: string;
-  readonly kind: DatabaseActivityKind;
   readonly occurredAt: string;
   readonly isCleared: boolean;
 }
+
+export type LearningActivitySnapshot = LearningActivitySnapshotBase &
+  (
+    | {
+        readonly assignmentId: string;
+        readonly assignmentKey: string;
+        readonly kind: Exclude<DatabaseActivityKind, "repository_ready">;
+      }
+    | {
+        readonly assignmentId: null;
+        readonly assignmentKey: null;
+        readonly kind: Extract<DatabaseActivityKind, "repository_ready">;
+      }
+  );
 
 export interface LearningSnapshot {
   readonly asOf: string;
@@ -123,14 +156,27 @@ function fraction(numerator: string, denominator: string): number {
 }
 
 function activitySnapshot(row: z.output<typeof activitySchema>): LearningActivitySnapshot {
-  return {
+  const base = {
     eventId: row.event_id,
     offeringKey: row.offering_key,
+    occurredAt: row.occurred_at,
+    isCleared: row.is_cleared,
+  };
+
+  if (row.activity_kind === "repository_ready") {
+    return {
+      ...base,
+      assignmentId: null,
+      assignmentKey: null,
+      kind: row.activity_kind,
+    };
+  }
+
+  return {
+    ...base,
     assignmentId: row.assignment_id,
     assignmentKey: row.assignment_key,
     kind: row.activity_kind,
-    occurredAt: row.occurred_at,
-    isCleared: row.is_cleared,
   };
 }
 

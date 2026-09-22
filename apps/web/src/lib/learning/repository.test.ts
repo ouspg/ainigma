@@ -39,6 +39,15 @@ const response = {
       occurred_at: "2026-09-18T11:55:00+00:00",
       is_cleared: false,
     },
+    {
+      event_id: 43,
+      offering_key: "test-course-a-local",
+      assignment_id: null,
+      assignment_key: null,
+      activity_kind: "repository_ready",
+      occurred_at: "2026-09-18T11:56:00+00:00",
+      is_cleared: false,
+    },
   ],
 };
 
@@ -59,6 +68,15 @@ describe("learning workspace repository", () => {
       assignmentKey: "investigation-flag",
       kind: "artifact_ready",
       occurredAt: "2026-09-18T11:55:00+00:00",
+      isCleared: false,
+    });
+    expect(snapshot.activity[1]).toEqual({
+      eventId: 43,
+      offeringKey: "test-course-a-local",
+      assignmentId: null,
+      assignmentKey: null,
+      kind: "repository_ready",
+      occurredAt: "2026-09-18T11:56:00+00:00",
       isCleared: false,
     });
   });

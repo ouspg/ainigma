@@ -2,7 +2,7 @@ import { isCourseOfferingKey } from "./identifiers";
 import type { LearningActivitySnapshot } from "./repository";
 import { routes } from "../routes";
 
-const activityKinds = new Set(["artifact_ready", "vm_ready"]);
+const assignmentActivityKinds = new Set(["artifact_ready", "vm_ready"]);
 const assignmentKeyPattern = /^[a-z][a-z0-9_-]{2,127}$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const userTopicPattern = /^user:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -31,15 +31,35 @@ function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
     !isPositiveSafeInteger(eventId) ||
     typeof offeringKey !== "string" ||
     !isCourseOfferingKey(offeringKey) ||
-    typeof assignmentId !== "string" ||
-    !uuidPattern.test(assignmentId) ||
-    typeof assignmentKey !== "string" ||
-    !assignmentKeyPattern.test(assignmentKey) ||
     typeof kind !== "string" ||
-    !activityKinds.has(kind) ||
     typeof occurredAt !== "string" ||
     !Number.isFinite(Date.parse(occurredAt)) ||
     typeof isCleared !== "boolean"
+  ) {
+    throw new Error("Activity endpoint returned an invalid event.");
+  }
+
+  if (kind === "repository_ready") {
+    if (assignmentId !== null || assignmentKey !== null) {
+      throw new Error("Activity endpoint returned an invalid event.");
+    }
+    return {
+      eventId,
+      offeringKey,
+      assignmentId: null,
+      assignmentKey: null,
+      kind,
+      occurredAt,
+      isCleared,
+    };
+  }
+
+  if (
+    !assignmentActivityKinds.has(kind) ||
+    typeof assignmentId !== "string" ||
+    !uuidPattern.test(assignmentId) ||
+    typeof assignmentKey !== "string" ||
+    !assignmentKeyPattern.test(assignmentKey)
   ) {
     throw new Error("Activity endpoint returned an invalid event.");
   }
@@ -49,7 +69,7 @@ function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
     offeringKey,
     assignmentId,
     assignmentKey,
-    kind: kind as LearningActivitySnapshot["kind"],
+    kind: kind as "artifact_ready" | "vm_ready",
     occurredAt,
     isCleared,
   };

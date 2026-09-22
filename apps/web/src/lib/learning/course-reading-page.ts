@@ -16,12 +16,29 @@ export interface ReadingPageLink {
   label: string;
 }
 
+export type ReadingHeaderMeta =
+  | {
+      variant: "inline";
+      items: readonly {
+        text: string;
+        icon?: "duration";
+      }[];
+    }
+  | {
+      variant: "stats";
+      items: readonly {
+        kind: "duration" | "points";
+        value: number;
+        label: string;
+      }[];
+    };
+
 export interface CourseReadingPageViewProps {
   currentPath: AppPath;
   files: readonly CourseFile[];
   eyebrow: string;
   locale: Locale;
-  meta?: string[];
+  meta?: ReadingHeaderMeta;
   next?: ReadingPageLink;
   outline: CourseContentPageData<CourseEntryKind>["outline"];
   page: CourseContentPageData<CourseEntryKind>["page"];
@@ -263,24 +280,54 @@ export function readingEyebrow(
   return `${course.code} · ${copy.week} ${week.number} · ${copy.reading} ${readingIndex + 1}`;
 }
 
-export function weekActivityMeta(week: WeekInfo, locale: Locale): string[] {
+export function weekActivityMeta(week: WeekInfo, locale: Locale): ReadingHeaderMeta {
   const copy = getMessages(locale).course;
   const activityLabel = week.assignments.length === 1 ? copy.activity : copy.activities;
   const readingLabel = week.readings.length === 1 ? copy.reading : copy.readings;
-  return [
-    `${week.assignments.length} ${activityLabel}`,
-    ...(week.readings.length > 0 ? [`${week.readings.length} ${readingLabel}`] : []),
-  ];
+  return {
+    variant: "inline",
+    items: [
+      { text: `${week.assignments.length} ${activityLabel}` },
+      ...(week.readings.length > 0 ? [{ text: `${week.readings.length} ${readingLabel}` }] : []),
+    ],
+  };
 }
 
-export function assignmentMeta(estimatedMinutes: number, points: number, locale: Locale): string[] {
+export function assignmentMeta(
+  estimatedMinutes: number,
+  points: number,
+  locale: Locale,
+): ReadingHeaderMeta {
   const copy = getMessages(locale).course;
-  return [`${estimatedMinutes} ${copy.minutes}`, `${points} ${copy.pointsUnit}`];
+  return {
+    variant: "stats",
+    items: [
+      {
+        kind: "duration",
+        value: estimatedMinutes,
+        label: estimatedMinutes === 1 ? copy.minute : copy.minutes,
+      },
+      {
+        kind: "points",
+        value: points,
+        label: points === 1 ? copy.point : copy.pointsUnit,
+      },
+    ],
+  };
 }
 
-export function readingMeta(estimatedMinutes: number, locale: Locale): string[] {
+export function readingMeta(estimatedMinutes: number, locale: Locale): ReadingHeaderMeta {
   const copy = getMessages(locale);
-  return [`${estimatedMinutes} ${copy.course.minutes}`, copy.reading.material];
+  return {
+    variant: "inline",
+    items: [
+      {
+        text: `${estimatedMinutes} ${estimatedMinutes === 1 ? copy.course.minute : copy.course.minutes}`,
+        icon: "duration",
+      },
+      { text: copy.reading.material },
+    ],
+  };
 }
 
 export function startAssignmentLink(week: WeekInfo, locale: Locale) {

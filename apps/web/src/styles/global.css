@@ -597,6 +597,12 @@ a {
   color: var(--color-icon-orange);
 }
 
+.activity-kind-icon.kind-repository {
+  border-color: var(--color-border-blue);
+  background: var(--color-background-blue);
+  color: var(--color-icon-blue);
+}
+
 .activity-kind-icon.history {
   width: var(--ainigma-course-mark);
   height: var(--ainigma-course-mark);
@@ -646,6 +652,23 @@ a {
   font-size: var(--font-size-3xl) !important;
   line-height: var(--text-display-3-leading) !important;
   letter-spacing: -0.02em;
+}
+
+.assignment-stats {
+  width: fit-content;
+  margin-block-start: var(--spacing-1);
+}
+
+.assignment-stat {
+  min-width: 0;
+  flex: 0 0 auto;
+  border: var(--border-width) solid var(--color-border-emphasized);
+  border-radius: var(--radius-element);
+}
+
+.assignment-stat-icon {
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
 }
 
 .course-overview-layout,

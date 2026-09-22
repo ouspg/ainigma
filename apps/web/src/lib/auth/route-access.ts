@@ -151,7 +151,9 @@ async function loadLearnerContext(
   viewer: LoadedViewer,
 ): Promise<Response | null> {
   if (viewer.viewer.kind === "anonymous") {
-    return context.redirect(signInPath(getLocale(context.currentLocale), new URL(context.request.url)));
+    return context.redirect(
+      signInPath(getLocale(context.currentLocale), new URL(context.request.url)),
+    );
   }
   const userId = viewer.viewer.userId;
 
@@ -287,11 +289,7 @@ export const loadViewer = defineMiddleware(async (context, next) => {
   }
 
   if (userId === null) {
-    return invalidateSessionAndRedirect(
-      context,
-      supabase,
-      "supabase.auth.invalid_session",
-    );
+    return invalidateSessionAndRedirect(context, supabase, "supabase.auth.invalid_session");
   }
 
   state.viewer = {

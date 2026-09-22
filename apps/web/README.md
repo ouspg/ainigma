@@ -163,9 +163,12 @@ local schema change and reset, regenerate them from the repository root with `vp
 do not edit the generated files by hand. JSON-returning RPCs are additionally validated at runtime
 because their generated return type is necessarily the broad `Json` type.
 
-The activity and agenda views remain empty until they have durable database event projections. The
-web adapter deliberately does not invent fallback activity. When those projections are added,
-per-learner read/dismissed state should remain separate from the immutable activity event log.
+The activity view reads an immutable database event log; the web adapter does not invent fallback
+activity. Each event kind has a constrained relational target, currently an assignment generation
+or a course repository, while the per-learner clear cursor remains separate from the event log. A
+future “ready for review” action should first have an authoritative relational record, then add its
+own typed activity target and event kind instead of placing polymorphic identifiers in JSON. The
+agenda remains empty until it has a durable database event projection.
 
 The shell supports light and dark modes, a resizable desktop course rail, a mobile navigation drawer,
 and a reading outline that disappears when space is constrained.

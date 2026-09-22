@@ -3,11 +3,14 @@ import { Button } from "@astryxdesign/core/Button";
 import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import { ArrowLeft, ArrowRight, Clock3 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Clock3, Star } from "lucide-react";
 import AssignmentFiles from "./AssignmentFiles.astro";
 import type { OutlineSection } from "../../lib/learning/catalog";
 import type { CourseFile } from "../../lib/learning/course-files";
-import type { ReadingPageLink } from "../../lib/learning/course-reading-page";
+import type {
+  ReadingHeaderMeta,
+  ReadingPageLink,
+} from "../../lib/learning/course-reading-page";
 import { getMessages, type Locale } from "../../lib/i18n";
 import { localizedPath } from "../../lib/routes";
 
@@ -16,7 +19,7 @@ interface Props {
   title: string;
   summary: string;
   files?: readonly CourseFile[];
-  meta?: string[];
+  meta?: ReadingHeaderMeta;
   outline?: OutlineSection[];
   previous?: ReadingPageLink;
   next?: ReadingPageLink;
@@ -28,13 +31,14 @@ const {
   title,
   summary,
   files = [],
-  meta = [],
+  meta,
   outline = [],
   previous,
   next,
   locale,
 } = Astro.props;
 const copy = getMessages(locale).reading;
+const courseCopy = getMessages(locale).course;
 ---
 
 <VStack className="reading-workspace" gap={8} padding={8}>
@@ -48,13 +52,44 @@ const copy = getMessages(locale).reading;
     <Text type="large" color="secondary">
       {summary}
     </Text>
-    {meta.length > 0 && (
+    {meta?.variant === "inline" && (
       <HStack gap={3} vAlign="center" wrap="wrap">
-        {meta.map((item, index) => (
+        {meta.items.map((item) => (
           <HStack gap={1} vAlign="center">
-            {index === 0 && <Clock3 size={14} aria-hidden="true" />}
+            {item.icon === "duration" && <Clock3 size={14} aria-hidden="true" />}
             <Text type="supporting" color="secondary">
-              {item}
+              {item.text}
+            </Text>
+          </HStack>
+        ))}
+      </HStack>
+    )}
+    {meta?.variant === "stats" && (
+      <HStack
+        as="section"
+        className="assignment-stats"
+        gap={2}
+        vAlign="stretch"
+        aria-label={courseCopy.assignmentDetails}
+      >
+        {meta.items.map((item) => (
+          <HStack
+            className="assignment-stat"
+            gap={1}
+            padding={1}
+            hAlign="center"
+            vAlign="center"
+          >
+            {item.kind === "duration" ? (
+              <Clock3 className="assignment-stat-icon" size={14} aria-hidden="true" />
+            ) : (
+              <Star className="assignment-stat-icon" size={14} aria-hidden="true" />
+            )}
+            <Text type="supporting" weight="semibold" hasTabularNumbers>
+              {item.value}
+            </Text>
+            <Text type="supporting" color="secondary">
+              {item.label}
             </Text>
           </HStack>
         ))}

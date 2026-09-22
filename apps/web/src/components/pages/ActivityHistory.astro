@@ -5,9 +5,12 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { createElement } from "react";
-import { Bell, ChevronRight, Download, Server } from "lucide-react";
+import { Bell, ChevronRight, Download, GitFork, Server } from "lucide-react";
 import { getMessages, type Locale } from "../../lib/i18n";
-import { formatActivityTimestamp } from "../../lib/learning/activity";
+import {
+  formatActivityDescription,
+  formatActivityTimestamp,
+} from "../../lib/learning/activity";
 import type { CourseInfo, LearnerActivity } from "../../lib/learning/types";
 import { localizedPath } from "../../lib/routes";
 import HistoryPageLayout from "./HistoryPageLayout.astro";
@@ -22,6 +25,7 @@ interface Props {
 const activityIcons = {
   artifact: Download,
   instance: Server,
+  repository: GitFork,
 } as const;
 
 const { activities, courses, locale, olderHref } = Astro.props;
@@ -46,10 +50,7 @@ const emptyStateIcon = createElement(Bell, { size: 22 });
             >
               <VStack slot="description" gap={1}>
                 <Text type="body" color="secondary">
-                  {copy.description[activity.kind].replace(
-                    "{assignment}",
-                    activity.assignmentKey,
-                  )}
+                  {formatActivityDescription(activity, copy.description)}
                 </Text>
                 <Text type="supporting" color="secondary">
                   {course?.code} · {course?.title}

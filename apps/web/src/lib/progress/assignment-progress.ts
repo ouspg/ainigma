@@ -4,6 +4,7 @@ import type { CourseOfferingKey } from "../learning/identifiers";
 import type { Database } from "@ainigma/supabase-types/public";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
 import type { AssignmentProgress } from "./assignment-progress-contract";
+import { PublicRpcError } from "../supabase/rpc-error";
 
 type AssignmentProgressRow = PublicRpcRow<"get_my_assignment_progress">;
 type DatabaseProgressStatus = AssignmentProgressRow["progress_status"];
@@ -133,13 +134,9 @@ const assignmentBookmarkRowsSchema = z.array(
   }),
 );
 
-export class AssignmentRpcError extends Error {
-  constructor(
-    readonly rpcCode: string,
-    readonly rpcMessage: string,
-    cause: unknown,
-  ) {
-    super("The assignment service is unavailable.", { cause });
+export class AssignmentRpcError extends PublicRpcError {
+  constructor(rpcCode: string, rpcMessage: string, cause: unknown) {
+    super("The assignment service is unavailable.", rpcCode, rpcMessage, cause);
     this.name = "AssignmentRpcError";
   }
 }

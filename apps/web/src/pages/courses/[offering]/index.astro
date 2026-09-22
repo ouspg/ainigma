@@ -2,7 +2,15 @@
 import LearningLayout from "../../../components/layout/LearningLayout.astro";
 import CourseOverview from "../../../components/pages/CourseOverview.astro";
 import { loadCourseOverviewContent } from "../../../lib/learning/course-reading-page";
-import { requireRouteContext } from "../../../lib/middleware/request-state";
+import {
+  loadMyCourseRepository,
+  type CourseRepositoryPanelState,
+} from "../../../lib/learning/course-repository";
+import {
+  requestPipelineState,
+  requireRouteContext,
+} from "../../../lib/middleware/request-state";
+import { PublicRpcError } from "../../../lib/supabase/rpc-error";
 
 export const prerender = false;
 
@@ -10,6 +18,27 @@ const routeContext = requireRouteContext(Astro.locals.routeContext, "course");
 const content = await loadCourseOverviewContent(routeContext, Astro.currentLocale);
 if (!content) return new Response("Not found", { status: 404 });
 const { Content, accessState, course, locale, page } = content;
+let repository: CourseRepositoryPanelState | null = null;
+if (accessState === "accepted" && course.learner) {
+  const viewerState = requestPipelineState(Astro).viewer;
+  if (viewerState.kind !== "loaded" || viewerState.viewer.kind !== "authenticated") {
+    throw new Error("Accepted course access has no authenticated request client");
+  }
+  try {
+    repository = await loadMyCourseRepository(viewerState.supabase, course.offeringKey);
+  } catch (error) {
+    if (error instanceof PublicRpcError && error.rpcCode === "PT404") {
+      repository = { state: "unavailable" };
+    } else {
+      console.error("[ainigma repository]", {
+        event: "course.repository.load.error",
+        trace_id: Astro.locals.traceId,
+        error,
+      });
+      repository = { state: "load_error" };
+    }
+  }
+}
 ---
 
 <LearningLayout
@@ -19,7 +48,7 @@ const { Content, accessState, course, locale, page } = content;
   frame={page}
   {locale}
 >
-  <CourseOverview {course} {accessState} {locale}>
+  <CourseOverview {course} {accessState} {locale} {repository}>
     <Content />
   </CourseOverview>
 </LearningLayout>

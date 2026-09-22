@@ -9,9 +9,13 @@ import { Popover } from "@astryxdesign/core/Popover";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { RealtimeClient, type RealtimeChannel } from "@supabase/realtime-js";
-import { Bell, ChevronRight, Download, Server } from "lucide-react";
+import { Bell, ChevronRight, Download, GitFork, Server } from "lucide-react";
 import { getMessages, type Locale } from "../../lib/i18n";
-import { buildLearnerActivity, formatActivityTimestamp } from "../../lib/learning/activity";
+import {
+  buildLearnerActivity,
+  formatActivityDescription,
+  formatActivityTimestamp,
+} from "../../lib/learning/activity";
 import {
   clearActivityFeed,
   loadActivityFeed,
@@ -30,6 +34,7 @@ interface Props {
 const activityIcons = {
   artifact: Download,
   instance: Server,
+  repository: GitFork,
 } as const;
 
 function ActivityCenterContent({ activities, courses, locale }: Props) {
@@ -223,10 +228,7 @@ function ActivityCenterContent({ activities, courses, locale }: Props) {
                     description={
                       <VStack gap={0.5}>
                         <Text type="supporting" color="secondary" maxLines={2}>
-                          {copy.description[activity.kind].replace(
-                            "{assignment}",
-                            activity.assignmentKey,
-                          )}
+                          {formatActivityDescription(activity, copy.description)}
                         </Text>
                         <Text type="supporting" color="secondary">
                           {course?.code} · {formatActivityTimestamp(activity.occurredAt, locale)}

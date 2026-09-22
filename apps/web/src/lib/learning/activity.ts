@@ -2,7 +2,9 @@ import type { Locale } from "../i18n";
 import type { LearningActivitySnapshot } from "./repository";
 import type { ActivityKind, CourseInfo, LearnerActivity } from "./types";
 
-function activityKind(kind: LearningActivitySnapshot["kind"]): ActivityKind {
+function assignmentActivityKind(
+  kind: Exclude<LearningActivitySnapshot["kind"], "repository_ready">,
+): Exclude<ActivityKind, "repository"> {
   switch (kind) {
     case "artifact_ready":
       return "artifact";
@@ -27,18 +29,41 @@ export function buildLearnerActivity(
       );
     }
 
-    return {
+    const base = {
       id: String(snapshot.eventId),
       eventId: snapshot.eventId,
       offeringKey: snapshot.offeringKey,
-      assignmentId: snapshot.assignmentId,
-      assignmentKey: snapshot.assignmentKey,
-      kind: activityKind(snapshot.kind),
       occurredAt: snapshot.occurredAt,
       href: course.href,
       isCleared: snapshot.isCleared,
     };
+
+    if (snapshot.kind === "repository_ready") {
+      return {
+        ...base,
+        assignmentId: null,
+        assignmentKey: null,
+        kind: "repository",
+      };
+    }
+
+    return {
+      ...base,
+      assignmentId: snapshot.assignmentId,
+      assignmentKey: snapshot.assignmentKey,
+      kind: assignmentActivityKind(snapshot.kind),
+    };
   });
+}
+
+export function formatActivityDescription(
+  activity: LearnerActivity,
+  descriptions: Readonly<Record<ActivityKind, string>>,
+): string {
+  const description = descriptions[activity.kind];
+  return activity.kind === "repository"
+    ? description
+    : description.replace("{assignment}", activity.assignmentKey);
 }
 
 export function formatActivityTimestamp(occurredAt: string, locale: Locale): string {

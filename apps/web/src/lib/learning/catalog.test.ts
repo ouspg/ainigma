@@ -197,6 +197,40 @@ describe("getLearningWorkspace", () => {
     ]);
   });
 
+  it("maps repository readiness into course activity without an assignment target", () => {
+    const workspace = getLearningWorkspace(
+      profile,
+      learningSnapshot(
+        [courseSnapshot()],
+        [
+          {
+            eventId: 43,
+            offeringKey: courseAOfferingKey,
+            assignmentId: null,
+            assignmentKey: null,
+            kind: "repository_ready",
+            occurredAt: "2026-09-18T11:56:00+00:00",
+            isCleared: false,
+          },
+        ],
+      ),
+    );
+
+    expect(workspace.activity).toEqual([
+      {
+        id: "43",
+        eventId: 43,
+        offeringKey: courseAOfferingKey,
+        assignmentId: null,
+        assignmentKey: null,
+        kind: "repository",
+        occurredAt: "2026-09-18T11:56:00+00:00",
+        href: "/courses/test-course-a-local/",
+        isCleared: false,
+      },
+    ]);
+  });
+
   it("rejects content state from a different compiler release", () => {
     expect(() =>
       getCoursePageData({

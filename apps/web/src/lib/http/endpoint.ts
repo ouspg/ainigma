@@ -6,6 +6,7 @@ import {
 } from "../auth/course-access";
 import { parseCourseOfferingKey, type CourseOfferingKey } from "../learning/identifiers";
 import { AssignmentRpcError } from "../progress/assignment-progress";
+import type { AppPath } from "../routes";
 import { createServerSupabaseClient } from "../supabase/server";
 import { loadVerifiedUserId } from "../auth/viewer";
 
@@ -48,6 +49,19 @@ export function requireSameOriginJson(request: Request): Response | null {
   return mediaType === "application/json"
     ? null
     : jsonResponse({ error: "json_content_type_required" }, 415);
+}
+
+/** Return a same-origin form destination without permitting an open redirect. */
+export function sameOriginFormDestination(request: Request, fallback: AppPath): string | null {
+  const referer = request.headers.get("Referer");
+  try {
+    const destination = referer ? new URL(referer) : new URL(fallback, request.url);
+    return destination.origin === new URL(request.url).origin
+      ? destination.pathname + destination.search
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export function parseOfferingParam(params: APIContext["params"]): CourseOfferingKey | null {

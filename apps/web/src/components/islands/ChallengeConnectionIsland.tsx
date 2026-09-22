@@ -27,13 +27,18 @@ function formatBytes(value: number): string {
   return `${Math.floor(value / (1024 * 1024))} MiB`;
 }
 
-function connectionLabel(status: ChallengeConnectionStatus | null, hasError: boolean): string {
+function connectionLabel(
+  status: ChallengeConnectionStatus | null,
+  hasError: boolean,
+): string {
   if (hasError) return "Unavailable";
   if (!status) return "No environment";
   if (!status.challengeEnabled) return "Disabled";
   switch (status.vmState) {
     case "ready":
-      return status.connectionHost && status.connectionPort ? "Ready" : "Unavailable";
+      return status.connectionHost && status.connectionPort
+        ? "Ready"
+        : "Unavailable";
     case "provisioning":
       return "Starting";
     case "cleanup_pending":
@@ -60,7 +65,10 @@ function Detail({ label, value }: { label: string; value: string }) {
   );
 }
 
-export default function ChallengeConnectionIsland({ assignmentKey, offeringKey }: Props) {
+export default function ChallengeConnectionIsland({
+  assignmentKey,
+  offeringKey,
+}: Props) {
   const [status, setStatus] = useState<ChallengeConnectionStatus | null>(null);
   const [ticket, setTicket] = useState<ChallengeTicket | null>(null);
   const [hasError, setHasError] = useState(false);
@@ -99,7 +107,10 @@ export default function ChallengeConnectionIsland({ assignmentKey, offeringKey }
   const examples = useMemo(
     () =>
       isReady && status.connectionHost && status.connectionPort
-        ? challengeConnectionExamples(status.connectionHost, status.connectionPort)
+        ? challengeConnectionExamples(
+            status.connectionHost,
+            status.connectionPort,
+          )
         : [],
     [isReady, status],
   );
@@ -114,7 +125,11 @@ export default function ChallengeConnectionIsland({ assignmentKey, offeringKey }
     setIsTicketLoading(true);
     const revealed = await revealChallengeTicket(offeringKey, assignmentKey);
     setTicket(revealed);
-    setNotice(revealed ? "Ticket revealed only in this page session." : "Ticket unavailable.");
+    setNotice(
+      revealed
+        ? "Ticket revealed only in this page session."
+        : "Ticket unavailable.",
+    );
     setIsTicketLoading(false);
   };
 
@@ -138,10 +153,18 @@ export default function ChallengeConnectionIsland({ assignmentKey, offeringKey }
       return;
     }
     setIsTicketLoading(true);
-    const rotated = await rotateChallengeTicket(offeringKey, assignmentKey, ticket.generation);
+    const rotated = await rotateChallengeTicket(
+      offeringKey,
+      assignmentKey,
+      ticket.generation,
+    );
     setTicket(rotated);
     setRotationPending(false);
-    setNotice(rotated ? "Ticket rotated. Existing sessions are closing." : "Rotation failed.");
+    setNotice(
+      rotated
+        ? "Ticket rotated. Existing sessions are closing."
+        : "Rotation failed.",
+    );
     setIsTicketLoading(false);
   };
 
@@ -152,7 +175,10 @@ export default function ChallengeConnectionIsland({ assignmentKey, offeringKey }
       description="Connect to your assignment container through the shared ingress endpoint."
       status={
         <HStack gap={2} vAlign="center">
-          <StatusDot label={label} variant={isReady ? "success" : hasError ? "error" : "neutral"} />
+          <StatusDot
+            label={label}
+            variant={isReady ? "success" : hasError ? "error" : "neutral"}
+          />
           <Text type="supporting" color="secondary">
             {label}
           </Text>
@@ -161,9 +187,9 @@ export default function ChallengeConnectionIsland({ assignmentKey, offeringKey }
     >
       <VStack gap={5}>
         <Text type="supporting" color="secondary">
-          This disposable challenge container runs on a teaching VM shared with other students. It
-          is not a dedicated virtual machine. Do not enter personal credentials, secrets, or
-          sensitive data.
+          This disposable challenge container runs on a teaching VM shared with
+          other students. It is not a dedicated virtual machine. Do not enter
+          personal credentials, secrets, or sensitive data.
         </Text>
         <VStack gap={2}>
           {status ? (
@@ -231,7 +257,11 @@ export default function ChallengeConnectionIsland({ assignmentKey, offeringKey }
               {ticket.ticket}
             </Text>
             <HStack gap={3} wrap="wrap">
-              <Button label="Copy ticket" onClick={() => void copyTicket()} size="sm" />
+              <Button
+                label="Copy ticket"
+                onClick={() => void copyTicket()}
+                size="sm"
+              />
               <Button
                 isLoading={isTicketLoading}
                 label={rotationPending ? "Confirm rotation" : "Rotate ticket"}
@@ -252,8 +282,8 @@ export default function ChallengeConnectionIsland({ assignmentKey, offeringKey }
               )}
             </HStack>
             <Text type="supporting" color="secondary">
-              Generation {ticket.generation}. The ticket is held only in this island's memory; hide
-              it when finished.
+              Generation {ticket.generation}. The ticket is held only in this
+              island's memory; hide it when finished.
             </Text>
           </VStack>
         )}
@@ -268,8 +298,8 @@ export default function ChallengeConnectionIsland({ assignmentKey, offeringKey }
           <VStack gap={4}>
             <Heading level={4}>Connection examples</Heading>
             <Text type="supporting" color="secondary">
-              First set AINIGMA_TICKET in your shell. The examples intentionally keep the secret out
-              of URLs and command text.
+              First set AINIGMA_TICKET in your shell. The examples intentionally
+              keep the secret out of URLs and command text.
             </Text>
             {examples.map((example) => (
               <VStack gap={2} key={example.label}>
@@ -288,9 +318,8 @@ export default function ChallengeConnectionIsland({ assignmentKey, offeringKey }
         )}
 
         <Text type="supporting" color="secondary">
-          Deadline, assignment completion, or offering archival stops the container and its
-          connections. An ordinary byte, idle, or duration limit closes only that session. Teaching
-          restrictions show a retry time; infrastructure failures do not add strikes.
+          Deadline or assignment completion stops the container and its
+          connections. Inactivity may close the instance as well.
         </Text>
       </VStack>
     </AssignmentIsland>

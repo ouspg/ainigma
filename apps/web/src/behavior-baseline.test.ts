@@ -65,6 +65,7 @@ import type { LearningSnapshot } from "./lib/learning/repository";
 import { routes, type AstroRoutePattern } from "./lib/routes";
 import { onRequest } from "./middleware";
 import { POST as requestCourseAccess } from "./pages/api/courses/[offering]/access-request";
+import { POST as requestCourseRepository } from "./pages/api/courses/[offering]/repository";
 import {
   GET as getChallenge,
   POST as submitChallenge,
@@ -467,6 +468,15 @@ describe("endpoint behavior baseline", () => {
         { offering: offeringKey },
       ),
     );
+    const repositoryResponse = await runEndpoint(
+      requestCourseRepository,
+      routes.courseRepository.pattern,
+      endpointContext(
+        `/api/courses/${offeringKey}/repository`,
+        { method: "POST", headers: crossOrigin },
+        { offering: offeringKey },
+      ),
+    );
     const authResponse = await runEndpoint(
       startAuthentication,
       routes.authStart.pattern,
@@ -486,7 +496,13 @@ describe("endpoint behavior baseline", () => {
       }),
     );
 
-    for (const response of [accessResponse, challengeResponse, authResponse, signOutResponse]) {
+    for (const response of [
+      accessResponse,
+      repositoryResponse,
+      challengeResponse,
+      authResponse,
+      signOutResponse,
+    ]) {
       expect(response.status).toBe(403);
       expectPrivate(response);
     }
@@ -557,6 +573,41 @@ describe("endpoint behavior baseline", () => {
     expect(response.status).toBe(401);
     expectPrivate(response);
     expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it("queues an authenticated repository request and returns to a local referrer", async () => {
+    authenticate();
+    supabase.rpc.mockResolvedValue({
+      data: {
+        offering_key: offeringKey,
+        state: "queued",
+        requested_at: "2026-09-22T08:00:00+00:00",
+        updated_at: "2026-09-22T08:00:00+00:00",
+      },
+      error: null,
+    });
+    const response = await runEndpoint(
+      requestCourseRepository,
+      routes.courseRepository.pattern,
+      endpointContext(
+        `/api/courses/${offeringKey}/repository`,
+        {
+          method: "POST",
+          headers: {
+            Origin: origin,
+            Referer: `${origin}/courses/${offeringKey}/?repository=requested`,
+          },
+        },
+        { offering: offeringKey },
+      ),
+    );
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe(`/courses/${offeringKey}/?repository=requested`);
+    expectPrivate(response);
+    expect(supabase.rpc).toHaveBeenCalledWith("request_my_course_repository", {
+      p_offering_key: offeringKey,
+    });
   });
 
   it("loads challenge progress only after authentication and membership", async () => {

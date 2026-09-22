@@ -74,6 +74,9 @@ describe("application route contract", () => {
     expect(routes.courseChallengeConnection.path({ offeringKey })).toBe(
       "/api/courses/security-fundamentals-2026-spring/challenge-connection",
     );
+    expect(routes.courseRepository.path({ offeringKey })).toBe(
+      "/api/courses/security-fundamentals-2026-spring/repository",
+    );
     expect(routes.activityFeed.path()).toBe("/api/activity");
     expect(courseWeekContentSubpath({ kind: "reading", slug: "part 1" })).toBe("readings/part 1");
     expect(parseCourseWeekContentSubpath("readings/part 1")).toEqual({

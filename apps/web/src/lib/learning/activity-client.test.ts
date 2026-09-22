@@ -32,6 +32,15 @@ describe("learner activity browser API", () => {
               occurredAt: "2026-09-18T11:55:00+00:00",
               isCleared: false,
             },
+            {
+              eventId: 43,
+              offeringKey: "test-course-a-local",
+              assignmentId: null,
+              assignmentKey: null,
+              kind: "repository_ready",
+              occurredAt: "2026-09-18T11:56:00+00:00",
+              isCleared: false,
+            },
           ],
         }),
       ),
@@ -39,6 +48,7 @@ describe("learner activity browser API", () => {
 
     await expect(loadActivityFeed()).resolves.toMatchObject([
       { eventId: 42, kind: "artifact_ready", isCleared: false },
+      { eventId: 43, kind: "repository_ready", isCleared: false },
     ]);
   });
 

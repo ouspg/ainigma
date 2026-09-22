@@ -248,8 +248,8 @@ the Supabase Dashboard. Do not insert a hosted user directly into `auth.users`: 
 owns credentials and provider identities, and a database-only placeholder would not be a usable
 login.
 
-After the schema migration has been deployed and the course definition's external-group
-configuration exists, use the publisher CLI through a protected PostgreSQL connection:
+After the schema migration has been deployed, use the publisher CLI through a protected
+PostgreSQL connection. The same command can admit the course definition's GitHub target:
 
 ```sh
 export AINIGMA_DATABASE_URL='postgresql://<publisher-login>@127.0.0.1:15432/postgres?sslmode=disable'
@@ -257,14 +257,22 @@ vp -C packages/publisher run ainigma offering create \
   --offering software-hardware-security-staging \
   --definition software-hardware-security \
   --code IC00AJ74 \
-  --owner 00000000-0000-0000-0000-000000000000
+  --owner 00000000-0000-0000-0000-000000000000 \
+  --verification external_membership \
+  --github-organization-id 320458245 \
+  --github-organization ainigma-test \
+  --github-template-owner ouspg \
+  --github-template-repository SoftwareHardwareSec-template \
+  --github-email-domain nicce.dev
 ```
 
-The operation creates the published, approval-only offering, resolves or creates the owner's
-application profile from the real Auth user, and records the active owner membership and audit
-event in one transaction. Re-running it with the same offering, definition, and owner returns the
-same offering even after release advancement. It fails closed if the Auth user or course definition
-does not exist, or if the key already belongs to another definition or owner.
+The operation records the GitHub target, creates the published offering, resolves or creates the
+owner's application profile from the real Auth user, and records the active owner membership and
+audit event in one transaction. Re-running it with the same offering, definition, owner, and GitHub
+configuration returns the same offering even after release advancement. Offering creation never
+retargets an existing definition; different target or template configuration is rejected. A
+supplied email domain is ensured as an additive invitation allowlist entry. The GitHub App
+credentials stay in the worker's SOPS configuration and are never passed to the publisher.
 
 Once provisioned, the owner can use `@ainigma/course-admin` with their normal user access token to
 set enrollment mode, manage the allowlist, and approve or reject learner requests. The publisher

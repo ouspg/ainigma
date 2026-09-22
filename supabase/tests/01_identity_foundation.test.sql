@@ -3,7 +3,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(58);
+select extensions.plan(60);
 
 select extensions.is(
   current_setting('plpgsql.extra_errors'),
@@ -129,7 +129,7 @@ values (
   '20000000-0000-0000-0000-000000000001',
   '12345678',
   '10000000-0000-0000-0000-000000000001',
-  '{"sub":"12345678","user_name":"FirstStudent","email":"first@example.test","email_verified":true}',
+  '{"sub":"12345678","user_name":"FirstStudent","name":"First Student","email":"first@example.test","email_verified":true}',
   'github',
   clock_timestamp(),
   clock_timestamp()
@@ -141,6 +141,16 @@ select private.sync_auth_identity('20000000-0000-0000-0000-000000000001');
 select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 
+select extensions.is(
+  (
+    select profile.display_name
+    from public.profiles as profile
+    join private.auth_user_links as link on link.profile_id = profile.id
+    where link.auth_user_id = '10000000-0000-0000-0000-000000000001'
+  ),
+  'First Student',
+  'provider display name initializes the default profile name'
+);
 select extensions.is(
   (
     select count(*)::bigint
@@ -266,8 +276,20 @@ select extensions.is(
   'provider-verified email is synchronized'
 );
 
+update public.profiles
+set display_name = 'Chosen Name'
+where id = (
+  select link.profile_id
+  from private.auth_user_links as link
+  where link.auth_user_id = '10000000-0000-0000-0000-000000000001'
+);
+
 update auth.identities
-set identity_data = jsonb_set(identity_data, '{user_name}', '"RenamedStudent"'),
+set identity_data = jsonb_set(
+      jsonb_set(identity_data, '{name}', '"Renamed Student"'),
+      '{user_name}',
+      '"RenamedStudent"'
+    ),
     updated_at = clock_timestamp()
 where id = '20000000-0000-0000-0000-000000000001';
 
@@ -277,6 +299,16 @@ select private.sync_auth_identity('20000000-0000-0000-0000-000000000001');
 select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 
+select extensions.is(
+  (
+    select profile.display_name
+    from public.profiles as profile
+    join private.auth_user_links as link on link.profile_id = profile.id
+    where link.auth_user_id = '10000000-0000-0000-0000-000000000001'
+  ),
+  'Renamed Student',
+  'provider refresh synchronizes the preferred display name'
+);
 select extensions.is(
   (
     select count(*)::bigint

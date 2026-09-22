@@ -329,8 +329,8 @@ grant select, insert, update on public.profiles to ainigma_function_owner;
 grant select, insert on private.auth_user_links to ainigma_function_owner;
 grant select, insert, update on private.profile_identifiers to ainigma_function_owner;
 grant select, insert on private.course_definition_releases to ainigma_function_owner;
-grant select on private.course_definition_external_groups to ainigma_function_owner;
-grant select on private.course_definition_external_email_domains to ainigma_function_owner;
+grant select, insert on private.course_definition_external_groups to ainigma_function_owner;
+grant select, insert on private.course_definition_external_email_domains to ainigma_function_owner;
 grant select, insert, update on public.courses to ainigma_function_owner;
 grant select, insert, update on public.course_memberships to ainigma_function_owner;
 grant select, insert on private.course_membership_events to ainigma_function_owner;
@@ -410,6 +410,7 @@ alter function private.can_view_profile(uuid) owner to ainigma_function_owner;
 alter function private.register_course_definition_release(text, text, text, text) owner to ainigma_function_owner;
 alter function private.advance_open_course_offerings_to_release(uuid) owner to ainigma_function_owner;
 alter function private.branch_course_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification) owner to ainigma_function_owner;
+alter function private.configure_github_course_definition(text, text, text, text, text, text) owner to ainigma_function_owner;
 alter function private.provision_live_course_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification, private.course_offering_status) owner to ainigma_function_owner;
 alter function private.add_course_membership(uuid, uuid, private.course_membership_role, uuid, text) owner to ainigma_function_owner;
 alter function private.transition_course_membership(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text) owner to ainigma_function_owner;
@@ -743,6 +744,7 @@ revoke all on function
   private.register_course_definition_release(text, text, text, text),
   private.advance_open_course_offerings_to_release(uuid),
   private.branch_course_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification),
+  private.configure_github_course_definition(text, text, text, text, text, text),
   private.provision_live_course_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification, private.course_offering_status),
   private.add_course_membership(uuid, uuid, private.course_membership_role, uuid, text),
   private.transition_course_membership(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text),
@@ -887,6 +889,7 @@ grant execute on function private.register_assignment_verifier_pepper(uuid) to a
 grant execute on function private.purge_assignment_submission_answers(integer) to ainigma_maintenance;
 grant execute on function private.configure_assignment_vm_capacity(integer, integer, integer, integer, integer) to ainigma_maintenance;
 grant usage on schema private to ainigma_publisher;
+grant execute on function private.configure_github_course_definition(text, text, text, text, text, text) to ainigma_publisher;
 grant execute on function private.provision_live_course_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification, private.course_offering_status) to ainigma_publisher;
 grant execute on function private.register_course_definition_release(text, text, text, text) to ainigma_publisher;
 grant execute on function private.register_assignment_definition(text, text) to ainigma_publisher;

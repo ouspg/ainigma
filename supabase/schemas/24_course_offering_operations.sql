@@ -83,11 +83,100 @@ begin
 end
 $function$;
 
+-- Admit the GitHub adapter configuration for one course definition. The persisted identifiers
+-- remain provider-neutral because the external-access workflow consumes them through its adapter
+-- contract. The provider target is immutable through this bootstrap operation: an exact replay
+-- is a no-op, while a mismatch requires a future explicit reconfiguration workflow. An optional
+-- invitation domain is an additive allowlist entry in the definition's separate domain set.
+create function private.configure_github_course_definition(
+  p_course_definition_key text,
+  p_external_group_id text,
+  p_external_group_handle text,
+  p_repository_template_owner text,
+  p_repository_template_name text,
+  p_invitation_email_domain text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_definition private.course_definition_external_groups%rowtype;
+begin
+  if p_course_definition_key is null or p_course_definition_key = '' then
+    raise sqlstate 'PT400' using message = 'course_definition_key_required';
+  end if;
+
+  if num_nulls(
+    p_external_group_id,
+    p_external_group_handle,
+    p_repository_template_owner,
+    p_repository_template_name
+  ) > 0 then
+    raise sqlstate 'PT400' using message = 'github_configuration_incomplete';
+  end if;
+
+  if p_external_group_id !~ '^[1-9][0-9]*$' then
+    raise sqlstate 'PT400' using message = 'github_external_group_id_invalid';
+  end if;
+
+  insert into private.course_definition_external_groups (
+    course_definition_key,
+    provider_kind,
+    provider_issuer,
+    external_group_id,
+    external_group_handle,
+    repository_template_owner,
+    repository_template_name
+  )
+  values (
+    p_course_definition_key,
+    'github',
+    'github',
+    p_external_group_id,
+    p_external_group_handle,
+    p_repository_template_owner,
+    p_repository_template_name
+  )
+  on conflict (course_definition_key) do nothing;
+
+  select definition.*
+  into strict v_definition
+  from private.course_definition_external_groups as definition
+  where definition.course_definition_key = p_course_definition_key;
+
+  if v_definition.provider_kind <> 'github'
+    or v_definition.provider_issuer <> 'github'
+    or v_definition.external_group_id <> p_external_group_id
+    or v_definition.external_group_handle <> p_external_group_handle
+    or v_definition.repository_template_owner <> p_repository_template_owner
+    or v_definition.repository_template_name <> p_repository_template_name
+  then
+    raise sqlstate 'PT409' using message = 'course_definition_external_configuration_conflict';
+  end if;
+
+  if p_invitation_email_domain is not null then
+    insert into private.course_definition_external_email_domains (
+      course_definition_key,
+      domain_suffix
+    )
+    values (
+      p_course_definition_key,
+      lower(btrim(p_invitation_email_domain))
+    )
+    on conflict (course_definition_key, domain_suffix) do nothing;
+  end if;
+end
+$function$;
+
+comment on function private.configure_github_course_definition(text, text, text, text, text, text) is
+  'Publisher-only, retry-safe admission of GitHub adapter configuration into the provider-neutral course-definition target. Exact retries are no-ops and this operation never retargets an existing definition.';
+
 -- Bootstrap an offering that follows the deployed web content and future compiler releases.
 -- Auth owns user creation; this function only resolves an already-existing Auth user to the
--- application profile and creates the offering plus its initial owner atomically. It is kept
--- private and publisher-only so browser and general maintenance callers cannot manufacture
--- course owners.
+-- application profile and creates the offering plus its initial owner atomically. It is private
+-- and publisher-only so browser and general maintenance callers cannot manufacture course owners.
 create function private.provision_live_course_offering(
   p_offering_key text,
   p_course_definition_key text,
@@ -124,7 +213,7 @@ begin
 
   -- Serialize retries for one offering key before checking and inserting the row.
   perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended(p_offering_key, 0)
+    pg_catalog.hashtextextended('course-offering:' || p_offering_key, 0)
   );
 
   if not exists (

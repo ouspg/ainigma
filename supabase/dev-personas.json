@@ -57,8 +57,7 @@
     "profileLabel": "Ainoa · Multiple Courses",
     "memberships": [
       { "offeringKey": "test-course-a-local", "role": "learner" },
-      { "offeringKey": "test-course-b-local", "role": "learner" },
-      { "offeringKey": "hardware-security-course-local", "role": "learner" }
+      { "offeringKey": "test-course-b-local", "role": "learner" }
     ]
   },
   {

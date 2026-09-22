@@ -85,10 +85,6 @@ select set_config(
       {
         "offeringKey": "test-course-b-local",
         "role": "learner"
-      },
-      {
-        "offeringKey": "hardware-security-course-local",
-        "role": "learner"
       }
     ]
   },
@@ -224,8 +220,10 @@ insert into private.course_definition_external_groups (
 )
 values
   ('test-course-a', 'github', 'github', '88000001', 'ainigma-dev-course-org', 'ainigma-course-templates', 'course-submission-template'),
-  ('test-course-b', 'github', 'github', '88000001', 'ainigma-dev-course-org', 'ainigma-course-templates', 'course-submission-template'),
-  ('software-hardware-security', 'github', 'github', '88000001', 'ainigma-dev-course-org', 'ainigma-course-templates', 'course-submission-template');
+  ('test-course-b', 'github', 'github', '88000001', 'ainigma-dev-course-org', 'ainigma-course-templates', 'course-submission-template');
+
+-- software-hardware-security is intentionally not configured here. Use
+-- `ainigma offering create` to configure its real provider target and owner.
 
 insert into private.course_definition_releases (
   id,
@@ -248,14 +246,18 @@ values
     'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
     'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
     'ainigma-dev:test-course-b:release-1'
-  ),
-  (
-    '60000000-0000-0000-0000-000000000003',
-    'software-hardware-security',
-    'cccccccccccccccccccccccccccccccccccccccc',
-    'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
-    'ainigma-dev:software-hardware-security:release-1'
   );
+
+-- The software-hardware-security release is intentionally not seeded because
+-- releases require its external-provider definition. Publisher bootstrap owns
+-- both that definition and the offering in this local workflow.
+-- (
+--   '60000000-0000-0000-0000-000000000003',
+--   'software-hardware-security',
+--   'cccccccccccccccccccccccccccccccccccccccc',
+--   'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+--   'ainigma-dev:software-hardware-security:release-1'
+-- );
 
 select private.branch_course_offering(
   'test-course-a-local',
@@ -269,18 +271,20 @@ select private.branch_course_offering(
   'TEST-B',
   (current_setting('ainigma_seed.profile_ids')::jsonb ->> 'owner')::uuid
 );
-select private.branch_course_offering(
-  'hardware-security-course-local',
-  '60000000-0000-0000-0000-000000000003',
-  'IC00AJ74',
-  (current_setting('ainigma_seed.profile_ids')::jsonb ->> 'owner')::uuid
-);
+-- Create the software-hardware-security offering through the publisher CLI so
+-- local development exercises the same bootstrap path as staging.
+-- select private.branch_course_offering(
+--   'hardware-security-course-local',
+--   '60000000-0000-0000-0000-000000000003',
+--   'IC00AJ74',
+--   (current_setting('ainigma_seed.profile_ids')::jsonb ->> 'owner')::uuid
+-- );
 
 update public.courses
 set status = 'published',
     starts_at = '2026-08-24 00:00:00+03'::timestamptz,
     ends_at = '2026-12-13 23:59:59+02'::timestamptz
-where offering_key in ('test-course-a-local', 'test-course-b-local', 'hardware-security-course-local');
+where offering_key in ('test-course-a-local', 'test-course-b-local');
 
 insert into private.course_announcements (
   id,
@@ -319,7 +323,7 @@ select set_config(
   (
     select jsonb_object_agg(replace(offering_key, '-', '_'), id::text)::text
     from public.courses
-    where offering_key in ('test-course-a-local', 'test-course-b-local', 'hardware-security-course-local')
+    where offering_key in ('test-course-a-local', 'test-course-b-local')
   ),
   false
 );

@@ -335,6 +335,7 @@ declare
   v_external_user_id text;
   v_username text;
   v_username_candidates text[];
+  v_display_name text;
   v_email text;
 begin
   perform pg_catalog.pg_advisory_xact_lock(
@@ -363,6 +364,28 @@ begin
   ));
   if v_provider_issuer = '' then
     raise invalid_parameter_value using message = 'identity_issuer_required';
+  end if;
+
+  select candidate
+  into v_display_name
+  from unnest(array[
+    v_identity.identity_data ->> 'name',
+    v_identity.identity_data ->> 'full_name',
+    v_identity.identity_data ->> 'preferred_username',
+    v_identity.identity_data ->> 'user_name',
+    v_identity.identity_data ->> 'login',
+    v_identity.identity_data ->> 'username'
+  ]) with ordinality as candidates(candidate, position)
+  where nullif(btrim(candidate), '') is not null
+    and char_length(btrim(candidate)) between 1 and 100
+  order by position
+  limit 1;
+
+  if v_display_name is not null then
+    update public.profiles
+    set display_name = btrim(v_display_name)
+    where id = v_profile_id
+      and display_name is distinct from btrim(v_display_name);
   end if;
 
   perform private.upsert_verified_identifier(

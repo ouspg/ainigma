@@ -36,8 +36,40 @@ select extensions.ok(
   'general maintenance cannot provision offerings or owners'
 );
 select extensions.ok(
+  has_function_privilege(
+    'ainigma_publisher',
+    'private.configure_github_course_definition(text,text,text,text,text,text)',
+    'EXECUTE'
+  ),
+  'the publisher may configure a GitHub-backed course definition'
+);
+select extensions.ok(
+  not has_function_privilege(
+    'ainigma_maintenance',
+    'private.configure_github_course_definition(text,text,text,text,text,text)',
+    'EXECUTE'
+  ),
+  'general maintenance cannot configure external course definitions'
+);
+select extensions.ok(
   not has_table_privilege('ainigma_publisher', 'public.courses', 'INSERT'),
   'the publisher provisions through the function without direct course-table writes'
+);
+select extensions.ok(
+  not has_table_privilege('ainigma_publisher', 'private.course_definition_external_groups', 'INSERT'),
+  'the publisher configures GitHub through the function without direct configuration-table writes'
+);
+select extensions.ok(
+  not has_table_privilege('ainigma_function_owner', 'private.course_definition_external_groups', 'UPDATE'),
+  'the constrained function owner cannot retarget external course definitions'
+);
+select extensions.ok(
+  not has_function_privilege(
+    'authenticated',
+    'private.configure_github_course_definition(text,text,text,text,text,text)',
+    'EXECUTE'
+  ),
+  'authenticated callers cannot configure external course definitions'
 );
 select extensions.ok(
   not has_function_privilege(
@@ -49,6 +81,61 @@ select extensions.ok(
 );
 
 set local role ainigma_publisher;
+select extensions.throws_ok(
+  $$select private.configure_github_course_definition(
+    p_course_definition_key => 'invalid-github-definition-test',
+    p_external_group_id => 'not-numeric',
+    p_external_group_handle => 'ainigma-test',
+    p_repository_template_owner => 'ouspg',
+    p_repository_template_name => 'SoftwareHardwareSec-template'
+  )$$,
+  'PT400',
+  'github_external_group_id_invalid',
+  'the GitHub adapter requires a stable numeric external group id'
+);
+
+select private.configure_github_course_definition(
+    p_course_definition_key => 'github-configured-definition-test',
+    p_external_group_id => '320458245',
+    p_external_group_handle => 'ainigma-test',
+    p_repository_template_owner => 'ouspg',
+    p_repository_template_name => 'SoftwareHardwareSec-template',
+    p_invitation_email_domain => 'nicce.dev'
+);
+select private.configure_github_course_definition(
+    p_course_definition_key => 'github-configured-definition-test',
+    p_external_group_id => '320458245',
+    p_external_group_handle => 'ainigma-test',
+    p_repository_template_owner => 'ouspg',
+    p_repository_template_name => 'SoftwareHardwareSec-template',
+    p_invitation_email_domain => 'nicce.dev'
+);
+
+select extensions.throws_ok(
+  $$select private.configure_github_course_definition(
+    p_course_definition_key => 'github-configured-definition-test',
+    p_external_group_id => '320458245',
+    p_external_group_handle => 'different-organization',
+    p_repository_template_owner => 'ouspg',
+    p_repository_template_name => 'SoftwareHardwareSec-template'
+  )$$,
+  'PT409',
+  'course_definition_external_configuration_conflict',
+  'GitHub bootstrap never retargets existing external configuration'
+);
+
+select set_config(
+  'ainigma_live_offering_test.github_course_id',
+  private.provision_live_course_offering(
+    p_offering_key => 'github-configured-offering-test',
+    p_course_definition_key => 'github-configured-definition-test',
+    p_code => 'GH-CONFIG',
+    p_owner_auth_user_id => pg_temp.test_auth_user_id('owner'),
+    p_membership_verification => 'external_membership'
+  )::text,
+  true
+);
+
 select extensions.throws_ok(
   $$select private.provision_live_course_offering(
     'test-course-a-missing-owner-test',
@@ -93,6 +180,50 @@ select extensions.throws_ok(
   'a provisioning retry cannot replace the existing owner'
 );
 reset role;
+
+select extensions.is(
+  (
+    select concat_ws(':',
+      definition.provider_kind,
+      definition.provider_issuer,
+      definition.external_group_id,
+      definition.external_group_handle,
+      definition.repository_template_owner,
+      definition.repository_template_name
+    )
+    from private.course_definition_external_groups as definition
+    where definition.course_definition_key = 'github-configured-definition-test'
+  ),
+  'github:github:320458245:ainigma-test:ouspg:SoftwareHardwareSec-template',
+  'GitHub configuration records the external group and repository template'
+);
+select extensions.is(
+  (
+    select domain.domain_suffix
+    from private.course_definition_external_email_domains as domain
+    where domain.course_definition_key = 'github-configured-definition-test'
+  ),
+  'nicce.dev',
+  'GitHub configuration records the optional invitation email domain'
+);
+select extensions.is(
+  (
+    select count(*)::bigint
+    from private.course_definition_external_email_domains as domain
+    where domain.course_definition_key = 'github-configured-definition-test'
+  ),
+  1::bigint,
+  'an exact GitHub configuration retry does not duplicate the invitation domain'
+);
+select extensions.is(
+  (
+    select course.membership_verification::text
+    from public.courses as course
+    where course.id = current_setting('ainigma_live_offering_test.github_course_id')::uuid
+  ),
+  'external_membership',
+  'the configured offering can require external GitHub membership'
+);
 
 select extensions.is(
   current_setting('ainigma_live_offering_test.replayed_course_id'),

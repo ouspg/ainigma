@@ -355,6 +355,7 @@ async fn repository_completion_is_idempotent_and_lease_bound() {
         repository_template_name: template_name,
         repository_name: Some(expected_repository_name.clone()),
         external_user_handle: Some(user_handle.clone()),
+        external_user_id: external_user_id.clone(),
         lease_token: Uuid::new_v4(),
     };
     database::complete_repository_job(

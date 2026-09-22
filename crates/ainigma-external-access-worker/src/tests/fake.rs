@@ -7,9 +7,10 @@
 //! - An invitation is provider state. It survives a worker restart because
 //!   the tests reuse the same state. A second send for the same identity
 //!   returns [`SemanticCode::InvitationAlreadyExists`].
-//! - Repository generation is idempotent. The fake verifies an existing
-//!   repository (marker, template, and content) before it returns the
-//!   repository. The real adapters must do the same.
+//! - Repository generation is idempotent. An existing private repository
+//!   already maintained by the requested user is adopted unchanged;
+//!   otherwise the fake verifies its marker, template, and content before it
+//!   returns the repository. The real adapters must do the same.
 //! - A collaborator grant for a non-member stays pending until the recipient
 //!   accepts the repository invitation
 //!   ([`SemanticCode::RepositoryCollaboratorInvitationPending`]).
@@ -35,7 +36,7 @@
 
 use crate::platform::{
     AcceptedInvitation, ExternalPlatform, OrganizationSnapshot, PendingInvitation, ProviderError,
-    Repository, SemanticCode,
+    Repository, RepositoryAccess, RepositoryProvisioning, SemanticCode,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -301,6 +302,30 @@ impl FakePlatform {
     /// Remove every organization member. The users and the invitations stay.
     pub(super) fn remove_all_members(&self) {
         self.state().members.clear();
+    }
+
+    /// Seed a provider repository that predates worker provenance tracking.
+    /// This is used to test adoption when the verified user already has
+    /// maintain-level access and the repository must remain untouched.
+    pub(super) fn seed_existing_repository(
+        &self,
+        organization: &str,
+        name: &str,
+        description: &str,
+        has_content: bool,
+        maintainer: &str,
+    ) {
+        self.state().repositories.push(FakeRepository {
+            id: fake_repository_id(name),
+            name: name.to_owned(),
+            organization: organization.to_owned(),
+            html_url: fake_repository_url(organization, name),
+            description: description.to_owned(),
+            template: None,
+            has_content,
+            collaborators: vec![maintainer.to_owned()],
+            pending_collaborators: Vec::new(),
+        });
     }
 
     /// Omit a member from organization snapshots only. A direct `active_member`
@@ -821,7 +846,8 @@ impl ExternalPlatform for FakePlatform {
         template_name: &str,
         repository_name: &str,
         expected_description: &str,
-    ) -> Result<Repository, ProviderError> {
+        maintainer_user_id: &str,
+    ) -> Result<RepositoryProvisioning, ProviderError> {
         let mut state = self.state();
         state.record_call(op::FIND_OR_CREATE_REPOSITORY, repository_name);
         if let Some(error) = state.next_failure(op::FIND_OR_CREATE_REPOSITORY) {
@@ -870,6 +896,18 @@ impl ExternalPlatform for FakePlatform {
             repository
         };
 
+        if state.users.get(maintainer_user_id).is_some_and(|username| {
+            repository
+                .collaborators
+                .iter()
+                .any(|collaborator| collaborator == username)
+        }) {
+            return Ok(RepositoryProvisioning {
+                repository: repository.into_provider(),
+                access: RepositoryAccess::AlreadyMaintained,
+            });
+        }
+
         // Verify before returning: the worker's idempotency depends on an
         // unverified repository never being handed back, whether it was
         // just created or found.
@@ -879,7 +917,10 @@ impl ExternalPlatform for FakePlatform {
             template_name,
             expected_description,
         )?;
-        Ok(repository.into_provider())
+        Ok(RepositoryProvisioning {
+            repository: repository.into_provider(),
+            access: RepositoryAccess::GrantRequired,
+        })
     }
 
     async fn grant_maintain(
@@ -984,6 +1025,7 @@ mod tests {
     #[tokio::test]
     async fn repository_generation_and_collaborator_acceptance_are_idempotent() {
         let fake = FakePlatform::new();
+        fake.add_user("student-id", "student");
         let first = fake
             .find_or_create_repository(
                 "fake-group",
@@ -991,6 +1033,7 @@ mod tests {
                 "fake-submission-template",
                 "student",
                 "marker",
+                "student-id",
             )
             .await
             .expect("repository");
@@ -1001,12 +1044,13 @@ mod tests {
                 "fake-submission-template",
                 "student",
                 "marker",
+                "student-id",
             )
             .await
             .expect("same repository");
-        assert_eq!(first.id, second.id);
-        assert_eq!(first.name, second.name);
-        assert_eq!(first.html_url, second.html_url);
+        assert_eq!(first.repository.id, second.repository.id);
+        assert_eq!(first.repository.name, second.repository.name);
+        assert_eq!(first.repository.html_url, second.repository.html_url);
 
         assert!(matches!(
             fake.grant_maintain("fake-group", "student", "student")
@@ -1020,6 +1064,32 @@ mod tests {
         fake.grant_maintain("fake-group", "student", "student")
             .await
             .expect("accepted collaborator");
+    }
+
+    #[tokio::test]
+    async fn existing_repository_already_maintained_by_user_is_adopted_unchanged() {
+        let fake = FakePlatform::new();
+        fake.add_user("student-id", "student");
+        fake.seed_existing_repository("fake-group", "student", "operator-owned", false, "student");
+
+        let provisioning = fake
+            .find_or_create_repository(
+                "fake-group",
+                "fake-templates",
+                "fake-submission-template",
+                "student",
+                "worker-marker",
+                "student-id",
+            )
+            .await
+            .expect("maintained repository should be adopted");
+
+        assert_eq!(provisioning.access, RepositoryAccess::AlreadyMaintained);
+        assert_eq!(provisioning.repository.name, "student");
+        assert_eq!(
+            provisioning.repository.html_url,
+            fake_repository_url("fake-group", "student")
+        );
     }
 
     #[tokio::test]

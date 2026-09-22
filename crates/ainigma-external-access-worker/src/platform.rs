@@ -52,12 +52,29 @@ impl OrganizationSnapshot {
     }
 }
 
-/// A provider repository that the worker generated and verified.
+/// A provider repository selected by the worker after provider-side checks.
 #[derive(Clone, Debug)]
 pub(crate) struct Repository {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) html_url: String,
+}
+
+/// Whether repository access still needs to be granted to the course user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RepositoryAccess {
+    /// The user already has sufficient access on an adopted repository.
+    AlreadyMaintained,
+    /// The worker must grant `maintain` after repository verification.
+    GrantRequired,
+}
+
+/// A repository selected for durable provisioning and the access action, if
+/// any, that remains to be performed.
+#[derive(Clone, Debug)]
+pub(crate) struct RepositoryProvisioning {
+    pub(crate) repository: Repository,
+    pub(crate) access: RepositoryAccess,
 }
 
 /// Explicit classification of a failed provider operation.
@@ -332,11 +349,14 @@ pub(crate) trait ExternalPlatform {
 
     /// Idempotently ensure the student repository exists and return it.
     ///
-    /// An adapter must verify a repository before returning it: it must be
-    /// private, carry the `expected_description` marker, be generated from
-    /// the given template, and have content. The worker records the job
-    /// complete on the returned value, so an unverified repository corrupts
-    /// the durable job state.
+    /// If an existing private repository already grants the user identified by
+    /// `maintainer_user_id`
+    /// maintain-level access, the adapter adopts it unchanged. Otherwise it
+    /// must verify a repository before returning it: it must be private,
+    /// carry the `expected_description` marker, be generated from the given
+    /// template, and have content. The worker records the job complete on the
+    /// returned value, so an unverified repository corrupts the durable job
+    /// state.
     async fn find_or_create_repository(
         &self,
         organization: &str,
@@ -344,7 +364,8 @@ pub(crate) trait ExternalPlatform {
         template_name: &str,
         repository_name: &str,
         expected_description: &str,
-    ) -> Result<Repository, ProviderError>;
+        maintainer_user_id: &str,
+    ) -> Result<RepositoryProvisioning, ProviderError>;
 
     async fn grant_maintain(
         &self,

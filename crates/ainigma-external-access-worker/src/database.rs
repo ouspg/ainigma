@@ -218,6 +218,7 @@ pub(crate) struct RepositoryJob {
     pub repository_template_name: String,
     pub repository_name: Option<String>,
     pub external_user_handle: Option<String>,
+    pub external_user_id: String,
     /// The lease token. The database accepts a result only for this lease.
     pub lease_token: Uuid,
 }
@@ -414,7 +415,7 @@ pub(crate) async fn claim_repository_job(
         r#"select course_id, profile_id, offering_key, provider_kind, provider_issuer,
                   external_group_handle,
                   repository_template_owner, repository_template_name,
-                  repository_name, external_user_handle, lease_token
+                  repository_name, external_user_handle, external_user_id, lease_token
            from private.claim_course_repository_provisioning($1, $2, $3, $4)"#,
         1_i32,
         course_id,
@@ -452,6 +453,9 @@ pub(crate) async fn claim_repository_job(
                 .ok_or("database returned no repository template name")?,
             repository_name: row.repository_name,
             external_user_handle: row.external_user_handle,
+            external_user_id: row
+                .external_user_id
+                .ok_or("database returned no repository external user ID")?,
             lease_token: row
                 .lease_token
                 .ok_or("database returned no repository lease token")?,

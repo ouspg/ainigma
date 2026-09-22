@@ -44,6 +44,27 @@ pub(crate) struct GithubRepositoryTemplateSource {
     pub full_name: String,
 }
 
+/// The effective repository role for one GitHub user. GitHub's legacy
+/// `permission` field maps a `maintain` role to `write`, so the worker uses
+/// `role_name` when deciding whether an existing repository can be adopted.
+#[derive(Debug, Deserialize)]
+pub(crate) struct GithubRepositoryPermission {
+    permission: Option<String>,
+    role_name: Option<String>,
+}
+
+impl GithubRepositoryPermission {
+    /// Return whether the user has maintain-level or stronger access.
+    pub(crate) fn has_maintain_access(&self) -> bool {
+        self.permission
+            .as_deref()
+            .is_some_and(|permission| permission.eq_ignore_ascii_case("admin"))
+            || self.role_name.as_deref().is_some_and(|role| {
+                role.eq_ignore_ascii_case("maintain") || role.eq_ignore_ascii_case("admin")
+            })
+    }
+}
+
 /// The template fields that the worker must verify before generation.
 #[derive(Debug, Deserialize)]
 pub(crate) struct GithubTemplateRepository {
@@ -71,6 +92,11 @@ pub(crate) fn validate_public_template(
 }
 
 impl GithubRepository {
+    /// Whether the repository is private.
+    pub(crate) fn is_private(&self) -> bool {
+        self.private
+    }
+
     /// Verify that an existing repository is one this worker generated: it
     /// must be private, carry our marker, and trace back to the expected
     /// template.
@@ -216,8 +242,8 @@ impl GithubErrorBody {
 #[cfg(test)]
 mod tests {
     use super::{
-        GithubErrorBody, GithubPendingInvitation, GithubRepository, GithubTemplateRepository,
-        validate_public_template,
+        GithubErrorBody, GithubPendingInvitation, GithubRepository, GithubRepositoryPermission,
+        GithubTemplateRepository, validate_public_template,
     };
     use crate::platform::{ProviderError, SemanticCode};
 
@@ -319,6 +345,27 @@ mod tests {
                 SemanticCode::RepositoryTemplateMismatch
             ))
         );
+    }
+
+    #[test]
+    fn recognizes_maintain_or_admin_repository_roles() {
+        let maintain = serde_json::from_str::<GithubRepositoryPermission>(
+            r#"{"permission":"write","role_name":"maintain"}"#,
+        )
+        .expect("maintainer permission should decode");
+        assert!(maintain.has_maintain_access());
+
+        let admin = serde_json::from_str::<GithubRepositoryPermission>(
+            r#"{"permission":"admin","role_name":"admin"}"#,
+        )
+        .expect("admin permission should decode");
+        assert!(admin.has_maintain_access());
+
+        let write = serde_json::from_str::<GithubRepositoryPermission>(
+            r#"{"permission":"write","role_name":"write"}"#,
+        )
+        .expect("write permission should decode");
+        assert!(!write.has_maintain_access());
     }
 
     #[test]

@@ -2,7 +2,7 @@ use crate::{
     github::{GithubLimits, GithubPlatform},
     platform::{
         ExternalPlatform, OrganizationSnapshot, PendingInvitation, ProviderCooldown, ProviderError,
-        Repository,
+        RepositoryProvisioning,
     },
 };
 use std::{collections::HashSet, error::Error};
@@ -153,7 +153,8 @@ impl ExternalPlatform for ConfiguredPlatform {
         template_name: &str,
         repository_name: &str,
         expected_description: &str,
-    ) -> Result<Repository, ProviderError> {
+        maintainer_user_id: &str,
+    ) -> Result<RepositoryProvisioning, ProviderError> {
         self.cooldown
             .run(async {
                 match &self.adapter {
@@ -165,6 +166,7 @@ impl ExternalPlatform for ConfiguredPlatform {
                                 template_name,
                                 repository_name,
                                 expected_description,
+                                maintainer_user_id,
                             )
                             .await
                     }

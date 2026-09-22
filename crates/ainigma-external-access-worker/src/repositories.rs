@@ -1,7 +1,7 @@
 use crate::{
     database,
     database::{DatabaseErrorKind, DatabaseRecovery},
-    platform::{ExternalPlatform, ProviderError},
+    platform::{ExternalPlatform, ProviderError, RepositoryAccess},
 };
 use sqlx::PgPool;
 use std::error::Error;
@@ -165,16 +165,21 @@ async fn try_provision_repository<P: ExternalPlatform>(
         .ok_or(JobError::MissingRepositoryName)?;
     let marker = repository_marker(job.course_id, job.profile_id);
 
-    let repository = platform
+    let provisioning = platform
         .find_or_create_repository(
             &job.external_group_handle,
             &job.repository_template_owner,
             &job.repository_template_name,
             repository_name,
             &marker,
+            &job.external_user_id,
         )
         .await
         .map_err(JobError::Provider)?;
+
+    // Re-check the lease and authorization immediately before any grant or
+    // completion. The provider adapter already checked this stable ID when it
+    // considered adopting an existing repository.
     let user_id = sqlx::query_scalar::<_, Option<String>>(
         "select private.repository_provisioning_identity($1, $2, $3)",
     )
@@ -185,20 +190,26 @@ async fn try_provision_repository<P: ExternalPlatform>(
     .await
     .map_err(|error| JobError::Database(error.into()))?
     .ok_or(JobError::AccessRevoked)?;
-    let username = platform
-        .user_login_by_id(&user_id)
-        .await
-        .map_err(JobError::Provider)?;
-    platform
-        .grant_maintain(&job.external_group_handle, &repository.name, &username)
-        .await
-        .map_err(JobError::Provider)?;
+    if provisioning.access == RepositoryAccess::GrantRequired {
+        let username = platform
+            .user_login_by_id(&user_id)
+            .await
+            .map_err(JobError::Provider)?;
+        platform
+            .grant_maintain(
+                &job.external_group_handle,
+                &provisioning.repository.name,
+                &username,
+            )
+            .await
+            .map_err(JobError::Provider)?;
+    }
     database::complete_repository_job(
         database,
         job,
-        &repository.id,
-        &repository.name,
-        &repository.html_url,
+        &provisioning.repository.id,
+        &provisioning.repository.name,
+        &provisioning.repository.html_url,
     )
     .await
     .map_err(|error| {

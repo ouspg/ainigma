@@ -5,7 +5,8 @@ mod snapshot;
 mod types;
 
 use crate::platform::{
-    ExternalPlatform, OrganizationSnapshot, PendingInvitation, ProviderError, Repository,
+    ExternalPlatform, OrganizationSnapshot, PendingInvitation, ProviderError,
+    RepositoryProvisioning,
 };
 use reqwest::Client;
 use std::{
@@ -315,7 +316,8 @@ impl ExternalPlatform for GithubPlatform {
         template_name: &str,
         repository_name: &str,
         expected_description: &str,
-    ) -> Result<Repository, ProviderError> {
+        maintainer_user_id: &str,
+    ) -> Result<RepositoryProvisioning, ProviderError> {
         let client = self.authorized_client().await?;
         repositories::find_or_create_repository(
             &client,
@@ -325,6 +327,7 @@ impl ExternalPlatform for GithubPlatform {
             template_name,
             repository_name,
             expected_description,
+            maintainer_user_id,
         )
         .await
     }

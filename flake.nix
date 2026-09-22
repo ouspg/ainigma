@@ -126,6 +126,7 @@
         mkWebPackage webSystem {
           publicAuthMode = "github";
           publicFeatureFinnish = "false";
+          publicFeatureNextActivity = "false";
           publicSupabaseUrl = "https://api.staging.ainigma.ouspg.org";
           publicSupabasePublishableKey = stagingPublicSettings.publicSupabasePublishableKey;
         }

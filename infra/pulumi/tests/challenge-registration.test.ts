@@ -8,7 +8,7 @@ import type { WorkerDefinition } from "../src/worker-secrets.ts";
 
 const definitions: WorkerDefinition[] = [
   { name: "ainigma_ingress_staging_host01", profile: "ingress", passwordVersion: 1 },
-  { name: "ainigma_vm_worker_staging_host01", profile: "vm_worker", passwordVersion: 1 },
+  { name: "ainigma_instance_worker_staging_host01", profile: "instance_worker", passwordVersion: 1 },
 ];
 const value = {
   ingress: {

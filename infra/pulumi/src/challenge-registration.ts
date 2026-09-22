@@ -95,7 +95,7 @@ export function configuredChallengeRegistration(
       !label(route.label) ||
       !socketPath.test(route.socketPath) ||
       !boundedUid(route.uid) ||
-      !workers.some((worker) => worker.name === route.login && worker.profile === "vm_worker")
+      !workers.some((worker) => worker.name === route.login && worker.profile === "instance_worker")
     ) {
       throw new Error("challengeRouting sandbox worker or local endpoint is invalid");
     }
@@ -128,7 +128,7 @@ export function challengeRegistrationSql(registration: ChallengeRegistration): s
   ];
   for (const worker of registration.workers) {
     statements.push(
-      `select private.register_worker_host(${sqlLiteral(worker.hostId)}::uuid, ${sqlLiteral(worker.login)}::name, 'vm_worker'::private.worker_kind, ${sqlLiteral(worker.label)}, ${sqlLiteral(worker.courseId)}::uuid);`,
+      `select private.register_worker_host(${sqlLiteral(worker.hostId)}::uuid, ${sqlLiteral(worker.login)}::name, 'instance_worker'::private.worker_kind, ${sqlLiteral(worker.label)}, ${sqlLiteral(worker.courseId)}::uuid);`,
       `select private.register_worker_ingress_endpoint(${sqlLiteral(worker.endpointId)}::uuid, ${sqlLiteral(worker.hostId)}::uuid, ${sqlLiteral(worker.endpointGeneration)}::uuid, 'local_unix'::private.ingress_transport_kind, ${sqlLiteral(worker.socketPath)}, ${worker.uid}, null, null, null, false);`,
       `select private.set_worker_ingress_endpoint_enabled(${sqlLiteral(worker.endpointId)}::uuid, ${sqlLiteral(worker.endpointGeneration)}::uuid, ${worker.enabled});`,
       `select private.bind_ingress_worker_endpoint(${sqlLiteral(registration.ingress.hostId)}::uuid, ${sqlLiteral(worker.endpointId)}::uuid);`,

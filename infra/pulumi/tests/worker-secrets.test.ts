@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createWorkerPassword } from "../src/worker-logins.ts";
-import { syncWorkerSecretFiles } from "../src/worker-secret-files.ts";
+import { artifactStorageToken, syncWorkerSecretFiles } from "../src/worker-secret-files.ts";
 import {
   publisherDatabaseUrl,
   workerDatabaseUrl,
@@ -14,11 +15,37 @@ import {
 import { createSopsTestKey, testWorkspace } from "./workspace.ts";
 
 const worker: WorkerCredential = {
-  name: "ainigma_vm_worker_staging_host01",
-  profile: "vm_worker",
+  name: "ainigma_instance_worker_staging_host01",
+  profile: "instance_worker",
   passwordVersion: 1,
   password: "reserved:/?#[]@!$&'()*+,;=".repeat(2),
 };
+
+void test("artifact Storage tokens carry only the scoped upload identity", () => {
+  const secret = "test-jwt-secret-that-is-at-least-32-bytes";
+  const login = "ainigma_artifact_builder_staging_host01";
+  const first = artifactStorageToken(secret, login);
+  const second = artifactStorageToken(secret, login);
+  assert.equal(first, second, "host credentials are deterministic for idempotent SOPS sync");
+  const parts = first.split(".");
+  assert.equal(parts.length, 3);
+  const [header, payload, signature] = parts as [string, string, string];
+  assert.deepEqual(JSON.parse(Buffer.from(header, "base64url").toString("utf8")), {
+    alg: "HS256",
+    typ: "JWT",
+  });
+  const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  assert.equal(claims.role, "ainigma_artifact_storage_uploader");
+  assert.equal(claims.worker_login, login);
+  assert.match(claims.sub, /^[0-9a-f-]{36}$/);
+  assert.equal(claims.exp, 4_102_444_800);
+  assert.equal(
+    signature,
+    createHmac("sha256", secret).update(`${header}.${payload}`).digest("base64url"),
+  );
+  assert.throws(() => artifactStorageToken("short", login), /Invalid/);
+  assert.throws(() => artifactStorageToken(secret, "postgres"), /Invalid/);
+});
 
 void test("worker URLs use the private session pooler and isolate secret files", () => {
   const url = new URL(workerDatabaseUrl(worker, "10.0.0.3", "ainigma-v1", "postgres"));
@@ -117,17 +144,23 @@ void test(
     const { key, recipient } = createSopsTestKey(directory);
     writeFileSync(
       join(infra, ".sops.yaml"),
-      `creation_rules:\n  - path_regex: workers/.+\\.yaml$\n    encrypted_regex: ^(DATABASE_URL|AINIGMA_SANDBOX_WORKER_DATABASE_URL|AINIGMA_INGRESS_DATABASE_URL)$\n    age: ${recipient}\n`,
+      `creation_rules:\n  - path_regex: supabase\\.staging\\.env$\n    encrypted_regex: ^JWT_SECRET$\n    age: ${recipient}\n  - path_regex: workers/.+\\.yaml$\n    encrypted_regex: ^(DATABASE_URL|AINIGMA_SANDBOX_WORKER_DATABASE_URL|AINIGMA_INGRESS_DATABASE_URL|AINIGMA_ARTIFACT_STORAGE_TOKEN)$\n    age: ${recipient}\n`,
     );
+    const settingsPath = join(infra, "nix/supabase.staging.env");
     writeFileSync(
-      join(infra, "nix/supabase.staging.env"),
-      "POSTGRES_DB=postgres\nPOOLER_TENANT_ID=test-tenant\n",
+      settingsPath,
+      "POSTGRES_DB=postgres\nPOOLER_TENANT_ID=test-tenant\nSUPABASE_PUBLIC_URL=https://supabase.test.invalid\nSUPABASE_PUBLISHABLE_KEY=sb_publishable_test\nJWT_SECRET=test-jwt-secret-that-is-at-least-32-bytes\n",
     );
     const previousKey = process.env["SOPS_AGE_KEY_FILE"];
     process.env["SOPS_AGE_KEY_FILE"] = key;
     t.after(() => {
       if (previousKey === undefined) delete process.env["SOPS_AGE_KEY_FILE"];
       else process.env["SOPS_AGE_KEY_FILE"] = previousKey;
+    });
+    execFileSync("sops", ["encrypt", "--in-place", settingsPath], {
+      cwd: directory,
+      env: { ...process.env, SOPS_CONFIG: join(infra, ".sops.yaml") },
+      stdio: "pipe",
     });
     const bundle = {
       environment: "staging",
@@ -146,13 +179,18 @@ void test(
         },
         {
           ...worker,
+          name: "ainigma_artifact_builder_staging_host01",
+          profile: "artifact_builder" as const,
+        },
+        {
+          ...worker,
           name: "ainigma_publisher_staging",
           profile: "publisher" as const,
         },
       ],
     };
     const paths = syncWorkerSecretFiles(bundle, directory);
-    assert.equal(paths.length, 3, "publisher credentials must not enter host SOPS files");
+    assert.equal(paths.length, 4, "publisher credentials must not enter host SOPS files");
     const encrypted = paths.map((path) => readFileSync(path, "utf8"));
     assert.ok(
       encrypted.every(
@@ -169,6 +207,12 @@ void test(
         encoding: "utf8",
       });
       assert.equal(plaintext.match(/DATABASE_URL/g)?.length, 1);
+      if (path.includes("artifact_builder")) {
+        assert.equal(plaintext.match(/SUPABASE_URL/g)?.length, 1);
+        assert.equal(plaintext.match(/SUPABASE_PUBLISHABLE_KEY/g)?.length, 1);
+        assert.equal(plaintext.match(/AINIGMA_ARTIFACT_STORAGE_TOKEN/g)?.length, 1);
+        assert.ok(!plaintext.includes("test-jwt-secret-that-is-at-least-32-bytes"));
+      }
     }
   },
 );

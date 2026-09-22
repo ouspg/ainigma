@@ -75,7 +75,7 @@ void test(
     };
     const prefix = `ainigma_pulumi_${randomBytes(5).toString("hex")}`;
     const workers = (
-      ["github", "vm_worker", "ingress", "artifact_builder", "publisher"] as const
+      ["github", "instance_worker", "ingress", "artifact_builder", "publisher"] as const
     ).map((profile) => ({
       name: `${prefix}_${profile}`,
       profile,
@@ -119,7 +119,7 @@ void test(
       const result = await stack.up();
       const expectedCapabilities = {
         github: "ainigma_external_provisioning_worker",
-        vm_worker: "ainigma_vm_worker",
+        instance_worker: "ainigma_instance_worker",
         ingress: "ainigma_ingress",
         artifact_builder: "ainigma_artifact_builder",
         publisher: "ainigma_publisher",
@@ -188,7 +188,7 @@ void test(
           workspace.defer(() =>
             query(`delete from private.worker_hosts where worker_host_id='${host}'`),
           );
-          const courseScope = worker.profile === "vm_worker" ? `'${courseId}'` : "null";
+          const courseScope = worker.profile === "instance_worker" ? `'${courseId}'` : "null";
           query(
             `select private.register_worker_host('${host}', '${worker.name}', '${worker.profile}', '${prefix}', ${courseScope})`,
           );

@@ -30,8 +30,8 @@ pulumi config set postgresql:username postgres
 pulumi config set postgresql:sslmode disable
 pulumi config set --secret postgresql:password
 pulumi config set infrastructureStack ainigma-infrastructure/staging
-pulumi config set --path 'workers.ainigma_vm_worker_staging_host01.profile' vm_worker
-pulumi config set --path 'workers.ainigma_vm_worker_staging_host01.passwordVersion' 1
+pulumi config set --path 'workers.ainigma_instance_worker_staging_host01.profile' instance_worker
+pulumi config set --path 'workers.ainigma_instance_worker_staging_host01.passwordVersion' 1
 pulumi config set --path 'workers.ainigma_ingress_staging_host01.profile' ingress
 pulumi config set --path 'workers.ainigma_ingress_staging_host01.passwordVersion' 1
 pulumi config set --path 'workers.ainigma_publisher_staging.profile' publisher
@@ -71,7 +71,7 @@ pulumi config set --path challengeRouting.ingress.login ainigma_ingress_staging_
 pulumi config set --path challengeRouting.ingress.label 'staging ingress host 01'
 pulumi config set --path challengeRouting.ingress.uid 620
 pulumi config set --path 'challengeRouting.workers[0].hostId' '<VM_WORKER_HOST_UUID>'
-pulumi config set --path 'challengeRouting.workers[0].login' ainigma_vm_worker_staging_host01
+pulumi config set --path 'challengeRouting.workers[0].login' ainigma_instance_worker_staging_host01
 pulumi config set --path 'challengeRouting.workers[0].label' 'staging sandbox worker host 01'
 pulumi config set --path 'challengeRouting.workers[0].courseId' '<PUBLIC_COURSE_UUID>'
 pulumi config set --path 'challengeRouting.workers[0].endpointId' '<ENDPOINT_UUID>'
@@ -103,7 +103,7 @@ The provider receives plaintext passwords over the protected connection; unlike
 the former Python tool, this does not perform client-side SCRAM hashing.
 
 Other profiles: `github` → `ainigma_external_provisioning_worker`,
-`vm_worker` → `ainigma_vm_worker`, `ingress` → `ainigma_ingress`,
+`instance_worker` → `ainigma_instance_worker`, `ingress` → `ainigma_ingress`,
 `artifact_builder` → `ainigma_artifact_builder`, and `publisher` →
 `ainigma_publisher`.
 Every entry has an explicit, unique `ainigma_` login name, profile and positive
@@ -153,6 +153,15 @@ Generated files live below `infra/nix/secrets/workers/<environment>/<host>/`.
 The SOPS policy gives data-host files only to `ainigma-data` and worker-host files
 only to `ainigma-worker`, plus the recovery recipient. Re-running synchronization
 uses `sops set --idempotent`, so unchanged credentials do not rewrite files.
+
+For an `artifact_builder` login, synchronization also decrypts `JWT_SECRET` only
+inside the operator process long enough to sign a deterministic, per-login
+`ainigma_artifact_storage_uploader` token. The signing key and service-role key
+are never written to the worker file. That file receives only `SUPABASE_URL`,
+the public `SUPABASE_PUBLISHABLE_KEY`, and the encrypted
+`AINIGMA_ARTIFACT_STORAGE_TOKEN`. Storage RLS matches the token's signed
+`worker_login` claim to the active database build lease, so disabling the host
+revokes uploads even though this machine credential is long-lived.
 
 ## Verify locally
 

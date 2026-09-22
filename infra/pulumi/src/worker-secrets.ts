@@ -16,8 +16,8 @@ export const workerProfiles = {
     environmentVariable: "DATABASE_URL",
     host: "data",
   },
-  vm_worker: {
-    capability: "ainigma_vm_worker",
+  instance_worker: {
+    capability: "ainigma_instance_worker",
     delivery: "host",
     environmentVariable: "AINIGMA_SANDBOX_WORKER_DATABASE_URL",
     host: "worker",

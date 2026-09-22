@@ -320,6 +320,20 @@ create type private.assignment_vm_instance_state as enum (
   'stopped'
 );
 
+-- Learner-facing projection of generation and VM orchestration. This is a
+-- public contract type because browser RPCs return it; private worker states
+-- remain implementation details.
+create type public.assignment_lab_state as enum (
+  'not_started',
+  'building',
+  'waiting_for_capacity',
+  'provisioning',
+  'ready',
+  'stopping',
+  'stopped',
+  'failed'
+);
+
 create type private.assignment_vm_control_kind as enum (
   'stop',
   'restart'

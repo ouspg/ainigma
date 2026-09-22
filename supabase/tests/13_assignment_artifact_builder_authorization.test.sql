@@ -517,7 +517,11 @@ select extensions.ok(
     current_setting('ainigma_builder_test.artifact_lease_token')::uuid,
     'assignment',
     'download',
-    'private-object://builder-artifact-one.tar.gz',
+    private.assignment_download_object_name(
+      current_setting('ainigma_builder_test.artifact_generation_id')::uuid,
+      'assignment',
+      repeat('d', 64)
+    ),
     repeat('d', 64),
     1024
   ) is not null,
@@ -754,7 +758,7 @@ select extensions.is(
     where operation_id = current_setting('ainigma_builder_test.vm_operation_id')::uuid
   ),
   'queued',
-  'VM generation requests use the same queued builder operation'
+  'instance generation requests use the same queued builder operation'
 );
 set local role ainigma_artifact_builder;
 select set_config(
@@ -779,7 +783,7 @@ select extensions.ok(
       current_setting('ainigma_builder_test.pepper_key_id')::uuid
     ) is not null
   ),
-  'the builder can register VM-generation verifier material through the same fenced API'
+  'the builder can register instance-generation verifier material through the same fenced API'
 );
 select extensions.is(
   (
@@ -787,12 +791,12 @@ select extensions.is(
     from private.complete_assignment_artifact_build(
       current_setting('ainigma_builder_test.vm_operation_id')::uuid,
       current_setting('ainigma_builder_test.vm_lease_token')::uuid,
-      'artifact://builder-vm-one/1.2.3',
+      'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       repeat('c', 64)
     )
   ),
   'completed/pending/pending',
-  'builder completion never makes a VM generation ready'
+  'builder completion accepts an instance-only generation but does not make it ready'
 );
 select pg_temp.test_reset_authentication();
 select extensions.is(
@@ -802,7 +806,7 @@ select extensions.is(
     where operation_id = current_setting('ainigma_builder_test.vm_operation_id')::uuid
   ),
   'completed',
-  'the VM builder operation is complete before VM provisioning starts'
+  'the instance builder operation is complete before provisioning starts'
 );
 select extensions.is(
   (
@@ -812,7 +816,7 @@ select extensions.is(
       and operation_kind = 'provision_vm'
   ),
   'queued',
-  'artifact completion enqueues exactly one derived VM provisioning operation'
+  'build completion enqueues exactly one derived instance provisioning operation'
 );
 select extensions.ok(
   exists (
@@ -861,7 +865,10 @@ select private.register_generated_assignment_verifier(
 select private.register_assignment_generation_output(
   current_setting('ainigma_builder_test.replacement_operation_id')::uuid,
   current_setting('ainigma_builder_test.replacement_token')::uuid,
-  'assignment', 'download', 'private-object://replacement.tar.gz', repeat('e', 64), 2048
+  'assignment', 'download', private.assignment_download_object_name(
+    current_setting('ainigma_builder_test.replacement_generation_id')::uuid,
+    'assignment', repeat('e', 64)
+  ), repeat('e', 64), 2048
 );
 select * from private.complete_assignment_artifact_build(
   current_setting('ainigma_builder_test.replacement_operation_id')::uuid,

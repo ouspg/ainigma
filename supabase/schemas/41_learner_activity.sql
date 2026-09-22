@@ -3,20 +3,27 @@
 
 create type private.learner_activity_kind as enum (
   'artifact_ready',
-  'vm_ready'
+  'vm_ready',
+  'repository_ready',
+  'course_access_granted'
 );
 
 create table private.learner_activity_events (
   event_id bigint generated always as identity,
   profile_id uuid not null,
-  assignment_id uuid not null,
+  assignment_id uuid,
   course_id uuid not null,
-  generation_id uuid not null,
+  generation_id uuid,
+  repository_profile_id uuid,
   event_kind private.learner_activity_kind not null,
   occurred_at timestamptz not null,
   created_at timestamptz not null default clock_timestamp(),
+  course_membership_event_id bigint,
   constraint learner_activity_events_pkey primary key (event_id),
   constraint learner_activity_events_generation_key unique (generation_id),
+  constraint learner_activity_events_course_membership_event_key unique (
+    course_membership_event_id
+  ),
   constraint learner_activity_events_profile_event_key unique (profile_id, event_id),
   constraint learner_activity_events_generation_fkey foreign key (
     generation_id,
@@ -29,8 +36,52 @@ create table private.learner_activity_events (
     assignment_id,
     course_id
   ) on delete restrict,
+  constraint learner_activity_events_repository_fkey foreign key (
+    course_id,
+    repository_profile_id
+  ) references private.course_repository_provisioning (
+    course_id,
+    profile_id
+  ) on delete restrict,
+  constraint learner_activity_events_course_membership_event_fkey foreign key (
+    course_membership_event_id,
+    profile_id,
+    course_id
+  ) references private.course_membership_events (
+    id,
+    profile_id,
+    course_id
+  ) on delete restrict,
+  constraint learner_activity_events_target_check check (
+    (
+      event_kind in ('artifact_ready', 'vm_ready')
+      and assignment_id is not null
+      and generation_id is not null
+      and repository_profile_id is null
+      and course_membership_event_id is null
+    )
+    or (
+      event_kind = 'repository_ready'
+      and assignment_id is null
+      and generation_id is null
+      and repository_profile_id is not null
+      and repository_profile_id = profile_id
+      and course_membership_event_id is null
+    )
+    or (
+      event_kind = 'course_access_granted'
+      and assignment_id is null
+      and generation_id is null
+      and repository_profile_id is null
+      and course_membership_event_id is not null
+    )
+  ),
   constraint learner_activity_events_time_check check (created_at >= occurred_at)
 );
+
+create unique index learner_activity_events_repository_key
+on private.learner_activity_events (course_id, repository_profile_id)
+where repository_profile_id is not null;
 
 create trigger learner_activity_events_immutable
 before update or delete on private.learner_activity_events
@@ -54,7 +105,7 @@ create trigger learner_activity_inbox_states_set_updated_at
 before update on private.learner_activity_inbox_states
 for each row execute function private.set_updated_at();
 
--- Broadcast failure must not roll back a successfully completed assignment.
+-- Broadcast failure must not roll back a successfully completed readiness operation.
 -- The durable event remains available through the learner RPC after reconnect.
 create function private.send_learner_activity_broadcast(
   p_profile_id uuid,
@@ -143,6 +194,92 @@ when (
 )
 execute function private.record_ready_assignment_activity();
 
+create function private.record_ready_repository_activity()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_event_id bigint;
+begin
+  insert into private.learner_activity_events (
+    profile_id,
+    course_id,
+    repository_profile_id,
+    event_kind,
+    occurred_at
+  )
+  values (
+    new.profile_id,
+    new.course_id,
+    new.profile_id,
+    'repository_ready',
+    new.updated_at
+  )
+  on conflict (course_id, repository_profile_id)
+    where repository_profile_id is not null
+    do nothing
+  returning event_id into v_event_id;
+
+  if v_event_id is not null then
+    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+  end if;
+
+  return new;
+end
+$function$;
+
+create trigger course_repository_provisioning_record_ready_activity
+after update of state on private.course_repository_provisioning
+for each row
+when (old.state <> 'ready' and new.state = 'ready')
+execute function private.record_ready_repository_activity();
+
+create function private.record_course_access_granted_activity()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_event_id bigint;
+begin
+  insert into private.learner_activity_events (
+    profile_id,
+    course_id,
+    event_kind,
+    occurred_at,
+    course_membership_event_id
+  )
+  values (
+    new.profile_id,
+    new.course_id,
+    'course_access_granted',
+    new.created_at,
+    new.id
+  )
+  on conflict on constraint learner_activity_events_course_membership_event_key do nothing
+  returning event_id into v_event_id;
+
+  if v_event_id is not null then
+    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+  end if;
+
+  return new;
+end
+$function$;
+
+create trigger course_membership_events_record_access_granted_activity
+after insert on private.course_membership_events
+for each row
+when (
+  new.new_role = 'learner'
+  and new.new_status = 'active'
+  and (new.previous_status is null or new.previous_status <> 'active')
+)
+execute function private.record_course_access_granted_activity();
+
 create function public.list_my_activity(
   p_before_event_id bigint default null,
   p_limit integer default 50
@@ -182,7 +319,7 @@ begin
     activity.occurred_at,
     activity.event_id <= coalesce(inbox.cleared_through_event_id, 0)
   from private.learner_activity_events as activity
-  join private.assignment_generations as generation
+  left join private.assignment_generations as generation
     on generation.generation_id = activity.generation_id
    and generation.profile_id = activity.profile_id
    and generation.assignment_id = activity.assignment_id
@@ -256,7 +393,7 @@ end
 $function$;
 
 comment on table private.learner_activity_events is
-  'Immutable learner-visible assignment readiness history; Broadcast is derived delivery only.';
+  'Immutable learner-visible course and readiness history. Each event kind has a constrained relational target; Broadcast is derived delivery only.';
 comment on table private.learner_activity_inbox_states is
   'One monotonic per-profile cursor hiding recent notifications without deleting activity history.';
 comment on function public.list_my_activity(bigint, integer) is

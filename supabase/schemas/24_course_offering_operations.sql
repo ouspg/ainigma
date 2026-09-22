@@ -133,7 +133,7 @@ begin
   values (
     p_course_definition_key,
     'github',
-    'github',
+    'https://api.github.com',
     p_external_group_id,
     p_external_group_handle,
     p_repository_template_owner,
@@ -147,7 +147,7 @@ begin
   where definition.course_definition_key = p_course_definition_key;
 
   if v_definition.provider_kind <> 'github'
-    or v_definition.provider_issuer <> 'github'
+    or v_definition.provider_issuer <> 'https://api.github.com'
     or v_definition.external_group_id <> p_external_group_id
     or v_definition.external_group_handle <> p_external_group_handle
     or v_definition.repository_template_owner <> p_repository_template_owner
@@ -171,7 +171,7 @@ end
 $function$;
 
 comment on function private.configure_github_course_definition(text, text, text, text, text, text) is
-  'Publisher-only, retry-safe admission of GitHub adapter configuration into the provider-neutral course-definition target. Exact retries are no-ops and this operation never retargets an existing definition.';
+  'Publisher-only, retry-safe admission of GitHub adapter configuration into the provider-neutral course-definition target. The identity issuer is the exact Supabase GitHub issuer https://api.github.com. Exact retries are no-ops and this operation never retargets an existing definition.';
 
 -- Bootstrap an offering that follows the deployed web content and future compiler releases.
 -- Auth owns user creation; this function only resolves an already-existing Auth user to the

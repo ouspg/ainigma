@@ -3,7 +3,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(76);
+select extensions.plan(84);
 
 select extensions.has_table('private', 'course_access_requests', 'access request table exists');
 select extensions.has_table('private', 'course_roster_allowlist', 'roster allowlist table exists');
@@ -336,6 +336,11 @@ select extensions.is(
   0,
   'approval alone does not grant course access'
 );
+select extensions.is(
+  (select count(*)::bigint from public.list_my_activity(null, 50)),
+  0::bigint,
+  'approval alone does not notify that course access was granted'
+);
 select extensions.throws_ok(
   $$select public.request_my_course_repository('access-gate-course-test')$$,
   'PT403',
@@ -513,11 +518,46 @@ select private.confirm_external_course_access(
 select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 
+select extensions.is(
+  (select count(*)::text || '/' || min(activity.event_kind::text) || '/' ||
+      bool_and(activity.course_membership_event_id is not null)::text
+   from private.learner_activity_events as activity
+   where activity.course_id = current_setting('ainigma_access_test.course_id')::uuid
+     and activity.profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid),
+  '1/course_access_granted/true'::text,
+  'membership activation records one activity linked to its immutable audit event'
+);
+select extensions.ok(
+  exists (
+    select 1
+    from private.learner_activity_events as activity
+    join realtime.messages as message
+      on (message.payload ->> 'event_id')::bigint = activity.event_id
+    where activity.course_id = current_setting('ainigma_access_test.course_id')::uuid
+      and activity.profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid
+      and activity.event_kind = 'course_access_granted'
+      and message.topic = 'user:70000000-0000-0000-0000-000000000001'
+      and message.extension = 'broadcast'
+      and message.event = 'activity_changed'
+      and message.private
+  ),
+  'course access activation emits the private activity wake-up signal'
+);
+
 select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
   (select jsonb_array_length(public.list_my_courses()->'courses')),
   1,
   'confirmed GitHub organization membership activates course access'
+);
+select extensions.is(
+  (select activity_kind::text || '/' || (assignment_id is null)::text || '/' ||
+      (assignment_key is null)::text
+   from public.list_my_activity(null, 50)
+   where offering_key = 'access-gate-course-test'
+     and activity_kind = 'course_access_granted'),
+  'course_access_granted/true/true'::text,
+  'the learner activity API exposes granted course access without an assignment target'
 );
 select extensions.is(
   (select (public.request_course_access('access-gate-course-test', null)->>'state')),
@@ -670,6 +710,15 @@ select extensions.is(
   'ready'::text,
   'repository completion records the ready state'
 );
+select extensions.is(
+  (select count(*)::text || '/' || min(event_kind::text)
+   from private.learner_activity_events
+   where course_id = current_setting('ainigma_access_test.course_id')::uuid
+     and profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid
+     and repository_profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid),
+  '1/repository_ready'::text,
+  'repository completion records one typed learner activity event'
+);
 set role ainigma_maintenance;
 select private.complete_course_repository_provisioning(
   current_setting('ainigma_access_test.course_id')::uuid,
@@ -688,6 +737,14 @@ select extensions.is(
   1::bigint,
   'repeating repository completion does not create a duplicate job'
 );
+select extensions.is(
+  (select count(*)::bigint
+   from private.learner_activity_events
+   where course_id = current_setting('ainigma_access_test.course_id')::uuid
+     and repository_profile_id = current_setting('ainigma_access_test.requester_profile_id')::uuid),
+  1::bigint,
+  'repeating repository completion does not create duplicate activity'
+);
 select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
@@ -695,6 +752,14 @@ select extensions.is(
   (select public.get_my_course_repository('access-gate-course-test')->>'state'),
   'ready'::text,
   'the learner can read the completed repository state'
+);
+select extensions.is(
+  (select activity_kind::text || '/' || (assignment_id is null)::text || '/' || (assignment_key is null)::text
+   from public.list_my_activity(null, 50)
+   where offering_key = 'access-gate-course-test'
+     and activity_kind = 'repository_ready'),
+  'repository_ready/true/true'::text,
+  'the learner activity API exposes repository readiness without an assignment target'
 );
 select pg_temp.test_reset_authentication();
 grant ainigma_maintenance to postgres;
@@ -749,6 +814,20 @@ select extensions.is(
   2,
   'GitHub confirmation activates the automatically approved course'
 );
+select pg_temp.test_reset_authentication();
+update public.courses
+set status = 'archived'
+where id = current_setting('ainigma_access_test.auto_course_id')::uuid;
+select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
+select extensions.is(
+  (select public.get_my_course_repository('access-gate-auto-course-test')->>'state'),
+  'unavailable'::text,
+  'an archived offering without a repository does not offer a new provisioning request'
+);
+select pg_temp.test_reset_authentication();
+update public.courses
+set status = 'published'
+where id = current_setting('ainigma_access_test.auto_course_id')::uuid;
 
 -- An approved request can start an email invitation before the profile has a
 -- linked GitHub identity. Acceptance binds the provider identity atomically.

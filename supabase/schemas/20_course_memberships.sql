@@ -47,6 +47,11 @@ create table private.course_membership_events (
   actor_profile_id uuid references public.profiles (id) on delete restrict,
   reason text not null,
   created_at timestamptz not null default clock_timestamp(),
+  constraint course_membership_events_activity_target_key unique (
+    id,
+    profile_id,
+    course_id
+  ),
   constraint course_membership_events_reason_check check (
     reason = btrim(reason) and char_length(reason) between 1 and 2000
   ),

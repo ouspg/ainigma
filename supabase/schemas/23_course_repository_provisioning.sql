@@ -213,6 +213,28 @@ create trigger course_repository_provisioning_set_updated_at
 before update on private.course_repository_provisioning
 for each row execute function private.set_updated_at();
 
+-- Repository names are part of the worker contract. Keep their deterministic
+-- construction in one place so claim retries and future providers use the
+-- same bounded name.
+create function private.build_course_repository_name(
+  p_offering_key text,
+  p_user_handle text
+)
+returns text
+language sql
+immutable
+strict
+set search_path = ''
+as $function$
+  select case
+    when char_length('submissions-' || p_offering_key || '-' || p_user_handle) <= 100
+      then 'submissions-' || p_offering_key || '-' || p_user_handle
+    else 'submissions-' || left(p_offering_key, 58) || '-' ||
+      right(encode(extensions.digest(p_offering_key || ':' || p_user_handle, 'sha256'), 'hex'), 8) || '-' ||
+      left(p_user_handle, 20)
+  end
+$function$;
+
 -- Claim repository work with a short lease. A worker may crash after claiming;
 -- another worker can retry it after the lease expires.
 create function private.claim_course_repository_provisioning(
@@ -312,12 +334,10 @@ begin
     update private.course_repository_provisioning r
     set state = 'provisioning', lease_token = gen_random_uuid(), work_receipt = v_work.receipt,
       attempt_count = r.attempt_count + 1, last_error = null,
-      repository_name = coalesce(r.repository_name,
-        case when char_length('submissions-' || v_context.offering_key || '-' || v_context.user_handle) <= 100
-          then 'submissions-' || v_context.offering_key || '-' || v_context.user_handle
-          else 'submissions-' || left(v_context.offering_key, 58) || '-' ||
-            right(encode(extensions.digest(v_context.offering_key || ':' || v_context.user_handle, 'sha256'), 'hex'), 8) || '-' ||
-            left(v_context.user_handle, 20) end)
+      repository_name = coalesce(
+        r.repository_name,
+        private.build_course_repository_name(v_context.offering_key, v_context.user_handle)
+      )
     where r.course_id = v_job.course_id and r.profile_id = v_job.profile_id
     returning r.* into v_job;
 

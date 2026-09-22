@@ -939,6 +939,6 @@ comment on function private.renew_assignment_artifact_build(uuid, uuid, integer)
 comment on function private.register_generated_assignment_verifier(uuid, uuid, text, text, uuid) is
   'Store only a Vault-backed HMAC digest for one claimed generated-answer subpart.';
 comment on function private.complete_assignment_artifact_build(uuid, uuid, text, text) is
-  'Commit artifact provenance and promote only complete artifact generations; VM candidates remain pending.';
+  'Commit build provenance and promote only complete download-only generations; instance candidates remain pending.';
 comment on function private.fail_assignment_artifact_build(uuid, uuid, text) is
   'Fence and fail one claimed artifact build while preserving any current generation.';

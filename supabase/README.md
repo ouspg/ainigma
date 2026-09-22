@@ -176,6 +176,7 @@ vp exec supabase db push --linked --include-roles
 ```sh
 vp exec supabase db reset --local --yes
 vp exec supabase test db --local
+vp run supabase:test:storage
 vp exec supabase db lint --local --fail-on error
 vp exec supabase db advisors --local --type security --level info
 vp exec supabase db schema declarative sync \

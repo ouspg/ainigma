@@ -2,7 +2,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(19);
+select extensions.plan(23);
 
 select extensions.is_empty(
   $$
@@ -175,11 +175,74 @@ select extensions.is_empty(
         and procedure.oid in (
           'private.current_profile_id()'::regprocedure,
           'private.has_course_role(uuid,private.course_membership_role[])'::regprocedure,
-          'private.can_view_profile(uuid)'::regprocedure
+          'private.can_view_profile(uuid)'::regprocedure,
+          'private.can_download_assignment_object(text,text)'::regprocedure
         )
       )
   $$,
   'Data API roles have only reviewed private helper execution grants'
+);
+
+select extensions.ok(
+  has_table_privilege(
+    'ainigma_artifact_storage_uploader', 'storage.objects', 'INSERT'
+  )
+  and not has_table_privilege(
+    'ainigma_artifact_storage_uploader', 'storage.objects', 'SELECT'
+  )
+  and not has_table_privilege(
+    'ainigma_artifact_storage_uploader', 'storage.objects', 'UPDATE'
+  )
+  and not has_table_privilege(
+    'ainigma_artifact_storage_uploader', 'storage.objects', 'DELETE'
+  )
+  and has_function_privilege(
+    'ainigma_artifact_storage_uploader',
+    'private.can_upload_assignment_download_object(text,text)',
+    'EXECUTE'
+  )
+  and not has_function_privilege(
+    'ainigma_artifact_storage_uploader',
+    'private.register_assignment_generation_output(uuid,uuid,text,text,text,text,bigint,jsonb)',
+    'EXECUTE'
+  ),
+  'Storage uploader can insert objects but cannot read, mutate, delete, or use builder SQL RPCs'
+);
+
+select extensions.is(
+  (
+    select bucket.public::text || '/' || bucket.file_size_limit::text
+    from storage.buckets as bucket
+    where bucket.id = 'assignment-downloads'
+  ),
+  'false/52428800',
+  'assignment downloads use the declared private 50 MiB bucket'
+);
+
+select extensions.is(
+  (
+    select count(*)::integer
+    from pg_catalog.pg_policy as policy
+    where policy.polrelid = 'storage.objects'::regclass
+      and policy.polname like 'assignment_downloads_%'
+  ),
+  2,
+  'Storage objects retain exactly the reviewed assignment upload and download policies'
+);
+
+select extensions.ok(
+  exists (
+    select 1
+    from pg_catalog.pg_class as index_relation
+    join pg_catalog.pg_index as index_metadata
+      on index_metadata.indexrelid = index_relation.oid
+    where index_relation.oid =
+      'private.assignment_generation_outputs_download_object_ref_key'::regclass
+      and index_metadata.indisunique
+      and index_metadata.indisvalid
+      and index_metadata.indpred is not null
+  ),
+  'download object authorization has a valid partial unique locator index'
 );
 
 select extensions.is_empty(

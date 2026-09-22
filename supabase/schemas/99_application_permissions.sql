@@ -417,6 +417,7 @@ alter function private.transition_course_membership(uuid, uuid, private.course_m
 alter function private.transfer_course_ownership(uuid, uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.activate_course_membership_from_request(uuid, text) owner to ainigma_function_owner;
 alter function private.enqueue_course_repository_provisioning(uuid, uuid) owner to ainigma_function_owner;
+alter function private.build_course_repository_name(text, text) owner to ainigma_function_owner;
 alter function private.repository_provisioning_identity(uuid, uuid, uuid) owner to ainigma_function_owner;
 revoke all on function private.repository_provisioning_identity(uuid, uuid, uuid) from public, anon, authenticated, service_role;
 grant execute on function private.repository_provisioning_identity(uuid, uuid, uuid) to ainigma_external_provisioning_worker;
@@ -437,6 +438,8 @@ alter function public.list_my_courses() owner to ainigma_function_owner;
 -- Supabase-managed Realtime schema. It exposes no data and remains private.
 alter function private.send_learner_activity_broadcast(uuid, bigint) owner to postgres;
 alter function private.record_ready_assignment_activity() owner to ainigma_function_owner;
+alter function private.record_ready_repository_activity() owner to ainigma_function_owner;
+alter function private.record_course_access_granted_activity() owner to ainigma_function_owner;
 alter function public.list_my_activity(bigint, integer) owner to ainigma_function_owner;
 alter function public.clear_my_activity(bigint) owner to ainigma_function_owner;
 alter function public.get_my_learning_workspace() owner to ainigma_function_owner;
@@ -493,17 +496,37 @@ alter function private.sync_assignment_queue_delivery() owner to ainigma_functio
 alter function private.worker_supports_assignment_version(uuid, uuid) owner to ainigma_function_owner;
 alter function private.claim_next_assignment_work(uuid, text, integer) owner to ainigma_function_owner;
 alter function private.get_assignment_work_input(uuid, uuid) owner to ainigma_function_owner;
+alter function private.assignment_download_object_name(uuid, text, text) owner to ainigma_function_owner;
 alter function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, bigint, jsonb) owner to ainigma_function_owner;
+alter function private.can_upload_assignment_download_object(text, text) owner to ainigma_function_owner;
+alter function private.can_download_assignment_object(text, text) owner to ainigma_function_owner;
 alter function public.get_my_assignment_outputs(uuid) owner to ainigma_function_owner;
+alter function public.get_my_assignment_download(uuid) owner to ainigma_function_owner;
+revoke all on function
+  private.assignment_download_object_name(uuid, text, text),
+  private.can_upload_assignment_download_object(text, text),
+  private.can_download_assignment_object(text, text)
+  from public, anon, authenticated, service_role,
+    ainigma_maintenance, ainigma_publisher, ainigma_artifact_builder,
+    ainigma_artifact_storage_uploader, ainigma_vm_worker;
 revoke all on function private.sync_assignment_queue_delivery(), private.worker_supports_assignment_version(uuid, uuid),
   private.claim_next_assignment_work(uuid, text, integer), private.get_assignment_work_input(uuid, uuid),
   private.register_assignment_generation_output(uuid, uuid, text, text, text, text, bigint, jsonb),
-  public.get_my_assignment_outputs(uuid) from public, anon, authenticated, service_role;
+  public.get_my_assignment_outputs(uuid), public.get_my_assignment_download(uuid)
+  from public, anon, authenticated, service_role;
 grant execute on function private.claim_next_assignment_work(uuid, text, integer), private.get_assignment_work_input(uuid, uuid)
   to ainigma_artifact_builder, ainigma_vm_worker;
 grant execute on function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, bigint, jsonb)
   to ainigma_artifact_builder;
-grant execute on function public.get_my_assignment_outputs(uuid) to authenticated;
+grant execute on function private.assignment_download_object_name(uuid, text, text)
+  to ainigma_artifact_builder;
+grant usage on schema private to ainigma_artifact_storage_uploader;
+grant execute on function private.can_upload_assignment_download_object(text, text)
+  to ainigma_artifact_storage_uploader;
+grant execute on function private.can_download_assignment_object(text, text)
+  to authenticated;
+grant execute on function public.get_my_assignment_outputs(uuid), public.get_my_assignment_download(uuid)
+  to authenticated;
 create policy assignment_generation_outputs_function_access on private.assignment_generation_outputs
 for all to ainigma_function_owner using (true) with check (true);
 grant select, insert on private.assignment_generation_outputs to ainigma_function_owner;
@@ -653,6 +676,7 @@ alter function private.current_challenge_relay_side() owner to ainigma_function_
 alter function private.renew_challenge_sessions(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.close_challenge_sessions(uuid, jsonb) owner to ainigma_function_owner;
 alter function public.get_my_challenge_connection_status() owner to ainigma_function_owner;
+alter function public.get_my_assignment_lab_status(uuid) owner to ainigma_function_owner;
 alter function private.end_challenge_assignment_execution(uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.close_membership_challenge_sessions() owner to ainigma_function_owner;
 alter function private.close_completed_challenge_execution() owner to ainigma_function_owner;
@@ -682,6 +706,7 @@ revoke all on function
   private.renew_challenge_sessions(uuid, jsonb),
   private.close_challenge_sessions(uuid, jsonb),
   public.get_my_challenge_connection_status(),
+  public.get_my_assignment_lab_status(uuid),
   private.end_challenge_assignment_execution(uuid, uuid, text),
   private.close_membership_challenge_sessions(),
   private.close_completed_challenge_execution(),
@@ -692,7 +717,8 @@ from public, anon, authenticated, service_role, ainigma_maintenance,
 grant execute on function
   public.get_my_challenge_ticket(),
   public.rotate_my_challenge_ticket(integer),
-  public.get_my_challenge_connection_status()
+  public.get_my_challenge_connection_status(),
+  public.get_my_assignment_lab_status(uuid)
 to authenticated;
 
 grant usage on schema private to ainigma_ingress;
@@ -751,6 +777,7 @@ revoke all on function
   private.transfer_course_ownership(uuid, uuid, uuid, text),
   private.activate_course_membership_from_request(uuid, text),
   private.enqueue_course_repository_provisioning(uuid, uuid),
+  private.build_course_repository_name(text, text),
   private.list_external_course_access_to_reconcile(),
   private.record_external_course_access_invitation(uuid, uuid, private.external_invitation_method, text, text),
   private.record_external_course_access_status(uuid, uuid, private.external_course_access_state, text),
@@ -769,6 +796,8 @@ revoke all on function
   public.list_my_courses(),
   private.send_learner_activity_broadcast(uuid, bigint),
   private.record_ready_assignment_activity(),
+  private.record_ready_repository_activity(),
+  private.record_course_access_granted_activity(),
   public.list_my_activity(bigint, integer),
   public.clear_my_activity(bigint),
   public.get_my_learning_workspace(),

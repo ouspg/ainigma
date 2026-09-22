@@ -127,13 +127,25 @@ select extensions.throws_ok(
 select set_config(
   'ainigma_live_offering_test.github_course_id',
   private.provision_live_course_offering(
-    p_offering_key => 'github-configured-offering-test',
+    p_offering_key => 'github-configured-definition-test-offering-test',
     p_course_definition_key => 'github-configured-definition-test',
     p_code => 'GH-CONFIG',
     p_owner_auth_user_id => pg_temp.test_auth_user_id('owner'),
     p_membership_verification => 'external_membership'
   )::text,
   true
+);
+
+select extensions.throws_ok(
+  $$select private.provision_live_course_offering(
+    p_offering_key => 'autumn-2026',
+    p_course_definition_key => 'github-configured-definition-test',
+    p_code => 'INVALID-KEY',
+    p_owner_auth_user_id => pg_temp.test_auth_user_id('owner')
+  )$$,
+  '23514',
+  'new row for relation "courses" violates check constraint "courses_offering_key_definition_prefix_check"',
+  'an offering key must belong to its course-definition namespace'
 );
 
 select extensions.throws_ok(
@@ -194,7 +206,7 @@ select extensions.is(
     from private.course_definition_external_groups as definition
     where definition.course_definition_key = 'github-configured-definition-test'
   ),
-  'github:github:320458245:ainigma-test:ouspg:SoftwareHardwareSec-template',
+  'github:https://api.github.com:320458245:ainigma-test:ouspg:SoftwareHardwareSec-template',
   'GitHub configuration records the external group and repository template'
 );
 select extensions.is(

@@ -1,6 +1,18 @@
--- Private storage-neutral output manifest. No public/signed URLs or storage
--- credentials are returned to learners. A future download service must authorize
--- the opaque output ID and sign a private object for that learner only.
+-- Private output manifest. Download object names are immutable and
+-- content-addressed inside the assignment-downloads bucket. The listing RPC
+-- omits locators; the download RPC and Storage RLS each independently
+-- re-authorize the learner and current ready generation.
+create function private.assignment_download_object_name(
+  p_generation_id uuid,
+  p_output_key text,
+  p_object_digest text
+)
+returns text
+language sql immutable strict set search_path = ''
+begin atomic
+  select p_generation_id::text || '/' || p_output_key || '/' || p_object_digest;
+end;
+
 create table private.assignment_generation_outputs (
   output_id uuid primary key default gen_random_uuid(),
   generation_id uuid not null,
@@ -21,6 +33,9 @@ create table private.assignment_generation_outputs (
     (output_kind = 'download' and object_ref is not null
       and object_ref = btrim(object_ref) and char_length(object_ref) between 1 and 2048
       and object_ref !~ '[[:cntrl:]]' and private.valid_sha256_hex(object_digest)
+      and object_ref = private.assignment_download_object_name(
+        generation_id, output_key, object_digest
+      )
       and object_digest is not null and size_bytes is not null and size_bytes >= 0
       and instruction_data is null)
     or (output_kind = 'instruction_data' and object_ref is null and object_digest is null
@@ -31,6 +46,9 @@ create table private.assignment_generation_outputs (
     references private.assignment_generation_operations
       (operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind) on delete restrict
 );
+create unique index assignment_generation_outputs_download_object_ref_key
+on private.assignment_generation_outputs (object_ref)
+where output_kind = 'download';
 create trigger assignment_generation_outputs_immutable
 before update or delete on private.assignment_generation_outputs
 for each row execute function private.reject_mutation();
@@ -59,6 +77,20 @@ begin
   select * into v_operation from private.assignment_generation_operations
   where operation_id = p_operation_id and operation_kind = 'build_assignment_artifact';
   if not found then raise sqlstate 'PT404' using message = 'assignment_work_not_found'; end if;
+
+  if v_output_kind = 'download'
+    and (
+      p_output_key is null
+      or p_output_key !~ '^[a-z][a-z0-9_-]{0,63}$'
+      or not private.valid_sha256_hex(p_object_digest)
+      or p_object_ref is distinct from private.assignment_download_object_name(
+        v_operation.generation_id, p_output_key, p_object_digest
+      )
+    )
+  then
+    raise sqlstate 'PT400' using message = 'invalid_assignment_download_object_ref';
+  end if;
+
   insert into private.assignment_generation_outputs (
     generation_id, profile_id, assignment_id, course_id, operation_id,
     output_key, output_kind, object_ref, object_digest, size_bytes, instruction_data
@@ -102,3 +134,47 @@ begin
   order by output.output_key;
 end
 $function$;
+
+create function public.get_my_assignment_download(p_output_id uuid)
+returns table (
+  output_id uuid,
+  output_key text,
+  object_ref text,
+  object_digest text,
+  size_bytes bigint
+)
+language plpgsql stable security definer set search_path = ''
+as $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+begin
+  return query
+  select output.output_id,
+         output.output_key,
+         output.object_ref,
+         output.object_digest,
+         output.size_bytes
+  from private.assignment_generation_outputs as output
+  join private.assignment_generations as generation
+    on generation.generation_id = output.generation_id
+  join private.assignment_generation_artifacts as artifact
+    on artifact.generation_id = output.generation_id
+  join public.course_memberships as membership
+    on membership.course_id = output.course_id
+   and membership.profile_id = v_profile_id
+   and membership.role = 'learner'
+   and membership.status = 'active'
+  where output.output_id = p_output_id
+    and output.output_kind = 'download'
+    and output.profile_id = v_profile_id
+    and generation.slot = 'current'
+    and generation.status = 'ready';
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'assignment_output_not_found';
+  end if;
+end
+$function$;
+
+comment on function public.get_my_assignment_download(uuid) is
+  'Authorize one learner-owned download from the current ready generation and return its private storage locator to the delivery layer.';

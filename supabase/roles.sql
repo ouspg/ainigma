@@ -16,6 +16,7 @@ begin
       ('ainigma_external_provisioning_worker'::name),
       ('ainigma_publisher'::name),
       ('ainigma_artifact_builder'::name),
+      ('ainigma_artifact_storage_uploader'::name),
       ('ainigma_vm_worker'::name),
       ('ainigma_ingress'::name)
     ) as application_roles(role_name)
@@ -48,6 +49,27 @@ begin
   end loop;
 end
 $roles$;
+
+-- Storage authenticates a verified JWT by assuming its `role` claim from the
+-- authenticator login. Keep object upload separate from the builder's SQL
+-- capability: possession of either credential alone must not grant both.
+grant ainigma_artifact_storage_uploader to authenticator
+  with inherit false, set true;
+
+-- Supabase owns the Storage schema, so declarative application-schema diffs
+-- do not carry these ACLs. Seed the narrow JWT role alongside the other
+-- global roles; object visibility remains governed by storage.objects RLS.
+do $storage_permissions$
+begin
+  if to_regnamespace('storage') is not null
+    and to_regclass('storage.objects') is not null
+  then
+    execute 'grant usage on schema storage to ainigma_artifact_storage_uploader';
+    execute 'grant insert on table storage.objects to ainigma_artifact_storage_uploader';
+  end if;
+end
+$storage_permissions$;
+
 grant usage on schema extensions to ainigma_function_owner;
 grant usage on schema extensions to ainigma_maintenance;
 

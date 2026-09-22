@@ -33,7 +33,8 @@ These ordered files are the declarative source of truth for the application data
 - `37_assignment_vm_lifecycle.sql` — learner stop/restart intent, delayed expiry cleanup events, and fenced cleanup confirmation.
 - `39_assignment_worker_delivery.sql` — capability-filtered PGMQ delivery that claims one artifact, provision, or cleanup event at a time.
 - `40_assignment_generation_outputs.sql` — immutable learner-visible output metadata for ready generations.
-- `41_learner_activity.sql` — durable readiness history, clear cursor, bounded RPCs, and private Broadcast signals.
+- `40_assignment_storage.sql` — private Storage upload and learner-download authorization.
+- `41_learner_activity.sql` — durable assignment and repository readiness history, clear cursor, bounded RPCs, and private Broadcast signals.
 - `43_learning_workspace_api.sql` — bounded authenticated enrollment, progress, and announcement projection for the web app.
 - `30_cron_jobs.sql` — scheduled terminal-webhook retention.
 - `99_application_permissions.sql` — final ownership, grants, RLS policies, and table restrictions.
@@ -146,7 +147,7 @@ allowed after learner revocation.
 
 ## Assignment worker delivery
 
-Builders and VM provisioners use separate restricted LOGIN identities and capabilities.
+Builders and instance provisioners use separate restricted LOGIN identities and capabilities.
 Call `private.claim_next_assignment_work(process_generation, operation_kind)` for
 `build_assignment_artifact`, `provision_vm`, or host-owned `cleanup_vm`. It claims
 one compatible PGMQ delivery and returns the existing domain claim/lease result.
@@ -154,19 +155,35 @@ Load trusted compiler source or the builder's committed image with
 `private.get_assignment_work_input(operation_id, lease_token)`; queue JSON is not
 an execution plan. Workers must verify artifact digests before consuming them.
 
-Only builders register generated flags. They may register immutable download
-metadata or learner-visible instruction JSON with
-`private.register_assignment_generation_output`, then complete the build. VM
-workers provision the resulting image and report readiness. Artifact completion
-atomically enqueues the dependent `provision_vm` event only after its provenance,
-image, and verifier material are committed. Provisioning and cleanup leases extend
-queue visibility; terminal completion/cancellation archives the delivery in the same
-transaction. There is no independent acknowledgement RPC.
+Only builders register generated flags. They may register zero or more immutable
+download outputs or learner-visible instruction JSON records with
+`private.register_assignment_generation_output`, then complete the build. The
+legacy `artifact` backend is download-only and requires at least one download;
+the legacy `vm` backend represents an instance and permits zero or many downloads.
+Completing the build seals that worker-declared output set. For an instance it
+also commits the runtime image reference and atomically enqueues the dependent
+`provision_vm` event; the generation remains pending until the sandbox reports
+the instance ready. Provisioning and cleanup leases extend queue visibility;
+terminal completion/cancellation archives the delivery in the same transaction.
+There is no independent acknowledgement RPC.
 
-`public.get_my_assignment_outputs` lists only the caller's current ready outputs,
-without private object locators. This is database support only: an authorized
-download signer and private object-storage enforcement must precede actual downloads.
-Instruction JSON is explicitly learner-visible and must not contain verifier secrets.
+Download objects use the canonical immutable name
+`<generation UUID>/<output key>/<lowercase SHA-256>` in the private
+`assignment-downloads` bucket. A separate `ainigma_artifact_storage_uploader`
+JWT role can insert only while its signed `worker_login` claim identifies the
+active builder host holding that generation's unexpired build lease. It has no
+object read, update, or delete policy. The builder's database credential and
+Storage token remain separate capabilities.
+
+`public.get_my_assignment_outputs` lists the complete sealed output set only for
+the caller's current ready generation, without private object locators. Thus, a
+combined assignment exposes none of its downloads until its instance is ready.
+`public.get_my_assignment_download(output_id)` re-authorizes the active learner
+and resolves one downloadable object from that generation. Storage independently
+repeats that authorization for authenticated object GETs and rejects listing;
+therefore a stale or guessed locator is insufficient. The builder must upload
+every object before registration. Instruction JSON is explicitly learner-visible
+and must not contain verifier secrets.
 
 Generation requests share six starts per rolling hour per learner; submissions
 allow two per rolling minute per learner/assignment, across generations. Matching
@@ -196,7 +213,8 @@ the offering membership but does not create a repository. An authenticated learn
 call `request_my_course_repository(offering_key)`; only then does
 `course_repository_provisioning` store one durable repository job for that offering/profile.
 Trusted workers claim PGMQ deliveries with visibility leases, create a private repository from the configured public
-repository template (or reuse the marked repository), grant the user `maintain` permission, and
+repository template, or adopt an existing private repository already maintained by the user without changing it;
+otherwise they reuse a marked repository and grant the user `maintain` permission, and
 complete or retry the job through private RPCs. The template owner and name are snapshotted on the
 job, so the source may differ from the access group and queued jobs remain deterministic. The
 provider user ID is the authoritative identity; the current username is retained only as a provider API handle and

@@ -1,0 +1,495 @@
+// Run manually: vp run supabase:test:storage
+//
+// Clones the local database, applies the pending private-Storage migration,
+// starts a temporary Storage API against that clone, and removes every
+// database/container/volume it created. The development database and its
+// object volume are never written.
+import assert from "node:assert/strict";
+import { createHash, createHmac, randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+
+const databaseContainer = process.env.SUPABASE_DB_CONTAINER || "supabase_db_supabase";
+const sourceStorageContainer =
+  process.env.SUPABASE_STORAGE_CONTAINER || "supabase_storage_supabase";
+const suffix = `${process.pid}_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
+const database = `ainigma_assignment_storage_${suffix}`;
+const storageContainer = `ainigma-storage-test-${suffix}`;
+const storageVolume = `ainigma_storage_test_${suffix}`;
+const uploaderRole = "ainigma_artifact_storage_uploader";
+let databaseCreated = false;
+let containerCreated = false;
+let volumeCreated = false;
+let uploaderRoleExisted = false;
+
+function run(command, args, input = "") {
+  const result = spawnSync(command, args, {
+    input,
+    encoding: "utf8",
+    maxBuffer: 128 * 1024 * 1024,
+  });
+  if (result.status !== 0) {
+    throw new Error(result.stderr || result.stdout || `${command} failed`);
+  }
+  return result.stdout;
+}
+
+function docker(args, input = "") {
+  return run("docker", args, input);
+}
+
+function psql(query, target = database, user = "postgres") {
+  return docker(
+    [
+      "exec",
+      "-i",
+      databaseContainer,
+      "psql",
+      "-X",
+      "-qAt",
+      "-U",
+      user,
+      "-d",
+      target,
+      "-v",
+      "ON_ERROR_STOP=1",
+    ],
+    query,
+  );
+}
+
+function sqlFile(path) {
+  return readFileSync(new URL(path, import.meta.url), "utf8");
+}
+
+function testFixture(path) {
+  const authContext = sqlFile("./fixtures/auth_context.inc");
+  const identities = sqlFile("./fixtures/seed_identities.inc").replace(
+    "\\ir auth_context.inc",
+    authContext,
+  );
+  return sqlFile(path).replace("\\ir fixtures/seed_identities.inc", identities);
+}
+
+function base64url(value) {
+  return Buffer.from(value).toString("base64url");
+}
+
+function signJwt(secret, claims) {
+  const header = base64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const payload = base64url(JSON.stringify(claims));
+  const signature = createHmac("sha256", secret).update(`${header}.${payload}`).digest("base64url");
+  return `${header}.${payload}.${signature}`;
+}
+
+function decodeClaims(token) {
+  return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+}
+
+async function waitForStorage(origin) {
+  let lastError;
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    try {
+      const response = await fetch(`${origin}/status`);
+      if (response.ok) return;
+      lastError = new Error(`Storage health returned ${response.status}`);
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw lastError || new Error("Storage API did not become ready");
+}
+
+function authHeaders(apiKey, token, extra = {}) {
+  return {
+    apikey: apiKey,
+    authorization: `Bearer ${token}`,
+    ...extra,
+  };
+}
+
+try {
+  uploaderRoleExisted =
+    psql(
+      `select exists(select 1 from pg_roles where rolname='${uploaderRole}');`,
+      "postgres",
+      "supabase_admin",
+    ).trim() === "t";
+  assert.equal(
+    psql(
+      `select count(*) from pg_database where datname='${database}';`,
+      "postgres",
+      "supabase_admin",
+    ).trim(),
+    "0",
+  );
+  psql(`create database ${database};`, "postgres", "supabase_admin");
+  databaseCreated = true;
+
+  const dump = docker([
+    "exec",
+    "-i",
+    databaseContainer,
+    "pg_dump",
+    "-U",
+    "supabase_admin",
+    "-d",
+    "postgres",
+    "--exclude-schema=cron",
+    "--exclude-extension=pg_cron",
+    "--no-publications",
+    "--no-subscriptions",
+  ]);
+  psql(dump, database, "supabase_admin");
+  psql(
+    `grant connect on database ${database} to postgres, supabase_storage_admin;`,
+    "postgres",
+    "supabase_admin",
+  );
+  psql(readFileSync(new URL("../roles.sql", import.meta.url), "utf8"), database, "supabase_admin");
+
+  const migrations = readdirSync(new URL("../migrations", import.meta.url))
+    .filter((name) => name.endsWith("_assignment_private_storage.sql"))
+    .sort();
+  assert.equal(migrations.length, 1, "expected one private Storage migration");
+  const migration = readFileSync(
+    new URL(`../migrations/${migrations[0]}`, import.meta.url),
+    "utf8",
+  );
+  const storageSchemaPresent =
+    psql(
+      "select to_regprocedure('private.can_upload_assignment_download_object(text,text)') is not null;",
+    ).trim() === "t";
+  if (!storageSchemaPresent) psql(`begin;\n${migration}\ncommit;`);
+
+  const lookupMigrations = readdirSync(new URL("../migrations", import.meta.url))
+    .filter((name) => name.endsWith("_assignment_download_object_lookup_index.sql"))
+    .sort();
+  assert.equal(lookupMigrations.length, 1, "expected one download object lookup migration");
+  const lookupIndexPresent =
+    psql(
+      "select to_regclass('private.assignment_generation_outputs_download_object_ref_key') is not null;",
+    ).trim() === "t";
+  if (!lookupIndexPresent) {
+    const lookupMigration = readFileSync(
+      new URL(`../migrations/${lookupMigrations[0]}`, import.meta.url),
+      "utf8",
+    );
+    psql(`begin;\n${lookupMigration}\ncommit;`);
+  }
+  psql(`
+    insert into storage.buckets (id, name, public, file_size_limit)
+    values ('assignment-downloads', 'assignment-downloads', false, 52428800)
+    on conflict (id) do update
+      set public = excluded.public, file_size_limit = excluded.file_size_limit;
+  `);
+
+  for (const test of [
+    "./13_assignment_artifact_builder_authorization.test.sql",
+    "./18_assignment_worker_delivery.test.sql",
+    "./21_database_security_invariants.test.sql",
+  ]) {
+    const output = psql(testFixture(test));
+    assert(!output.includes("not ok"), `${test} failed:\n${output}`);
+  }
+  console.log("PASS: focused SQL authorization and output-shape tests");
+
+  const delivery = testFixture("./18_assignment_worker_delivery.test.sql");
+  const marker = "-- STORAGE_E2E_BUILD_CLAIM_READY";
+  const boundary = delivery.indexOf(marker);
+  assert(boundary > 0, "Storage setup boundary must exist");
+  const setupOutput = psql(`${delivery.slice(0, boundary)}\ncommit;`);
+  assert(!setupOutput.includes("not ok"), `Storage setup failed:\n${setupOutput}`);
+
+  const context = JSON.parse(
+    psql(`
+      select json_build_object(
+        'generation_id', generation.generation_id,
+        'operation_id', operation.operation_id,
+        'lease_token', operation.lease_token,
+        'profile_id', generation.profile_id,
+        'assignment_id', generation.assignment_id,
+        'course_id', generation.course_id,
+        'pepper_id', (
+          select pepper_key_id from private.assignment_verifier_peppers
+          where status='active' order by created_at desc limit 1
+        ),
+        'owner_auth_id', (
+          select auth_user_id from private.auth_user_links
+          where profile_id=generation.profile_id
+        )
+      )
+      from private.assignment_generation_operations operation
+      join private.assignment_generations generation
+        on generation.generation_id=operation.generation_id
+      where operation.operation_kind='build_assignment_artifact'
+        and operation.status='claimed'
+      order by operation.claimed_at
+      limit 1;
+    `),
+  );
+  const otherAuthId = psql(`
+    select user_id from private.auth_identities
+    where user_id <> '${context.owner_auth_id}'::uuid
+    order by user_id limit 1;
+  `).trim();
+  assert(otherAuthId, "another Auth identity is required");
+
+  const sourceStorage = JSON.parse(docker(["inspect", sourceStorageContainer]))[0];
+  const environment = new Map(
+    sourceStorage.Config.Env.map((entry) => {
+      const split = entry.indexOf("=");
+      return [entry.slice(0, split), entry.slice(split + 1)];
+    }),
+  );
+  const jwtSecret = environment.get("AUTH_JWT_SECRET");
+  const apiKey = environment.get("ANON_KEY");
+  const sourceDatabaseUrl = environment.get("DATABASE_URL");
+  assert(jwtSecret && apiKey && sourceDatabaseUrl, "Storage container credentials are incomplete");
+  const disposableDatabaseUrl = new URL(sourceDatabaseUrl);
+  disposableDatabaseUrl.pathname = `/${database}`;
+  environment.set("DATABASE_URL", disposableDatabaseUrl.toString());
+  environment.set("FILE_STORAGE_BACKEND_PATH", "/mnt");
+
+  docker(["volume", "create", storageVolume]);
+  volumeCreated = true;
+  const network = Object.keys(sourceStorage.NetworkSettings.Networks)[0];
+  const runArgs = [
+    "run",
+    "-d",
+    "--name",
+    storageContainer,
+    "--network",
+    network,
+    "-p",
+    "127.0.0.1::5000",
+    "-v",
+    `${storageVolume}:/mnt`,
+  ];
+  for (const [name, value] of environment) runArgs.push("-e", `${name}=${value}`);
+  runArgs.push(sourceStorage.Config.Image);
+  docker(runArgs);
+  containerCreated = true;
+  const published = docker(["port", storageContainer, "5000/tcp"]).trim();
+  const port = published.slice(published.lastIndexOf(":") + 1);
+  assert.match(port, /^\d+$/);
+  const origin = `http://127.0.0.1:${port}`;
+  await waitForStorage(origin);
+
+  const now = Math.floor(Date.now() / 1000);
+  const baseClaims = decodeClaims(apiKey);
+  const workerToken = signJwt(jwtSecret, {
+    iss: baseClaims.iss || "supabase",
+    aud: "authenticated",
+    sub: randomUUID(),
+    role: uploaderRole,
+    worker_login: "postgres",
+    iat: now,
+    exp: now + 600,
+  });
+  const wrongWorkerToken = signJwt(jwtSecret, {
+    iss: baseClaims.iss || "supabase",
+    aud: "authenticated",
+    sub: randomUUID(),
+    role: uploaderRole,
+    worker_login: "not-the-lease-owner",
+    iat: now,
+    exp: now + 600,
+  });
+  const ownerToken = signJwt(jwtSecret, {
+    iss: baseClaims.iss || "supabase",
+    aud: "authenticated",
+    sub: context.owner_auth_id,
+    role: "authenticated",
+    iat: now,
+    exp: now + 600,
+  });
+  const otherToken = signJwt(jwtSecret, {
+    iss: baseClaims.iss || "supabase",
+    aud: "authenticated",
+    sub: otherAuthId,
+    role: "authenticated",
+    iat: now,
+    exp: now + 600,
+  });
+
+  const body = Buffer.from(`assignment download ${suffix}\n`);
+  const digest = createHash("sha256").update(body).digest("hex");
+  const outputKey = "e2e-download";
+  const objectName = `${context.generation_id}/${outputKey}/${digest}`;
+  const objectUrl = `${origin}/object/assignment-downloads/${objectName}`;
+  const unregisteredObjectUrl = `${origin}/object/assignment-downloads/${context.generation_id}/unregistered/${digest}`;
+  const upload = () =>
+    fetch(objectUrl, {
+      method: "POST",
+      headers: authHeaders(apiKey, workerToken, {
+        "content-type": "application/octet-stream",
+        "x-upsert": "false",
+      }),
+      body,
+    });
+
+  let response = await fetch(
+    `${origin}/object/assignment-downloads/${context.generation_id}/wrong/${digest}`,
+    {
+      method: "POST",
+      headers: authHeaders(apiKey, wrongWorkerToken, {
+        "content-type": "application/octet-stream",
+        "x-upsert": "false",
+      }),
+      body,
+    },
+  );
+  assert(!response.ok, "a different worker identity must not upload");
+
+  response = await upload();
+  assert(response.ok, `scoped upload failed: ${response.status} ${await response.text()}`);
+  response = await upload();
+  const duplicateBody = await response.text();
+  assert(
+    [400, 409].includes(response.status) && /duplicate|exists/i.test(duplicateBody),
+    `immutable retry must report a duplicate, got ${response.status} ${duplicateBody}`,
+  );
+  response = await fetch(unregisteredObjectUrl, {
+    method: "POST",
+    headers: authHeaders(apiKey, workerToken, {
+      "content-type": "application/octet-stream",
+      "x-upsert": "false",
+    }),
+    body,
+  });
+  assert(response.ok, "the lease holder must be able to stage another generation object");
+
+  response = await fetch(objectUrl, { headers: authHeaders(apiKey, ownerToken) });
+  assert(!response.ok, "learner must not download before generation readiness");
+  response = await fetch(objectUrl, { headers: authHeaders(apiKey, workerToken) });
+  assert(!response.ok, "upload-only worker must not read objects");
+
+  psql(`
+    begin;
+    set local role ainigma_artifact_builder;
+    select private.register_generated_assignment_verifier(
+      '${context.operation_id}', '${context.lease_token}', 'answer',
+      'storage-e2e-answer', '${context.pepper_id}'
+    );
+    select private.register_assignment_generation_output(
+      '${context.operation_id}', '${context.lease_token}', '${outputKey}', 'download',
+      '${objectName}', '${digest}', ${body.length}, null
+    );
+    select private.complete_assignment_artifact_build(
+      '${context.operation_id}', '${context.lease_token}',
+      'sha256:${"a".repeat(64)}', '${"a".repeat(64)}'
+    );
+    commit;
+  `);
+
+  response = await fetch(
+    `${origin}/object/assignment-downloads/${context.generation_id}/after-complete/${digest}`,
+    {
+      method: "POST",
+      headers: authHeaders(apiKey, workerToken, {
+        "content-type": "application/octet-stream",
+        "x-upsert": "false",
+      }),
+      body,
+    },
+  );
+  assert(!response.ok, "worker upload authority must end with build completion");
+  response = await fetch(objectUrl, { headers: authHeaders(apiKey, ownerToken) });
+  assert(!response.ok, "combined download must remain hidden until its instance is ready");
+
+  psql(`
+    update private.worker_hosts
+    set database_login_role='storage-e2e-builder-finished'
+    where worker_host_id='71000000-0000-0000-0000-000000000001';
+    insert into private.worker_hosts (
+      worker_host_id, database_login_role, worker_kind, course_id, host_label
+    ) values (
+      '72000000-0000-0000-0000-000000000001', 'postgres', 'vm_worker',
+      '${context.course_id}', 'storage-e2e-instance-worker'
+    );
+    select private.register_worker_assignment_support(
+      '72000000-0000-0000-0000-000000000001', 'vm', '1.0.0'
+    );
+    begin;
+    set local role ainigma_vm_worker;
+    select private.start_worker_process('72000000-0000-0000-0000-000000000101');
+    commit;
+  `);
+  const provision = JSON.parse(
+    psql(`
+      begin;
+      set local role ainigma_vm_worker;
+      select row_to_json(work)
+      from private.claim_next_assignment_work(
+        '72000000-0000-0000-0000-000000000101', 'provision_vm'
+      ) as work;
+      commit;
+    `),
+  );
+  assert.equal(provision.claim.generation_id, context.generation_id);
+  psql(`
+    begin;
+    set local role ainigma_vm_worker;
+    select private.complete_assignment_vm_provision(
+      '${provision.operation_id}', '${provision.claim.provision_lease_token}',
+      '${provision.claim.instance_id}', '${provision.claim.instance_incarnation}',
+      'storage-e2e-provider'
+    );
+    commit;
+  `);
+
+  response = await fetch(objectUrl, { headers: authHeaders(apiKey, ownerToken) });
+  assert(response.ok, `intended learner download failed: ${response.status}`);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), body);
+  response = await fetch(unregisteredObjectUrl, { headers: authHeaders(apiKey, ownerToken) });
+  assert(!response.ok, "an unregistered object must remain private after generation readiness");
+  response = await fetch(objectUrl, { headers: authHeaders(apiKey, otherToken) });
+  assert(!response.ok, "another learner must not download the object");
+  response = await fetch(objectUrl, { headers: { apikey: apiKey } });
+  assert(!response.ok, "anonymous caller must not download the object");
+
+  response = await fetch(`${origin}/object/list/assignment-downloads`, {
+    method: "POST",
+    headers: authHeaders(apiKey, ownerToken, { "content-type": "application/json" }),
+    body: JSON.stringify({ prefix: "", limit: 100, offset: 0 }),
+  });
+  assert(response.ok, `list endpoint failed unexpectedly: ${response.status}`);
+  assert.deepEqual(await response.json(), [], "learner must not list bucket contents");
+  response = await fetch(
+    `${origin}/object/assignment-downloads/${context.generation_id}/learner-write/${digest}`,
+    {
+      method: "POST",
+      headers: authHeaders(apiKey, ownerToken, {
+        "content-type": "application/octet-stream",
+        "x-upsert": "false",
+      }),
+      body,
+    },
+  );
+  assert(!response.ok, "learner must not upload objects");
+  console.log("PASS: disposable Storage API upload/download authorization");
+} finally {
+  if (containerCreated) {
+    spawnSync("docker", ["rm", "-f", storageContainer], { stdio: "ignore" });
+  }
+  if (volumeCreated) {
+    spawnSync("docker", ["volume", "rm", storageVolume], { stdio: "ignore" });
+  }
+  if (databaseCreated) {
+    try {
+      psql(`drop database ${database} with (force);`, "postgres", "supabase_admin");
+    } catch {
+      // Preserve the original failure; the unique disposable DB is safe to
+      // remove manually if Docker/Postgres itself became unavailable.
+    }
+  }
+  if (!uploaderRoleExisted) {
+    try {
+      psql(`drop role if exists ${uploaderRole};`, "postgres", "supabase_admin");
+    } catch {
+      // Same cleanup rule as the disposable database above.
+    }
+  }
+}

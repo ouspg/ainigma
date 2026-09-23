@@ -445,7 +445,7 @@ alter function public.clear_my_activity(bigint) owner to ainigma_function_owner;
 alter function public.get_my_learning_workspace() owner to ainigma_function_owner;
 alter function public.list_course_roster(text) owner to ainigma_function_owner;
 alter function public.set_course_enrollment_mode(text, public.course_enrollment_mode) owner to ainigma_function_owner;
-alter function public.add_course_roster_allowlist_entry(text, text, text) owner to ainigma_function_owner;
+alter function public.add_course_roster_allowlist_entry(text, public.course_roster_identifier_kind, text) owner to ainigma_function_owner;
 alter function private.confirm_external_course_access(uuid, uuid, text, text, text, text, text) owner to ainigma_function_owner;
 alter function public.request_course_access(text, text) owner to ainigma_function_owner;
 alter function public.get_my_course_repository(text) owner to ainigma_function_owner;
@@ -804,7 +804,7 @@ revoke all on function
   public.get_my_learning_workspace(),
   public.list_course_roster(text),
   public.set_course_enrollment_mode(text, public.course_enrollment_mode),
-  public.add_course_roster_allowlist_entry(text, text, text),
+  public.add_course_roster_allowlist_entry(text, public.course_roster_identifier_kind, text),
   private.confirm_external_course_access(uuid, uuid, text, text, text, text, text),
   public.request_course_access(text, text),
   public.get_my_course_repository(text),
@@ -889,7 +889,7 @@ grant execute on function private.send_learner_activity_broadcast(uuid, bigint)
 grant execute on function private.current_profile_id() to authenticated;
 grant execute on function private.has_course_role(uuid, private.course_membership_role[]) to authenticated;
 grant execute on function private.can_view_profile(uuid) to authenticated;
-grant execute on function public.add_course_roster_allowlist_entry(text, text, text) to authenticated;
+grant execute on function public.add_course_roster_allowlist_entry(text, public.course_roster_identifier_kind, text) to authenticated;
 -- ============================================================================
 -- GENERAL MAINTENANCE API
 grant usage on schema private to ainigma_maintenance;
@@ -1144,6 +1144,11 @@ using (
 -- Browser RPC contract types live in public and require no private access.
 grant usage on schema private to service_role;
 grant usage on schema public to authenticated;
+
+-- The roster-kind input is a public contract type for the authenticated RPC;
+-- it is not needed by anonymous or service-role callers.
+revoke all on type public.course_roster_identifier_kind from public, anon, service_role;
+grant usage on type public.course_roster_identifier_kind to authenticated;
 
 -- Direct relation access.
 -- Browser and service roles use the RPC surface; table access is denied even

@@ -30,6 +30,15 @@ create type public.course_access_request_status as enum (
   'cancelled'
 );
 
+-- The authenticated allowlist RPC accepts only identifier kinds that can
+-- establish course-roster membership. Keep this narrower than the private
+-- profile identifier enum, which also contains display-only provider handles.
+create type public.course_roster_identifier_kind as enum (
+  'email',
+  'external_user_id',
+  'student_identifier'
+);
+
 create type private.course_access_authorization_status as enum (
   'preauthorized',
   'not_preauthorized',

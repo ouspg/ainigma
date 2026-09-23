@@ -157,7 +157,7 @@ $function$;
 -- in the same transaction and enter the normal access workflow.
 create function public.add_course_roster_allowlist_entry(
   p_offering_key text,
-  p_identifier_kind text,
+  p_identifier_kind public.course_roster_identifier_kind,
   p_identifier_value text
 )
 returns jsonb
@@ -178,9 +178,7 @@ declare
   v_skipped_request_count integer := 0;
   v_pending record;
 begin
-  if p_identifier_kind is null
-    or p_identifier_kind not in ('email', 'external_user_id', 'student_identifier')
-  then
+  if p_identifier_kind is null then
     raise sqlstate 'PT400' using message = 'invalid_allowlist_identifier_kind';
   end if;
 
@@ -188,7 +186,7 @@ begin
     raise sqlstate 'PT400' using message = 'allowlist_identifier_required';
   end if;
 
-  v_identifier_kind := p_identifier_kind::private.course_roster_identifier_kind;
+  v_identifier_kind := p_identifier_kind::text::private.course_roster_identifier_kind;
   v_identifier_value := (
     case when v_identifier_kind::text = 'email'
       then lower(btrim(p_identifier_value))

@@ -3,7 +3,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(84);
+select extensions.plan(86);
 
 select extensions.has_table('private', 'course_access_requests', 'access request table exists');
 select extensions.has_table('private', 'course_roster_allowlist', 'roster allowlist table exists');
@@ -28,6 +28,17 @@ select extensions.is(
 select extensions.ok(
   not has_table_privilege('authenticated', 'private.course_access_requests', 'SELECT'),
   'browser users cannot select access requests directly'
+);
+select extensions.ok(
+  has_type_privilege('authenticated', 'public.course_access_request_status', 'USAGE')
+    and has_type_privilege('authenticated', 'public.course_enrollment_mode', 'USAGE')
+    and has_type_privilege('authenticated', 'public.course_roster_identifier_kind', 'USAGE'),
+  'authenticated RPC callers can use the public course contract types'
+);
+select extensions.ok(
+  not has_type_privilege('anon', 'public.course_roster_identifier_kind', 'USAGE')
+    and not has_type_privilege('service_role', 'public.course_roster_identifier_kind', 'USAGE'),
+  'only the authenticated API role can use the roster identifier contract type'
 );
 
 insert into auth.users (
@@ -307,9 +318,17 @@ select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 
 select extensions.is(
   (select count(*)::bigint
-   from public.list_course_access_requests('access-gate-course-test', 'pending', 'preauthorized')),
+   from public.list_course_access_requests(
+     'access-gate-course-test',
+     (
+       select request_args.status
+       from jsonb_to_record('{"status":"pending"}'::jsonb)
+         as request_args(status public.course_access_request_status)
+     ),
+     'preauthorized'
+   )),
   1::bigint,
-  'the owner can filter the queue by trusted roster authorization'
+  'the owner can pass JSON-decoded status to the RPC and filter by trusted roster authorization'
 );
 select extensions.throws_ok(
   $$select count(*) from public.list_course_access_requests('access-gate-course-test', 'pending', 'all')$$,
@@ -1029,7 +1048,11 @@ select set_config(
   'ainigma_access_test.allowlist_result',
   public.add_course_roster_allowlist_entry(
     'access-gate-auto-course-test',
-    'external_user_id',
+    (
+      select request_args.identifier_kind
+      from jsonb_to_record('{"identifier_kind":"external_user_id"}'::jsonb)
+        as request_args(identifier_kind public.course_roster_identifier_kind)
+    ),
     '97000001'
   )::text,
   true

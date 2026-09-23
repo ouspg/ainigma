@@ -4,6 +4,8 @@ import { z } from "zod";
 type PublicFunctions = Database["public"]["Functions"];
 type GeneratedEnrollmentMode = PublicFunctions["set_course_enrollment_mode"]["Returns"];
 type GeneratedAccessRequest = PublicFunctions["list_course_access_requests"]["Returns"][number];
+type GeneratedAllowlistIdentifierKind =
+  Database["public"]["Enums"]["course_roster_identifier_kind"];
 
 export const offeringKeySchema = z.string().regex(/^[a-z][a-z0-9-]{2,127}$/);
 export const requestIdSchema = z.string().uuid();
@@ -36,8 +38,8 @@ export const allowlistIdentifierKindSchema = z.enum([
   "email",
   "external_user_id",
   "student_identifier",
-]);
-export type AllowlistIdentifierKind = z.infer<typeof allowlistIdentifierKindSchema>;
+]) satisfies z.ZodType<GeneratedAllowlistIdentifierKind>;
+export type AllowlistIdentifierKind = GeneratedAllowlistIdentifierKind;
 
 const externalAccessStateSchema = z.enum([
   "not_started",

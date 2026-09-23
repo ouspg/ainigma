@@ -133,7 +133,7 @@ export type Database = {
     Functions: {
       add_course_roster_allowlist_entry: {
         Args: {
-          p_identifier_kind: string
+          p_identifier_kind: Database["public"]["Enums"]["course_roster_identifier_kind"]
           p_identifier_value: string
           p_offering_key: string
         }
@@ -839,6 +839,10 @@ export type Database = {
         | "rejected"
         | "cancelled"
       course_enrollment_mode: "approval_required" | "allowlist_auto" | "closed"
+      course_roster_identifier_kind:
+        | "email"
+        | "external_user_id"
+        | "student_identifier"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -983,6 +987,11 @@ export const Constants = {
         "cancelled",
       ],
       course_enrollment_mode: ["approval_required", "allowlist_auto", "closed"],
+      course_roster_identifier_kind: [
+        "email",
+        "external_user_id",
+        "student_identifier",
+      ],
     },
   },
 } as const

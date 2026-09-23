@@ -382,9 +382,16 @@ select extensions.is(
   'an active instructor can administer the offering access-request queue'
 );
 select extensions.is(
-  public.set_course_enrollment_mode('security-fundamentals-2026-test', 'approval_required')::text,
+  public.set_course_enrollment_mode(
+    'security-fundamentals-2026-test',
+    (
+      select request_args.enrollment_mode
+      from jsonb_to_record('{"enrollment_mode":"approval_required"}'::jsonb)
+        as request_args(enrollment_mode public.course_enrollment_mode)
+    )
+  )::text,
   'approval_required'::text,
-  'an active instructor can set the offering enrollment mode'
+  'an authenticated instructor can pass JSON-decoded enrollment mode to the RPC'
 );
 
 select pg_temp.test_reset_authentication();

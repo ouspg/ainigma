@@ -51,6 +51,19 @@ export interface WorkerLogin extends WorkerDefinition {
   password: pulumi.Input<string>;
 }
 
+// Cover every Rust pool for a login, plus the sandbox LISTEN connection.
+const minimumConnectionLimits: Record<WorkerProfile, number> = {
+  github: 5,
+  instance_worker: 12,
+  ingress: 24,
+  artifact_builder: 5,
+  publisher: 5,
+};
+
+export function workerConnectionLimit(profile: WorkerProfile, requested: number): number {
+  return Math.max(requested, minimumConnectionLimits[profile]);
+}
+
 export function createWorkerPassword(worker: WorkerDefinition) {
   return new random.RandomPassword(
     `${worker.name}-password`,
@@ -63,15 +76,8 @@ export function createWorkerPassword(worker: WorkerDefinition) {
   ).result;
 }
 
-export function validateLogins(
-  workers: readonly WorkerLogin[],
-  connectionLimit: number,
-) {
-  if (
-    !Number.isInteger(connectionLimit) ||
-    connectionLimit < 1 ||
-    connectionLimit > 100
-  ) {
+export function validateLogins(workers: readonly WorkerLogin[], connectionLimit: number) {
+  if (!Number.isInteger(connectionLimit) || connectionLimit < 1 || connectionLimit > 100) {
     throw new Error("connectionLimit must be between 1 and 100");
   }
   const names = new Set<string>();
@@ -81,9 +87,7 @@ export function validateLogins(
       names.has(worker.name) ||
       !Object.hasOwn(workerProfiles, worker.profile)
     ) {
-      throw new Error(
-        "Workers require unique ainigma_ login names and an approved profile",
-      );
+      throw new Error("Workers require unique ainigma_ login names and an approved profile");
     }
     names.add(worker.name);
   }
@@ -117,13 +121,9 @@ export function createWorkerLogins(
     ...(db.sslrootcert === undefined ? {} : { PGSSLROOTCERT: db.sslrootcert }),
     PGCONNECT_TIMEOUT: "10",
     PGAPPNAME: "ainigma-worker-login-check",
-    PGOPTIONS:
-      "-c search_path=pg_catalog -c statement_timeout=30000 -c lock_timeout=10000",
+    PGOPTIONS: "-c search_path=pg_catalog -c statement_timeout=30000 -c lock_timeout=10000",
   };
-  const policy = readFileSync(
-    new URL("../worker-logins/check.sql", import.meta.url),
-    "utf8",
-  );
+  const policy = readFileSync(new URL("../worker-logins/check.sql", import.meta.url), "utf8");
   // Deliberately rerun checks on every update, even when native Role inputs have
   // not changed: direct ACL/ownership drift is outside the provider's model.
   const auditRun = new Date().toISOString();
@@ -160,13 +160,11 @@ export function createWorkerLogins(
         createRole: false,
         replication: false,
         bypassRowLevelSecurity: false,
-        connectionLimit,
+        connectionLimit: workerConnectionLimit(worker.profile, connectionLimit),
         validUntil: "infinity",
         password: pulumi.secret(worker.password).apply((password) => {
           if (password.length < 32)
-            throw new Error(
-              "Worker passwords must contain at least 32 characters",
-            );
+            throw new Error("Worker passwords must contain at least 32 characters");
           return password;
         }),
         skipReassignOwned: true,

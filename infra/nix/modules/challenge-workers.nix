@@ -131,6 +131,26 @@ in
         only in the single-host Compose topology where Nginx owns 31337.
       '';
     };
+    ingressListenAddress = lib.mkOption {
+      type = lib.types.str;
+      default = "0.0.0.0";
+      description = "Native ingress bind address; the local NixOS topology confines it to the Podman bridge.";
+    };
+    ingressOpenFirewall = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Open the ingress listener in the NixOS firewall when admission is enabled.";
+    };
+    ingressFirewallInterfaces = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [];
+      description = "Open the ingress listener only on these network interfaces; an empty list uses the host-wide firewall rule.";
+    };
+    guestPort = lib.mkOption {
+      type = lib.types.port;
+      default = challengePort;
+      description = "TCP port exposed by the sandbox image's challenge service.";
+    };
     workerSocketPath = lib.mkOption {
       type = lib.types.str;
       default = "/run/ainigma-challenge/worker.sock";
@@ -250,8 +270,8 @@ in
         message = "ainigma.challengeWorkers.workerSocketPath must be below /run";
       }
       {
-        assertion = config.networking.firewall.enable;
-        message = "ainigma.challengeWorkers requires the NixOS firewall";
+        assertion = !cfg.ingressOpenFirewall || config.networking.firewall.enable;
+        message = "ainigma.challengeWorkers ingressOpenFirewall requires the NixOS firewall";
       }
     ];
 
@@ -331,7 +351,7 @@ in
       environment = {
         AINIGMA_SANDBOX_INGRESS_HOST = cfg.publicHost;
         AINIGMA_SANDBOX_INGRESS_PORT = toString challengePort;
-        AINIGMA_SANDBOX_GUEST_PORT = toString challengePort;
+        AINIGMA_SANDBOX_GUEST_PORT = toString cfg.guestPort;
         AINIGMA_SANDBOX_CHALLENGE_SOCKET = cfg.workerSocketPath;
         AINIGMA_SANDBOX_EXPECTED_INGRESS_UID = toString cfg.ingressUid;
         AINIGMA_SANDBOX_MAX_INGRESS_SESSIONS = toString cfg.maxSessions;
@@ -428,7 +448,7 @@ in
       ++ lib.optional ingressUsesSops "sops-install-secrets.service";
       wants = [ "network-online.target" ];
       environment = {
-        AINIGMA_INGRESS_LISTEN = "0.0.0.0:${toString cfg.ingressListenPort}";
+        AINIGMA_INGRESS_LISTEN = "${cfg.ingressListenAddress}:${toString cfg.ingressListenPort}";
         AINIGMA_INGRESS_PUBLIC_AUTHORITY = "${cfg.publicHost}:${toString challengePort}";
         AINIGMA_INGRESS_MAX_SESSIONS = toString cfg.maxSessions;
         RUST_LOG = "info";
@@ -458,6 +478,9 @@ in
       };
     };
 
-    networking.firewall.allowedTCPPorts = lib.optional cfg.admissionEnabled cfg.ingressListenPort;
+    networking.firewall.allowedTCPPorts = lib.optional (cfg.admissionEnabled && cfg.ingressOpenFirewall && cfg.ingressFirewallInterfaces == []) cfg.ingressListenPort;
+    networking.firewall.interfaces = lib.genAttrs (lib.optionals cfg.ingressOpenFirewall cfg.ingressFirewallInterfaces) (_: {
+      allowedTCPPorts = lib.optional cfg.admissionEnabled cfg.ingressListenPort;
+    });
   };
 }

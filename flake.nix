@@ -192,6 +192,9 @@
           };
         };
       crateWorkerOutputs = nixpkgs.lib.genAttrs linuxSystems (workerSystem: {
+        artifact-builder = rustWorkspaces.${workerSystem}.mkWorker "ainigma-artifact-builder" {
+          env.SSL_CERT_FILE = "${stablePackages.${workerSystem}.cacert}/etc/ssl/certs/ca-bundle.crt";
+        };
         external-access-worker = externalAccessWorkerPackageSets.${workerSystem}.package;
         external-access-worker-image = externalAccessWorkerPackageSets.${workerSystem}.image;
         external-access-worker-local-image = externalAccessWorkerPackageSets.${workerSystem}.streamImage;
@@ -202,7 +205,7 @@
         workerSystem:
         rustWorkspaces.${workerSystem}.checks
         // {
-          inherit (crateWorkerOutputs.${workerSystem}) ingress-worker sandbox-worker external-access-worker;
+          inherit (crateWorkerOutputs.${workerSystem}) artifact-builder ingress-worker sandbox-worker external-access-worker;
         }
       );
       rustDevShells = nixpkgs.lib.genAttrs developmentSystems (workerSystem: {

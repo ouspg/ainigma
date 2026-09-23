@@ -7,6 +7,7 @@ import {
   configuredWorkers,
   databaseTransport,
   validateLogins,
+  workerConnectionLimit,
 } from "../src/worker-logins.ts";
 import { testWorkspace } from "./workspace.ts";
 
@@ -37,6 +38,15 @@ void test("worker configuration validates untrusted values before declaring reso
   for (const limit of [0, 101, 1.5, NaN])
     assert.throws(() => validateLogins(workers, limit), /connectionLimit/);
   for (const limit of [1, 100]) validateLogins(workers, limit);
+});
+
+void test("worker logins cover their database pools", () => {
+  assert.equal(workerConnectionLimit("instance_worker", 10), 12);
+  assert.equal(workerConnectionLimit("ingress", 10), 24);
+  assert.equal(workerConnectionLimit("artifact_builder", 10), 10);
+  assert.equal(workerConnectionLimit("github", 10), 10);
+  assert.equal(workerConnectionLimit("publisher", 10), 10);
+  assert.equal(workerConnectionLimit("ingress", 30), 30);
 });
 
 void test("TLS mode, host and certificate must form a valid transport", () => {
@@ -129,7 +139,7 @@ void test(
         assert.equal(query("select session_user", worker), worker.name);
         assert.equal(
           query(
-            `select rolcanlogin and rolinherit and not rolsuper and not rolcreatedb and not rolcreaterole and not rolreplication and not rolbypassrls and rolconnlimit=10 from pg_roles where rolname='${worker.name}'`,
+            `select rolcanlogin and rolinherit and not rolsuper and not rolcreatedb and not rolcreaterole and not rolreplication and not rolbypassrls and rolconnlimit=${workerConnectionLimit(worker.profile, 10)} from pg_roles where rolname='${worker.name}'`,
           ),
           "t",
         );

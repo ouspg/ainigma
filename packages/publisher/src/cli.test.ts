@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { fileURLToPath } from "node:url";
 
+import { courseDefinitionReleaseIdSchema } from "./domain/bootstrap-assignment.ts";
 import type { ProcessInvocation } from "./domain/dependency-update.ts";
 import { courseOfferingIdSchema } from "./domain/course-identifiers.ts";
 import { ok } from "./domain/result.ts";
@@ -85,6 +86,62 @@ describe("ainigma CLI", () => {
     expect(captured.out()).toContain("--pretty");
     expect(captured.out()).toContain("--color MODE");
     expect(captured.err()).toBe("");
+  });
+
+  it("keeps offering archival as an argument-free compiler placeholder", async () => {
+    const captured = recordingIo();
+    await expect(run(["offering", "archive"], captured.io)).resolves.toBe(1);
+    expect(captured.err()).toContain("ainigma offering archive: not implemented yet");
+    expect(captured.out()).toBe("");
+  });
+
+  it("parses and dispatches the temporary remote-instance assignment publication command", async () => {
+    const captured = recordingIo();
+    const seen: string[] = [];
+    await expect(
+      run(
+        [
+          "course",
+          "publish-bootstrap-assignment",
+          "--offering",
+          "test-course-a-live",
+          "--definition",
+          "test-course-a",
+          "--assignment",
+          "buffer-overflow",
+          "--deadline",
+          "2099-01-01T00:00:00Z",
+          "--source-commit",
+          "1".repeat(40),
+          "--source-digest",
+          "2".repeat(64),
+          "--source-ref",
+          "artifact://course/source.tar.zst",
+        ],
+        captured.io,
+        {
+          ...emptyNpmRuntime,
+          assignmentDatabase: async (request) => {
+            seen.push(
+              `${request.assignmentKey}:${request.assignmentVersion}:${request.groupKey}:${request.expectedReleaseId ?? "none"}`,
+            );
+            return ok({
+              course_definition_release_id: courseDefinitionReleaseIdSchema.parse(
+                "60000000-0000-0000-0000-000000000001",
+              ),
+              published_assignment_count: 1,
+            });
+          },
+        },
+      ),
+    ).resolves.toBe(0);
+    expect(seen).toEqual(["buffer-overflow:1.0.0:bootstrap:none"]);
+    expect(JSON.parse(captured.out())).toMatchObject({
+      offering_key: "test-course-a-live",
+      assignment_key: "buffer-overflow",
+      assignment_version: "1.0.0",
+      required_worker_capability: "bootstrap-instance",
+    });
   });
 
   it("prints the package version", async () => {
@@ -512,6 +569,11 @@ describe("ainigma CLI", () => {
       "--starts-at",
       "--ends-at",
       "--external-url",
+      "--github-organization-id",
+      "--github-organization",
+      "--github-template-owner",
+      "--github-template-repository",
+      "--github-email-domain",
     ])
       expect(captured.out()).toContain(option);
   });
@@ -571,6 +633,82 @@ describe("ainigma CLI", () => {
     expect(seen).toEqual(["test-course-a-live:published:approval_only"]);
     const report: { readonly course_id: string } = JSON.parse(captured.out());
     expect(report.course_id).toBe("70000000-0000-0000-0000-000000000001");
+  });
+
+  it("passes a complete GitHub configuration with offering creation", async () => {
+    const captured = recordingIo();
+    const seen: unknown[] = [];
+    await expect(
+      run(
+        [
+          "offering",
+          "create",
+          "--offering",
+          "software-hardware-security-autumn-2026",
+          "--definition",
+          "software-hardware-security",
+          "--code",
+          "IC00AJ74",
+          "--owner",
+          "50000000-0000-0000-0000-000000000001",
+          "--verification",
+          "external_membership",
+          "--github-organization-id",
+          "320458245",
+          "--github-organization",
+          "ainigma-test",
+          "--github-template-owner",
+          "ouspg",
+          "--github-template-repository",
+          "SoftwareHardwareSec-template",
+          "--github-email-domain",
+          "NICCE.DEV",
+        ],
+        captured.io,
+        {
+          ...emptyNpmRuntime,
+          database: async (request) => {
+            seen.push(request.githubCourseDefinitionConfiguration);
+            return ok({
+              courseId: courseOfferingIdSchema.parse("70000000-0000-0000-0000-000000000001"),
+            });
+          },
+        },
+      ),
+    ).resolves.toBe(0);
+    expect(seen).toEqual([
+      {
+        externalGroupId: "320458245",
+        externalGroupHandle: "ainigma-test",
+        repositoryTemplateOwner: "ouspg",
+        repositoryTemplateName: "SoftwareHardwareSec-template",
+        invitationEmailDomain: "nicce.dev",
+      },
+    ]);
+  });
+
+  it("rejects a partial GitHub configuration before reaching the database", async () => {
+    const captured = recordingIo();
+    await expect(
+      run(
+        [
+          "offering",
+          "create",
+          "--offering",
+          "software-hardware-security-autumn-2026",
+          "--definition",
+          "software-hardware-security",
+          "--code",
+          "IC00AJ74",
+          "--owner",
+          "50000000-0000-0000-0000-000000000001",
+          "--github-organization",
+          "ainigma-test",
+        ],
+        captured.io,
+      ),
+    ).resolves.toBe(2);
+    expect(captured.err()).toContain("--github-organization-id");
   });
 
   it("reports an inverted offering window as a usage error without touching the database", async () => {

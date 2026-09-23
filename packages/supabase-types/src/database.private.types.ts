@@ -311,8 +311,10 @@ export type Database = {
         Row: {
           assignment_id: string
           course_id: string
+          download_name: string | null
           generation_id: string
           instruction_data: Json | null
+          media_type: string | null
           object_digest: string | null
           object_ref: string | null
           operation_id: string
@@ -326,8 +328,10 @@ export type Database = {
         Insert: {
           assignment_id: string
           course_id: string
+          download_name?: string | null
           generation_id: string
           instruction_data?: Json | null
+          media_type?: string | null
           object_digest?: string | null
           object_ref?: string | null
           operation_id: string
@@ -341,8 +345,10 @@ export type Database = {
         Update: {
           assignment_id?: string
           course_id?: string
+          download_name?: string | null
           generation_id?: string
           instruction_data?: Json | null
+          media_type?: string | null
           object_digest?: string | null
           object_ref?: string | null
           operation_id?: string
@@ -920,6 +926,277 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "assignments"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      assignment_instance_capacity: {
+        Row: {
+          capacity_key: boolean
+          global_resource_limit: number
+          max_absolute_lifetime_seconds: number
+          max_concurrent_provisioning: number
+          max_lifetime_seconds: number
+          provisioning_timeout_seconds: number
+          updated_at: string
+        }
+        Insert: {
+          capacity_key?: boolean
+          global_resource_limit?: number
+          max_absolute_lifetime_seconds?: number
+          max_concurrent_provisioning?: number
+          max_lifetime_seconds?: number
+          provisioning_timeout_seconds?: number
+          updated_at?: string
+        }
+        Update: {
+          capacity_key?: boolean
+          global_resource_limit?: number
+          max_absolute_lifetime_seconds?: number
+          max_concurrent_provisioning?: number
+          max_lifetime_seconds?: number
+          provisioning_timeout_seconds?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      assignment_instance_control_operations: {
+        Row: {
+          assignment_id: string
+          attempt_count: number
+          cancelled_at: string | null
+          claimed_at: string | null
+          completed_at: string | null
+          control_kind: Database["private"]["Enums"]["assignment_instance_control_kind"]
+          control_operation_id: string
+          course_id: string
+          generation_id: string
+          instance_id: string
+          instance_incarnation: string
+          lease_expires_at: string | null
+          lease_token: string | null
+          process_generation: string | null
+          profile_id: string
+          request_idempotency_key: string
+          requested_at: string
+          status: Database["private"]["Enums"]["assignment_instance_control_status"]
+          successor_generation_id: string | null
+          terminal_reason: string | null
+          updated_at: string
+          worker_host_id: string | null
+        }
+        Insert: {
+          assignment_id: string
+          attempt_count?: number
+          cancelled_at?: string | null
+          claimed_at?: string | null
+          completed_at?: string | null
+          control_kind: Database["private"]["Enums"]["assignment_instance_control_kind"]
+          control_operation_id?: string
+          course_id: string
+          generation_id: string
+          instance_id: string
+          instance_incarnation: string
+          lease_expires_at?: string | null
+          lease_token?: string | null
+          process_generation?: string | null
+          profile_id: string
+          request_idempotency_key: string
+          requested_at?: string
+          status?: Database["private"]["Enums"]["assignment_instance_control_status"]
+          successor_generation_id?: string | null
+          terminal_reason?: string | null
+          updated_at?: string
+          worker_host_id?: string | null
+        }
+        Update: {
+          assignment_id?: string
+          attempt_count?: number
+          cancelled_at?: string | null
+          claimed_at?: string | null
+          completed_at?: string | null
+          control_kind?: Database["private"]["Enums"]["assignment_instance_control_kind"]
+          control_operation_id?: string
+          course_id?: string
+          generation_id?: string
+          instance_id?: string
+          instance_incarnation?: string
+          lease_expires_at?: string | null
+          lease_token?: string | null
+          process_generation?: string | null
+          profile_id?: string
+          request_idempotency_key?: string
+          requested_at?: string
+          status?: Database["private"]["Enums"]["assignment_instance_control_status"]
+          successor_generation_id?: string | null
+          terminal_reason?: string | null
+          updated_at?: string
+          worker_host_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "assignment_instance_control_instance_fkey"
+            columns: [
+              "instance_id",
+              "instance_incarnation",
+              "generation_id",
+              "profile_id",
+              "assignment_id",
+              "course_id",
+            ]
+            isOneToOne: false
+            referencedRelation: "assignment_instances"
+            referencedColumns: [
+              "instance_id",
+              "instance_incarnation",
+              "generation_id",
+              "profile_id",
+              "assignment_id",
+              "course_id",
+            ]
+          },
+          {
+            foreignKeyName: "assignment_instance_control_operations_worker_host_id_fkey"
+            columns: ["worker_host_id"]
+            isOneToOne: false
+            referencedRelation: "worker_hosts"
+            referencedColumns: ["worker_host_id"]
+          },
+          {
+            foreignKeyName: "assignment_instance_control_successor_generation_fkey"
+            columns: ["successor_generation_id"]
+            isOneToOne: false
+            referencedRelation: "assignment_generations"
+            referencedColumns: ["generation_id"]
+          },
+        ]
+      }
+      assignment_instances: {
+        Row: {
+          assignment_id: string
+          authorized_at: string
+          connection_host: string | null
+          connection_port: number | null
+          connection_protocol: string | null
+          course_id: string
+          created_at: string
+          expires_at: string
+          failure_reason: string | null
+          generation_id: string
+          instance_id: string
+          instance_incarnation: string
+          operation_id: string
+          operation_kind: Database["private"]["Enums"]["assignment_generation_operation_kind"]
+          process_generation: string
+          profile_id: string
+          provider_instance_ref: string | null
+          provision_lease_token: string
+          provisioning_deadline_at: string
+          ready_at: string | null
+          resource_units: number
+          state: Database["private"]["Enums"]["assignment_instance_state"]
+          stopped_at: string | null
+          updated_at: string
+          worker_host_id: string
+        }
+        Insert: {
+          assignment_id: string
+          authorized_at?: string
+          connection_host?: string | null
+          connection_port?: number | null
+          connection_protocol?: string | null
+          course_id: string
+          created_at?: string
+          expires_at: string
+          failure_reason?: string | null
+          generation_id: string
+          instance_id?: string
+          instance_incarnation?: string
+          operation_id: string
+          operation_kind?: Database["private"]["Enums"]["assignment_generation_operation_kind"]
+          process_generation: string
+          profile_id: string
+          provider_instance_ref?: string | null
+          provision_lease_token: string
+          provisioning_deadline_at: string
+          ready_at?: string | null
+          resource_units?: number
+          state: Database["private"]["Enums"]["assignment_instance_state"]
+          stopped_at?: string | null
+          updated_at?: string
+          worker_host_id: string
+        }
+        Update: {
+          assignment_id?: string
+          authorized_at?: string
+          connection_host?: string | null
+          connection_port?: number | null
+          connection_protocol?: string | null
+          course_id?: string
+          created_at?: string
+          expires_at?: string
+          failure_reason?: string | null
+          generation_id?: string
+          instance_id?: string
+          instance_incarnation?: string
+          operation_id?: string
+          operation_kind?: Database["private"]["Enums"]["assignment_generation_operation_kind"]
+          process_generation?: string
+          profile_id?: string
+          provider_instance_ref?: string | null
+          provision_lease_token?: string
+          provisioning_deadline_at?: string
+          ready_at?: string | null
+          resource_units?: number
+          state?: Database["private"]["Enums"]["assignment_instance_state"]
+          stopped_at?: string | null
+          updated_at?: string
+          worker_host_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "assignment_instances_generation_fkey"
+            columns: [
+              "generation_id",
+              "profile_id",
+              "assignment_id",
+              "course_id",
+            ]
+            isOneToOne: false
+            referencedRelation: "assignment_generations"
+            referencedColumns: [
+              "generation_id",
+              "profile_id",
+              "assignment_id",
+              "course_id",
+            ]
+          },
+          {
+            foreignKeyName: "assignment_instances_operation_fkey"
+            columns: [
+              "operation_id",
+              "generation_id",
+              "profile_id",
+              "assignment_id",
+              "course_id",
+              "operation_kind",
+            ]
+            isOneToOne: false
+            referencedRelation: "assignment_generation_operations"
+            referencedColumns: [
+              "operation_id",
+              "generation_id",
+              "profile_id",
+              "assignment_id",
+              "course_id",
+              "operation_kind",
+            ]
+          },
+          {
+            foreignKeyName: "assignment_instances_worker_host_id_fkey"
+            columns: ["worker_host_id"]
+            isOneToOne: false
+            referencedRelation: "worker_hosts"
+            referencedColumns: ["worker_host_id"]
           },
         ]
       }
@@ -1611,277 +1888,6 @@ export type Database = {
           },
         ]
       }
-      assignment_vm_capacity: {
-        Row: {
-          capacity_key: boolean
-          global_resource_limit: number
-          max_absolute_lifetime_seconds: number
-          max_concurrent_provisioning: number
-          max_lifetime_seconds: number
-          provisioning_timeout_seconds: number
-          updated_at: string
-        }
-        Insert: {
-          capacity_key?: boolean
-          global_resource_limit?: number
-          max_absolute_lifetime_seconds?: number
-          max_concurrent_provisioning?: number
-          max_lifetime_seconds?: number
-          provisioning_timeout_seconds?: number
-          updated_at?: string
-        }
-        Update: {
-          capacity_key?: boolean
-          global_resource_limit?: number
-          max_absolute_lifetime_seconds?: number
-          max_concurrent_provisioning?: number
-          max_lifetime_seconds?: number
-          provisioning_timeout_seconds?: number
-          updated_at?: string
-        }
-        Relationships: []
-      }
-      assignment_vm_control_operations: {
-        Row: {
-          assignment_id: string
-          attempt_count: number
-          cancelled_at: string | null
-          claimed_at: string | null
-          completed_at: string | null
-          control_kind: Database["private"]["Enums"]["assignment_vm_control_kind"]
-          control_operation_id: string
-          course_id: string
-          generation_id: string
-          instance_id: string
-          instance_incarnation: string
-          lease_expires_at: string | null
-          lease_token: string | null
-          process_generation: string | null
-          profile_id: string
-          request_idempotency_key: string
-          requested_at: string
-          status: Database["private"]["Enums"]["assignment_vm_control_status"]
-          successor_generation_id: string | null
-          terminal_reason: string | null
-          updated_at: string
-          worker_host_id: string | null
-        }
-        Insert: {
-          assignment_id: string
-          attempt_count?: number
-          cancelled_at?: string | null
-          claimed_at?: string | null
-          completed_at?: string | null
-          control_kind: Database["private"]["Enums"]["assignment_vm_control_kind"]
-          control_operation_id?: string
-          course_id: string
-          generation_id: string
-          instance_id: string
-          instance_incarnation: string
-          lease_expires_at?: string | null
-          lease_token?: string | null
-          process_generation?: string | null
-          profile_id: string
-          request_idempotency_key: string
-          requested_at?: string
-          status?: Database["private"]["Enums"]["assignment_vm_control_status"]
-          successor_generation_id?: string | null
-          terminal_reason?: string | null
-          updated_at?: string
-          worker_host_id?: string | null
-        }
-        Update: {
-          assignment_id?: string
-          attempt_count?: number
-          cancelled_at?: string | null
-          claimed_at?: string | null
-          completed_at?: string | null
-          control_kind?: Database["private"]["Enums"]["assignment_vm_control_kind"]
-          control_operation_id?: string
-          course_id?: string
-          generation_id?: string
-          instance_id?: string
-          instance_incarnation?: string
-          lease_expires_at?: string | null
-          lease_token?: string | null
-          process_generation?: string | null
-          profile_id?: string
-          request_idempotency_key?: string
-          requested_at?: string
-          status?: Database["private"]["Enums"]["assignment_vm_control_status"]
-          successor_generation_id?: string | null
-          terminal_reason?: string | null
-          updated_at?: string
-          worker_host_id?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "assignment_vm_control_instance_fkey"
-            columns: [
-              "instance_id",
-              "instance_incarnation",
-              "generation_id",
-              "profile_id",
-              "assignment_id",
-              "course_id",
-            ]
-            isOneToOne: false
-            referencedRelation: "assignment_vm_instances"
-            referencedColumns: [
-              "instance_id",
-              "instance_incarnation",
-              "generation_id",
-              "profile_id",
-              "assignment_id",
-              "course_id",
-            ]
-          },
-          {
-            foreignKeyName: "assignment_vm_control_operations_worker_host_id_fkey"
-            columns: ["worker_host_id"]
-            isOneToOne: false
-            referencedRelation: "worker_hosts"
-            referencedColumns: ["worker_host_id"]
-          },
-          {
-            foreignKeyName: "assignment_vm_control_successor_generation_fkey"
-            columns: ["successor_generation_id"]
-            isOneToOne: false
-            referencedRelation: "assignment_generations"
-            referencedColumns: ["generation_id"]
-          },
-        ]
-      }
-      assignment_vm_instances: {
-        Row: {
-          assignment_id: string
-          authorized_at: string
-          connection_host: string | null
-          connection_port: number | null
-          connection_protocol: string | null
-          course_id: string
-          created_at: string
-          expires_at: string
-          failure_reason: string | null
-          generation_id: string
-          instance_id: string
-          instance_incarnation: string
-          operation_id: string
-          operation_kind: Database["private"]["Enums"]["assignment_generation_operation_kind"]
-          process_generation: string
-          profile_id: string
-          provider_instance_ref: string | null
-          provision_lease_token: string
-          provisioning_deadline_at: string
-          ready_at: string | null
-          resource_units: number
-          state: Database["private"]["Enums"]["assignment_vm_instance_state"]
-          stopped_at: string | null
-          updated_at: string
-          worker_host_id: string
-        }
-        Insert: {
-          assignment_id: string
-          authorized_at?: string
-          connection_host?: string | null
-          connection_port?: number | null
-          connection_protocol?: string | null
-          course_id: string
-          created_at?: string
-          expires_at: string
-          failure_reason?: string | null
-          generation_id: string
-          instance_id?: string
-          instance_incarnation?: string
-          operation_id: string
-          operation_kind?: Database["private"]["Enums"]["assignment_generation_operation_kind"]
-          process_generation: string
-          profile_id: string
-          provider_instance_ref?: string | null
-          provision_lease_token: string
-          provisioning_deadline_at: string
-          ready_at?: string | null
-          resource_units?: number
-          state: Database["private"]["Enums"]["assignment_vm_instance_state"]
-          stopped_at?: string | null
-          updated_at?: string
-          worker_host_id: string
-        }
-        Update: {
-          assignment_id?: string
-          authorized_at?: string
-          connection_host?: string | null
-          connection_port?: number | null
-          connection_protocol?: string | null
-          course_id?: string
-          created_at?: string
-          expires_at?: string
-          failure_reason?: string | null
-          generation_id?: string
-          instance_id?: string
-          instance_incarnation?: string
-          operation_id?: string
-          operation_kind?: Database["private"]["Enums"]["assignment_generation_operation_kind"]
-          process_generation?: string
-          profile_id?: string
-          provider_instance_ref?: string | null
-          provision_lease_token?: string
-          provisioning_deadline_at?: string
-          ready_at?: string | null
-          resource_units?: number
-          state?: Database["private"]["Enums"]["assignment_vm_instance_state"]
-          stopped_at?: string | null
-          updated_at?: string
-          worker_host_id?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "assignment_vm_instances_generation_fkey"
-            columns: [
-              "generation_id",
-              "profile_id",
-              "assignment_id",
-              "course_id",
-            ]
-            isOneToOne: false
-            referencedRelation: "assignment_generations"
-            referencedColumns: [
-              "generation_id",
-              "profile_id",
-              "assignment_id",
-              "course_id",
-            ]
-          },
-          {
-            foreignKeyName: "assignment_vm_instances_operation_fkey"
-            columns: [
-              "operation_id",
-              "generation_id",
-              "profile_id",
-              "assignment_id",
-              "course_id",
-              "operation_kind",
-            ]
-            isOneToOne: false
-            referencedRelation: "assignment_generation_operations"
-            referencedColumns: [
-              "operation_id",
-              "generation_id",
-              "profile_id",
-              "assignment_id",
-              "course_id",
-              "operation_kind",
-            ]
-          },
-          {
-            foreignKeyName: "assignment_vm_instances_worker_host_id_fkey"
-            columns: ["worker_host_id"]
-            isOneToOne: false
-            referencedRelation: "worker_hosts"
-            referencedColumns: ["worker_host_id"]
-          },
-        ]
-      }
       assignments: {
         Row: {
           assignment_definition_id: string
@@ -2172,7 +2178,7 @@ export type Database = {
               "course_id",
             ]
             isOneToOne: false
-            referencedRelation: "assignment_vm_instances"
+            referencedRelation: "assignment_instances"
             referencedColumns: [
               "instance_id",
               "instance_incarnation",
@@ -2210,7 +2216,7 @@ export type Database = {
           requested_at: string
           requested_role: Database["private"]["Enums"]["course_membership_role"]
           requester_profile_id: string
-          status: Database["private"]["Enums"]["course_access_request_status"]
+          status: "pending" | "approved" | "rejected" | "cancelled"
         }
         Insert: {
           course_id: string
@@ -2223,7 +2229,7 @@ export type Database = {
           requested_at?: string
           requested_role?: Database["private"]["Enums"]["course_membership_role"]
           requester_profile_id: string
-          status?: Database["private"]["Enums"]["course_access_request_status"]
+          status?: "pending" | "approved" | "rejected" | "cancelled"
         }
         Update: {
           course_id?: string
@@ -2236,7 +2242,7 @@ export type Database = {
           requested_at?: string
           requested_role?: Database["private"]["Enums"]["course_membership_role"]
           requester_profile_id?: string
-          status?: Database["private"]["Enums"]["course_access_request_status"]
+          status?: "pending" | "approved" | "rejected" | "cancelled"
         }
         Relationships: []
       }
@@ -2803,36 +2809,49 @@ export type Database = {
       }
       learner_activity_events: {
         Row: {
-          assignment_id: string
+          assignment_id: string | null
           course_id: string
+          course_membership_event_id: number | null
           created_at: string
           event_id: number
           event_kind: Database["private"]["Enums"]["learner_activity_kind"]
-          generation_id: string
+          generation_id: string | null
           occurred_at: string
           profile_id: string
+          repository_profile_id: string | null
         }
         Insert: {
-          assignment_id: string
+          assignment_id?: string | null
           course_id: string
+          course_membership_event_id?: number | null
           created_at?: string
           event_id?: never
           event_kind: Database["private"]["Enums"]["learner_activity_kind"]
-          generation_id: string
+          generation_id?: string | null
           occurred_at: string
           profile_id: string
+          repository_profile_id?: string | null
         }
         Update: {
-          assignment_id?: string
+          assignment_id?: string | null
           course_id?: string
+          course_membership_event_id?: number | null
           created_at?: string
           event_id?: never
           event_kind?: Database["private"]["Enums"]["learner_activity_kind"]
-          generation_id?: string
+          generation_id?: string | null
           occurred_at?: string
           profile_id?: string
+          repository_profile_id?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "learner_activity_events_course_membership_event_fkey"
+            columns: ["course_membership_event_id", "profile_id", "course_id"]
+            isOneToOne: false
+            referencedRelation: "course_membership_events"
+            referencedColumns: ["id", "profile_id", "course_id"]
+          },
           {
             foreignKeyName: "learner_activity_events_generation_fkey"
             columns: [
@@ -2849,6 +2868,13 @@ export type Database = {
               "assignment_id",
               "course_id",
             ]
+          },
+          {
+            foreignKeyName: "learner_activity_events_repository_fkey"
+            columns: ["course_id", "repository_profile_id"]
+            isOneToOne: false
+            referencedRelation: "course_repository_provisioning"
+            referencedColumns: ["course_id", "profile_id"]
           },
         ]
       }
@@ -3203,13 +3229,36 @@ export type Database = {
         Args: { p_course_definition_release_id: string }
         Returns: number
       }
-      assignment_generation_vm_prerequisites_complete: {
+      assignment_download_object_name: {
+        Args: {
+          p_generation_id: string
+          p_object_digest: string
+          p_output_key: string
+        }
+        Returns: string
+      }
+      assignment_generation_instance_prerequisites_complete: {
         Args: { p_generation_id: string }
         Returns: boolean
       }
       assignment_hmac_digest: {
         Args: { p_normalized_answer: string; p_pepper_key_id: string }
         Returns: string
+      }
+      assignment_instance_control_result: {
+        Args: { p_control_operation_id: string; p_profile_id: string }
+        Returns: {
+          completed_at: string
+          control_kind: Database["private"]["Enums"]["assignment_instance_control_kind"]
+          control_operation_id: string
+          control_status: Database["private"]["Enums"]["assignment_instance_control_status"]
+          generation_id: string
+          instance_id: string
+          instance_state: Database["private"]["Enums"]["assignment_instance_state"]
+          requested_at: string
+          successor_generation_id: string
+          successor_generation_status: Database["private"]["Enums"]["assignment_generation_status"]
+        }[]
       }
       assignment_progress_status: {
         Args: {
@@ -3314,21 +3363,6 @@ export type Database = {
           isSetofReturn: false
         }
       }
-      assignment_vm_control_result: {
-        Args: { p_control_operation_id: string; p_profile_id: string }
-        Returns: {
-          completed_at: string
-          control_kind: Database["private"]["Enums"]["assignment_vm_control_kind"]
-          control_operation_id: string
-          control_status: Database["private"]["Enums"]["assignment_vm_control_status"]
-          generation_id: string
-          instance_id: string
-          instance_state: Database["private"]["Enums"]["assignment_vm_instance_state"]
-          requested_at: string
-          successor_generation_id: string
-          successor_generation_status: Database["private"]["Enums"]["assignment_generation_status"]
-        }[]
-      }
       backfill_assignment_ingress_policies: {
         Args: { p_after_assignment_id?: string; p_limit?: number }
         Returns: {
@@ -3347,7 +3381,7 @@ export type Database = {
         Args: { p_endpoint_id: string; p_ingress_host_id: string }
         Returns: undefined
       }
-      bind_vm_worker_offering: {
+      bind_instance_worker_offering: {
         Args: { p_course_id: string; p_worker_host_id: string }
         Returns: string
       }
@@ -3364,8 +3398,20 @@ export type Database = {
         }
         Returns: string
       }
+      build_course_repository_name: {
+        Args: { p_offering_key: string; p_user_handle: string }
+        Returns: string
+      }
+      can_download_assignment_object: {
+        Args: { p_bucket_id: string; p_object_name: string }
+        Returns: boolean
+      }
+      can_upload_assignment_download_object: {
+        Args: { p_bucket_id: string; p_object_name: string }
+        Returns: boolean
+      }
       can_view_profile: { Args: { p_profile_id: string }; Returns: boolean }
-      cancel_assignment_vm_generation: {
+      cancel_assignment_instance_generation: {
         Args: { p_generation_id: string; p_reason: string }
         Returns: undefined
       }
@@ -3395,7 +3441,7 @@ export type Database = {
           process_generation: string
         }[]
       }
-      claim_assignment_vm_cleanup: {
+      claim_assignment_instance_cleanup: {
         Args: {
           p_control_operation_id: string
           p_lease_seconds?: number
@@ -3413,7 +3459,7 @@ export type Database = {
           successor_generation_id: string
         }[]
       }
-      claim_assignment_vm_provision: {
+      claim_assignment_instance_provision: {
         Args: {
           p_lease_seconds?: number
           p_operation_id: string
@@ -3535,7 +3581,7 @@ export type Database = {
           slot: string
         }[]
       }
-      complete_assignment_vm_cleanup: {
+      complete_assignment_instance_cleanup: {
         Args: {
           p_control_operation_id: string
           p_instance_id: string
@@ -3552,7 +3598,7 @@ export type Database = {
           successor_generation_id: string
         }[]
       }
-      complete_assignment_vm_provision: {
+      complete_assignment_instance_provision: {
         Args: {
           p_connection_host?: string
           p_connection_port?: number
@@ -3611,13 +3657,24 @@ export type Database = {
         }
         Returns: undefined
       }
-      configure_assignment_vm_capacity: {
+      configure_assignment_instance_capacity: {
         Args: {
           p_global_resource_limit: number
           p_max_absolute_lifetime_seconds: number
           p_max_concurrent_provisioning: number
           p_max_lifetime_seconds: number
           p_provisioning_timeout_seconds: number
+        }
+        Returns: undefined
+      }
+      configure_github_course_definition: {
+        Args: {
+          p_course_definition_key: string
+          p_external_group_handle: string
+          p_external_group_id: string
+          p_invitation_email_domain?: string
+          p_repository_template_name: string
+          p_repository_template_owner: string
         }
         Returns: undefined
       }
@@ -3657,7 +3714,7 @@ export type Database = {
         }
         Returns: string
       }
-      emit_assignment_vm_cleanup: {
+      emit_assignment_instance_cleanup: {
         Args: { p_control_operation_id: string; p_delay_seconds?: number }
         Returns: undefined
       }
@@ -3684,7 +3741,7 @@ export type Database = {
         Args: { p_course_id: string; p_profile_id: string }
         Returns: boolean
       }
-      ensure_assignment_vm_cleanup: {
+      ensure_assignment_instance_cleanup: {
         Args: { p_delay_seconds?: number; p_instance_id: string }
         Returns: string
       }
@@ -3709,7 +3766,7 @@ export type Database = {
           operation_status: string
         }[]
       }
-      fail_assignment_vm_provision: {
+      fail_assignment_instance_provision: {
         Args: {
           p_instance_id: string
           p_instance_incarnation: string
@@ -3959,8 +4016,10 @@ export type Database = {
       }
       register_assignment_generation_output: {
         Args: {
+          p_download_name?: string
           p_instruction_data?: Json
           p_lease_token: string
+          p_media_type?: string
           p_object_digest?: string
           p_object_ref?: string
           p_operation_id: string
@@ -4081,7 +4140,7 @@ export type Database = {
         }
         Returns: string
       }
-      renew_assignment_vm_cleanup: {
+      renew_assignment_instance_cleanup: {
         Args: {
           p_control_operation_id: string
           p_lease_seconds?: number
@@ -4089,7 +4148,7 @@ export type Database = {
         }
         Returns: string
       }
-      renew_assignment_vm_provision: {
+      renew_assignment_instance_provision: {
         Args: {
           p_lease_seconds?: number
           p_operation_id: string
@@ -4261,14 +4320,14 @@ export type Database = {
     }
     Enums: {
       assignment_availability: "draft" | "enabled" | "disabled"
-      assignment_backend: "static" | "artifact" | "vm"
+      assignment_backend: "static" | "artifact" | "instance"
       assignment_completion_source:
         | "bookmark"
         | "verification"
         | "manual_review"
       assignment_generation_operation_kind:
         | "build_assignment_artifact"
-        | "provision_vm"
+        | "provision_instance"
       assignment_generation_operation_status:
         | "queued"
         | "claimed"
@@ -4285,6 +4344,17 @@ export type Database = {
         | "superseded"
       assignment_grading_event_kind: "award" | "revoke" | "restore" | "review"
       assignment_grading_mode: "automatic" | "manual"
+      assignment_instance_control_kind: "stop" | "restart"
+      assignment_instance_control_status:
+        | "queued"
+        | "claimed"
+        | "completed"
+        | "cancelled"
+      assignment_instance_state:
+        | "provisioning"
+        | "ready"
+        | "cleanup_pending"
+        | "stopped"
       assignment_normalizer: "exact-v1" | "trim-v1"
       assignment_progress_source: "verification" | "manual_review"
       assignment_progress_status: "not_started" | "in_progress" | "completed"
@@ -4298,17 +4368,6 @@ export type Database = {
       assignment_verifier_algorithm: "hmac-sha256-v1"
       assignment_verifier_kind: "shared" | "generated"
       assignment_verifier_pepper_status: "active" | "retired"
-      assignment_vm_control_kind: "stop" | "restart"
-      assignment_vm_control_status:
-        | "queued"
-        | "claimed"
-        | "completed"
-        | "cancelled"
-      assignment_vm_instance_state:
-        | "provisioning"
-        | "ready"
-        | "cleanup_pending"
-        | "stopped"
       challenge_ingress_session_state:
         | "reserved"
         | "active"
@@ -4319,12 +4378,6 @@ export type Database = {
         | "not_preauthorized"
         | "unverified"
       course_access_decision_source: "owner" | "allowlist"
-      course_access_request_status:
-        | "pending"
-        | "approved"
-        | "rejected"
-        | "cancelled"
-      course_enrollment_mode: "approval_required" | "allowlist_auto" | "closed"
       course_membership_event_kind: "created" | "transitioned"
       course_membership_role: "owner" | "instructor" | "learner"
       course_membership_status: "active" | "suspended" | "revoked"
@@ -4346,7 +4399,11 @@ export type Database = {
         | "blocked"
       ingress_host_status: "active" | "draining" | "disabled"
       ingress_transport_kind: "local_unix" | "remote_mtls"
-      learner_activity_kind: "artifact_ready" | "vm_ready"
+      learner_activity_kind:
+        | "artifact_ready"
+        | "instance_ready"
+        | "repository_ready"
+        | "course_access_granted"
       profile_identifier_kind:
         | "email"
         | "external_user_id"
@@ -4359,7 +4416,7 @@ export type Database = {
         | "ready"
         | "blocked"
       worker_host_status: "active" | "draining" | "disabled"
-      worker_kind: "artifact_builder" | "vm_worker"
+      worker_kind: "artifact_builder" | "instance_worker"
     }
     CompositeTypes: {
       assignment_subpart_input: {
@@ -4367,7 +4424,11 @@ export type Database = {
         subpart_type:
           | Database["private"]["Enums"]["assignment_subpart_type"]
           | null
+        weight: unknown
         is_required: boolean | null
+        grading_mode:
+          | Database["private"]["Enums"]["assignment_grading_mode"]
+          | null
         normalizer: Database["private"]["Enums"]["assignment_normalizer"] | null
         verifier_kind:
           | Database["private"]["Enums"]["assignment_verifier_kind"]
@@ -4375,10 +4436,6 @@ export type Database = {
         max_answer_bytes: unknown
         shared_answer: string | null
         pepper_id: string | null
-        grading_mode:
-          | Database["private"]["Enums"]["assignment_grading_mode"]
-          | null
-        weight: unknown
       }
       exact_fraction_input: {
         numerator: unknown
@@ -4513,7 +4570,7 @@ export const Constants = {
   private: {
     Enums: {
       assignment_availability: ["draft", "enabled", "disabled"],
-      assignment_backend: ["static", "artifact", "vm"],
+      assignment_backend: ["static", "artifact", "instance"],
       assignment_completion_source: [
         "bookmark",
         "verification",
@@ -4521,7 +4578,7 @@ export const Constants = {
       ],
       assignment_generation_operation_kind: [
         "build_assignment_artifact",
-        "provision_vm",
+        "provision_instance",
       ],
       assignment_generation_operation_status: [
         "queued",
@@ -4541,6 +4598,19 @@ export const Constants = {
       ],
       assignment_grading_event_kind: ["award", "revoke", "restore", "review"],
       assignment_grading_mode: ["automatic", "manual"],
+      assignment_instance_control_kind: ["stop", "restart"],
+      assignment_instance_control_status: [
+        "queued",
+        "claimed",
+        "completed",
+        "cancelled",
+      ],
+      assignment_instance_state: [
+        "provisioning",
+        "ready",
+        "cleanup_pending",
+        "stopped",
+      ],
       assignment_normalizer: ["exact-v1", "trim-v1"],
       assignment_progress_source: ["verification", "manual_review"],
       assignment_progress_status: ["not_started", "in_progress", "completed"],
@@ -4555,19 +4625,6 @@ export const Constants = {
       assignment_verifier_algorithm: ["hmac-sha256-v1"],
       assignment_verifier_kind: ["shared", "generated"],
       assignment_verifier_pepper_status: ["active", "retired"],
-      assignment_vm_control_kind: ["stop", "restart"],
-      assignment_vm_control_status: [
-        "queued",
-        "claimed",
-        "completed",
-        "cancelled",
-      ],
-      assignment_vm_instance_state: [
-        "provisioning",
-        "ready",
-        "cleanup_pending",
-        "stopped",
-      ],
       challenge_ingress_session_state: [
         "reserved",
         "active",
@@ -4580,13 +4637,6 @@ export const Constants = {
         "unverified",
       ],
       course_access_decision_source: ["owner", "allowlist"],
-      course_access_request_status: [
-        "pending",
-        "approved",
-        "rejected",
-        "cancelled",
-      ],
-      course_enrollment_mode: ["approval_required", "allowlist_auto", "closed"],
       course_membership_event_kind: ["created", "transitioned"],
       course_membership_role: ["owner", "instructor", "learner"],
       course_membership_status: ["active", "suspended", "revoked"],
@@ -4610,7 +4660,12 @@ export const Constants = {
       ],
       ingress_host_status: ["active", "draining", "disabled"],
       ingress_transport_kind: ["local_unix", "remote_mtls"],
-      learner_activity_kind: ["artifact_ready", "vm_ready"],
+      learner_activity_kind: [
+        "artifact_ready",
+        "instance_ready",
+        "repository_ready",
+        "course_access_granted",
+      ],
       profile_identifier_kind: [
         "email",
         "external_user_id",
@@ -4625,7 +4680,7 @@ export const Constants = {
         "blocked",
       ],
       worker_host_status: ["active", "draining", "disabled"],
-      worker_kind: ["artifact_builder", "vm_worker"],
+      worker_kind: ["artifact_builder", "instance_worker"],
     },
   },
 } as const

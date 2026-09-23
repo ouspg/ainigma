@@ -5,6 +5,7 @@ import { defineProgram } from "@optique/core/program";
 
 import packageMetadata from "../package.json" with { type: "json" };
 import { checkCommandParser } from "./commands/check.ts";
+import { bootstrapAssignmentCommandParser } from "./commands/bootstrap-assignment.ts";
 import { dependencyCheckCommandParser, dependencyUpdateCommandParser } from "./commands/deps.ts";
 import { offeringCreateCommandParser } from "./commands/offering.ts";
 import { staticCommands } from "./domain/command.ts";
@@ -22,19 +23,24 @@ const courseParser = command(
     command("test", constant(staticCommands.courseTest), {
       brief: message`Test a course release.`,
     }),
-    command("publish", constant(staticCommands.coursePublish), {
-      brief: message`Publish a course release.`,
+    command("publish-bootstrap-assignment", bootstrapAssignmentCommandParser, {
+      brief: message`Publish one temporary remote-instance assignment for hard-coded remote workers.`,
     }),
   ),
-  { brief: message`Validate, build, diff, test, and publish course releases.` },
+  { brief: message`Validate, build, diff, and test course releases.` },
 );
 
 const offeringParser = command(
   "offering",
-  command("create", offeringCreateCommandParser, {
-    brief: message`Create an offering and its initial owner.`,
-  }),
-  { brief: message`Create operational course offerings.` },
+  or(
+    command("create", offeringCreateCommandParser, {
+      brief: message`Create an offering and its initial owner.`,
+    }),
+    command("archive", constant(staticCommands.offeringArchive), {
+      brief: message`Archive the current offering as an immutable historical snapshot.`,
+    }),
+  ),
+  { brief: message`Create and archive operational course offerings.` },
 );
 
 const parser = or(

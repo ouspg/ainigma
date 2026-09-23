@@ -2,6 +2,8 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { runDependencyCommand } from "./deps/command.ts";
+import { runBootstrapAssignmentCommand } from "./course/command.ts";
+import type { BootstrapAssignmentDatabase } from "./course/bootstrap-assignment.ts";
 import { processExecutor } from "./deps/process.ts";
 import type { AinigmaCommand } from "./domain/command.ts";
 import {
@@ -33,9 +35,12 @@ export type CliRuntime = {
   readonly confirmMajorUpdate?: MajorUpdateConfirmer;
   /** Injected publisher database boundary; resolved from the environment when absent. */
   readonly database?: OfferingDatabase;
+  /** Injected temporary assignment-publication boundary; resolved from the environment when absent. */
+  readonly assignmentDatabase?: BootstrapAssignmentDatabase;
 };
-type Runtime = Required<Omit<CliRuntime, "database">> & {
+type Runtime = Required<Omit<CliRuntime, "database" | "assignmentDatabase">> & {
   readonly database: OfferingDatabase | undefined;
+  readonly assignmentDatabase: BootstrapAssignmentDatabase | undefined;
 };
 
 const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -91,6 +96,7 @@ function runtimeFor(command: AinigmaCommand, runtime: CliRuntime | undefined, io
       logger: runtime.logger ?? silentLogger,
       confirmMajorUpdate: runtime.confirmMajorUpdate ?? confirmMajorUpdate,
       database: runtime.database,
+      assignmentDatabase: runtime.assignmentDatabase,
     };
   }
   const level =
@@ -108,6 +114,7 @@ function runtimeFor(command: AinigmaCommand, runtime: CliRuntime | undefined, io
     logger,
     confirmMajorUpdate,
     database: undefined,
+    assignmentDatabase: undefined,
   };
 }
 
@@ -140,6 +147,13 @@ async function execute(
       database: runtime.database,
     });
   }
+  if (command.kind === "course.publish-bootstrap-assignment") {
+    return runBootstrapAssignmentCommand(command, {
+      io,
+      environment: process.env,
+      database: runtime.assignmentDatabase,
+    });
+  }
   switch (command.kind) {
     case "check": {
       const source = command.input.kind === "file" ? command.input.path : "stdin";
@@ -149,9 +163,11 @@ async function execute(
     case "course.build":
     case "course.diff":
     case "course.test":
-    case "course.publish":
     case "inspect":
       renderLine(io.err, `ainigma ${command.kind}: not implemented yet`);
+      return exitCode.failure;
+    case "offering.archive":
+      renderLine(io.err, "ainigma offering archive: not implemented yet");
       return exitCode.failure;
     default:
       return assertNever(command);

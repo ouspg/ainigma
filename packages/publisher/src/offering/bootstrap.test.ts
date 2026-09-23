@@ -10,6 +10,8 @@ import {
   bootstrapResultColumn,
   bootstrapStatement,
   describeBootstrapFailure,
+  githubConfigurationParameters,
+  githubConfigurationStatement,
 } from "./bootstrap.ts";
 
 /**
@@ -29,27 +31,38 @@ function request(overrides: Partial<OfferingCreateInput> = {}): OfferingCreateRe
     externalUrl: null,
     membershipVerification: "approval_only",
     status: "published",
+    githubCourseDefinitionConfiguration: null,
     ...overrides,
   });
 }
 
 describe("offering bootstrap statement", () => {
-  it("binds every placeholder exactly once", () => {
-    const placeholders = new Set(bootstrapStatement.match(/\$\d+/gu) ?? []);
-    expect([...placeholders].sort()).toEqual([
-      "$1",
-      "$2",
-      "$3",
-      "$4",
-      "$5",
-      "$6",
-      "$7",
-      "$8",
-      "$9",
-    ]);
+  it("rejects an offering key outside its course-definition namespace", () => {
+    expect(() =>
+      request({
+        offeringKey: "autumn-2026",
+        courseDefinitionKey: "software-hardware-security",
+      }),
+    ).toThrow(/software-hardware-security-/u);
   });
 
-  it("calls only the live-content bootstrap and never the release-backed branch", () => {
+  it("binds every placeholder exactly once", () => {
+    const placeholders = new Set(bootstrapStatement.match(/\$\d+/gu) ?? []);
+    expect(
+      [...placeholders].sort((left, right) => Number(left.slice(1)) - Number(right.slice(1))),
+    ).toEqual(["$1", "$2", "$3", "$4", "$5", "$6", "$7", "$8", "$9"]);
+  });
+
+  it("binds the GitHub adapter configuration separately using neutral identifiers", () => {
+    expect(githubConfigurationStatement).toContain("private.configure_github_course_definition");
+    expect(githubConfigurationStatement).toContain("p_external_group_id");
+    expect(githubConfigurationStatement).toContain("p_repository_template_name");
+    expect(new Set(githubConfigurationStatement.match(/\$\d+/gu) ?? [])).toEqual(
+      new Set(["$1", "$2", "$3", "$4", "$5", "$6"]),
+    );
+  });
+
+  it("calls only the rolling bootstrap and never the release-backed branch", () => {
     expect(bootstrapStatement).toContain("private.provision_live_course_offering");
     expect(bootstrapStatement).not.toContain("branch_course_offering");
   });
@@ -92,6 +105,31 @@ describe("offering bootstrap statement", () => {
       "draft",
     ]);
   });
+
+  it("passes one complete GitHub definition configuration", () => {
+    const configured = request({
+      githubCourseDefinitionConfiguration: {
+        externalGroupId: "320458245",
+        externalGroupHandle: "ainigma-test",
+        repositoryTemplateOwner: "ouspg",
+        repositoryTemplateName: "SoftwareHardwareSec-template",
+        invitationEmailDomain: "nicce.dev",
+      },
+    });
+    expect(
+      githubConfigurationParameters(
+        configured.courseDefinitionKey,
+        configured.githubCourseDefinitionConfiguration!,
+      ),
+    ).toEqual([
+      "test-course-a",
+      "320458245",
+      "ainigma-test",
+      "ouspg",
+      "SoftwareHardwareSec-template",
+      "nicce.dev",
+    ]);
+  });
 });
 
 describe("offering bootstrap failures", () => {
@@ -114,6 +152,15 @@ describe("offering bootstrap failures", () => {
     });
     expect(failure.code).toBe("offering.owner.conflict");
     expect(failure.message).toContain("never reassigned silently");
+  });
+
+  it("explains that offering creation cannot retarget an external provider", () => {
+    const failure = describeBootstrapFailure({
+      code: "PT409",
+      message: "course_definition_external_configuration_conflict",
+    });
+    expect(failure.code).toBe("offering.external.configuration_conflict");
+    expect(failure.message).toContain("never retargets");
   });
 
   it("separates an unreachable database from a rejected statement", () => {

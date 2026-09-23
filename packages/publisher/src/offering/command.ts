@@ -33,17 +33,17 @@ const exitCodeByFailureCode = {
   "offering.owner.unknown": exitCode.failure,
   "offering.definition.unknown": exitCode.failure,
   "offering.key.conflict": exitCode.failure,
-  "offering.release.bound": exitCode.failure,
   "offering.owner.missing": exitCode.failure,
   "offering.owner.conflict": exitCode.failure,
+  "offering.external.configuration_conflict": exitCode.failure,
 } as const satisfies Record<OfferingFailureCode, number>;
 
 /**
  * Reports only state the idempotent database contract guarantees. On a retry,
  * mutable fields such as code, status, and dates remain as previously stored;
  * echoing newly requested values would falsely claim that they were applied.
- * `course_definition_release_id` is guaranteed to be null because a release-bound
- * offering is rejected by the bootstrap function.
+ * The release pointer is omitted because a replay may resolve an offering that
+ * has advanced since its initial registration.
  */
 export function offeringBootstrapReport(
   outcome: OfferingBootstrapOutcome,
@@ -53,7 +53,6 @@ export function offeringBootstrapReport(
   return {
     offering_key: request.offeringKey,
     course_definition_key: request.courseDefinitionKey,
-    course_definition_release_id: null,
     course_id: outcome.courseId,
   };
 }
@@ -88,7 +87,7 @@ export async function runOfferingCommand(
   renderLine(io.out, JSON.stringify(offeringBootstrapReport(outcome.value, command), null, 2));
   renderLine(
     io.err,
-    `Re-running this command is a no-op. Enrollment mode remains approval_required until you set it: ainigma-offering mode set --offering ${command.request.offeringKey} --mode <approval_required|allowlist_auto|closed>`,
+    `Re-running this command is a no-op. Enrollment mode remains approval_required until you set it: ainigma-course-admin mode set --offering ${command.request.offeringKey} --mode <approval_required|allowlist_auto|closed>`,
   );
   return exitCode.success;
 }

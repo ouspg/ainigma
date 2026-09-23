@@ -10,12 +10,17 @@ import {
   courseOfferingKeySchema,
 } from "../domain/course-identifiers.ts";
 import {
+  externalGroupHandleSchema,
+  githubExternalGroupIdSchema,
+  invitationEmailDomainSchema,
   membershipVerificationSchema,
   offeringCodeSchema,
   offeringCreateRequestSchema,
   offeringCreateStatusSchema,
   offeringExternalUrlSchema,
   offeringTimestampSchema,
+  repositoryTemplateNameSchema,
+  repositoryTemplateOwnerSchema,
   validateOfferingTimeWindow,
   type OfferingCreateCommand,
 } from "../domain/offering-create.ts";
@@ -27,7 +32,9 @@ export const offeringCreateCommandParser = map(
     offeringKey: option(
       "--offering",
       zod(courseOfferingKeySchema, { metavar: "KEY", placeholder: "security-fundamentals-2026" }),
-      { description: message`Offering key for the new operational course space.` },
+      {
+        description: message`Definition-prefixed offering key for the new operational course space.`,
+      },
     ),
     courseDefinitionKey: option(
       "--definition",
@@ -99,12 +106,75 @@ export const offeringCreateCommandParser = map(
         { description: message`External course page linked from the offering.` },
       ),
     ),
+    githubOrganizationId: optional(
+      option(
+        "--github-organization-id",
+        zod(githubExternalGroupIdSchema, { metavar: "ID", placeholder: "320458245" }),
+        {
+          description: message`Stable numeric id of the GitHub organization used for course access.`,
+        },
+      ),
+    ),
+    githubOrganizationHandle: optional(
+      option(
+        "--github-organization",
+        zod(externalGroupHandleSchema, { metavar: "LOGIN", placeholder: "ainigma-test" }),
+        { description: message`GitHub organization login used for course access.` },
+      ),
+    ),
+    githubTemplateOwner: optional(
+      option(
+        "--github-template-owner",
+        zod(repositoryTemplateOwnerSchema, { metavar: "OWNER", placeholder: "ouspg" }),
+        { description: message`Owner of the public GitHub repository template.` },
+      ),
+    ),
+    githubTemplateRepository: optional(
+      option(
+        "--github-template-repository",
+        zod(repositoryTemplateNameSchema, {
+          metavar: "REPOSITORY",
+          placeholder: "SoftwareHardwareSec-template",
+        }),
+        { description: message`Name of the public GitHub repository template.` },
+      ),
+    ),
+    githubEmailDomain: optional(
+      option(
+        "--github-email-domain",
+        zod(invitationEmailDomainSchema, { metavar: "DOMAIN", placeholder: "nicce.dev" }),
+        {
+          description: message`Optional email domain allowed for explicit GitHub email invitations.`,
+        },
+      ),
+    ),
   }),
   (values): OfferingCreateCommand => {
     // Optique's Standard Schema adapter currently preserves the runtime check
     // but widens branded string outputs. Reparse once before the value enters
     // the domain so invalid branches retain the canonical offering-key brand.
     const offeringKey = courseOfferingKeySchema.parse(values.offeringKey);
+    const githubRequiredValues = [
+      values.githubOrganizationId,
+      values.githubOrganizationHandle,
+      values.githubTemplateOwner,
+      values.githubTemplateRepository,
+    ];
+    const githubRequiredCount = githubRequiredValues.filter((value) => value !== undefined).length;
+    if (
+      (githubRequiredCount > 0 && githubRequiredCount < githubRequiredValues.length) ||
+      (values.githubEmailDomain !== undefined && githubRequiredCount === 0)
+    ) {
+      return {
+        kind: "offering.create.invalid",
+        offeringKey,
+        failure: {
+          code: "offering.request.invalid",
+          message:
+            "--github-organization-id, --github-organization, --github-template-owner, and --github-template-repository must be provided together.",
+        },
+      };
+    }
     const request = offeringCreateRequestSchema.safeParse({
       offeringKey,
       courseDefinitionKey: values.courseDefinitionKey,
@@ -115,9 +185,19 @@ export const offeringCreateCommandParser = map(
       externalUrl: values.externalUrl ?? null,
       membershipVerification: values.membershipVerification ?? "approval_only",
       status: values.status ?? "published",
+      githubCourseDefinitionConfiguration:
+        githubRequiredCount === 0
+          ? null
+          : {
+              externalGroupId: values.githubOrganizationId,
+              externalGroupHandle: values.githubOrganizationHandle,
+              repositoryTemplateOwner: values.githubTemplateOwner,
+              repositoryTemplateName: values.githubTemplateRepository,
+              invitationEmailDomain: values.githubEmailDomain ?? null,
+            },
     });
-    // The grammar validates every field individually, so this is defensive; the
-    // cross-field window rule below is the reachable rejection.
+    // The grammar validates fields individually; the request schema owns
+    // cross-field invariants such as the offering's definition namespace.
     if (!request.success) {
       return {
         kind: "offering.create.invalid",

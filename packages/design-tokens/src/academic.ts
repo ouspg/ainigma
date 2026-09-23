@@ -32,11 +32,8 @@ export const academicTypography = {
     fallbacks: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
   },
   heading: {
-    // family: "ui-serif",
-    // fallbacks: 'Charter, Georgia, Cambria, "Times New Roman", serif',
-    family: "et-book",
-    fallbacks:
-      'Palatino, "Palatino Linotype", "Book Antiqua", "URW Palladio L", serif',
+    family: "IBM Plex Serif",
+    fallbacks: 'Georgia, Cambria, "Times New Roman", serif',
   },
   code: {
     family: "SF Mono",

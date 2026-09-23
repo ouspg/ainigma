@@ -5,6 +5,7 @@ import {
   authUserIdSchema,
   courseDefinitionKeySchema,
   courseOfferingKeySchema,
+  type CourseDefinitionKey,
   type CourseOfferingKey,
 } from "./course-identifiers.ts";
 import { err, ok, type Result } from "./result.ts";
@@ -66,6 +67,56 @@ export const membershipVerificationSchema = z.enum([
 
 export type MembershipVerification = z.output<typeof membershipVerificationSchema>;
 
+export const githubExternalGroupIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[1-9][0-9]*$/, {
+    message: "GitHub organization id must be a positive integer.",
+  });
+
+export const externalGroupHandleSchema = z.string().trim().min(1).max(255).regex(/^\S+$/, {
+  message: "External group handles must not contain whitespace.",
+});
+
+export const repositoryTemplateOwnerSchema = z.string().trim().min(1).max(255).regex(/^\S+$/, {
+  message: "Repository template owners must not contain whitespace.",
+});
+
+export const repositoryTemplateNameSchema = z.string().trim().min(1).max(100).regex(/^\S+$/, {
+  message: "Repository template names must not contain whitespace.",
+});
+
+export const invitationEmailDomainSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/, {
+    message: "Invitation email domain is invalid.",
+  });
+
+export const githubCourseDefinitionConfigurationSchema = z
+  .strictObject({
+    externalGroupId: githubExternalGroupIdSchema,
+    externalGroupHandle: externalGroupHandleSchema,
+    repositoryTemplateOwner: repositoryTemplateOwnerSchema,
+    repositoryTemplateName: repositoryTemplateNameSchema,
+    invitationEmailDomain: invitationEmailDomainSchema.nullable(),
+  })
+  .readonly();
+
+export type GithubCourseDefinitionConfiguration = z.output<
+  typeof githubCourseDefinitionConfigurationSchema
+>;
+
+function isOfferingKeyForDefinition(
+  offeringKey: CourseOfferingKey,
+  courseDefinitionKey: CourseDefinitionKey,
+): boolean {
+  const prefix = `${courseDefinitionKey}-`;
+  if (!offeringKey.startsWith(prefix)) return false;
+  return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(offeringKey.slice(prefix.length));
+}
+
 /**
  * The closed request contract. Unknown fields are errors because every field
  * here maps to an explicit database parameter, and the parsed output is the
@@ -82,6 +133,15 @@ export const offeringCreateRequestSchema = z
     externalUrl: offeringExternalUrlSchema.nullable(),
     membershipVerification: membershipVerificationSchema,
     status: offeringCreateStatusSchema,
+    githubCourseDefinitionConfiguration: githubCourseDefinitionConfigurationSchema.nullable(),
+  })
+  .superRefine((request, context) => {
+    if (isOfferingKeyForDefinition(request.offeringKey, request.courseDefinitionKey)) return;
+    context.addIssue({
+      code: "custom",
+      message: `Offering key must start with "${request.courseDefinitionKey}-" and end with a non-empty lowercase instance key.`,
+      path: ["offeringKey"],
+    });
   })
   .readonly();
 

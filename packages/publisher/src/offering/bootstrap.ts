@@ -7,6 +7,7 @@ import type {
   CourseOfferingKey,
 } from "../domain/course-identifiers.ts";
 import type {
+  GithubCourseDefinitionConfiguration,
   MembershipVerification,
   OfferingCode,
   OfferingCreateRequest,
@@ -18,6 +19,9 @@ import type {
 type ProvisionLiveCourseOffering =
   PrivateDatabase["private"]["Functions"]["provision_live_course_offering"];
 type ProvisionLiveCourseOfferingArgs = ProvisionLiveCourseOffering["Args"];
+type ConfigureGithubCourseDefinition =
+  PrivateDatabase["private"]["Functions"]["configure_github_course_definition"];
+type ConfigureGithubCourseDefinitionArgs = ConfigureGithubCourseDefinition["Args"];
 
 /**
  * A complete map makes renamed, added, or removed generated RPC arguments a
@@ -35,6 +39,15 @@ const bootstrapParameterPosition = {
   p_status: 9,
 } as const satisfies Readonly<Record<keyof ProvisionLiveCourseOfferingArgs, number>>;
 
+const githubConfigurationParameterPosition = {
+  p_course_definition_key: 1,
+  p_external_group_id: 2,
+  p_external_group_handle: 3,
+  p_repository_template_owner: 4,
+  p_repository_template_name: 5,
+  p_invitation_email_domain: 6,
+} as const satisfies Readonly<Record<keyof ConfigureGithubCourseDefinitionArgs, number>>;
+
 /**
  * The single column {@link bootstrapStatement} returns. Shared so the statement
  * and the row parser cannot disagree about the name.
@@ -42,14 +55,13 @@ const bootstrapParameterPosition = {
 export const bootstrapResultColumn = "course_id";
 
 /**
- * `private.provision_live_course_offering` is the entire bootstrap contract:
- * it resolves the Auth user to a profile, creates the offering plus its initial
- * owner membership and audit event in one statement, and serializes retries on
- * the offering key so re-running is a no-op rather than a duplicate.
+ * `private.provision_live_course_offering` resolves the Auth user to a profile,
+ * creates the rolling offering plus its initial owner membership and audit
+ * event, and serializes retries so re-running is a no-op rather than a duplicate.
  *
- * It deliberately leaves `course_definition_release_id` NULL, so the offering
- * follows the deployed course content until a compiler release is published for
- * its definition.
+ * A new offering deliberately starts without a synthetic release. Once a real
+ * compiler release is published, the same offering advances while this retry-safe
+ * registration call continues to resolve it.
  */
 export const bootstrapStatement = `select private.provision_live_course_offering(
   p_offering_key => $${bootstrapParameterPosition.p_offering_key}::text,
@@ -62,6 +74,19 @@ export const bootstrapStatement = `select private.provision_live_course_offering
   p_membership_verification => $${bootstrapParameterPosition.p_membership_verification}::private.course_membership_verification,
   p_status => $${bootstrapParameterPosition.p_status}::private.course_offering_status
 ) as ${bootstrapResultColumn}`;
+
+/**
+ * GitHub is explicit at the adapter boundary, while the persisted arguments use
+ * the same provider-neutral identifiers consumed by the external-access worker.
+ */
+export const githubConfigurationStatement = `select private.configure_github_course_definition(
+  p_course_definition_key => $${githubConfigurationParameterPosition.p_course_definition_key}::text,
+  p_external_group_id => $${githubConfigurationParameterPosition.p_external_group_id}::text,
+  p_external_group_handle => $${githubConfigurationParameterPosition.p_external_group_handle}::text,
+  p_repository_template_owner => $${githubConfigurationParameterPosition.p_repository_template_owner}::text,
+  p_repository_template_name => $${githubConfigurationParameterPosition.p_repository_template_name}::text,
+  p_invitation_email_domain => $${githubConfigurationParameterPosition.p_invitation_email_domain}::text
+)`;
 
 /** Generated return contract before the UUID is validated and branded. */
 export type OfferingBootstrapRow = Readonly<{
@@ -95,6 +120,29 @@ export function bootstrapParameters(request: OfferingCreateRequest): OfferingBoo
   ];
 }
 
+export type GithubConfigurationParameters = readonly [
+  CourseDefinitionKey,
+  string,
+  string,
+  string,
+  string,
+  string | null,
+];
+
+export function githubConfigurationParameters(
+  courseDefinitionKey: CourseDefinitionKey,
+  configuration: GithubCourseDefinitionConfiguration,
+): GithubConfigurationParameters {
+  return [
+    courseDefinitionKey,
+    configuration.externalGroupId,
+    configuration.externalGroupHandle,
+    configuration.repositoryTemplateOwner,
+    configuration.repositoryTemplateName,
+    configuration.invitationEmailDomain,
+  ];
+}
+
 export type OfferingBootstrapOutcome = Readonly<{
   readonly courseId: CourseOfferingId;
 }>;
@@ -112,9 +160,9 @@ export type OfferingBootstrapFailureCode =
   | "offering.owner.unknown"
   | "offering.definition.unknown"
   | "offering.key.conflict"
-  | "offering.release.bound"
   | "offering.owner.missing"
-  | "offering.owner.conflict";
+  | "offering.owner.conflict"
+  | "offering.external.configuration_conflict";
 
 export type OfferingBootstrapFailure = Readonly<{
   readonly code: OfferingBootstrapFailureCode;
@@ -123,6 +171,13 @@ export type OfferingBootstrapFailure = Readonly<{
 
 /** The SQLSTATE and message token each database rejection is translated from. */
 const bootstrapRejections = [
+  {
+    sqlState: "PT409",
+    token: "course_definition_external_configuration_conflict",
+    code: "offering.external.configuration_conflict",
+    message:
+      "That course definition already has different external-provider configuration. Offering creation never retargets it.",
+  },
   {
     sqlState: "P0002",
     token: "auth_user_not_found",
@@ -143,13 +198,6 @@ const bootstrapRejections = [
     code: "offering.key.conflict",
     message:
       "That offering key already exists for a different course definition. Offering keys are immutable.",
-  },
-  {
-    sqlState: "PT409",
-    token: "course_offering_release_bound",
-    code: "offering.release.bound",
-    message:
-      "That offering already exists and is bound to a compiler release, so it cannot be re-provisioned as live content.",
   },
   {
     sqlState: "PT409",
@@ -191,7 +239,7 @@ export function describeBootstrapFailure(error: {
     return {
       code: "offering.database.denied",
       message:
-        "The connection role may not execute private.provision_live_course_offering. Connect with a role that inherits ainigma_publisher.",
+        "The connection role may not register course offerings. Connect with a role that inherits ainigma_publisher.",
     };
   }
   for (const rejection of bootstrapRejections) {

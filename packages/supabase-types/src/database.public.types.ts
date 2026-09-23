@@ -64,7 +64,7 @@ export type Database = {
           course_definition_release_id: string | null
           created_at: string
           ends_at: string | null
-          enrollment_mode: "approval_required" | "allowlist_auto" | "closed"
+          enrollment_mode: Database["public"]["Enums"]["course_enrollment_mode"]
           external_url: string | null
           id: string
           membership_verification: "external_membership" | "approval_only"
@@ -79,7 +79,7 @@ export type Database = {
           course_definition_release_id?: string | null
           created_at?: string
           ends_at?: string | null
-          enrollment_mode?: "approval_required" | "allowlist_auto" | "closed"
+          enrollment_mode?: Database["public"]["Enums"]["course_enrollment_mode"]
           external_url?: string | null
           id?: string
           membership_verification?: "external_membership" | "approval_only"
@@ -94,7 +94,7 @@ export type Database = {
           course_definition_release_id?: string | null
           created_at?: string
           ends_at?: string | null
-          enrollment_mode?: "approval_required" | "allowlist_auto" | "closed"
+          enrollment_mode?: Database["public"]["Enums"]["course_enrollment_mode"]
           external_url?: string | null
           id?: string
           membership_verification?: "external_membership" | "approval_only"
@@ -206,13 +206,25 @@ export type Database = {
             | "submitted_for_review"
         }[]
       }
+      get_my_assignment_download: {
+        Args: { p_assignment_id: string; p_output_id: string }
+        Returns: {
+          download_name: string
+          media_type: string
+          object_digest: string
+          object_ref: string
+          output_id: string
+          output_key: string
+          size_bytes: number
+        }[]
+      }
       get_my_assignment_generation: {
         Args: { p_assignment_id: string }
         Returns: {
           assignment_id: string
           assignment_key: string
           current_assignment_version: string
-          current_backend: "static" | "artifact" | "vm"
+          current_backend: "static" | "artifact" | "instance"
           current_generation_id: string
           current_status:
             | "pending"
@@ -222,7 +234,7 @@ export type Database = {
             | "superseded"
           generation_locked: boolean
           pending_assignment_version: string
-          pending_backend: "static" | "artifact" | "vm"
+          pending_backend: "static" | "artifact" | "instance"
           pending_generation_id: string
           pending_status:
             | "pending"
@@ -254,7 +266,10 @@ export type Database = {
       get_my_assignment_outputs: {
         Args: { p_assignment_id: string }
         Returns: {
+          download_name: string
+          generation_id: string
           instruction_data: Json
+          media_type: string
           object_digest: string
           output_id: string
           output_key: string
@@ -328,6 +343,21 @@ export type Database = {
             | "submitted_for_review"
         }[]
       }
+      get_my_assignment_workspace_status: {
+        Args: { p_assignment_id: string }
+        Returns: {
+          assignment_id: string
+          assignment_key: string
+          assignment_version: string
+          failure_code: string
+          generation_id: string
+          has_instance: boolean
+          instance_id: string
+          requested_at: string
+          support_reference: string
+          workspace_state: Database["public"]["Enums"]["assignment_workspace_state"]
+        }[]
+      }
       get_my_challenge_connection_status: {
         Args: never
         Returns: {
@@ -337,6 +367,11 @@ export type Database = {
           connection_host: string
           connection_port: number
           idle_timeout_seconds: number
+          instance_state:
+            | "provisioning"
+            | "ready"
+            | "cleanup_pending"
+            | "stopped"
           last_outcome: string
           last_outcome_at: string
           max_concurrent_sessions: number
@@ -345,7 +380,6 @@ export type Database = {
           remaining_admissions: number
           retry_at: string
           session_duration_seconds: number
-          vm_state: "provisioning" | "ready" | "cleanup_pending" | "stopped"
         }[]
       }
       get_my_challenge_ticket: {
@@ -392,7 +426,7 @@ export type Database = {
           course_definition_key: string
           course_definition_release_id: string
           ends_at: string
-          enrollment_mode: "approval_required" | "allowlist_auto" | "closed"
+          enrollment_mode: Database["public"]["Enums"]["course_enrollment_mode"]
           external_url: string
           offering_key: string
           starts_at: string
@@ -402,7 +436,7 @@ export type Database = {
         Args: {
           p_authorization_filter?: string
           p_offering_key: string
-          p_status?: "pending" | "approved" | "rejected" | "cancelled"
+          p_status?: Database["public"]["Enums"]["course_access_request_status"]
         }
         Returns: {
           authorization_status:
@@ -423,7 +457,7 @@ export type Database = {
           reason: string
           request_id: string
           requested_at: string
-          status: "pending" | "approved" | "rejected" | "cancelled"
+          status: Database["public"]["Enums"]["course_access_request_status"]
           verified_email: string
         }[]
       }
@@ -513,7 +547,11 @@ export type Database = {
       list_my_activity: {
         Args: { p_before_event_id?: number; p_limit?: number }
         Returns: {
-          activity_kind: "artifact_ready" | "vm_ready"
+          activity_kind:
+            | "artifact_ready"
+            | "instance_ready"
+            | "repository_ready"
+            | "course_access_granted"
           assignment_id: string
           assignment_key: string
           event_id: number
@@ -596,7 +634,7 @@ export type Database = {
           reason: string
           request_id: string
           requested_at: string
-          status: "pending" | "approved" | "rejected" | "cancelled"
+          status: Database["public"]["Enums"]["course_access_request_status"]
         }[]
       }
       list_my_courses: { Args: never; Returns: Json }
@@ -628,7 +666,7 @@ export type Database = {
           assignment_id: string
           assignment_key: string
           assignment_version: string
-          backend: "static" | "artifact" | "vm"
+          backend: "static" | "artifact" | "instance"
           generation_id: string
           ready_at: string
           requested_at: string
@@ -730,10 +768,10 @@ export type Database = {
       }
       set_course_enrollment_mode: {
         Args: {
-          p_enrollment_mode: "approval_required" | "allowlist_auto" | "closed"
+          p_enrollment_mode: Database["public"]["Enums"]["course_enrollment_mode"]
           p_offering_key: string
         }
-        Returns: "approval_required" | "allowlist_auto" | "closed"
+        Returns: Database["public"]["Enums"]["course_enrollment_mode"]
       }
       set_my_assignment_bookmark: {
         Args: {
@@ -786,7 +824,21 @@ export type Database = {
       }
     }
     Enums: {
-      [_ in never]: never
+      assignment_workspace_state:
+        | "not_started"
+        | "building"
+        | "waiting_for_capacity"
+        | "provisioning"
+        | "ready"
+        | "stopping"
+        | "stopped"
+        | "failed"
+      course_access_request_status:
+        | "pending"
+        | "approved"
+        | "rejected"
+        | "cancelled"
+      course_enrollment_mode: "approval_required" | "allowlist_auto" | "closed"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -913,7 +965,25 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      assignment_workspace_state: [
+        "not_started",
+        "building",
+        "waiting_for_capacity",
+        "provisioning",
+        "ready",
+        "stopping",
+        "stopped",
+        "failed",
+      ],
+      course_access_request_status: [
+        "pending",
+        "approved",
+        "rejected",
+        "cancelled",
+      ],
+      course_enrollment_mode: ["approval_required", "allowlist_auto", "closed"],
+    },
   },
 } as const
 

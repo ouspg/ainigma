@@ -9,7 +9,11 @@ import {
 import { err, ok, type Result } from "../domain/result.ts";
 import type { OfferingBootstrapFailure, OfferingBootstrapOutcome } from "./bootstrap.ts";
 import { offeringBootstrapReport, runOfferingCommand } from "./command.ts";
-import { offeringDatabaseUrl, type OfferingDatabase } from "./database.ts";
+import {
+  offeringDatabaseUrl,
+  postgresOfferingDatabase,
+  type OfferingDatabase,
+} from "./database.ts";
 
 function recordingIo() {
   const out: string[] = [];
@@ -31,6 +35,7 @@ const request: OfferingCreateRequest = offeringCreateRequestSchema.parse({
   externalUrl: null,
   membershipVerification: "approval_only",
   status: "published",
+  githubCourseDefinitionConfiguration: null,
 });
 
 const accepted = { kind: "offering.create", request } as const;
@@ -65,7 +70,7 @@ describe("offering create command", () => {
     expect(seen).toEqual([request]);
   });
 
-  it("echoes the resolved offering without claiming a publisher release", async () => {
+  it("echoes the resolved offering without making a claim about its current release", async () => {
     const captured = recordingIo();
     await runOfferingCommand(accepted, {
       io: captured.io,
@@ -76,7 +81,6 @@ describe("offering create command", () => {
     expect(report).toEqual({
       offering_key: "test-course-a-live",
       course_definition_key: "test-course-a",
-      course_definition_release_id: null,
       course_id: courseId,
     });
   });
@@ -90,7 +94,7 @@ describe("offering create command", () => {
     });
     expect(captured.out()).not.toContain("approval_required");
     expect(captured.err()).toContain("approval_required");
-    expect(captured.err()).toContain("ainigma-offering mode set --offering test-course-a-live");
+    expect(captured.err()).toContain("ainigma-course-admin mode set --offering test-course-a-live");
   });
 
   it("reports a rejected request without reaching the database", async () => {
@@ -164,13 +168,82 @@ describe("offering database configuration", () => {
   it("rejects a non-PostgreSQL URL", () => {
     expect(offeringDatabaseUrl({ AINIGMA_DATABASE_URL: "https://example.test" }).ok).toBe(false);
   });
+
+  it("configures the definition and creates the offering in one transaction", async () => {
+    const statements: string[] = [];
+    const configuredRequest = offeringCreateRequestSchema.parse({
+      ...request,
+      githubCourseDefinitionConfiguration: {
+        externalGroupId: "320458245",
+        externalGroupHandle: "ainigma-test",
+        repositoryTemplateOwner: "ouspg",
+        repositoryTemplateName: "SoftwareHardwareSec-template",
+        invitationEmailDomain: "nicce.dev",
+      },
+    });
+    const database = postgresOfferingDatabase("postgres://publisher", () => ({
+      async connect() {},
+      async query<Row>(statement: string) {
+        statements.push(statement);
+        const rows = statement.includes("provision_live_course_offering")
+          ? [{ course_id: courseId }]
+          : [];
+        return { rows: rows as Row[] };
+      },
+      async end() {},
+    }));
+
+    await expect(database(configuredRequest)).resolves.toEqual(ok({ courseId }));
+    expect(statements).toHaveLength(4);
+    expect(statements[0]).toBe("begin");
+    expect(statements[1]).toContain("configure_github_course_definition");
+    expect(statements[2]).toContain("provision_live_course_offering");
+    expect(statements[3]).toBe("commit");
+  });
+
+  it("rolls back without creating an offering when definition configuration fails", async () => {
+    const statements: string[] = [];
+    const configuredRequest = offeringCreateRequestSchema.parse({
+      ...request,
+      githubCourseDefinitionConfiguration: {
+        externalGroupId: "320458245",
+        externalGroupHandle: "ainigma-test",
+        repositoryTemplateOwner: "ouspg",
+        repositoryTemplateName: "SoftwareHardwareSec-template",
+        invitationEmailDomain: null,
+      },
+    });
+    const database = postgresOfferingDatabase("postgres://publisher", () => ({
+      async connect() {},
+      async query<Row>(statement: string) {
+        statements.push(statement);
+        if (statement.includes("configure_github_course_definition")) {
+          throw {
+            code: "PT409",
+            message: "course_definition_external_configuration_conflict",
+          };
+        }
+        return { rows: [] as Row[] };
+      },
+      async end() {},
+    }));
+
+    const outcome = await database(configuredRequest);
+    expect(outcome.ok).toBe(false);
+    expect(outcome.ok ? "" : outcome.error.code).toBe("offering.external.configuration_conflict");
+    expect(statements).toHaveLength(3);
+    expect(statements[0]).toBe("begin");
+    expect(statements[1]).toContain("configure_github_course_definition");
+    expect(statements[2]).toBe("rollback");
+  });
 });
 
 describe("offering bootstrap report", () => {
   it("carries the branded course id through to the report", () => {
-    expect(offeringBootstrapReport({ courseId }, accepted)).toMatchObject({
+    expect(offeringBootstrapReport({ courseId }, accepted)).toEqual({
+      offering_key: "test-course-a-live",
+      course_definition_key: "test-course-a",
       course_id: courseId,
-      course_definition_release_id: null,
     });
   });
 });

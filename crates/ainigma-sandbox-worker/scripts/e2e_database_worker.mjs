@@ -314,7 +314,7 @@ try {
       ))
     );
     select private.publish_course_offering_assignments(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       jsonb_build_array(jsonb_build_object(
         'assignment_key', '${assignmentKey}',
         'group_key', 'e2e-${run}',

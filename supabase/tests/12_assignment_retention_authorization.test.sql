@@ -133,7 +133,7 @@ select extensions.is(
 select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select private.publish_course_offering_assignments(
-  'test-course-a-local',
+  'test-course-a-test-course-a-local',
   jsonb_build_array(jsonb_build_object(
     'assignment_key', 'retention-one',
     'group_key', 'retention-week',

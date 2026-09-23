@@ -113,7 +113,7 @@ select private.publish_course_release_assignments(
   '[{"assignment_key":"ingress-contract","assignment_version":"1.0.0"}]'
 );
 select private.publish_course_offering_assignments(
-  'test-course-a-local',
+  'test-course-a-test-course-a-local',
   '[{"assignment_key":"ingress-contract","group_key":"ingress","submission_deadline":"2099-01-01T00:00:00Z"}]'
 );
 select pg_temp.test_reset_authentication();

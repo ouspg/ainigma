@@ -7,6 +7,7 @@ import { Heading, Text } from "@astryxdesign/core/Text";
 import { BookOpen, Check, ChevronRight, FlaskConical, Wrench } from "lucide-react";
 import { getMessages, type Locale } from "../../lib/i18n";
 import type { AgendaItem, CourseInfo } from "../../lib/learning/types";
+import { buildCourseRouteKey } from "../../lib/learning/identifiers";
 import { localizedPath } from "../../lib/routes";
 
 interface Props {
@@ -31,8 +32,14 @@ function filterAgenda(items: AgendaItem[], filter: AgendaFilter): AgendaItem[] {
 
 export default function DashboardAgenda({ agenda, courses, locale }: Props) {
   const [filter, setFilter] = useState<AgendaFilter>("upcoming");
-  const courseByOfferingKey = useMemo(
-    () => new Map(courses.map((course) => [course.offeringKey, course])),
+  const courseByRouteKey = useMemo(
+    () =>
+      new Map(
+        courses.map((course) => [
+          buildCourseRouteKey(course.courseDefinitionKey, course.offeringKey),
+          course,
+        ]),
+      ),
     [courses],
   );
   const copy = getMessages(locale).dashboard;
@@ -84,7 +91,9 @@ export default function DashboardAgenda({ agenda, courses, locale }: Props) {
         header={<Text className="visually-hidden">{copy.weeklyActivities}</Text>}
       >
         {visibleAgenda.map((item) => {
-          const course = courseByOfferingKey.get(item.offeringKey);
+          const course = courseByRouteKey.get(
+            buildCourseRouteKey(item.courseDefinitionKey, item.offeringKey),
+          );
           const AgendaIcon = agendaIcons[item.type];
           const isCompleted = item.status === "completed";
           return (

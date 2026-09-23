@@ -1,6 +1,6 @@
 import { z } from "astro/zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { CourseOfferingKey } from "../learning/identifiers";
+import type { CourseRouteKey } from "../learning/identifiers";
 import type { Database } from "@ainigma/supabase-types/public";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
 import type { AssignmentProgress } from "./assignment-progress-contract";
@@ -64,7 +64,7 @@ const exactFractionComponentSchema = z.string().regex(/^(0|[1-9]\d*)$/);
 const exactFractionDenominatorSchema = z.string().regex(/^[1-9]\d*$/);
 
 export interface SetAssignmentBookmarkInput {
-  offeringKey: CourseOfferingKey;
+  courseRouteKey: CourseRouteKey;
   assignmentKey: string;
   assignmentVersion: string;
   subpartKey: string;
@@ -164,11 +164,11 @@ function firstRow<T>(rows: T[], description: string): T {
 
 export async function loadAssignmentProgress(
   supabase: SupabaseClient<Database>,
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
   assignmentKey: string,
 ): Promise<AssignmentProgress> {
   const { data, error } = await supabase.rpc("get_my_assignment_progress", {
-    p_offering_key: offeringKey,
+    p_course_route_key: courseRouteKey,
     p_assignment_key: assignmentKey,
   });
   if (error) throwRpcError(error);
@@ -237,7 +237,7 @@ export async function setAssignmentBookmark(
   input: SetAssignmentBookmarkInput,
 ): Promise<AssignmentBookmarkResult> {
   const { data, error } = await supabase.rpc("set_my_assignment_bookmark", {
-    p_offering_key: input.offeringKey,
+    p_course_route_key: input.courseRouteKey,
     p_assignment_key: input.assignmentKey,
     p_assignment_version: input.assignmentVersion,
     p_subpart_key: input.subpartKey,

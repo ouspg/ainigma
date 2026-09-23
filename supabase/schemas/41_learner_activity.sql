@@ -287,6 +287,7 @@ create function public.list_my_activity(
 returns table (
   event_id bigint,
   offering_key text,
+  course_definition_key text,
   assignment_id uuid,
   assignment_key text,
   activity_kind private.learner_activity_kind,
@@ -313,6 +314,7 @@ begin
   select
     activity.event_id,
     course.offering_key,
+    course.course_definition_key,
     activity.assignment_id,
     generation.assignment_key::text,
     activity.event_kind,

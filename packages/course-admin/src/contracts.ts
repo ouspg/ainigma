@@ -7,6 +7,8 @@ type GeneratedAccessRequest = PublicFunctions["list_course_access_requests"]["Re
 type GeneratedAllowlistIdentifierKind =
   Database["public"]["Enums"]["course_roster_identifier_kind"];
 
+export const courseDefinitionKeySchema = z.string().regex(/^[a-z][a-z0-9-]{2,63}$/);
+export const courseRouteKeySchema = z.string().regex(/^[a-z][a-z0-9-]{6,192}$/);
 export const offeringKeySchema = z.string().regex(/^[a-z][a-z0-9-]{2,127}$/);
 export const requestIdSchema = z.string().uuid();
 export const identifierValueSchema = z.string().trim().min(1).max(512);

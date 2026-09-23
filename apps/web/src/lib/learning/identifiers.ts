@@ -18,12 +18,12 @@ declare const courseDefinitionKeyBrand: unique symbol;
 declare const courseDefinitionSlugBrand: unique symbol;
 declare const courseDefinitionReleaseIdBrand: unique symbol;
 
-/** Globally unique identity of one operational term, cohort, or course space. */
+/** Short term or cohort key, unique within a course definition. */
 export type CourseOfferingKey = string & {
   readonly [courseOfferingKeyBrand]: "CourseOfferingKey";
 };
 
-/** Public URL segment derived from a definition and its stored offering key. */
+/** Unique course selector derived from a definition and its stored offering key. */
 export type CourseRouteKey = string & {
   readonly [courseRouteKeyBrand]: "CourseRouteKey";
 };

@@ -42,7 +42,7 @@ select private.publish_course_release_assignments(pg_temp.test_course_release_id
     {"assignment_key":"delivery-other","assignment_version":"1.0.0"},
     {"assignment_key":"delivery-other-instance","assignment_version":"1.0.0"},
     {"assignment_key":"delivery-download","assignment_version":"1.0.0"}]');
-select private.publish_course_offering_assignments('test-course-a-local',
+select private.publish_course_offering_assignments('test-course-a-test-course-a-local',
   '[{"assignment_key":"delivery-instance","group_key":"delivery","submission_deadline":"2099-01-01T00:00:00Z"},
     {"assignment_key":"delivery-static","group_key":"delivery"},
     {"assignment_key":"delivery-other","group_key":"delivery"},

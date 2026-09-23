@@ -26,17 +26,17 @@ export const POST: APIRoute = async (context) => {
   const authenticated = await requireAuthenticatedViewer(context);
   if (authenticated instanceof Response) return authenticated;
 
-  let offeringKey;
+  let offering;
   try {
     const offerings = await listAvailableCourseOfferings(authenticated.supabase);
-    offeringKey = findOfferingForRouteKey(offerings, courseRouteKey)?.offeringKey;
+    offering = findOfferingForRouteKey(offerings, courseRouteKey);
   } catch {
     return jsonResponse({ error: "course_access_unavailable" }, 503);
   }
-  if (!offeringKey) return jsonResponse({ error: "course_not_found" }, 404);
+  if (!offering) return jsonResponse({ error: "course_not_found" }, 404);
 
   const { error } = await authenticated.supabase.rpc("request_course_access", {
-    p_offering_key: offeringKey,
+    p_course_route_key: courseRouteKey,
   });
   if (error) {
     return jsonResponse({ error: "course_access_unavailable" }, 503);

@@ -103,7 +103,7 @@ ainigma-offering mode set --offering test-course-a-live --mode allowlist_auto
 
 `--dry-run` earns its place because the dominant failure is "owner has never signed in", and that's discoverable without writing anything.
 
-**Re-run.** Must be a no-op. `provision_live_course_offering` is already retry-safe; `branch_course_offering` is **not** — it does a bare insert and a retry hits the `offering_key` unique constraint. So the new wrapper must implement the verify-then-return guard and report `created: true|false` so scripts can branch.
+**Re-run.** Must be a no-op. `provision_live_course_offering` is already retry-safe; `branch_course_offering` is **not** — it does a bare insert and a retry hits the `(course_definition_key, offering_key)` unique constraint. So the new wrapper must implement the verify-then-return guard and report `created: true|false` so scripts can branch.
 
 **Re-run with a different owner.** Must refuse, with a message naming the real operation (`course_offering_owner_conflict` → "offering is already owned; use `ainigma offering owner transfer`"). Ownership is never silently reassigned.
 

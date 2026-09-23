@@ -219,8 +219,8 @@ insert into private.course_definition_external_groups (
   repository_template_name
 )
 values
-  ('test-course-a', 'github', 'github', '88000001', 'ainigma-dev-course-org', 'ainigma-course-templates', 'course-submission-template'),
-  ('test-course-b', 'github', 'github', '88000001', 'ainigma-dev-course-org', 'ainigma-course-templates', 'course-submission-template');
+  ('test-course-a', 'github', 'github', '88000101', 'ainigma-dev-course-a-org', 'ainigma-course-templates', 'course-submission-template'),
+  ('test-course-b', 'github', 'github', '88000102', 'ainigma-dev-course-b-org', 'ainigma-course-templates', 'course-submission-template');
 
 -- software-hardware-security is intentionally not configured here. Use
 -- `ainigma offering create` to configure its real provider target and owner.

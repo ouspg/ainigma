@@ -296,7 +296,7 @@ async fn request_and_approve(h: &Harness, auth_id: Uuid) {
         .unwrap();
     let request: Value =
         sqlx::query_scalar("select public.request_course_access($1, 'durability test')")
-            .bind(OFFERING_KEY)
+            .bind(format!("{OFFERING_KEY}-definition-{OFFERING_KEY}"))
             .fetch_one(&mut *tx)
             .await
             .unwrap();
@@ -307,7 +307,7 @@ async fn request_and_approve(h: &Harness, auth_id: Uuid) {
         .await
         .unwrap();
     sqlx::query("select public.approve_course_access_requests($1, array[$2::uuid])")
-        .bind(OFFERING_KEY)
+        .bind(format!("{OFFERING_KEY}-definition-{OFFERING_KEY}"))
         .bind(request["request_id"].as_str().unwrap())
         .execute(&mut *tx)
         .await
@@ -367,11 +367,12 @@ async fn enqueue_repository_job(
     let mut tx = database.begin().await?;
     sqlx::query("select set_config('request.jwt.claim.sub', auth_user_id::text, true) from private.auth_user_links where profile_id = $1")
         .bind(profile_id).execute(&mut *tx).await?;
-    let offering: String =
-        sqlx::query_scalar("select offering_key from public.courses where id = $1")
-            .bind(course_id)
-            .fetch_one(&mut *tx)
-            .await?;
+    let offering: String = sqlx::query_scalar(
+        "select course_definition_key || '-' || offering_key from public.courses where id = $1",
+    )
+    .bind(course_id)
+    .fetch_one(&mut *tx)
+    .await?;
     sqlx::query("set local role authenticated")
         .execute(&mut *tx)
         .await?;

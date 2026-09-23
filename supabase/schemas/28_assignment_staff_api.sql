@@ -2,7 +2,7 @@
 -- Learner-facing APIs never receive a target profile or a mutable deadline.
 
 create function public.extend_assignment_group_deadline(
-  p_offering_key text,
+  p_course_route_key text,
   p_group_key text,
   p_new_deadline timestamptz,
   p_reason text,
@@ -62,7 +62,7 @@ begin
   join private.assignment_groups as group_row
     on group_row.course_id = course.id
    and group_row.group_key = v_group_key
-  where course.offering_key = p_offering_key
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
   for update of course, group_row;
 
   if v_course_id is null
@@ -114,7 +114,7 @@ begin
     end if;
 
     return query
-    select p_offering_key,
+    select (select course.offering_key from public.courses as course where course.id = v_course_id),
            v_group_key::text,
            v_event.target_profile_id,
            v_event.effective_deadline,
@@ -216,7 +216,7 @@ begin
   end loop;
 
   return query
-  select p_offering_key,
+  select (select course.offering_key from public.courses as course where course.id = v_course_id),
          v_group_key::text,
          v_event.target_profile_id,
          v_event.effective_deadline,

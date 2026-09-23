@@ -87,6 +87,7 @@ begin
           jsonb_build_object(
             'id', announcement.id,
             'offering_key', announcement.offering_key,
+            'course_definition_key', announcement.course_definition_key,
             'title', announcement.title,
             'published_at', announcement.published_at
           )
@@ -96,6 +97,7 @@ begin
           select
             announcement.id,
             course.offering_key,
+            course.course_definition_key,
             announcement.title,
             announcement.published_at
           from private.course_announcements as announcement
@@ -115,6 +117,7 @@ begin
           jsonb_build_object(
             'event_id', activity.event_id,
             'offering_key', activity.offering_key,
+            'course_definition_key', activity.course_definition_key,
             'assignment_id', activity.assignment_id,
             'assignment_key', activity.assignment_key,
             'activity_kind', activity.activity_kind,

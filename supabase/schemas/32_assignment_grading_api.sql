@@ -532,7 +532,7 @@ end
 $function$;
 
 create function public.get_my_assignment_progress(
-  p_offering_key text,
+  p_course_route_key text,
   p_assignment_key text
 )
 returns table (
@@ -596,7 +596,7 @@ begin
    and membership.profile_id = v_actor_profile_id
    and membership.role = 'learner'
    and membership.status = 'active'
-  where course.offering_key = p_offering_key;
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
@@ -682,7 +682,7 @@ end
 $function$;
 
 create function public.get_my_course_progress(
-  p_offering_key text
+  p_course_route_key text
 )
 returns table (
   offering_key text,
@@ -714,7 +714,7 @@ begin
    and membership.profile_id = v_actor_profile_id
    and membership.role = 'learner'
    and membership.status = 'active'
-  where course.offering_key = p_offering_key;
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'course_not_found';
@@ -739,7 +739,7 @@ begin
            count(distinct rows.assignment_id) filter (where rows.generation_locked)::integer as locked_count
     from subpart_rows as rows
   )
-  select p_offering_key,
+  select (select course.offering_key from public.courses as course where course.id = v_course_id),
          summary.required_completed,
          summary.required_total,
          (summary.earned_total).numerator::text,
@@ -757,7 +757,7 @@ end
 $function$;
 
 create function public.list_my_assignment_submissions(
-  p_offering_key text,
+  p_course_route_key text,
   p_assignment_key text,
   p_cursor_submitted_at timestamptz default null,
   p_cursor_submission_id uuid default null,
@@ -814,7 +814,7 @@ begin
    and membership.profile_id = v_actor_profile_id
    and membership.role = 'learner'
    and membership.status = 'active'
-  where course.offering_key = p_offering_key;
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';

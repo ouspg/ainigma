@@ -64,6 +64,7 @@ vi.mock("./lib/progress/assignment-progress", async (importOriginal) => {
 import { PRIVATE_NO_STORE_CACHE_CONTROL } from "./lib/http/response-cache";
 import { requestPipelineState } from "./lib/middleware/request-state";
 import {
+  buildCourseRouteKey,
   parseCourseDefinitionKey,
   parseCourseDefinitionReleaseId,
   parseCourseOfferingKey,
@@ -90,6 +91,7 @@ const authenticatedRequestInit = {
 } satisfies RequestInit;
 const offeringKey = parseCourseOfferingKey("test-course-a-local");
 const courseDefinitionKey = parseCourseDefinitionKey("test-course-a");
+const courseRouteKey = buildCourseRouteKey(courseDefinitionKey, offeringKey);
 const courseDefinitionReleaseId = parseCourseDefinitionReleaseId(
   "60000000-0000-0000-0000-000000000001",
 );
@@ -387,9 +389,9 @@ describe("page behavior baseline", () => {
 
   it("renders public course content without learner data for guests", async () => {
     const { context, response } = await renderPage(
-      `/courses/${offeringKey}/`,
+      `/courses/${courseRouteKey}/`,
       routes.course.pattern,
-      { offering: offeringKey },
+      { offering: courseRouteKey },
     );
 
     expect(response.status).toBe(200);
@@ -408,9 +410,9 @@ describe("page behavior baseline", () => {
     authenticate();
 
     const { context, response } = await renderAuthenticatedPage(
-      `/courses/${offeringKey}/`,
+      `/courses/${courseRouteKey}/`,
       routes.course.pattern,
-      { offering: offeringKey },
+      { offering: courseRouteKey },
     );
 
     expect(response.status).toBe(200);
@@ -469,16 +471,16 @@ describe("endpoint behavior baseline", () => {
       requestCourseAccess,
       routes.courseAccessRequest.pattern,
       endpointContext(
-        `/api/courses/${offeringKey}/access-request`,
+        `/api/courses/${courseRouteKey}/access-request`,
         { method: "POST", headers: crossOrigin },
-        { offering: offeringKey },
+        { offering: courseRouteKey },
       ),
     );
     const challengeResponse = await runEndpoint(
       submitChallenge,
       routes.courseChallenge.pattern,
       endpointContext(
-        `/api/courses/${offeringKey}/challenge`,
+        `/api/courses/${courseRouteKey}/challenge`,
         {
           method: "POST",
           headers: { ...crossOrigin, "Content-Type": "application/json" },
@@ -489,16 +491,16 @@ describe("endpoint behavior baseline", () => {
             idempotencyKey: "request-1234",
           }),
         },
-        { offering: offeringKey },
+        { offering: courseRouteKey },
       ),
     );
     const repositoryResponse = await runEndpoint(
       requestCourseRepository,
       routes.courseRepository.pattern,
       endpointContext(
-        `/api/courses/${offeringKey}/repository`,
+        `/api/courses/${courseRouteKey}/repository`,
         { method: "POST", headers: crossOrigin },
-        { offering: offeringKey },
+        { offering: courseRouteKey },
       ),
     );
     const authResponse = await runEndpoint(
@@ -538,13 +540,13 @@ describe("endpoint behavior baseline", () => {
       submitChallenge,
       routes.courseChallenge.pattern,
       endpointContext(
-        `/api/courses/${offeringKey}/challenge`,
+        `/api/courses/${courseRouteKey}/challenge`,
         {
           method: "POST",
           headers: { Origin: origin, "Content-Type": "text/plain" },
           body: "{}",
         },
-        { offering: offeringKey },
+        { offering: courseRouteKey },
       ),
     );
 
@@ -557,16 +559,34 @@ describe("endpoint behavior baseline", () => {
 
   it("creates an authenticated course access request and returns to a local referrer", async () => {
     authenticate();
+    supabase.rpc.mockImplementation(async (name: string) => ({
+      data:
+        name === "list_available_courses"
+          ? [
+              {
+                offering_key: offeringKey,
+                course_definition_key: courseDefinitionKey,
+                course_definition_release_id: courseDefinitionReleaseId,
+                code: offering.code,
+                enrollment_mode: offering.enrollmentMode,
+                starts_at: null,
+                ends_at: null,
+                external_url: null,
+              },
+            ]
+          : null,
+      error: null,
+    }));
     const context = endpointContext(
-      `/api/courses/${offeringKey}/access-request`,
+      `/api/courses/${courseRouteKey}/access-request`,
       {
         method: "POST",
         headers: {
           Origin: origin,
-          Referer: `${origin}/courses/${offeringKey}/?requested=true`,
+          Referer: `${origin}/courses/${courseRouteKey}/?requested=true`,
         },
       },
-      { offering: offeringKey },
+      { offering: courseRouteKey },
     );
 
     const response = await runEndpoint(
@@ -576,10 +596,10 @@ describe("endpoint behavior baseline", () => {
     );
 
     expect(response.status).toBe(303);
-    expect(response.headers.get("Location")).toBe(`/courses/${offeringKey}/?requested=true`);
+    expect(response.headers.get("Location")).toBe(`/courses/${courseRouteKey}/?requested=true`);
     expectPrivate(response);
     expect(supabase.rpc).toHaveBeenCalledWith("request_course_access", {
-      p_offering_key: offeringKey,
+      p_course_route_key: courseRouteKey,
     });
   });
 
@@ -588,9 +608,9 @@ describe("endpoint behavior baseline", () => {
       requestCourseAccess,
       routes.courseAccessRequest.pattern,
       endpointContext(
-        `/api/courses/${offeringKey}/access-request`,
+        `/api/courses/${courseRouteKey}/access-request`,
         { method: "POST", headers: { Origin: origin } },
-        { offering: offeringKey },
+        { offering: courseRouteKey },
       ),
     );
 
@@ -614,23 +634,25 @@ describe("endpoint behavior baseline", () => {
       requestCourseRepository,
       routes.courseRepository.pattern,
       endpointContext(
-        `/api/courses/${offeringKey}/repository`,
+        `/api/courses/${courseRouteKey}/repository`,
         {
           method: "POST",
           headers: {
             Origin: origin,
-            Referer: `${origin}/courses/${offeringKey}/?repository=requested`,
+            Referer: `${origin}/courses/${courseRouteKey}/?repository=requested`,
           },
         },
-        { offering: offeringKey },
+        { offering: courseRouteKey },
       ),
     );
 
     expect(response.status).toBe(303);
-    expect(response.headers.get("Location")).toBe(`/courses/${offeringKey}/?repository=requested`);
+    expect(response.headers.get("Location")).toBe(
+      `/courses/${courseRouteKey}/?repository=requested`,
+    );
     expectPrivate(response);
     expect(supabase.rpc).toHaveBeenCalledWith("request_my_course_repository", {
-      p_offering_key: offeringKey,
+      p_course_route_key: courseRouteKey,
     });
   });
 
@@ -640,9 +662,9 @@ describe("endpoint behavior baseline", () => {
       getChallenge,
       routes.courseChallenge.pattern,
       endpointContext(
-        `/api/courses/${offeringKey}/challenge?assignmentKey=investigation-flag`,
+        `/api/courses/${courseRouteKey}/challenge?assignmentKey=investigation-flag`,
         { method: "GET" },
-        { offering: offeringKey },
+        { offering: courseRouteKey },
       ),
     );
 
@@ -652,7 +674,7 @@ describe("endpoint behavior baseline", () => {
     expect(dependencies.listCourseMemberships).toHaveBeenCalledOnce();
     expect(dependencies.loadAssignmentProgress).toHaveBeenCalledWith(
       supabase,
-      offeringKey,
+      courseRouteKey,
       "investigation-flag",
     );
   });
@@ -665,9 +687,9 @@ describe("endpoint behavior baseline", () => {
       getChallenge,
       routes.courseChallenge.pattern,
       endpointContext(
-        `/api/courses/${offeringKey}/challenge?assignmentKey=investigation-flag`,
+        `/api/courses/${courseRouteKey}/challenge?assignmentKey=investigation-flag`,
         { method: "GET" },
-        { offering: offeringKey },
+        { offering: courseRouteKey },
       ),
     );
 
@@ -683,9 +705,9 @@ describe("endpoint behavior baseline", () => {
       getAssignmentDownload,
       routes.courseAssignmentDownload.pattern,
       endpointContext(
-        `/api/courses/${offeringKey}/assignment-downloads/${outputId}?assignmentKey=investigation-flag`,
+        `/api/courses/${courseRouteKey}/assignment-downloads/${outputId}?assignmentKey=investigation-flag`,
         { method: "GET" },
-        { offering: offeringKey, output: outputId },
+        { offering: courseRouteKey, output: outputId },
       ),
     );
 
@@ -696,7 +718,7 @@ describe("endpoint behavior baseline", () => {
     expectPrivate(response);
     expect(dependencies.loadAssignmentProgress).toHaveBeenCalledWith(
       supabase,
-      offeringKey,
+      courseRouteKey,
       "investigation-flag",
     );
     expect(dependencies.resolveAssignmentDownload).toHaveBeenCalledWith(
@@ -718,7 +740,7 @@ describe("endpoint behavior baseline", () => {
       submitChallenge,
       routes.courseChallenge.pattern,
       endpointContext(
-        `/api/courses/${offeringKey}/challenge`,
+        `/api/courses/${courseRouteKey}/challenge`,
         {
           method: "POST",
           headers: { Origin: origin, "Content-Type": "application/json" },
@@ -729,7 +751,7 @@ describe("endpoint behavior baseline", () => {
             idempotencyKey: "request-1234",
           }),
         },
-        { offering: offeringKey },
+        { offering: courseRouteKey },
       ),
     );
 

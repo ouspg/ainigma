@@ -21,7 +21,7 @@ import {
 
 const courseRouteKey = buildCourseRouteKey(
   parseCourseDefinitionKey("security-fundamentals"),
-  parseCourseOfferingKey("2026-spring"),
+  parseCourseOfferingKey("spring-2026"),
 );
 const pagesDirectory = fileURLToPath(new URL("../pages", import.meta.url));
 const pageExtensions = new Set([".astro", ".html", ".js", ".md", ".mdx", ".ts"]);
@@ -61,10 +61,10 @@ function matchedRoute(resolution: AppRouteResolution) {
 describe("application route contract", () => {
   it("generates canonical and localized paths", () => {
     expect(routes.course.path({ courseRouteKey })).toBe(
-      "/courses/security-fundamentals-2026-spring/",
+      "/courses/security-fundamentals-spring-2026/",
     );
     expect(routes.courseWeek.path({ courseRouteKey, week: "week 04" })).toBe(
-      "/courses/security-fundamentals-2026-spring/week%2004/",
+      "/courses/security-fundamentals-spring-2026/week%2004/",
     );
     expect(
       courseRouteTargetPath({
@@ -73,15 +73,15 @@ describe("application route contract", () => {
         courseRouteKey,
         week: "week-04",
       }),
-    ).toBe("/courses/security-fundamentals-2026-spring/week-04/readings/part%201/");
+    ).toBe("/courses/security-fundamentals-spring-2026/week-04/readings/part%201/");
     expect(localizedPath("fi", routes.course.path({ courseRouteKey }))).toBe(
-      "/fi/courses/security-fundamentals-2026-spring/",
+      "/fi/courses/security-fundamentals-spring-2026/",
     );
     expect(routes.courseChallenge.path({ courseRouteKey })).toBe(
-      "/api/courses/security-fundamentals-2026-spring/challenge",
+      "/api/courses/security-fundamentals-spring-2026/challenge",
     );
     expect(routes.courseAssignmentWorkspace.path({ courseRouteKey })).toBe(
-      "/api/courses/security-fundamentals-2026-spring/assignment-workspace",
+      "/api/courses/security-fundamentals-spring-2026/assignment-workspace",
     );
     expect(
       routes.courseAssignmentDownload.path({
@@ -90,10 +90,10 @@ describe("application route contract", () => {
         outputId: "70000000-0000-4000-8000-000000000001",
       }),
     ).toBe(
-      "/api/courses/security-fundamentals-2026-spring/assignment-downloads/70000000-0000-4000-8000-000000000001?assignmentKey=packet%20triage",
+      "/api/courses/security-fundamentals-spring-2026/assignment-downloads/70000000-0000-4000-8000-000000000001?assignmentKey=packet%20triage",
     );
     expect(routes.courseRepository.path({ courseRouteKey })).toBe(
-      "/api/courses/security-fundamentals-2026-spring/repository",
+      "/api/courses/security-fundamentals-spring-2026/repository",
     );
     expect(routes.activityFeed.path()).toBe("/api/activity");
     expect(courseWeekContentSubpath({ kind: "reading", slug: "part 1" })).toBe("readings/part 1");

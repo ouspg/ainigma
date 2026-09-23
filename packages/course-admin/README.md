@@ -66,17 +66,23 @@ configured Auth provider.
 The CLI uses the publisher/compiler CLI library for parsing, generated help,
 completion, and usage errors:
 
+Pass both `--definition` and `--offering` for every command. For example,
+`--definition software-hardware-security --offering autumn-2026` selects the
+course at `/courses/software-hardware-security-autumn-2026/`. The database
+stores `autumn-2026` as the offering key and allows another definition to use
+the same short key.
+
 ```sh
 vp -C packages/course-admin run course-admin --help
 
 vp -C packages/course-admin run course-admin \
   mode set \
-  --offering test-course-a-local \
+  --definition test-course-a --offering test-course-a-local \
   --mode allowlist_auto
 
 vp -C packages/course-admin run course-admin \
   allowlist add \
-  --offering test-course-a-local \
+  --definition test-course-a --offering test-course-a-local \
   --kind email \
   --value learner@example.com
 
@@ -87,23 +93,23 @@ gh api --paginate --slurp '/orgs/ORGANIZATION/members?filter=all&per_page=100' \
 
 vp -C packages/course-admin run course-admin \
   allowlist import \
-  --offering test-course-a-local \
+  --definition test-course-a --offering test-course-a-local \
   --provider github \
   --file members.json
 
 vp -C packages/course-admin run course-admin \
   requests list \
-  --offering test-course-a-local \
+  --definition test-course-a --offering test-course-a-local \
   --status pending
 
 vp -C packages/course-admin run course-admin \
   requests approve \
-  --offering test-course-a-local \
+  --definition test-course-a --offering test-course-a-local \
   --request-id <REQUEST_UUID>
 
 vp -C packages/course-admin run course-admin \
   requests reject \
-  --offering test-course-a-local \
+  --definition test-course-a --offering test-course-a-local \
   --all \
   --reason "Not eligible for this offering."
 ```

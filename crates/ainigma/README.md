@@ -70,7 +70,7 @@ transient check failures and revokes it only after three consecutive complete me
 the learner. Archived offerings are not reconciled.
 
 Confirmation itself does not create a repository. Once active, a learner may call the authenticated
-`request_my_course_repository(offering_key)` RPC from a “Create repository” button. The poller then
+`request_my_course_repository(course_route_key)` RPC from a “Create repository” button. The poller then
 creates one private `submissions-<offering_key>-<external_user_handle>` repository per offering/profile
 and grants the student `maintain` permission. Existing marked repositories, repeated browser
 requests, and repeated worker jobs are safe. Repository retries are bounded; permanent failures are

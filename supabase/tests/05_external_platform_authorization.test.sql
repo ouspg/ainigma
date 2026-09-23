@@ -16,8 +16,8 @@ select extensions.throws_ok(
     (select id from public.courses where offering_key = 'test-course-a-local'),
     (select profile_id from private.auth_user_links
      where auth_user_id = pg_temp.test_auth_user_id('emptyLearner')),
-    '88000001',
-    'ainigma-dev-course-org',
+    '88000101',
+    'ainigma-dev-course-a-org',
     null,
     '90000003',
     'ainigma-local-emptyLearner'
@@ -85,10 +85,10 @@ select pg_temp.test_reset_authentication();
 -- Approval for a non-member starts invitation provisioning, but does not
 -- activate local access yet. The empty learner is the non-member fixture.
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('emptyLearner'));
-select public.request_course_access('test-course-a-local', 'external platform test');
+select public.request_course_access('test-course-a-test-course-a-local', 'external platform test');
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.is(
-  public.approve_course_access_requests('test-course-a-local'),
+  public.approve_course_access_requests('test-course-a-test-course-a-local'),
   2,
   'the owner approves both pending requests'
 );
@@ -124,8 +124,8 @@ select extensions.throws_ok(
     (select id from public.courses where offering_key = 'test-course-a-local'),
     (select profile_id from private.auth_user_links
      where auth_user_id = pg_temp.test_auth_user_id('emptyLearner')),
-    '88000001',
-    'ainigma-dev-course-org',
+    '88000101',
+    'ainigma-dev-course-a-org',
     null,
     '90000003',
     'ainigma-local-emptyLearner'
@@ -150,7 +150,7 @@ select set_config(
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.is(
   public.approve_course_access_requests(
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     array[current_setting('ainigma_external_platform_test.pending_request_id')::uuid]
   ),
   0,
@@ -165,8 +165,8 @@ select private.confirm_external_course_access(
   (select id from public.courses where offering_key = 'test-course-a-local'),
   (select profile_id from private.auth_user_links
    where auth_user_id = pg_temp.test_auth_user_id('pendingLearner')),
-  '88000001',
-  'ainigma-dev-course-org',
+  '88000101',
+  'ainigma-dev-course-a-org',
   null,
   '90000004',
   'ainigma-local-pendingLearner'
@@ -184,8 +184,8 @@ select extensions.throws_ok(
     (select id from public.courses where offering_key = 'test-course-a-local'),
     (select profile_id from private.auth_user_links
      where auth_user_id = pg_temp.test_auth_user_id('pendingLearner')),
-    '88000001',
-    'ainigma-dev-course-org',
+    '88000101',
+    'ainigma-dev-course-a-org',
     '99000004',
     '90000004',
     'ainigma-local-pendingLearner'
@@ -242,8 +242,8 @@ select private.confirm_external_course_access(
   (select id from public.courses where offering_key = 'test-course-a-local'),
   (select profile_id from private.auth_user_links
    where auth_user_id = pg_temp.test_auth_user_id('pendingLearner')),
-  '88000001',
-  'ainigma-dev-course-org',
+  '88000101',
+  'ainigma-dev-course-a-org',
   null,
   '90000004',
   'ainigma-local-pendingLearner'
@@ -272,13 +272,13 @@ select pg_temp.test_reset_authentication();
 -- A rejected request never creates external access or local membership.
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
 select extensions.is(
-  (public.request_course_access('test-course-a-local', 'rejection test') ->> 'state'),
+  (public.request_course_access('test-course-a-test-course-a-local', 'rejection test') ->> 'state'),
   'pending',
   'a learner can submit a request that will be rejected'
 );
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.is(
-  public.reject_course_access_requests('test-course-a-local'),
+  public.reject_course_access_requests('test-course-a-test-course-a-local'),
   1,
   'the owner can reject a pending request'
 );
@@ -323,8 +323,8 @@ select private.confirm_external_course_access(
   (select id from public.courses where offering_key = 'test-course-a-local'),
   (select profile_id from private.auth_user_links
    where auth_user_id = pg_temp.test_auth_user_id('pendingLearner')),
-  '88000001',
-  'ainigma-dev-course-org',
+  '88000101',
+  'ainigma-dev-course-a-org',
   null,
   '90000004',
   'ainigma-local-pendingLearner'
@@ -391,7 +391,7 @@ where offering_key = 'test-course-b-local';
 
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('emptyLearner'));
 select extensions.is(
-  (public.request_course_access('test-course-b-local', 'direct SSO request')->>'state'),
+  (public.request_course_access('test-course-b-test-course-b-local', 'direct SSO request')->>'state'),
   'pending',
   'approval-only access still requires an access request'
 );
@@ -407,7 +407,7 @@ select extensions.is(
 );
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.is(
-  public.approve_course_access_requests('test-course-b-local'),
+  public.approve_course_access_requests('test-course-b-test-course-b-local'),
   1,
   'owner approval activates an approval-only learner'
 );
@@ -450,7 +450,7 @@ select extensions.throws_ok(
 
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('emptyLearner'));
 select extensions.is(
-  (public.request_my_course_repository('test-course-b-local')->>'state'),
+  (public.request_my_course_repository('test-course-b-test-course-b-local')->>'state'),
   'queued',
   'an approval-only learner can request a repository'
 );
@@ -562,7 +562,7 @@ where link.auth_user_id = pg_temp.test_auth_user_id('pendingLearner')
   and identifier.revoked_at is null;
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('pendingLearner'));
 select extensions.is(
-  (public.request_course_access('test-course-b-local', 'allowlist direct SSO request')->>'state'),
+  (public.request_course_access('test-course-b-test-course-b-local', 'allowlist direct SSO request')->>'state'),
   'active',
   'allowlisted approval-only access activates immediately after the request'
 );

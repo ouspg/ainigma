@@ -11,7 +11,7 @@ import {
   decisionReasonSchema,
   enrollmentModeSchema,
   identifierValueSchema,
-  offeringKeySchema,
+  courseRouteKeySchema,
   requestIdSchema,
   type AccessRequest,
   type AccessRequestFilters,
@@ -64,31 +64,31 @@ export type OfferingRpcInvoker = <Name extends CourseAdminRpcName>(
 
 export type OfferingOperations = Readonly<{
   readonly setEnrollmentMode: (
-    offeringKey: string,
+    courseRouteKey: string,
     enrollmentMode: EnrollmentMode,
   ) => Promise<EnrollmentMode>;
   readonly listAccessRequests: (
-    offeringKey: string,
+    courseRouteKey: string,
     filters?: AccessRequestFilters,
   ) => Promise<readonly AccessRequest[]>;
   readonly addAllowlistEntry: (
-    offeringKey: string,
+    courseRouteKey: string,
     identifierKind: AllowlistIdentifierKind,
     identifierValue: string,
   ) => Promise<AllowlistEntryResult>;
   readonly approveAccessRequests: (
-    offeringKey: string,
+    courseRouteKey: string,
     requestIds?: readonly string[],
   ) => Promise<number>;
   readonly rejectAccessRequests: (
-    offeringKey: string,
+    courseRouteKey: string,
     requestIds?: readonly string[],
     decisionReason?: string,
   ) => Promise<number>;
 }>;
 
-function validateOfferingKey(offeringKey: string): string {
-  return offeringKeySchema.parse(offeringKey);
+function validateCourseRouteKey(courseRouteKey: string): string {
+  return courseRouteKeySchema.parse(courseRouteKey);
 }
 
 function validateRequestIds(requestIds: readonly string[] | undefined): string[] | undefined {
@@ -133,20 +133,20 @@ export function createOfferingOperations(client: SupabaseClient<Database>): Offe
 /** A small adapter seam for tests and non-Supabase clients used by an admin UI. */
 export function createOfferingOperationsFromRpc(rpc: OfferingRpcInvoker): OfferingOperations {
   return {
-    async setEnrollmentMode(offeringKey, enrollmentMode) {
-      const key = validateOfferingKey(offeringKey);
+    async setEnrollmentMode(courseRouteKey, enrollmentMode) {
+      const key = validateCourseRouteKey(courseRouteKey);
       const mode = enrollmentModeSchema.parse(enrollmentMode);
       return invoke(
         rpc,
         "set_course_enrollment_mode",
-        { p_offering_key: key, p_enrollment_mode: mode },
+        { p_course_route_key: key, p_enrollment_mode: mode },
         (data) => enrollmentModeSchema.parse(data),
       );
     },
 
-    async listAccessRequests(offeringKey, filters) {
+    async listAccessRequests(courseRouteKey, filters) {
       const args: CourseAdminRpcArgs<"list_course_access_requests"> = {
-        p_offering_key: validateOfferingKey(offeringKey),
+        p_course_route_key: validateCourseRouteKey(courseRouteKey),
       };
       if (filters?.status !== undefined) {
         args["p_status"] = accessRequestStatusSchema.parse(filters.status);
@@ -161,15 +161,15 @@ export function createOfferingOperationsFromRpc(rpc: OfferingRpcInvoker): Offeri
       );
     },
 
-    async addAllowlistEntry(offeringKey, identifierKind, identifierValue) {
-      const key = validateOfferingKey(offeringKey);
+    async addAllowlistEntry(courseRouteKey, identifierKind, identifierValue) {
+      const key = validateCourseRouteKey(courseRouteKey);
       const kind = allowlistIdentifierKindSchema.parse(identifierKind);
       const value = identifierValueSchema.parse(identifierValue);
       return invoke(
         rpc,
         "add_course_roster_allowlist_entry",
         {
-          p_offering_key: key,
+          p_course_route_key: key,
           p_identifier_kind: kind,
           p_identifier_value: value,
         },
@@ -177,18 +177,18 @@ export function createOfferingOperationsFromRpc(rpc: OfferingRpcInvoker): Offeri
       );
     },
 
-    async approveAccessRequests(offeringKey, requestIds) {
+    async approveAccessRequests(courseRouteKey, requestIds) {
       const args: CourseAdminRpcArgs<"approve_course_access_requests"> = {
-        p_offering_key: validateOfferingKey(offeringKey),
+        p_course_route_key: validateCourseRouteKey(courseRouteKey),
       };
       const validatedIds = validateRequestIds(requestIds);
       if (validatedIds !== undefined) args["p_request_ids"] = validatedIds;
       return invoke(rpc, "approve_course_access_requests", args, (data) => countSchema.parse(data));
     },
 
-    async rejectAccessRequests(offeringKey, requestIds, decisionReason) {
+    async rejectAccessRequests(courseRouteKey, requestIds, decisionReason) {
       const args: CourseAdminRpcArgs<"reject_course_access_requests"> = {
-        p_offering_key: validateOfferingKey(offeringKey),
+        p_course_route_key: validateCourseRouteKey(courseRouteKey),
       };
       const validatedIds = validateRequestIds(requestIds);
       if (validatedIds !== undefined) args["p_request_ids"] = validatedIds;

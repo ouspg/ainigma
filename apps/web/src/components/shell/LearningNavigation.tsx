@@ -40,9 +40,7 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
   const [isSidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isMobileNavOpen, setMobileNavOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
-  const activeCourseKey = courses.find((course) =>
-    currentPath.startsWith(course.href),
-  )?.offeringKey;
+  const activeCourseKey = courses.find((course) => currentPath.startsWith(course.href))?.href;
   const [expandedCourseKey, setExpandedCourseKey] = useState<string | undefined>(activeCourseKey);
 
   useEffect(() => {
@@ -52,7 +50,7 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
   const activeWeekKey = courses
     .flatMap((course) =>
       course.weeks.map((week) => ({
-        key: `${course.offeringKey}/${week.slug}`,
+        key: `${course.href}/${week.slug}`,
         href: week.href,
       })),
     )
@@ -66,7 +64,7 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
   const activeReadingGroupKey = courses
     .flatMap((course) =>
       course.weeks.map((week) => ({
-        key: `${course.offeringKey}/${week.slug}/readings`,
+        key: `${course.href}/${week.slug}/readings`,
         isActive: week.readings.some((reading) => reading.href === currentPath),
       })),
     )
@@ -123,9 +121,9 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
         {...(hasChildren
           ? {
               collapsible: {
-                isCollapsed: expandedCourseKey !== course.offeringKey,
+                isCollapsed: expandedCourseKey !== course.href,
                 onCollapsedChange: (isCollapsed) =>
-                  setExpandedCourseKey(isCollapsed ? undefined : course.offeringKey),
+                  setExpandedCourseKey(isCollapsed ? undefined : course.href),
               },
             }
           : {})}
@@ -145,9 +143,9 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
           />
         }
         isSelected={currentPath === course.href}
-        key={course.offeringKey}
+        key={course.href}
         label={course.title}
-        onClick={() => setExpandedCourseKey(course.offeringKey)}
+        onClick={() => setExpandedCourseKey(course.href)}
       >
         {hasChildren ? (
           <>
@@ -161,7 +159,7 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
               />
             ))}
             {course.weeks.map((week) => {
-              const weekKey = `${course.offeringKey}/${week.slug}`;
+              const weekKey = `${course.href}/${week.slug}`;
               const readingGroupKey = `${weekKey}/readings`;
               const hasWeekContent =
                 week.assignments.length > 0 || week.readings.length > 0 || week.pages.length > 0;

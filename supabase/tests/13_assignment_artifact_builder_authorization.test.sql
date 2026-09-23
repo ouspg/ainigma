@@ -207,7 +207,7 @@ select extensions.is(
 );
 select extensions.is(
   private.publish_course_offering_assignments(
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     jsonb_build_array(
       jsonb_build_object('assignment_key', 'builder-artifact-one', 'group_key', 'week-1', 'submission_deadline', '2099-01-01T00:00:00Z'),
       jsonb_build_object('assignment_key', 'builder-instance-one', 'group_key', 'week-1', 'submission_deadline', '2099-01-01T00:00:00Z')

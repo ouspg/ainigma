@@ -4,7 +4,7 @@
 -- Expected-release fencing prevents a delayed retry from rolling an offering back. NULL is the
 -- explicit expected value for a rolling offering that has not reached its first release yet.
 create function private.publish_assignment_release(
-  p_offering_key text,
+  p_course_route_key text,
   p_release_id uuid,
   p_assignments jsonb,
   p_expected_release_id uuid
@@ -39,7 +39,7 @@ begin
     or (select count(*) <> count(distinct value->>'assignment_key') from jsonb_array_elements(p_assignments)) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_publication';
   end if;
-  select * into v_course from public.courses where offering_key = p_offering_key for update;
+  select * into v_course from public.courses where (course_definition_key || '-' || offering_key) = p_course_route_key for update;
   if not found then raise sqlstate 'PT404' using message = 'course_not_found'; end if;
   if v_course.status = 'archived' then
     raise sqlstate 'PT409' using message = 'course_offering_archived';
@@ -108,7 +108,7 @@ begin
   end if;
   update public.courses set course_definition_release_id = p_release_id
   where id = v_course.id and course_definition_release_id is distinct from p_release_id;
-  v_count := private.publish_course_offering_assignments(p_offering_key, v_offering);
+  v_count := private.publish_course_offering_assignments(p_course_route_key, v_offering);
   return v_count;
 end
 $function$;

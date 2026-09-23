@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { offeringKeySchema, type AllowlistEntryResult } from "./contracts.ts";
+import { courseRouteKeySchema, type AllowlistEntryResult } from "./contracts.ts";
 
 const maximumImportEntries = 10_000;
 const githubExternalUserIdSchema = z
@@ -35,7 +35,7 @@ export type AllowlistImportSummary = Readonly<{
 
 export type ExternalUserIdAllowlistWriter = Readonly<{
   readonly addAllowlistEntry: (
-    offeringKey: string,
+    courseRouteKey: string,
     identifierKind: "external_user_id",
     identifierValue: string,
   ) => Promise<AllowlistEntryResult>;
@@ -83,18 +83,18 @@ function parseJson(source: string): unknown {
 
 export async function importAllowlistJson(
   operations: ExternalUserIdAllowlistWriter,
-  offeringKey: string,
+  courseRouteKey: string,
   adapter: AllowlistImportAdapter,
   source: string,
 ): Promise<AllowlistImportSummary> {
-  const validatedOfferingKey = offeringKeySchema.parse(offeringKey);
+  const validatedCourseRouteKey = courseRouteKeySchema.parse(courseRouteKey);
   const entries = adapter.parse(parseJson(source));
   let autoApprovedRequestCount = 0;
   let skippedRequestCount = 0;
 
   for (const entry of entries) {
     const result = await operations.addAllowlistEntry(
-      validatedOfferingKey,
+      validatedCourseRouteKey,
       entry.identifierKind,
       entry.identifierValue,
     );

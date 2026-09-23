@@ -26,6 +26,7 @@ describe("learner activity browser API", () => {
             {
               eventId: 42,
               offeringKey: "test-course-a-local",
+              courseDefinitionKey: "test-course-a",
               assignmentId: "90000000-0000-4000-8000-000000000001",
               assignmentKey: "investigation-flag",
               kind: "artifact_ready",
@@ -35,6 +36,7 @@ describe("learner activity browser API", () => {
             {
               eventId: 43,
               offeringKey: "test-course-a-local",
+              courseDefinitionKey: "test-course-a",
               assignmentId: null,
               assignmentKey: null,
               kind: "repository_ready",
@@ -44,6 +46,7 @@ describe("learner activity browser API", () => {
             {
               eventId: 44,
               offeringKey: "test-course-a-local",
+              courseDefinitionKey: "test-course-a",
               assignmentId: null,
               assignmentKey: null,
               kind: "course_access_granted",

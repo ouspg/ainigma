@@ -30,7 +30,7 @@ select set_config(
 
 set role ainigma_publisher;
 select private.publish_assignment_release(
-  'test-course-a-local',
+  'test-course-a-test-course-a-local',
   '60000000-0000-0000-0000-000000000001',
   jsonb_build_array(
     jsonb_build_object(

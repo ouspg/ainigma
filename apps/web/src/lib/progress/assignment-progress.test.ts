@@ -5,9 +5,9 @@ import {
   setAssignmentBookmark,
   submitAssignmentAnswer,
 } from "./assignment-progress";
-import { parseCourseOfferingKey } from "../learning/identifiers";
+import { parseCourseRouteKey } from "../learning/identifiers";
 
-const offeringKey = parseCourseOfferingKey("test-course-a-local");
+const courseRouteKey = parseCourseRouteKey("test-course-a-local");
 const assignmentId = "70000000-0000-4000-8000-000000000001";
 
 const progressRows = [
@@ -81,7 +81,7 @@ describe("assignment progress RPC adapter", () => {
     const supabase = fakeSupabase({ data: progressRows, error: null });
 
     await expect(
-      loadAssignmentProgress(supabase as never, offeringKey, "packet-triage"),
+      loadAssignmentProgress(supabase as never, courseRouteKey, "packet-triage"),
     ).resolves.toEqual({
       assignmentId,
       assignmentKey: "packet-triage",
@@ -93,7 +93,7 @@ describe("assignment progress RPC adapter", () => {
       {
         name: "get_my_assignment_progress",
         args: {
-          p_offering_key: offeringKey,
+          p_course_route_key: courseRouteKey,
           p_assignment_key: "packet-triage",
         },
       },
@@ -107,7 +107,7 @@ describe("assignment progress RPC adapter", () => {
     });
 
     await expect(
-      loadAssignmentProgress(supabase as never, offeringKey, "packet-triage"),
+      loadAssignmentProgress(supabase as never, courseRouteKey, "packet-triage"),
     ).rejects.toThrow();
   });
 
@@ -190,7 +190,7 @@ describe("assignment progress RPC adapter", () => {
 
     await expect(
       setAssignmentBookmark(supabase as never, {
-        offeringKey,
+        courseRouteKey,
         assignmentKey: "packet-triage",
         assignmentVersion: "1.0.0",
         subpartKey: "unusual-exchange",

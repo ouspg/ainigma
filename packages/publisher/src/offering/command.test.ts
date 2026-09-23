@@ -94,7 +94,9 @@ describe("offering create command", () => {
     });
     expect(captured.out()).not.toContain("approval_required");
     expect(captured.err()).toContain("approval_required");
-    expect(captured.err()).toContain("ainigma-course-admin mode set --offering test-course-a-live");
+    expect(captured.err()).toContain(
+      "ainigma-course-admin mode set --definition test-course-a --offering test-course-a-live",
+    );
   });
 
   it("reports a rejected request without reaching the database", async () => {

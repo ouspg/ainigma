@@ -29,6 +29,7 @@ import {
   enrollmentModeSchema,
   identifierValueSchema,
   importAllowlistJson,
+  courseDefinitionKeySchema,
   offeringKeySchema,
   requestIdSchema,
   OfferingOperationsError,
@@ -48,34 +49,34 @@ type RequestSelection =
 type OfferingCommand =
   | {
       readonly kind: "mode.set";
-      readonly offeringKey: string;
+      readonly courseRouteKey: string;
       readonly enrollmentMode: EnrollmentMode;
     }
   | {
       readonly kind: "allowlist.add";
-      readonly offeringKey: string;
+      readonly courseRouteKey: string;
       readonly identifierKind: AllowlistIdentifierKind;
       readonly identifierValue: string;
     }
   | {
       readonly kind: "allowlist.import";
-      readonly offeringKey: string;
+      readonly courseRouteKey: string;
       readonly provider: AllowlistImportProvider;
       readonly path: string;
     }
   | {
       readonly kind: "requests.list";
-      readonly offeringKey: string;
+      readonly courseRouteKey: string;
       readonly filters?: AccessRequestFilters;
     }
   | {
       readonly kind: "requests.approve";
-      readonly offeringKey: string;
+      readonly courseRouteKey: string;
       readonly selection: RequestSelection;
     }
   | {
       readonly kind: "requests.reject";
-      readonly offeringKey: string;
+      readonly courseRouteKey: string;
       readonly selection: RequestSelection;
       readonly decisionReason?: string;
     };
@@ -83,10 +84,18 @@ type OfferingCommand =
 const packageVersion = packageMetadata.version;
 const placeholderRequestId = "00000000-0000-4000-8000-000000000000";
 
+function definitionOption() {
+  return option(
+    "--definition",
+    zod(courseDefinitionKeySchema, { metavar: "KEY", placeholder: "software-hardware-security" }),
+    { description: message`Target course definition key.` },
+  );
+}
+
 function offeringOption() {
   return option(
     "--offering",
-    zod(offeringKeySchema, { metavar: "KEY", placeholder: "security-2026" }),
+    zod(offeringKeySchema, { metavar: "KEY", placeholder: "autumn-2026" }),
     { description: message`Target offering key.` },
   );
 }
@@ -101,6 +110,7 @@ function requestIdOption() {
 
 const modeSetParser = map(
   object({
+    definitionKey: definitionOption(),
     offeringKey: offeringOption(),
     enrollmentMode: option(
       "--mode",
@@ -111,15 +121,16 @@ const modeSetParser = map(
       { description: message`Set the learner enrollment mode.` },
     ),
   }),
-  ({ offeringKey, enrollmentMode }): OfferingCommand => ({
+  ({ definitionKey, offeringKey, enrollmentMode }): OfferingCommand => ({
     kind: "mode.set",
-    offeringKey,
+    courseRouteKey: `${definitionKey}-${offeringKey}`,
     enrollmentMode,
   }),
 );
 
 const allowlistAddParser = map(
   object({
+    definitionKey: definitionOption(),
     offeringKey: offeringOption(),
     identifierKind: option(
       "--kind",
@@ -135,9 +146,9 @@ const allowlistAddParser = map(
       { description: message`Allowlist identifier value.` },
     ),
   }),
-  ({ offeringKey, identifierKind, identifierValue }): OfferingCommand => ({
+  ({ definitionKey, offeringKey, identifierKind, identifierValue }): OfferingCommand => ({
     kind: "allowlist.add",
-    offeringKey,
+    courseRouteKey: `${definitionKey}-${offeringKey}`,
     identifierKind,
     identifierValue,
   }),
@@ -145,6 +156,7 @@ const allowlistAddParser = map(
 
 const allowlistImportParser = map(
   object({
+    definitionKey: definitionOption(),
     offeringKey: offeringOption(),
     provider: option(
       "--provider",
@@ -160,9 +172,9 @@ const allowlistImportParser = map(
       { description: message`Read allowlist identifiers from a JSON file.` },
     ),
   }),
-  ({ offeringKey, provider, path }): OfferingCommand => ({
+  ({ definitionKey, offeringKey, provider, path }): OfferingCommand => ({
     kind: "allowlist.import",
-    offeringKey,
+    courseRouteKey: `${definitionKey}-${offeringKey}`,
     provider,
     path,
   }),
@@ -186,6 +198,7 @@ const requestSelectionParser = or(allSelectionParser, selectedSelectionParser);
 
 const requestListParser = map(
   object({
+    definitionKey: definitionOption(),
     offeringKey: offeringOption(),
     status: optional(
       option(
@@ -208,29 +221,34 @@ const requestListParser = map(
       ),
     ),
   }),
-  ({ offeringKey, status, authorization }): OfferingCommand => {
+  ({ definitionKey, offeringKey, status, authorization }): OfferingCommand => {
     if (status === undefined && authorization === undefined) {
-      return { kind: "requests.list", offeringKey };
+      return { kind: "requests.list", courseRouteKey: `${definitionKey}-${offeringKey}` };
     }
     const filters: AccessRequestFilters = {
       ...(status === undefined ? {} : { status }),
       ...(authorization === undefined ? {} : { authorizationStatus: authorization }),
     };
-    return { kind: "requests.list", offeringKey, filters };
+    return { kind: "requests.list", courseRouteKey: `${definitionKey}-${offeringKey}`, filters };
   },
 );
 
 const requestApproveParser = map(
-  object({ offeringKey: offeringOption(), selection: requestSelectionParser }),
-  ({ offeringKey, selection }): OfferingCommand => ({
+  object({
+    definitionKey: definitionOption(),
+    offeringKey: offeringOption(),
+    selection: requestSelectionParser,
+  }),
+  ({ definitionKey, offeringKey, selection }): OfferingCommand => ({
     kind: "requests.approve",
-    offeringKey,
+    courseRouteKey: `${definitionKey}-${offeringKey}`,
     selection,
   }),
 );
 
 const requestRejectParser = map(
   object({
+    definitionKey: definitionOption(),
     offeringKey: offeringOption(),
     selection: requestSelectionParser,
     decisionReason: optional(
@@ -244,9 +262,9 @@ const requestRejectParser = map(
       ),
     ),
   }),
-  ({ offeringKey, selection, decisionReason }): OfferingCommand => ({
+  ({ definitionKey, offeringKey, selection, decisionReason }): OfferingCommand => ({
     kind: "requests.reject",
-    offeringKey,
+    courseRouteKey: `${definitionKey}-${offeringKey}`,
     selection,
     ...(decisionReason === undefined ? {} : { decisionReason }),
   }),
@@ -308,36 +326,36 @@ async function execute(
     case "mode.set":
       return {
         enrollment_mode: await operations.setEnrollmentMode(
-          commandValue.offeringKey,
+          commandValue.courseRouteKey,
           commandValue.enrollmentMode,
         ),
       };
     case "allowlist.add":
       return operations.addAllowlistEntry(
-        commandValue.offeringKey,
+        commandValue.courseRouteKey,
         commandValue.identifierKind,
         commandValue.identifierValue,
       );
     case "allowlist.import":
       return importAllowlistJson(
         operations,
-        commandValue.offeringKey,
+        commandValue.courseRouteKey,
         allowlistImportAdapter(commandValue.provider),
         await readTextFile(commandValue.path),
       );
     case "requests.list":
-      return operations.listAccessRequests(commandValue.offeringKey, commandValue.filters);
+      return operations.listAccessRequests(commandValue.courseRouteKey, commandValue.filters);
     case "requests.approve":
       return {
         approved: await operations.approveAccessRequests(
-          commandValue.offeringKey,
+          commandValue.courseRouteKey,
           requestIds(commandValue.selection),
         ),
       };
     case "requests.reject":
       return {
         rejected: await operations.rejectAccessRequests(
-          commandValue.offeringKey,
+          commandValue.courseRouteKey,
           requestIds(commandValue.selection),
           commandValue.decisionReason,
         ),

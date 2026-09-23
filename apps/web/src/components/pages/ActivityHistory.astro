@@ -1,4 +1,5 @@
 ---
+import { buildCourseRouteKey } from "../../lib/learning/identifiers";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { List, ListItem } from "@astryxdesign/core/List";
@@ -31,7 +32,7 @@ const activityIcons = {
 
 const { activities, courses, locale, olderHref } = Astro.props;
 const copy = getMessages(locale).activity;
-const courseByOfferingKey = new Map(courses.map((course) => [course.offeringKey, course]));
+const courseByRouteKey = new Map(courses.map((course) => [buildCourseRouteKey(course.courseDefinitionKey, course.offeringKey), course]));
 const emptyStateIcon = createElement(Bell, { size: 22 });
 ---
 
@@ -42,7 +43,7 @@ const emptyStateIcon = createElement(Bell, { size: 22 });
         <Text slot="header" className="visually-hidden">{copy.eventList}</Text>
         {activities.map((activity) => {
           const ActivityIcon = activityIcons[activity.kind];
-          const course = courseByOfferingKey.get(activity.offeringKey);
+          const course = courseByRouteKey.get(buildCourseRouteKey(activity.courseDefinitionKey, activity.offeringKey));
           const timestamp = formatActivityTimestamp(activity.occurredAt, locale);
           return (
             <ListItem

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseCourseOfferingKey } from "../learning/identifiers";
+import {
+  buildCourseRouteKey,
+  parseCourseDefinitionKey,
+  parseCourseOfferingKey,
+} from "../learning/identifiers";
 import {
   findCourseMembership,
   getCourseAccessState,
@@ -7,7 +11,9 @@ import {
   parseCourseMemberships,
 } from "./course-access";
 
-const offeringKey = parseCourseOfferingKey("security-fundamentals-2026-spring");
+const offeringKey = parseCourseOfferingKey("spring-2026");
+const definitionKey = parseCourseDefinitionKey("security-fundamentals");
+const courseRouteKey = buildCourseRouteKey(definitionKey, offeringKey);
 const membershipResponse = {
   courses: [
     {
@@ -27,13 +33,16 @@ describe("course access", () => {
   it("accepts only a matching course returned by the membership RPC", () => {
     const memberships = parseCourseMemberships(membershipResponse);
 
-    expect(findCourseMembership(memberships, offeringKey)).toEqual({
+    expect(findCourseMembership(memberships, courseRouteKey)).toEqual({
       offeringKey,
       courseDefinitionKey: "security-fundamentals",
       courseDefinitionReleaseId: "60000000-0000-0000-0000-000000000001",
     });
     expect(
-      findCourseMembership(memberships, parseCourseOfferingKey("security-fundamentals-2025")),
+      findCourseMembership(
+        memberships,
+        buildCourseRouteKey(definitionKey, parseCourseOfferingKey("spring-2025")),
+      ),
     ).toBeNull();
     expect(() => parseCourseMemberships({ courses: "invalid" })).toThrow();
   });
@@ -59,20 +68,36 @@ describe("course access", () => {
   });
 
   it("maps empty, pending, approved, and accepted records to UI access states", () => {
-    expect(getCourseAccessState([], [], offeringKey)).toBe("empty");
+    expect(getCourseAccessState([], [], courseRouteKey)).toBe("empty");
 
     for (const status of ["pending", "approved"] as const) {
-      const requests = parseCourseAccessRequests([{ offering_key: offeringKey, status }]);
-      expect(getCourseAccessState([], requests, offeringKey)).toBe("pending");
+      const requests = parseCourseAccessRequests([
+        { offering_key: offeringKey, course_definition_key: definitionKey, status },
+      ]);
+      expect(getCourseAccessState([], requests, courseRouteKey)).toBe("pending");
     }
 
     for (const status of ["rejected", "cancelled"] as const) {
-      const requests = parseCourseAccessRequests([{ offering_key: offeringKey, status }]);
-      expect(getCourseAccessState([], requests, offeringKey)).toBe("empty");
+      const requests = parseCourseAccessRequests([
+        { offering_key: offeringKey, course_definition_key: definitionKey, status },
+      ]);
+      expect(getCourseAccessState([], requests, courseRouteKey)).toBe("empty");
     }
 
-    expect(getCourseAccessState(parseCourseMemberships(membershipResponse), [], offeringKey)).toBe(
-      "accepted",
-    );
+    expect(
+      getCourseAccessState(parseCourseMemberships(membershipResponse), [], courseRouteKey),
+    ).toBe("accepted");
+  });
+
+  it("does not reuse access from another definition with the same offering key", () => {
+    const otherDefinition = parseCourseDefinitionKey("network-security");
+    const otherRouteKey = buildCourseRouteKey(otherDefinition, offeringKey);
+    const requests = parseCourseAccessRequests([
+      { offering_key: offeringKey, course_definition_key: definitionKey, status: "pending" },
+    ]);
+    expect(getCourseAccessState([], requests, otherRouteKey)).toBe("empty");
+    expect(
+      findCourseMembership(parseCourseMemberships(membershipResponse), otherRouteKey),
+    ).toBeNull();
   });
 });

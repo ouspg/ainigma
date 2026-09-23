@@ -32,7 +32,6 @@ const exitCodeByFailureCode = {
   "offering.database.rejected": exitCode.failure,
   "offering.owner.unknown": exitCode.failure,
   "offering.definition.unknown": exitCode.failure,
-  "offering.key.conflict": exitCode.failure,
   "offering.owner.missing": exitCode.failure,
   "offering.owner.conflict": exitCode.failure,
   "offering.external.configuration_conflict": exitCode.failure,
@@ -87,7 +86,7 @@ export async function runOfferingCommand(
   renderLine(io.out, JSON.stringify(offeringBootstrapReport(outcome.value, command), null, 2));
   renderLine(
     io.err,
-    `Re-running this command is a no-op. Enrollment mode remains approval_required until you set it: ainigma-course-admin mode set --offering ${command.request.offeringKey} --mode <approval_required|allowlist_auto|closed>`,
+    `Re-running this command is a no-op. Enrollment mode remains approval_required until you set it: ainigma-course-admin mode set --definition ${command.request.courseDefinitionKey} --offering ${command.request.offeringKey} --mode <approval_required|allowlist_auto|closed>`,
   );
   return exitCode.success;
 }

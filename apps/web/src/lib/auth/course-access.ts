@@ -4,6 +4,8 @@ import {
   type CourseDefinitionKey,
   type CourseDefinitionReleaseId,
   type CourseOfferingKey,
+  type CourseRouteKey,
+  buildCourseRouteKey,
 } from "../learning/identifiers";
 import {
   courseDefinitionKeySchema,
@@ -59,6 +61,7 @@ const availableCourseResponseSchema = z.array(
 const accessRequestResponseSchema = z.array(
   z.object({
     offering_key: courseOfferingKeySchema,
+    course_definition_key: courseDefinitionKeySchema,
     status: courseAccessRequestStatusSchema,
   }),
 );
@@ -83,6 +86,7 @@ export interface AvailableCourseOffering extends CourseOfferingReference {
 
 export interface CourseAccessRequest {
   offeringKey: CourseOfferingKey;
+  courseDefinitionKey: CourseDefinitionKey;
   status: CourseAccessRequestStatus;
 }
 
@@ -134,6 +138,7 @@ export function parseCourseMemberships(data: unknown): CourseMembership[] {
 export function parseCourseAccessRequests(data: unknown): CourseAccessRequest[] {
   return accessRequestResponseSchema.parse(data).map((request) => ({
     offeringKey: request.offering_key,
+    courseDefinitionKey: request.course_definition_key,
     status: request.status,
   }));
 }
@@ -141,14 +146,14 @@ export function parseCourseAccessRequests(data: unknown): CourseAccessRequest[] 
 export function getCourseAccessState(
   memberships: readonly CourseMembership[],
   requests: readonly CourseAccessRequest[],
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
 ): Exclude<CourseAccessState, "anonymous"> {
-  const membership = findCourseMembership(memberships, offeringKey);
+  const membership = findCourseMembership(memberships, courseRouteKey);
   if (membership) return "accepted";
 
   const hasPendingRequest = requests.some(
     (request) =>
-      request.offeringKey === offeringKey &&
+      buildCourseRouteKey(request.courseDefinitionKey, request.offeringKey) === courseRouteKey &&
       (request.status === "pending" || request.status === "approved"),
   );
 
@@ -157,7 +162,13 @@ export function getCourseAccessState(
 
 export function findCourseMembership(
   memberships: readonly CourseMembership[],
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
 ): CourseMembership | null {
-  return memberships.find((membership) => membership.offeringKey === offeringKey) ?? null;
+  return (
+    memberships.find(
+      (membership) =>
+        buildCourseRouteKey(membership.courseDefinitionKey, membership.offeringKey) ===
+        courseRouteKey,
+    ) ?? null
+  );
 }

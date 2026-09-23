@@ -96,7 +96,7 @@ end;
 -- retries safe. Version advancement updates the live pointer, never the
 -- immutable context of an existing generation.
 create function private.publish_course_offering_assignments(
-  p_offering_key text,
+  p_course_route_key text,
   p_assignments jsonb
 )
 returns integer
@@ -119,7 +119,7 @@ declare
   v_ingress_policy jsonb;
   v_inserted integer := 0;
 begin
-  if p_offering_key is null or p_assignments is null
+  if p_course_route_key is null or p_assignments is null
     or pg_catalog.jsonb_typeof(p_assignments) <> 'array'
   then
     raise sqlstate 'PT400' using message = 'invalid_assignment_publication';
@@ -132,7 +132,7 @@ begin
        v_course_definition_key,
        v_release_id
   from public.courses as course
-  where course.offering_key = p_offering_key
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
   for update;
 
   if v_course_id is null then

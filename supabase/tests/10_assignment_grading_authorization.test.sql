@@ -381,7 +381,7 @@ select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select extensions.is(
   private.publish_course_offering_assignments(
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'grading-one',
       'group_key', 'grading-week',
@@ -683,7 +683,7 @@ select extensions.is(
   (
     select completed
     from public.set_my_assignment_bookmark(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'grading-one',
       '1.0.0',
       'bookmark',
@@ -708,7 +708,7 @@ select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
   (
     select completed
-    from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
     where subpart_key = 'bookmark'
   ),
   true,
@@ -717,7 +717,7 @@ select extensions.is(
 select extensions.is(
   (
     select earned_points_numerator || '/' || earned_points_denominator
-    from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
     where subpart_key = 'bookmark'
   ),
   '0/1',
@@ -768,7 +768,7 @@ select extensions.is(
 select extensions.is(
   (
     select required_subparts_completed
-    from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
     limit 1
   ),
   1,
@@ -877,7 +877,7 @@ select extensions.throws_ok(
 select extensions.is(
   (
     select required_subparts_completed
-    from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
     limit 1
   ),
   2,
@@ -886,7 +886,7 @@ select extensions.is(
 select extensions.is(
   (
     select required_subparts_total
-    from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
     limit 1
   ),
   2,
@@ -895,7 +895,7 @@ select extensions.is(
 select extensions.is(
   (
     select earned_points_total_numerator || '/' || earned_points_total_denominator
-    from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
     limit 1
   ),
   '7/1',
@@ -904,7 +904,7 @@ select extensions.is(
 select extensions.is(
   (
     select available_points_total_numerator || '/' || available_points_total_denominator
-    from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
     limit 1
   ),
   '7/1',
@@ -913,7 +913,7 @@ select extensions.is(
 select extensions.is(
   (
     select required_progress_percent
-    from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
     limit 1
   ),
   100,
@@ -922,7 +922,7 @@ select extensions.is(
 select extensions.is(
   (
     select progress_status
-    from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
     limit 1
   ),
   'completed',
@@ -931,7 +931,7 @@ select extensions.is(
 select extensions.is(
   (
     select completion_source
-    from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
     where subpart_key = 'required'
   ),
   'verification',
@@ -940,7 +940,7 @@ select extensions.is(
 select extensions.is(
   (
     select count(*)::integer
-    from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
   ),
   4,
   'assignment progress exposes each configured subpart once'
@@ -948,7 +948,7 @@ select extensions.is(
 select extensions.is(
   (
     select earned_points_numerator || '/' || earned_points_denominator
-    from public.get_my_assignment_progress('test-course-a-local', 'grading-one')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
     where subpart_key = 'optional'
   ),
   '2/1',
@@ -957,7 +957,7 @@ select extensions.is(
 select extensions.is(
   (
     select earned_points_numerator || '/' || earned_points_denominator
-    from public.get_my_course_progress('test-course-a-local')
+    from public.get_my_course_progress('test-course-a-test-course-a-local')
   ),
   '7/1',
   'course progress derives earned totals from assignment progress'
@@ -965,7 +965,7 @@ select extensions.is(
 select extensions.is(
   (
     select available_points_numerator || '/' || available_points_denominator
-    from public.get_my_course_progress('test-course-a-local')
+    from public.get_my_course_progress('test-course-a-test-course-a-local')
   ),
   '7/1',
   'course progress derives available totals from the current release'
@@ -973,7 +973,7 @@ select extensions.is(
 select extensions.is(
   (
     select progress_percent
-    from public.get_my_course_progress('test-course-a-local')
+    from public.get_my_course_progress('test-course-a-test-course-a-local')
   ),
   100,
   'course progress returns an integer percentage'
@@ -981,7 +981,7 @@ select extensions.is(
 select extensions.is(
   (
     select progress_status
-    from public.get_my_course_progress('test-course-a-local')
+    from public.get_my_course_progress('test-course-a-test-course-a-local')
   ),
   'completed',
   'course progress reports the completed status'
@@ -989,7 +989,7 @@ select extensions.is(
 select extensions.is(
   (
     select locked_assignments
-    from public.get_my_course_progress('test-course-a-local')
+    from public.get_my_course_progress('test-course-a-test-course-a-local')
   ),
   1,
   'course progress counts the locked assignment once'
@@ -1015,7 +1015,7 @@ select extensions.throws_ok(
 
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
 select extensions.throws_ok(
-  $$select * from public.get_my_assignment_progress('test-course-a-local', 'grading-one')$$,
+  $$select * from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')$$,
   'PT404',
   'assignment_not_found',
   'a learner in another offering cannot read assignment grading progress'
@@ -1045,7 +1045,7 @@ select private.transition_course_membership(
 );
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.throws_ok(
-  $$select * from public.get_my_course_progress('test-course-a-local')$$,
+  $$select * from public.get_my_course_progress('test-course-a-test-course-a-local')$$,
   'PT404',
   'course_not_found',
   'revoked learners cannot read course progress'

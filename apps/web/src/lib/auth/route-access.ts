@@ -228,7 +228,7 @@ async function loadPublicCourseContext(
     accessState: getCourseAccessState(
       learning.courseOfferings,
       accessRequests,
-      availableOffering.offeringKey,
+      route.params.courseRouteKey,
     ),
     profile,
     learning,

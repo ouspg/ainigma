@@ -133,14 +133,14 @@ export type Database = {
     Functions: {
       add_course_roster_allowlist_entry: {
         Args: {
+          p_course_route_key: string
           p_identifier_kind: Database["public"]["Enums"]["course_roster_identifier_kind"]
           p_identifier_value: string
-          p_offering_key: string
         }
         Returns: Json
       }
       approve_course_access_requests: {
-        Args: { p_offering_key: string; p_request_ids?: string[] }
+        Args: { p_course_route_key: string; p_request_ids?: string[] }
         Returns: number
       }
       clear_my_activity: {
@@ -149,10 +149,10 @@ export type Database = {
       }
       extend_assignment_group_deadline: {
         Args: {
+          p_course_route_key: string
           p_group_key: string
           p_idempotency_key: string
           p_new_deadline: string
-          p_offering_key: string
           p_reason: string
           p_target_profile_id?: string
         }
@@ -166,7 +166,7 @@ export type Database = {
         }[]
       }
       get_course_assignment_submission: {
-        Args: { p_offering_key: string; p_submission_id: string }
+        Args: { p_course_route_key: string; p_submission_id: string }
         Returns: {
           answer_available: boolean
           assignment_id: string
@@ -278,7 +278,7 @@ export type Database = {
         }[]
       }
       get_my_assignment_progress: {
-        Args: { p_assignment_key: string; p_offering_key: string }
+        Args: { p_assignment_key: string; p_course_route_key: string }
         Returns: {
           assignment_id: string
           assignment_key: string
@@ -392,7 +392,7 @@ export type Database = {
         }[]
       }
       get_my_course_progress: {
-        Args: { p_offering_key: string }
+        Args: { p_course_route_key: string }
         Returns: {
           available_points_denominator: string
           available_points_numerator: string
@@ -407,7 +407,7 @@ export type Database = {
         }[]
       }
       get_my_course_repository: {
-        Args: { p_offering_key: string }
+        Args: { p_course_route_key: string }
         Returns: Json
       }
       get_my_learning_workspace: { Args: never; Returns: Json }
@@ -435,7 +435,7 @@ export type Database = {
       list_course_access_requests: {
         Args: {
           p_authorization_filter?: string
-          p_offering_key: string
+          p_course_route_key: string
           p_status?: Database["public"]["Enums"]["course_access_request_status"]
         }
         Returns: {
@@ -464,9 +464,9 @@ export type Database = {
       list_course_assignment_grades: {
         Args: {
           p_assignment_key?: string
+          p_course_route_key: string
           p_cursor_event_id?: number
           p_limit?: number
-          p_offering_key: string
         }
         Returns: {
           assignment_id: string
@@ -495,10 +495,10 @@ export type Database = {
       list_course_assignment_submissions: {
         Args: {
           p_assignment_key?: string
+          p_course_route_key: string
           p_cursor_submission_id?: string
           p_cursor_submitted_at?: string
           p_limit?: number
-          p_offering_key: string
         }
         Returns: {
           assignment_id: string
@@ -534,7 +534,7 @@ export type Database = {
         }[]
       }
       list_course_roster: {
-        Args: { p_offering_key: string }
+        Args: { p_course_route_key: string }
         Returns: {
           created_at: string
           display_name: string
@@ -554,6 +554,7 @@ export type Database = {
             | "course_access_granted"
           assignment_id: string
           assignment_key: string
+          course_definition_key: string
           event_id: number
           is_cleared: boolean
           occurred_at: string
@@ -561,7 +562,7 @@ export type Database = {
         }[]
       }
       list_my_assignment_instances: {
-        Args: { p_assignment_key?: string; p_offering_key: string }
+        Args: { p_assignment_key?: string; p_course_route_key: string }
         Returns: {
           assignment_id: string
           assignment_key: string
@@ -581,10 +582,10 @@ export type Database = {
       list_my_assignment_submissions: {
         Args: {
           p_assignment_key: string
+          p_course_route_key: string
           p_cursor_submission_id?: string
           p_cursor_submitted_at?: string
           p_limit?: number
-          p_offering_key: string
         }
         Returns: {
           assignment_id: string
@@ -622,6 +623,7 @@ export type Database = {
       list_my_course_access_requests: {
         Args: never
         Returns: {
+          course_definition_key: string
           decided_at: string
           external_access_state:
             | "not_started"
@@ -650,8 +652,8 @@ export type Database = {
       }
       reject_course_access_requests: {
         Args: {
+          p_course_route_key: string
           p_decision_reason?: string
-          p_offering_key: string
           p_request_ids?: string[]
         }
         Returns: number
@@ -723,19 +725,19 @@ export type Database = {
         }[]
       }
       request_course_access: {
-        Args: { p_offering_key: string; p_reason?: string }
+        Args: { p_course_route_key: string; p_reason?: string }
         Returns: Json
       }
       request_my_course_repository: {
-        Args: { p_offering_key: string }
+        Args: { p_course_route_key: string }
         Returns: Json
       }
       review_assignment_submission: {
         Args: {
           p_completed: boolean
+          p_course_route_key: string
           p_feedback: string
           p_idempotency_key: string
-          p_offering_key: string
           p_points_awarded_denominator: number
           p_points_awarded_numerator: number
           p_submission_id: string
@@ -768,8 +770,8 @@ export type Database = {
       }
       set_course_enrollment_mode: {
         Args: {
+          p_course_route_key: string
           p_enrollment_mode: Database["public"]["Enums"]["course_enrollment_mode"]
-          p_offering_key: string
         }
         Returns: Database["public"]["Enums"]["course_enrollment_mode"]
       }
@@ -778,7 +780,7 @@ export type Database = {
           p_assignment_key: string
           p_assignment_version: string
           p_completed: boolean
-          p_offering_key: string
+          p_course_route_key: string
           p_subpart_key: string
         }
         Returns: {

@@ -159,7 +159,6 @@ export type OfferingBootstrapFailureCode =
   | "offering.database.rejected"
   | "offering.owner.unknown"
   | "offering.definition.unknown"
-  | "offering.key.conflict"
   | "offering.owner.missing"
   | "offering.owner.conflict"
   | "offering.external.configuration_conflict";
@@ -191,13 +190,6 @@ const bootstrapRejections = [
     code: "offering.definition.unknown",
     message:
       "No admitted course definition matches that key. Admit the definition before creating an offering for it.",
-  },
-  {
-    sqlState: "PT409",
-    token: "offering_key_definition_conflict",
-    code: "offering.key.conflict",
-    message:
-      "That offering key already exists for a different course definition. Offering keys are immutable.",
   },
   {
     sqlState: "PT409",

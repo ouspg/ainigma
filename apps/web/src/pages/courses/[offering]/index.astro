@@ -3,6 +3,7 @@ import LearningLayout from "../../../components/layout/LearningLayout.astro";
 import CourseMap from "../../../components/content/CourseMap.astro";
 import CourseOverview from "../../../components/pages/CourseOverview.astro";
 import { loadCourseOverviewContent } from "../../../lib/learning/course-reading-page";
+import { buildCourseRouteKey } from "../../../lib/learning/identifiers";
 import {
   loadMyCourseRepository,
   type CourseRepositoryPanelState,
@@ -26,7 +27,7 @@ if (accessState === "accepted" && course.learner) {
     throw new Error("Accepted course access has no authenticated request client");
   }
   try {
-    repository = await loadMyCourseRepository(viewerState.supabase, course.offeringKey);
+    repository = await loadMyCourseRepository(viewerState.supabase, buildCourseRouteKey(course.courseDefinitionKey, course.offeringKey));
   } catch (error) {
     if (error instanceof PublicRpcError && error.rpcCode === "PT404") {
       repository = { offeringKey: course.offeringKey, state: "unavailable" };

@@ -67,6 +67,37 @@ const courseAOffering: AvailableCourseOffering = {
 const profile = { displayName: "Test Learner", firstName: "Test" };
 
 describe("buildCourseCatalog", () => {
+  it("keeps courses and activity distinct when definitions share an offering key", () => {
+    const courseBOffering: AvailableCourseOffering = {
+      ...courseAOffering,
+      courseDefinitionKey: parseCourseDefinitionKey("test-course-b"),
+    };
+    const offerings = [courseAOffering, courseBOffering];
+    const page = getCoursePageData({
+      accessState: "anonymous",
+      availableOfferings: offerings,
+      offering: courseBOffering,
+    });
+    expect(page.course.href).toBe("/courses/test-course-b-local/");
+
+    const activity = buildLearnerActivity(
+      [
+        {
+          eventId: 45,
+          offeringKey: courseAOfferingKey,
+          courseDefinitionKey: courseBOffering.courseDefinitionKey,
+          assignmentId: null,
+          assignmentKey: null,
+          kind: "course_access_granted",
+          occurredAt: "2026-09-18T11:57:00+00:00",
+          isCleared: false,
+        },
+      ],
+      buildCourseCatalog(offerings),
+    );
+    expect(activity[0]?.href).toBe("/courses/test-course-b-local/");
+  });
+
   it("orders the public catalog by authored order with stable title ties", () => {
     const catalog = buildCourseCatalog([
       {
@@ -174,6 +205,7 @@ describe("getLearningWorkspace", () => {
           {
             eventId: 42,
             offeringKey: courseAOfferingKey,
+            courseDefinitionKey: courseADefinitionKey,
             assignmentId: "90000000-0000-4000-8000-000000000001",
             assignmentKey: "investigation-flag",
             kind: "artifact_ready",
@@ -189,6 +221,7 @@ describe("getLearningWorkspace", () => {
         id: "42",
         eventId: 42,
         offeringKey: courseAOfferingKey,
+        courseDefinitionKey: courseADefinitionKey,
         assignmentId: "90000000-0000-4000-8000-000000000001",
         assignmentKey: "investigation-flag",
         kind: "artifact",
@@ -208,6 +241,7 @@ describe("getLearningWorkspace", () => {
           {
             eventId: 43,
             offeringKey: courseAOfferingKey,
+            courseDefinitionKey: courseADefinitionKey,
             assignmentId: null,
             assignmentKey: null,
             kind: "repository_ready",
@@ -223,6 +257,7 @@ describe("getLearningWorkspace", () => {
         id: "43",
         eventId: 43,
         offeringKey: courseAOfferingKey,
+        courseDefinitionKey: courseADefinitionKey,
         assignmentId: null,
         assignmentKey: null,
         kind: "repository",
@@ -240,6 +275,7 @@ describe("getLearningWorkspace", () => {
           {
             eventId: 44,
             offeringKey: courseAOfferingKey,
+            courseDefinitionKey: courseADefinitionKey,
             assignmentId: null,
             assignmentKey: null,
             kind: "course_access_granted",
@@ -247,13 +283,14 @@ describe("getLearningWorkspace", () => {
             isCleared: false,
           },
         ],
-        [],
+        buildCourseCatalog([courseAOffering]),
       ),
     ).toEqual([
       {
         id: "44",
         eventId: 44,
         offeringKey: courseAOfferingKey,
+        courseDefinitionKey: courseADefinitionKey,
         assignmentId: null,
         assignmentKey: null,
         kind: "course-access",

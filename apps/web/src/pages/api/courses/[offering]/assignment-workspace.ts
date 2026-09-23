@@ -57,7 +57,6 @@ export const GET: APIRoute = async (context) => {
   if (!courseRouteKey) return jsonResponse({ error: "course_not_found" }, 404);
   const authorized = await requireCourseMembership(context, courseRouteKey);
   if (authorized instanceof Response) return authorized;
-  const offeringKey = authorized.membership.offeringKey;
   const assignmentKey = assignmentKeySchema.safeParse(
     new URL(context.request.url).searchParams.get("assignmentKey"),
   );
@@ -68,7 +67,7 @@ export const GET: APIRoute = async (context) => {
   try {
     const progress = await loadAssignmentProgress(
       authorized.supabase,
-      offeringKey,
+      courseRouteKey,
       assignmentKey.data,
     );
     return markPrivateNoStore(
@@ -86,7 +85,6 @@ export const POST: APIRoute = async (context) => {
   if (!courseRouteKey) return jsonResponse({ error: "course_not_found" }, 404);
   const authorized = await requireCourseMembership(context, courseRouteKey);
   if (authorized instanceof Response) return authorized;
-  const offeringKey = authorized.membership.offeringKey;
   const body = await readBoundedJson(context.request, 1_024);
   if ("response" in body) return body.response;
   const mutation = assignmentWorkspaceMutationSchema.safeParse(body.data);
@@ -97,7 +95,7 @@ export const POST: APIRoute = async (context) => {
   try {
     const progress = await loadAssignmentProgress(
       authorized.supabase,
-      offeringKey,
+      courseRouteKey,
       mutation.data.assignmentKey,
     );
     if (mutation.data.action === "start") {

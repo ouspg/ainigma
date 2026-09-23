@@ -148,6 +148,7 @@ export interface CourseInfo extends CourseOverviewFields {
 export interface AgendaItem {
   id: string;
   offeringKey: CourseOfferingKey;
+  courseDefinitionKey: CourseDefinitionKey;
   type: AgendaItemType;
   title: string;
   supporting: string;
@@ -159,6 +160,7 @@ export interface AgendaItem {
 export interface Announcement {
   id: string;
   offeringKey: CourseOfferingKey;
+  courseDefinitionKey: CourseDefinitionKey;
   title: string;
   publishedAt: string;
   href: AppPath;
@@ -168,6 +170,7 @@ interface LearnerActivityBase {
   id: string;
   eventId: number;
   offeringKey: CourseOfferingKey;
+  courseDefinitionKey: CourseDefinitionKey;
   occurredAt: string;
   href: AppPath;
   isCleared: boolean;

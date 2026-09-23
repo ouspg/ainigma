@@ -1,3 +1,4 @@
+import { buildCourseRouteKey } from "./identifiers";
 import type { Locale } from "../i18n";
 import type { LearningActivitySnapshot } from "./repository";
 import type { ActivityKind, CourseInfo, LearnerActivity } from "./types";
@@ -17,13 +18,18 @@ export function buildLearnerActivity(
   snapshots: readonly LearningActivitySnapshot[],
   courses: readonly CourseInfo[],
 ): LearnerActivity[] {
-  const courseByOfferingKey = new Map(
-    courses.map((course) => [course.offeringKey, course] as const),
+  const courseByRouteKey = new Map(
+    courses.map(
+      (course) =>
+        [buildCourseRouteKey(course.courseDefinitionKey, course.offeringKey), course] as const,
+    ),
   );
 
   return snapshots.map((snapshot): LearnerActivity => {
     if (snapshot.kind === "course_access_granted") {
-      const course = courseByOfferingKey.get(snapshot.offeringKey);
+      const course = courseByRouteKey.get(
+        buildCourseRouteKey(snapshot.courseDefinitionKey, snapshot.offeringKey),
+      );
       if (!course) {
         throw new Error(
           `Learning workspace returned activity ${snapshot.eventId} for non-member offering ${snapshot.offeringKey}`,
@@ -33,6 +39,7 @@ export function buildLearnerActivity(
         id: String(snapshot.eventId),
         eventId: snapshot.eventId,
         offeringKey: snapshot.offeringKey,
+        courseDefinitionKey: snapshot.courseDefinitionKey,
         occurredAt: snapshot.occurredAt,
         href: course.href,
         isCleared: snapshot.isCleared,
@@ -42,7 +49,9 @@ export function buildLearnerActivity(
       };
     }
 
-    const course = courseByOfferingKey.get(snapshot.offeringKey);
+    const course = courseByRouteKey.get(
+      buildCourseRouteKey(snapshot.courseDefinitionKey, snapshot.offeringKey),
+    );
     if (!course) {
       throw new Error(
         `Learning workspace returned activity ${snapshot.eventId} for non-member offering ${snapshot.offeringKey}`,
@@ -53,6 +62,7 @@ export function buildLearnerActivity(
       id: String(snapshot.eventId),
       eventId: snapshot.eventId,
       offeringKey: snapshot.offeringKey,
+      courseDefinitionKey: snapshot.courseDefinitionKey,
       occurredAt: snapshot.occurredAt,
       href: course.href,
       isCleared: snapshot.isCleared,

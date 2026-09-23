@@ -71,7 +71,7 @@ parent `README.md`.
 ## Assignment publication and grading continuity
 
 The preferred publisher entry point is
-`private.publish_assignment_release(offering_key, release_id, assignments, expected_release_id)`.
+`private.publish_assignment_release(course_route_key, release_id, assignments, expected_release_id)`.
 It registers versions/subparts and shared verifiers, seals the complete release mapping,
 advances that one non-archived offering, and publishes its assignments in one transaction.
 The release artifact must already be registered through the maintenance API. Pass the
@@ -222,7 +222,7 @@ External provider group identity is configured for the course definition, while 
 external access record belong to one concrete offering and profile. The stable group ID is
 authoritative; the slug is retained for display and diagnostics. Confirmed external-provider access activates
 the offering membership but does not create a repository. An authenticated learner may separately
-call `request_my_course_repository(offering_key)`; only then does
+call `request_my_course_repository(course_route_key)`; only then does
 `course_repository_provisioning` store one durable repository job for that offering/profile.
 Trusted workers claim PGMQ deliveries with visibility leases, create a private repository from the configured public
 repository template, or adopt an existing private repository already maintained by the user without changing it;

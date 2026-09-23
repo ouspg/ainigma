@@ -30,9 +30,9 @@ export const POST: APIRoute = async (context) => {
 
   try {
     const memberships = await listCourseMemberships(authenticated.supabase);
-    const offeringKey = findOfferingForRouteKey(memberships, courseRouteKey)?.offeringKey;
-    if (!offeringKey) return jsonResponse({ error: "course_access_required" }, 403);
-    await requestMyCourseRepository(authenticated.supabase, offeringKey);
+    const membership = findOfferingForRouteKey(memberships, courseRouteKey);
+    if (!membership) return jsonResponse({ error: "course_access_required" }, 403);
+    await requestMyCourseRepository(authenticated.supabase, courseRouteKey);
   } catch (error) {
     if (error instanceof PublicRpcError && error.rpcCode === "PT403") {
       return jsonResponse({ error: error.rpcMessage }, 403);

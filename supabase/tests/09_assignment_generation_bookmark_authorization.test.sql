@@ -288,7 +288,7 @@ select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select extensions.is(
   private.publish_course_offering_assignments(
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     jsonb_build_array(
       jsonb_build_object(
         'assignment_key', 'static-one',
@@ -634,7 +634,7 @@ select extensions.is(
   (
     select completed
     from public.set_my_assignment_bookmark(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'static-one',
       '1.0.0',
       'bookmark',
@@ -648,7 +648,7 @@ select extensions.is(
   (
     select completed
     from public.set_my_assignment_bookmark(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'static-one',
       '1.0.0',
       'bookmark',
@@ -660,7 +660,7 @@ select extensions.is(
 );
 select extensions.throws_ok(
   $$select * from public.set_my_assignment_bookmark(
-    'test-course-a-local', 'static-one', '1.0.0', 'answer', true
+    'test-course-a-test-course-a-local', 'static-one', '1.0.0', 'answer', true
   )$$,
   'PT404',
   'assignment_not_found',
@@ -692,7 +692,7 @@ select extensions.is(
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
 select extensions.throws_ok(
   $$select * from public.set_my_assignment_bookmark(
-    'test-course-a-local', 'static-one', '1.0.0', 'bookmark', true
+    'test-course-a-test-course-a-local', 'static-one', '1.0.0', 'bookmark', true
   )$$,
   'PT404',
   'assignment_not_found',
@@ -730,7 +730,7 @@ select extensions.throws_ok(
 );
 select extensions.throws_ok(
   $$select * from public.set_my_assignment_bookmark(
-    'test-course-a-local', 'static-one', '1.0.0', 'bookmark', true
+    'test-course-a-test-course-a-local', 'static-one', '1.0.0', 'bookmark', true
   )$$,
   'PT404',
   'assignment_not_found',

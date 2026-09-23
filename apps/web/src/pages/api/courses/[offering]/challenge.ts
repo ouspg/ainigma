@@ -27,7 +27,6 @@ export const GET: APIRoute = async (context) => {
 
   const authorized = await requireCourseMembership(context, courseRouteKey);
   if (authorized instanceof Response) return authorized;
-  const offeringKey = authorized.membership.offeringKey;
 
   const assignmentKey = assignmentKeySchema.safeParse(
     new URL(request.url).searchParams.get("assignmentKey"),
@@ -37,7 +36,7 @@ export const GET: APIRoute = async (context) => {
   try {
     const progress = await loadAssignmentProgress(
       authorized.supabase,
-      offeringKey,
+      courseRouteKey,
       assignmentKey.data,
     );
     return jsonResponse({ progress });
@@ -56,7 +55,6 @@ export const POST: APIRoute = async (context) => {
 
   const authorized = await requireCourseMembership(context, courseRouteKey);
   if (authorized instanceof Response) return authorized;
-  const offeringKey = authorized.membership.offeringKey;
 
   const body = await readBoundedJson(request, 256 * 1024);
   if ("response" in body) return body.response;
@@ -76,14 +74,14 @@ export const POST: APIRoute = async (context) => {
   try {
     const progress = await loadAssignmentProgress(
       authorized.supabase,
-      offeringKey,
+      courseRouteKey,
       submission.data.assignmentKey,
     );
 
     let isCorrect: boolean;
     if (submission.data.type === "bookmark") {
       const bookmark = await setAssignmentBookmark(authorized.supabase, {
-        offeringKey,
+        courseRouteKey,
         assignmentKey: submission.data.assignmentKey,
         assignmentVersion: progress.assignmentVersion,
         subpartKey: submission.data.stepId,
@@ -102,7 +100,7 @@ export const POST: APIRoute = async (context) => {
 
     const nextProgress = await loadAssignmentProgress(
       authorized.supabase,
-      offeringKey,
+      courseRouteKey,
       submission.data.assignmentKey,
     );
     return jsonResponse({

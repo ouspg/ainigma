@@ -4,7 +4,7 @@ import type { CourseOfferingReference } from "../auth/course-access";
 import type { Database } from "@ainigma/supabase-types/public";
 import type { Tables as PrivateTables } from "@ainigma/supabase-types/private";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
-import type { CourseOfferingKey } from "./identifiers";
+import type { CourseDefinitionKey, CourseOfferingKey } from "./identifiers";
 import {
   courseDefinitionKeySchema,
   courseDefinitionReleaseIdSchema,
@@ -40,6 +40,7 @@ const activityPageSizeSchema = z.number().int().min(1).max(100);
 const activityBaseSchema = {
   event_id: eventIdSchema,
   offering_key: courseOfferingKeySchema,
+  course_definition_key: courseDefinitionKeySchema,
   occurred_at: z.iso.datetime({ offset: true }),
   is_cleared: z.boolean(),
 } as const;
@@ -91,6 +92,7 @@ const workspaceResponseSchema = z.strictObject({
     z.strictObject({
       id: z.uuid(),
       offering_key: courseOfferingKeySchema,
+      course_definition_key: courseDefinitionKeySchema,
       title: z.string().trim().min(1).max(240),
       published_at: z.iso.datetime({ offset: true }),
     }),
@@ -114,6 +116,7 @@ export interface CourseOfferingSnapshot extends CourseOfferingReference {
 export interface LearningAnnouncementSnapshot {
   readonly id: string;
   readonly offeringKey: CourseOfferingKey;
+  readonly courseDefinitionKey: CourseDefinitionKey;
   readonly title: string;
   readonly publishedAt: string;
 }
@@ -121,6 +124,7 @@ export interface LearningAnnouncementSnapshot {
 interface LearningActivitySnapshotBase {
   readonly eventId: number;
   readonly offeringKey: CourseOfferingKey;
+  readonly courseDefinitionKey: CourseDefinitionKey;
   readonly occurredAt: string;
   readonly isCleared: boolean;
 }
@@ -172,6 +176,7 @@ function activitySnapshot(row: z.output<typeof activitySchema>): LearningActivit
   const base = {
     eventId: row.event_id,
     offeringKey: row.offering_key,
+    courseDefinitionKey: row.course_definition_key,
     occurredAt: row.occurred_at,
     isCleared: row.is_cleared,
   };
@@ -216,6 +221,7 @@ export function parseLearningSnapshot(data: unknown): LearningSnapshot {
     announcements: result.announcements.map((announcement) => ({
       id: announcement.id,
       offeringKey: announcement.offering_key,
+      courseDefinitionKey: announcement.course_definition_key,
       title: announcement.title,
       publishedAt: announcement.published_at,
     })),

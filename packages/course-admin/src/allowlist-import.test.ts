@@ -49,7 +49,7 @@ describe("JSON allowlist import", () => {
     await expect(
       importAllowlistJson(
         operations,
-        "security-2026",
+        "security-fundamentals-security-2026",
         githubAllowlistImportAdapter,
         '[{"external_user_id":"123"},{"external_user_handle":"missing-id"}]',
       ),
@@ -86,7 +86,7 @@ describe("JSON allowlist import", () => {
     await expect(
       importAllowlistJson(
         operations,
-        "security-2026",
+        "security-fundamentals-security-2026",
         githubAllowlistImportAdapter,
         '[{"external_user_id":"123"},{"external_user_id":"456"},{"external_user_id":"123"}]',
       ),
@@ -98,12 +98,12 @@ describe("JSON allowlist import", () => {
     });
     expect(writes).toEqual([
       {
-        offeringKey: "security-2026",
+        offeringKey: "security-fundamentals-security-2026",
         identifierKind: "external_user_id",
         identifierValue: "123",
       },
       {
-        offeringKey: "security-2026",
+        offeringKey: "security-fundamentals-security-2026",
         identifierKind: "external_user_id",
         identifierValue: "456",
       },
@@ -118,7 +118,12 @@ describe("JSON allowlist import", () => {
     };
 
     await expect(
-      importAllowlistJson(operations, "security-2026", githubAllowlistImportAdapter, "not-json"),
+      importAllowlistJson(
+        operations,
+        "security-fundamentals-security-2026",
+        githubAllowlistImportAdapter,
+        "not-json",
+      ),
     ).rejects.toThrow("Allowlist import file is not valid JSON");
   });
 });

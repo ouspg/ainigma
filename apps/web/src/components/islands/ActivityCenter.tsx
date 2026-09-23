@@ -1,3 +1,4 @@
+import { buildCourseRouteKey } from "../../lib/learning/identifiers";
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
@@ -42,8 +43,14 @@ function ActivityCenterContent({ activities, courses, locale }: Props) {
   const copy = getMessages(locale).activity;
   const [currentActivities, setCurrentActivities] = useState(activities);
   const [activityError, setActivityError] = useState<string | null>(null);
-  const courseByOfferingKey = useMemo(
-    () => new Map(courses.map((course) => [course.offeringKey, course])),
+  const courseByRouteKey = useMemo(
+    () =>
+      new Map(
+        courses.map((course) => [
+          buildCourseRouteKey(course.courseDefinitionKey, course.offeringKey),
+          course,
+        ]),
+      ),
     [courses],
   );
 
@@ -223,7 +230,9 @@ function ActivityCenterContent({ activities, courses, locale }: Props) {
             >
               {recentActivities.map((activity) => {
                 const ActivityIcon = activityIcons[activity.kind];
-                const course = courseByOfferingKey.get(activity.offeringKey);
+                const course = courseByRouteKey.get(
+                  buildCourseRouteKey(activity.courseDefinitionKey, activity.offeringKey),
+                );
                 return (
                   <ListItem
                     description={

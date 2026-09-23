@@ -1,5 +1,5 @@
 -- The external group used for access to a course definition.
--- One group may intentionally serve several course definitions.
+-- A GitHub organization belongs to exactly one course definition.
 create table private.course_definition_external_groups (
   course_definition_key text primary key,
   provider_kind text not null,
@@ -61,3 +61,7 @@ comment on table private.course_definition_external_email_domains is
 
 create index course_definition_external_groups_group_id_idx
   on private.course_definition_external_groups (external_group_id);
+
+create unique index course_definition_external_groups_github_org_uidx
+  on private.course_definition_external_groups (provider_issuer, external_group_id)
+  where provider_kind = 'github';

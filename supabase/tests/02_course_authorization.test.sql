@@ -281,7 +281,7 @@ select pg_temp.test_authenticate_as('30000000-0000-0000-0000-000000000001');
 select extensions.is(
   (
     select count(*)::bigint
-    from public.list_course_roster('security-fundamentals-2026-test')
+    from public.list_course_roster('security-fundamentals-security-fundamentals-2026-test')
   ),
   3::bigint,
   'an active owner sees profiles in their own roster only'
@@ -350,7 +350,7 @@ select extensions.is(
   'a member of another course cannot see this course'
 );
 select extensions.throws_ok(
-  $$select * from public.list_course_roster('security-fundamentals-2026-test')$$,
+  $$select * from public.list_course_roster('security-fundamentals-security-fundamentals-2026-test')$$,
   'PT404',
   'course_not_found',
   'an unrelated authenticated user cannot inspect a course roster'
@@ -371,19 +371,19 @@ select pg_temp.test_authenticate_as('30000000-0000-0000-0000-000000000002');
 select extensions.is(
   (
     select count(*)::bigint
-    from public.list_course_roster('security-fundamentals-2026-test')
+    from public.list_course_roster('security-fundamentals-security-fundamentals-2026-test')
   ),
   3::bigint,
   'an active instructor sees their course roster profiles'
 );
 select extensions.is(
-  (select count(*) from public.list_course_access_requests('security-fundamentals-2026-test', 'pending', null)),
+  (select count(*) from public.list_course_access_requests('security-fundamentals-security-fundamentals-2026-test', 'pending', null)),
   0::bigint,
   'an active instructor can administer the offering access-request queue'
 );
 select extensions.is(
   public.set_course_enrollment_mode(
-    'security-fundamentals-2026-test',
+    'security-fundamentals-security-fundamentals-2026-test',
     (
       select request_args.enrollment_mode
       from jsonb_to_record('{"enrollment_mode":"approval_required"}'::jsonb)
@@ -424,7 +424,7 @@ select extensions.is(
   'a suspended instructor sees their inactive membership status'
 );
 select extensions.throws_ok(
-  $$select * from public.list_course_roster('security-fundamentals-2026-test')$$,
+  $$select * from public.list_course_roster('security-fundamentals-security-fundamentals-2026-test')$$,
   'PT404',
   null,
   'a suspended instructor loses roster profile access'

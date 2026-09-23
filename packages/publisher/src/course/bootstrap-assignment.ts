@@ -46,7 +46,7 @@ export const bootstrapAssignmentStatement = `with registered_release as material
   ) as id
 ), publication as materialized (
   select private.publish_assignment_release(
-    $1::text,
+    ($2::text || '-' || $1::text),
     registered_release.id,
     jsonb_build_array(jsonb_build_object(
       'assignment_key', $3::text,

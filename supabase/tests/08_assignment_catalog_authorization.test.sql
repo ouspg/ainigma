@@ -183,7 +183,7 @@ select extensions.throws_ok(
 
 select extensions.is(
   private.publish_course_offering_assignments(
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one',
       'group_key', 'week-1',
@@ -195,7 +195,7 @@ select extensions.is(
 );
 select extensions.is(
   private.publish_course_offering_assignments(
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one',
       'group_key', 'week-1',
@@ -234,7 +234,7 @@ set local role ainigma_publisher;
 select set_config(
   'ainigma_assignment_test.second_offering_count',
   private.publish_course_offering_assignments(
-    'test-course-a-second-local',
+    'test-course-a-test-course-a-second-local',
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one',
       'group_key', 'week-1',
@@ -265,7 +265,7 @@ select set_config(
   (
     select event_id::text
     from public.extend_assignment_group_deadline(
-      'test-course-a-local', 'week-1', '2099-01-02T00:00:00Z',
+      'test-course-a-test-course-a-local', 'week-1', '2099-01-02T00:00:00Z',
       'global extension', 'owner-global-1'
     )
   ),
@@ -279,7 +279,7 @@ select extensions.is(
   (
     select event_id::text
     from public.extend_assignment_group_deadline(
-      'test-course-a-local', 'week-1', '2099-01-02T00:00:00Z',
+      'test-course-a-test-course-a-local', 'week-1', '2099-01-02T00:00:00Z',
       'global extension', 'owner-global-1'
     )
   ),
@@ -299,7 +299,7 @@ select extensions.is(
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.throws_ok(
   $$select * from public.extend_assignment_group_deadline(
-    'test-course-a-local', 'week-1', '2099-01-03T00:00:00Z',
+    'test-course-a-test-course-a-local', 'week-1', '2099-01-03T00:00:00Z',
     'different input', 'owner-global-1'
   )$$,
   'PT409',
@@ -312,7 +312,7 @@ select extensions.is(
   (
     select effective_deadline
     from public.extend_assignment_group_deadline(
-      'test-course-a-local', 'week-1', '2099-01-04T00:00:00Z',
+      'test-course-a-test-course-a-local', 'week-1', '2099-01-04T00:00:00Z',
       'learner extension', 'instructor-learner-1',
       current_setting('ainigma_assignment_test.member_a_profile_id')::uuid
     )
@@ -322,7 +322,7 @@ select extensions.is(
 );
 select extensions.throws_ok(
   $$select * from public.extend_assignment_group_deadline(
-      'test-course-a-local', 'week-1', '2099-01-05T00:00:00Z',
+      'test-course-a-test-course-a-local', 'week-1', '2099-01-05T00:00:00Z',
       'wrong offering target', 'instructor-cross-offering-1',
       current_setting('ainigma_assignment_test.member_b_profile_id')::uuid
   )$$,
@@ -334,7 +334,7 @@ select extensions.throws_ok(
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.throws_ok(
   $$select * from public.extend_assignment_group_deadline(
-    'test-course-a-local', 'week-1', '2099-01-05T00:00:00Z',
+    'test-course-a-test-course-a-local', 'week-1', '2099-01-05T00:00:00Z',
     'learner attempt', 'learner-extension-1'
   )$$,
   'PT404',
@@ -360,7 +360,7 @@ select private.transition_course_membership(
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.throws_ok(
   $$select * from public.extend_assignment_group_deadline(
-      'test-course-a-local', 'week-1', '2099-01-06T00:00:00Z',
+      'test-course-a-test-course-a-local', 'week-1', '2099-01-06T00:00:00Z',
       'revoked target', 'instructor-revoked-1',
       current_setting('ainigma_assignment_test.member_a_profile_id')::uuid
   )$$,

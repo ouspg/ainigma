@@ -3909,14 +3909,14 @@ export type Database = {
       publish_assignment_release: {
         Args: {
           p_assignments: Json
+          p_course_route_key: string
           p_expected_release_id: string
-          p_offering_key: string
           p_release_id: string
         }
         Returns: number
       }
       publish_course_offering_assignments: {
-        Args: { p_assignments: Json; p_offering_key: string }
+        Args: { p_assignments: Json; p_course_route_key: string }
         Returns: number
       }
       publish_course_release_assignments: {

@@ -255,7 +255,7 @@ end
 $function$;
 
 create function public.list_my_assignment_instances(
-  p_offering_key text,
+  p_course_route_key text,
   p_assignment_key text default null
 )
 returns table (
@@ -268,12 +268,12 @@ returns table (
 language plpgsql security definer set search_path = '' as $function$
 declare v_profile_id uuid; v_course_id uuid; v_assignment_key private.assignment_key;
 begin
-  if p_offering_key is null then raise sqlstate 'PT400' using message = 'offering_key_required'; end if;
+  if p_course_route_key is null then raise sqlstate 'PT400' using message = 'offering_key_required'; end if;
   v_profile_id := private.current_profile_id();
   select course.id into v_course_id from public.courses as course
   join public.course_memberships as membership on membership.course_id = course.id
     and membership.profile_id = v_profile_id and membership.role = 'learner' and membership.status = 'active'
-  where course.offering_key = p_offering_key;
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
   if not found then raise sqlstate 'PT404' using message = 'course_not_found'; end if;
   if p_assignment_key is not null then v_assignment_key := p_assignment_key::private.assignment_key; end if;
   return query

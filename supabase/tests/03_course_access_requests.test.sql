@@ -281,7 +281,7 @@ where offering_key = 'access-gate-auto-course-test';
 select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 
 select extensions.is(
-  (select public.request_course_access('access-gate-course-test', 'I am enrolled in the university course.')->>'state'),
+  (select public.request_course_access('access-gate-course-access-gate-course-test', 'I am enrolled in the university course.')->>'state'),
   'pending',
   'a learner can submit a request with a reason'
 );
@@ -296,19 +296,19 @@ select extensions.is(
   'the learner sees their pending request'
 );
 select extensions.throws_ok(
-  $$select count(*) from public.list_course_access_requests('access-gate-course-test', 'pending', 'all')$$,
+  $$select count(*) from public.list_course_access_requests('access-gate-course-access-gate-course-test', 'pending', 'all')$$,
   'PT404',
   'course_not_found',
   'a learner cannot inspect the staff access-request queue'
 );
 select extensions.throws_ok(
-  $$select public.approve_course_access_requests('access-gate-course-test')$$,
+  $$select public.approve_course_access_requests('access-gate-course-access-gate-course-test')$$,
   'PT404',
   'course_not_found',
   'a learner cannot approve access requests'
 );
 select extensions.throws_ok(
-  $$select public.reject_course_access_requests('access-gate-course-test')$$,
+  $$select public.reject_course_access_requests('access-gate-course-access-gate-course-test')$$,
   'PT404',
   'course_not_found',
   'a learner cannot reject access requests'
@@ -319,7 +319,7 @@ select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.is(
   (select count(*)::bigint
    from public.list_course_access_requests(
-     'access-gate-course-test',
+     'access-gate-course-access-gate-course-test',
      (
        select request_args.status
        from jsonb_to_record('{"status":"pending"}'::jsonb)
@@ -331,13 +331,13 @@ select extensions.is(
   'the owner can pass JSON-decoded status to the RPC and filter by trusted roster authorization'
 );
 select extensions.throws_ok(
-  $$select count(*) from public.list_course_access_requests('access-gate-course-test', 'pending', 'all')$$,
+  $$select count(*) from public.list_course_access_requests('access-gate-course-access-gate-course-test', 'pending', 'all')$$,
   'PT400',
   'invalid_authorization_filter',
   'staff authorization filters reject values outside the shared enum'
 );
 select extensions.is(
-  (select public.approve_course_access_requests('access-gate-course-test')),
+  (select public.approve_course_access_requests('access-gate-course-access-gate-course-test')),
   1,
   'the owner can approve all pending requests'
 );
@@ -361,7 +361,7 @@ select extensions.is(
   'approval alone does not notify that course access was granted'
 );
 select extensions.throws_ok(
-  $$select public.request_my_course_repository('access-gate-course-test')$$,
+  $$select public.request_my_course_repository('access-gate-course-access-gate-course-test')$$,
   'PT403',
   'course_repository_request_not_allowed',
   'repository provisioning cannot be requested before GitHub access is active'
@@ -579,12 +579,12 @@ select extensions.is(
   'the learner activity API exposes granted course access without an assignment target'
 );
 select extensions.is(
-  (select (public.request_course_access('access-gate-course-test', null)->>'state')),
+  (select (public.request_course_access('access-gate-course-access-gate-course-test', null)->>'state')),
   'active',
   'a repeated request returns the existing active course'
 );
 select extensions.is(
-  (select public.get_my_course_repository('access-gate-course-test')->>'state'),
+  (select public.get_my_course_repository('access-gate-course-access-gate-course-test')->>'state'),
   'not_requested',
   'course access activation does not automatically request a repository'
 );
@@ -610,12 +610,12 @@ select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
-  (select public.request_my_course_repository('access-gate-course-test')->>'state'),
+  (select public.request_my_course_repository('access-gate-course-access-gate-course-test')->>'state'),
   'queued'::text,
   'an active learner can explicitly request a repository'
 );
 select extensions.is(
-  (select public.request_my_course_repository('access-gate-course-test')->>'state'),
+  (select public.request_my_course_repository('access-gate-course-access-gate-course-test')->>'state'),
   'queued'::text,
   'repeating the repository request returns the existing job'
 );
@@ -768,7 +768,7 @@ select pg_temp.test_reset_authentication();
 revoke ainigma_maintenance from postgres;
 select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
-  (select public.get_my_course_repository('access-gate-course-test')->>'state'),
+  (select public.get_my_course_repository('access-gate-course-access-gate-course-test')->>'state'),
   'ready'::text,
   'the learner can read the completed repository state'
 );
@@ -796,7 +796,7 @@ select extensions.throws_ok(
 revoke ainigma_maintenance from postgres;
 select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
-  (select (public.request_course_access('access-gate-auto-course-test', null)->>'state')),
+  (select (public.request_course_access('access-gate-auto-course-access-gate-auto-course-test', null)->>'state')),
   'awaiting_external_access',
   'allowlist_auto skips staff approval but still waits for GitHub access'
 );
@@ -839,7 +839,7 @@ set status = 'archived'
 where id = current_setting('ainigma_access_test.auto_course_id')::uuid;
 select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.is(
-  (select public.get_my_course_repository('access-gate-auto-course-test')->>'state'),
+  (select public.get_my_course_repository('access-gate-auto-course-access-gate-auto-course-test')->>'state'),
   'unavailable'::text,
   'an archived offering without a repository does not offer a new provisioning request'
 );
@@ -853,23 +853,23 @@ where id = current_setting('ainigma_access_test.auto_course_id')::uuid;
 select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000002');
 select set_config(
   'ainigma_access_test.email_request_id',
-  (select public.request_course_access('access-gate-course-test', 'email invitation identity binding')->>'request_id'),
+  (select public.request_course_access('access-gate-course-access-gate-course-test', 'email invitation identity binding')->>'request_id'),
   true
 );
 select extensions.is(
-  (select public.request_course_access('access-gate-course-test', null)->>'state'),
+  (select public.request_course_access('access-gate-course-access-gate-course-test', null)->>'state'),
   'pending'::text,
   'a profile without an external identity can request course access'
 );
 select extensions.throws_ok(
-  $$select public.request_course_access('access-gate-auto-course-test', null)$$,
+  $$select public.request_course_access('access-gate-auto-course-access-gate-auto-course-test', null)$$,
   'PT403', 'external_identity_not_provisioned',
   'an email allowlist does not implicitly select email invitation dispatch'
 );
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select extensions.throws_ok(
   $$select public.approve_course_access_requests(
-    'access-gate-course-test',
+    'access-gate-course-access-gate-course-test',
     array[current_setting('ainigma_access_test.email_request_id')::uuid]
   )$$,
   'PT403', 'external_identity_not_provisioned',
@@ -1011,7 +1011,7 @@ select extensions.is(
 select pg_temp.test_authenticate_as('70000000-0000-0000-0000-000000000001');
 select extensions.throws_ok(
   $$select public.add_course_roster_allowlist_entry(
-    'access-gate-auto-course-test', 'external_user_id', '97000001'
+    'access-gate-auto-course-access-gate-auto-course-test', 'external_user_id', '97000001'
   )$$,
   'PT404',
   'course_not_found',
@@ -1047,7 +1047,7 @@ select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 select set_config(
   'ainigma_access_test.allowlist_result',
   public.add_course_roster_allowlist_entry(
-    'access-gate-auto-course-test',
+    'access-gate-auto-course-access-gate-auto-course-test',
     (
       select request_args.identifier_kind
       from jsonb_to_record('{"identifier_kind":"external_user_id"}'::jsonb)

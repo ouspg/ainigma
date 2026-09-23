@@ -24,6 +24,7 @@ const response = {
     {
       id: "70000000-0000-4000-8000-000000000001",
       offering_key: "test-course-a-local",
+      course_definition_key: "test-course-a",
       title: "Welcome",
       published_at: "2026-08-24T08:00:00+00:00",
     },
@@ -33,6 +34,7 @@ const response = {
     {
       event_id: 42,
       offering_key: "test-course-a-local",
+      course_definition_key: "test-course-a",
       assignment_id: "90000000-0000-4000-8000-000000000001",
       assignment_key: "investigation-flag",
       activity_kind: "artifact_ready",
@@ -42,6 +44,7 @@ const response = {
     {
       event_id: 43,
       offering_key: "test-course-a-local",
+      course_definition_key: "test-course-a",
       assignment_id: null,
       assignment_key: null,
       activity_kind: "repository_ready",
@@ -51,6 +54,7 @@ const response = {
     {
       event_id: 44,
       offering_key: "test-course-a-local",
+      course_definition_key: "test-course-a",
       assignment_id: null,
       assignment_key: null,
       activity_kind: "course_access_granted",
@@ -66,6 +70,7 @@ describe("learning workspace repository", () => {
 
     expect(snapshot.courseOfferings[0]).toMatchObject({
       offeringKey: "test-course-a-local",
+      courseDefinitionKey: "test-course-a",
       progress: 33,
       status: "in-progress",
     });
@@ -73,6 +78,7 @@ describe("learning workspace repository", () => {
     expect(snapshot.activity[0]).toEqual({
       eventId: 42,
       offeringKey: "test-course-a-local",
+      courseDefinitionKey: "test-course-a",
       assignmentId: "90000000-0000-4000-8000-000000000001",
       assignmentKey: "investigation-flag",
       kind: "artifact_ready",
@@ -82,6 +88,7 @@ describe("learning workspace repository", () => {
     expect(snapshot.activity[1]).toEqual({
       eventId: 43,
       offeringKey: "test-course-a-local",
+      courseDefinitionKey: "test-course-a",
       assignmentId: null,
       assignmentKey: null,
       kind: "repository_ready",
@@ -91,6 +98,7 @@ describe("learning workspace repository", () => {
     expect(snapshot.activity[2]).toEqual({
       eventId: 44,
       offeringKey: "test-course-a-local",
+      courseDefinitionKey: "test-course-a",
       assignmentId: null,
       assignmentKey: null,
       kind: "course_access_granted",

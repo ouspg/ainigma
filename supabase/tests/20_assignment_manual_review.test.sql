@@ -81,7 +81,7 @@ select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select extensions.is(
   private.publish_assignment_release(
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     pg_temp.test_course_release_id('test-course-a-local'),
     jsonb_build_array(
       jsonb_build_object(
@@ -211,7 +211,7 @@ select extensions.is(
   (
     select verdict
     from public.list_my_assignment_submissions(
-      'test-course-a-local', 'manual-review-task', null, null, 10
+      'test-course-a-test-course-a-local', 'manual-review-task', null, null, 10
     )
   ),
   'submitted_for_review',
@@ -220,7 +220,7 @@ select extensions.is(
 select extensions.is(
   (
     select count(*)::integer
-    from public.get_my_assignment_progress('test-course-a-local', 'manual-review-task')
+    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'manual-review-task')
     where completed
   ),
   0,
@@ -239,7 +239,7 @@ select extensions.is(
 select extensions.throws_ok(
   format(
     'select * from public.review_assignment_submission(%L, %L::uuid, true, 7, 1, %L, %L)',
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     current_setting('ainigma_manual_review.manual_submission_id'),
     'self review is forbidden',
     'learner-review-attempt'
@@ -255,7 +255,7 @@ select extensions.is(
   (
     select submitted_answer
     from public.get_course_assignment_submission(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       current_setting('ainigma_manual_review.manual_submission_id')::uuid
     )
   ),
@@ -275,7 +275,7 @@ select extensions.throws_ok(
 select extensions.throws_ok(
   format(
     'select * from public.review_assignment_submission(%L, %L::uuid, true, 11, 1, null, %L)',
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     current_setting('ainigma_manual_review.manual_submission_id'),
     'manual-review-too-many-points'
   ),
@@ -288,7 +288,7 @@ select set_config(
   (
     select grading_event_id::text
     from public.review_assignment_submission(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       current_setting('ainigma_manual_review.manual_submission_id')::uuid,
       true,
       7,
@@ -303,7 +303,7 @@ select extensions.is(
   (
     select earned_points_numerator || '/' || earned_points_denominator
     from public.list_course_assignment_grades(
-      'test-course-a-local', 'manual-review-task', null, 10
+      'test-course-a-test-course-a-local', 'manual-review-task', null, 10
     )
   ),
   '7/1',
@@ -313,7 +313,7 @@ select extensions.is(
   (
     select grading_event_id::text
     from public.review_assignment_submission(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       current_setting('ainigma_manual_review.manual_submission_id')::uuid,
       true,
       7,
@@ -328,7 +328,7 @@ select extensions.is(
 select extensions.throws_ok(
   format(
     'select * from public.review_assignment_submission(%L, %L::uuid, true, 8, 1, %L, %L)',
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     current_setting('ainigma_manual_review.manual_submission_id'),
     'changed retry',
     'manual-review-instructor-one'
@@ -344,7 +344,7 @@ select extensions.is(
   (
     select points_awarded_numerator || '/' || points_awarded_denominator
     from public.review_assignment_submission(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       current_setting('ainigma_manual_review.manual_submission_id')::uuid,
       true,
       9,
@@ -396,7 +396,7 @@ select extensions.is(
   (
     select earned_points_numerator || '/' || earned_points_denominator
     from public.get_my_assignment_progress(
-      'test-course-a-local', 'automatic-review-task'
+      'test-course-a-test-course-a-local', 'automatic-review-task'
     )
   ),
   '5/1',
@@ -410,7 +410,7 @@ select extensions.is(
     select points_awarded_numerator || '/' || points_awarded_denominator || ':'
       || credit_numerator || '/' || credit_denominator
     from public.review_assignment_submission(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       current_setting('ainigma_manual_review.automatic_submission_id')::uuid,
       true,
       10,
@@ -429,7 +429,7 @@ select extensions.is(
   (
     select earned_points_numerator || '/' || earned_points_denominator
     from public.get_my_assignment_progress(
-      'test-course-a-local', 'automatic-review-task'
+      'test-course-a-test-course-a-local', 'automatic-review-task'
     )
   ),
   '10/3',
@@ -452,7 +452,7 @@ select extensions.is(
   (
     select automatic_points_awarded_numerator || '/' || automatic_points_awarded_denominator
     from public.list_my_assignment_submissions(
-      'test-course-a-local', 'automatic-review-task', null, null, 10
+      'test-course-a-test-course-a-local', 'automatic-review-task', null, null, 10
     )
     where submission_id = current_setting(
       'ainigma_manual_review.automatic_retry_submission_id'
@@ -465,7 +465,7 @@ select extensions.is(
   (
     select earned_points_numerator || '/' || earned_points_denominator
     from public.get_my_assignment_progress(
-      'test-course-a-local', 'automatic-review-task'
+      'test-course-a-test-course-a-local', 'automatic-review-task'
     )
   ),
   '10/3',
@@ -477,7 +477,7 @@ select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.throws_ok(
   format(
     'select * from public.review_assignment_submission(%L, %L::uuid, false, 1, 1, null, %L)',
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     current_setting('ainigma_manual_review.automatic_retry_submission_id'),
     'automatic-review-invalid-incomplete'
   ),
@@ -486,7 +486,7 @@ select extensions.throws_ok(
   'an incomplete review must award zero points'
 );
 select public.review_assignment_submission(
-  'test-course-a-local',
+  'test-course-a-test-course-a-local',
   current_setting('ainigma_manual_review.automatic_retry_submission_id')::uuid,
   false,
   0,
@@ -590,7 +590,7 @@ select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.throws_ok(
   format(
     'select * from public.review_assignment_submission(%L, %L::uuid, true, 6, 1, null, %L)',
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     current_setting('ainigma_manual_review.unreviewed_submission_id'),
     'archived-review-attempt'
   ),
@@ -602,7 +602,7 @@ select extensions.is(
   (
     select grading_event_id::text
     from public.review_assignment_submission(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       current_setting('ainigma_manual_review.manual_submission_id')::uuid,
       true,
       7,
@@ -618,7 +618,7 @@ select extensions.is(
   (
     select submitted_answer
     from public.get_course_assignment_submission(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       current_setting('ainigma_manual_review.unreviewed_submission_id')::uuid
     )
   ),

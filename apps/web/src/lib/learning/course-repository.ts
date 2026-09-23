@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@ainigma/supabase-types/public";
 import type { Tables as PrivateTables } from "@ainigma/supabase-types/private";
 import { courseOfferingKeySchema } from "./identifier-schemas";
-import type { CourseOfferingKey } from "./identifiers";
+import type { CourseOfferingKey, CourseRouteKey } from "./identifiers";
 import { throwPublicRpcError } from "../supabase/rpc-error";
 import { exhaustiveStringEnumSchema } from "../supabase/rpc-contract";
 
@@ -139,23 +139,23 @@ export function parseCourseRepository(data: unknown): CourseRepository {
 async function courseRepositoryRpc(
   supabase: SupabaseClient<Database>,
   operation: "get_my_course_repository" | "request_my_course_repository",
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
 ): Promise<CourseRepository> {
-  const { data, error } = await supabase.rpc(operation, { p_offering_key: offeringKey });
+  const { data, error } = await supabase.rpc(operation, { p_course_route_key: courseRouteKey });
   if (error) throwPublicRpcError("The course repository service is unavailable.", error);
   return parseCourseRepository(data);
 }
 
 export function loadMyCourseRepository(
   supabase: SupabaseClient<Database>,
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
 ): Promise<CourseRepository> {
-  return courseRepositoryRpc(supabase, "get_my_course_repository", offeringKey);
+  return courseRepositoryRpc(supabase, "get_my_course_repository", courseRouteKey);
 }
 
 export function requestMyCourseRepository(
   supabase: SupabaseClient<Database>,
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
 ): Promise<CourseRepository> {
-  return courseRepositoryRpc(supabase, "request_my_course_repository", offeringKey);
+  return courseRepositoryRpc(supabase, "request_my_course_repository", courseRouteKey);
 }

@@ -113,7 +113,7 @@ begin atomic
 end;
 
 -- Roster access intentionally hides whether an unknown or unauthorized offering exists.
-create function public.list_course_roster(p_offering_key text)
+create function public.list_course_roster(p_course_route_key text)
 returns table (
   display_name text,
     role private.course_membership_role,
@@ -133,7 +133,7 @@ begin
   select course.id
   into v_course_id
   from public.courses as course
-  where course.offering_key = p_offering_key;
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
 
   if v_course_id is null
     or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[])
@@ -158,7 +158,7 @@ end
 $function$;
 
 -- An access request is offering-specific and may auto-approve only from a currently verified allowlist fact.
-create function public.request_course_access(p_offering_key text, p_reason text default null)
+create function public.request_course_access(p_course_route_key text, p_reason text default null)
 returns jsonb
 language plpgsql
 security definer
@@ -182,7 +182,7 @@ begin
          course.membership_verification
   into v_course_id, v_enrollment_mode, v_membership_verification
   from public.courses as course
-  where course.offering_key = p_offering_key
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
     and course.status = 'published'
   for update of course;
 
@@ -201,7 +201,7 @@ begin
     and membership.profile_id = v_profile_id;
 
   if found and v_membership.status = 'active' then
-    return jsonb_build_object('state', 'active', 'offering_key', p_offering_key);
+    return jsonb_build_object('state', 'active', 'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id));
   end if;
 
   select request_row.*
@@ -229,7 +229,7 @@ begin
         when v_request.status = 'approved' then 'active'
         else 'pending'
       end,
-      'offering_key', p_offering_key,
+      'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
       'request_id', v_request.id
     );
   end if;
@@ -283,7 +283,7 @@ begin
 
       return jsonb_build_object(
         'state', 'active',
-        'offering_key', p_offering_key,
+        'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
         'request_id', v_request.id
       );
     end if;
@@ -292,14 +292,14 @@ begin
 
     return jsonb_build_object(
       'state', 'awaiting_external_access',
-      'offering_key', p_offering_key,
+      'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
       'request_id', v_request.id
     );
   end if;
 
   return jsonb_build_object(
     'state', 'pending',
-    'offering_key', p_offering_key,
+    'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
     'request_id', v_request.id
   );
 end
@@ -307,7 +307,7 @@ $function$;
 
 -- Return only the caller's offering-specific repository state. This read does
 -- not create a provisioning job, so course pages can render an explicit button.
-create function public.get_my_course_repository(p_offering_key text)
+create function public.get_my_course_repository(p_course_route_key text)
 returns jsonb
 language plpgsql
 stable
@@ -336,7 +336,7 @@ begin
    and membership.profile_id = v_profile_id
    and membership.role = 'learner'
    and membership.status = 'active'
-  where course.offering_key = p_offering_key
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
     and course.status in ('published', 'archived');
 
   if v_course_id is null then
@@ -351,7 +351,7 @@ begin
 
   if not found then
     return jsonb_build_object(
-      'offering_key', p_offering_key,
+      'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
       'state', case
         when v_course_status = 'published' and v_repository_available then 'not_requested'
         else 'unavailable'
@@ -360,7 +360,7 @@ begin
   end if;
 
   return jsonb_strip_nulls(jsonb_build_object(
-    'offering_key', p_offering_key,
+    'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
     'state', v_repository.state,
     'repository_name', v_repository.repository_name,
     'repository_url', v_repository.external_repository_url,
@@ -374,7 +374,7 @@ $function$;
 -- Enqueue one optional submissions repository for the authenticated learner.
 -- Identity and offering values are derived from the authenticated profile and
 -- trusted rows. Repeating the request returns the same durable job.
-create function public.request_my_course_repository(p_offering_key text)
+create function public.request_my_course_repository(p_course_route_key text)
 returns jsonb
 language plpgsql
 security definer
@@ -387,7 +387,7 @@ begin
   select course.id
   into v_course_id
   from public.courses as course
-  where course.offering_key = p_offering_key
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
   for update;
 
   if v_course_id is null then
@@ -398,7 +398,7 @@ begin
     raise sqlstate 'PT403' using message = 'course_repository_request_not_allowed';
   end if;
 
-  return public.get_my_course_repository(p_offering_key);
+  return public.get_my_course_repository(p_course_route_key);
 end
 $function$;
 
@@ -406,6 +406,7 @@ $function$;
 create function public.list_my_course_access_requests()
 returns table (
   offering_key text,
+  course_definition_key text,
   request_id uuid,
   status public.course_access_request_status,
   reason text,
@@ -420,6 +421,7 @@ set search_path = ''
 begin atomic
   select
     course.offering_key,
+    course.course_definition_key,
     request_row.id,
     request_row.status,
     request_row.reason,

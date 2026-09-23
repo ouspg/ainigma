@@ -143,7 +143,7 @@ select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select extensions.is(
   private.publish_course_offering_assignments(
-    'test-course-a-local',
+    'test-course-a-test-course-a-local',
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'staff-review-one',
       'group_key', 'staff-review-week',
@@ -249,7 +249,7 @@ select extensions.is(
   (
     select count(*)::integer
     from public.list_course_assignment_grades(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'staff-review-one',
       null,
       10
@@ -262,7 +262,7 @@ select extensions.is(
   (
     select earned_points_numerator || '/' || earned_points_denominator
     from public.list_course_assignment_grades(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'staff-review-one',
       null,
       10
@@ -275,7 +275,7 @@ select extensions.is(
   (
     select profile_id
     from public.list_course_assignment_grades(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'staff-review-one',
       null,
       10
@@ -288,7 +288,7 @@ select extensions.is(
   (
     select grading_event_id
     from public.list_course_assignment_grades(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'staff-review-one',
       null,
       10
@@ -301,7 +301,7 @@ select extensions.is(
   (
     select count(*)::integer
     from public.list_course_assignment_grades(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'staff-review-one',
       current_setting('ainigma_staff_test.award_event_id')::bigint,
       10
@@ -312,7 +312,7 @@ select extensions.is(
 );
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_grades(
-    'test-course-a-local', null, null, 101
+    'test-course-a-test-course-a-local', null, null, 101
   )$$,
   'PT400',
   'invalid_page_limit',
@@ -322,7 +322,7 @@ select extensions.is(
   (
     select count(*)::integer
     from public.list_course_assignment_submissions(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'staff-review-one',
       null,
       null,
@@ -336,7 +336,7 @@ select extensions.is(
   (
     select verdict
     from public.list_course_assignment_submissions(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'staff-review-one',
       null,
       null,
@@ -351,7 +351,7 @@ select set_config(
   (
     select submitted_at::text
     from public.list_course_assignment_submissions(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'staff-review-one',
       null,
       null,
@@ -365,7 +365,7 @@ select set_config(
   (
     select submission_id::text
     from public.list_course_assignment_submissions(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'staff-review-one',
       null,
       null,
@@ -378,7 +378,7 @@ select extensions.is(
   (
     select count(*)::integer
     from public.list_course_assignment_submissions(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'staff-review-one',
       current_setting('ainigma_staff_test.latest_submitted_at')::timestamptz,
       current_setting('ainigma_staff_test.latest_submission_id')::uuid,
@@ -390,7 +390,7 @@ select extensions.is(
 );
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_submissions(
-    'test-course-a-local', null, null, null, 0
+    'test-course-a-test-course-a-local', null, null, null, 0
   )$$,
   'PT400',
   'invalid_page_limit',
@@ -402,7 +402,7 @@ select extensions.is(
   (
     select count(*)::integer
     from public.list_course_assignment_grades(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'staff-review-one',
       null,
       10
@@ -415,7 +415,7 @@ select extensions.is(
   (
     select count(*)::integer
     from public.list_course_assignment_submissions(
-      'test-course-a-local',
+      'test-course-a-test-course-a-local',
       'staff-review-one',
       null,
       null,
@@ -429,7 +429,7 @@ select extensions.is(
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_grades(
-    'test-course-a-local', 'staff-review-one', null, 10
+    'test-course-a-test-course-a-local', 'staff-review-one', null, 10
   )$$,
   'PT404',
   'course_not_found',
@@ -437,7 +437,7 @@ select extensions.throws_ok(
 );
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_submissions(
-    'test-course-a-local', 'staff-review-one', null, null, 10
+    'test-course-a-test-course-a-local', 'staff-review-one', null, null, 10
   )$$,
   'PT404',
   'course_not_found',
@@ -446,7 +446,7 @@ select extensions.throws_ok(
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_grades(
-    'test-course-a-local', 'staff-review-one', null, 10
+    'test-course-a-test-course-a-local', 'staff-review-one', null, 10
   )$$,
   'PT404',
   'course_not_found',
@@ -466,7 +466,7 @@ select private.transition_course_membership(
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
 select extensions.throws_ok(
   $$select * from public.list_course_assignment_grades(
-    'test-course-a-local', 'staff-review-one', null, 10
+    'test-course-a-test-course-a-local', 'staff-review-one', null, 10
   )$$,
   'PT404',
   'course_not_found',

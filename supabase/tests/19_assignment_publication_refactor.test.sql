@@ -149,7 +149,7 @@ values (
 
 set local role ainigma_publisher;
 select extensions.is(private.publish_assignment_release(
-  'test-course-a-rolling-publication',
+  'test-course-a-test-course-a-rolling-publication',
   current_setting('publication.rolling')::uuid,
   jsonb_set(
     pg_temp.publication_manifest('1.0.0', 5),
@@ -169,10 +169,10 @@ select extensions.is(
   'first assignment publication advances the offering from a null release pointer'
 );
 set local role ainigma_publisher;
-select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
+select extensions.is(private.publish_assignment_release('test-course-a-test-course-a-local', current_setting('publication.r1')::uuid,
   pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a-local')),
   1, 'one publisher call registers, seals, advances and exposes an assignment');
-select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
+select extensions.is(private.publish_assignment_release('test-course-a-test-course-a-local', current_setting('publication.r1')::uuid,
   pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a-local')),
   0, 'complete publication replay is idempotent');
 select pg_temp.test_reset_authentication();
@@ -189,10 +189,10 @@ select extensions.is((select points_awarded_numerator || '/' || points_awarded_d
 select pg_temp.test_reset_authentication();
 
 set local role ainigma_publisher;
-select extensions.is(private.publish_assignment_release('test-course-a-local', current_setting('publication.r2')::uuid,
+select extensions.is(private.publish_assignment_release('test-course-a-test-course-a-local', current_setting('publication.r2')::uuid,
   pg_temp.publication_manifest('1.1.0', 8, true), current_setting('publication.r1')::uuid),
   0, 'point edits and added parts preserve the offering assignment identity');
-select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r1')::uuid,
+select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-test-course-a-local', current_setting('publication.r1')::uuid,
   pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a-local'))$$,
   'PT409', 'course_release_changed', 'delayed publication retry cannot roll back a newer offering');
 select pg_temp.test_reset_authentication();
@@ -204,34 +204,34 @@ select extensions.is((select sum(points_awarded_numerator)::integer from private
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
-  from public.get_my_course_progress('test-course-a-local')),
+  from public.get_my_course_progress('test-course-a-test-course-a-local')),
   '8/11:1/1', 'current course totals reprice completion with exact weight-based fractions');
 select extensions.is((select earned_points_total_numerator || '/' || earned_points_total_denominator
-  from public.get_my_assignment_progress('test-course-a-local','publication-task') limit 1),
+  from public.get_my_assignment_progress('test-course-a-test-course-a-local','publication-task') limit 1),
   '8/11', 'assignment and course scoring projections agree exactly');
-select extensions.ok((select not generation_locked from public.get_my_assignment_progress('test-course-a-local','publication-task') limit 1),
+select extensions.ok((select not generation_locked from public.get_my_assignment_progress('test-course-a-test-course-a-local','publication-task') limit 1),
   'new required part unlocks generation without discarding completion');
 select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select extensions.is(private.publish_assignment_release(
-  'test-course-a-local', current_setting('publication.r1')::uuid,
+  'test-course-a-test-course-a-local', current_setting('publication.r1')::uuid,
   pg_temp.publication_manifest('1.0.0', 5), current_setting('publication.r2')::uuid
 ), 0, 'an explicitly fenced rollback reuses the immutable older release');
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
-  from public.get_my_course_progress('test-course-a-local')),
+  from public.get_my_course_progress('test-course-a-test-course-a-local')),
   '5/1:5/1', 'rollback restores the exact older scoring contract');
 select pg_temp.test_reset_authentication();
 set local role ainigma_publisher;
 select extensions.is(private.publish_assignment_release(
-  'test-course-a-local', current_setting('publication.r2')::uuid,
+  'test-course-a-test-course-a-local', current_setting('publication.r2')::uuid,
   pg_temp.publication_manifest('1.1.0', 8, true), current_setting('publication.r1')::uuid
 ), 0, 'the offering can advance again after an explicit rollback');
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
-  from public.get_my_course_progress('test-course-a-local')),
+  from public.get_my_course_progress('test-course-a-test-course-a-local')),
   '8/11:1/1', 're-advancement deterministically restores exact weighted scoring');
 select public.request_assignment_generation(current_setting('publication.assignment')::uuid, '1.1.0', 'publication-generation-two');
 select extensions.is((select points_awarded_numerator || '/' || points_awarded_denominator
@@ -239,21 +239,21 @@ select extensions.is((select points_awarded_numerator || '/' || points_awarded_d
   current_setting('publication.assignment')::uuid, 'extra-answer', 'publication-answer-two', 'extra')), '3/11',
   'added subpart receives its exact weighted fraction');
 select extensions.is((select earned_points_total_numerator || '/' || earned_points_total_denominator
-  from public.get_my_assignment_progress('test-course-a-local','publication-task') limit 1),
+  from public.get_my_assignment_progress('test-course-a-test-course-a-local','publication-task') limit 1),
   '1/1', 'weighted fractions sum exactly to the assignment total');
-select extensions.is((select progress_status from public.get_my_course_progress('test-course-a-local')),
+select extensions.is((select progress_status from public.get_my_course_progress('test-course-a-test-course-a-local')),
   'completed', 'shared progress status follows the complete required set');
 select pg_temp.test_reset_authentication();
 
 -- A late conflict must roll back new versions, release mappings and live pointers.
 set local role ainigma_publisher;
-select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r3')::uuid,
+select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-test-course-a-local', current_setting('publication.r3')::uuid,
   jsonb_set(pg_temp.publication_manifest('1.2.0', 9, true), '{0,group_key}', '"different-week"'), current_setting('publication.r2')::uuid)$$,
   'PT409', 'assignment_publication_conflict', 'late offering conflict aborts the whole publication');
-select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r3')::uuid,
+select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-test-course-a-local', current_setting('publication.r3')::uuid,
   pg_temp.publication_manifest('1.2.0', 9) || pg_temp.publication_manifest('1.2.0', 9), current_setting('publication.r2')::uuid)$$,
   'PT400', 'invalid_assignment_publication', 'duplicate assignment keys cannot create ambiguous contracts');
-select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r2')::uuid,
+select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-test-course-a-local', current_setting('publication.r2')::uuid,
   jsonb_set(pg_temp.publication_manifest('1.1.0', 8), '{0,points,numerator}', '1'),
   current_setting('publication.r1')::uuid)$$,
   'PT409', 'assignment_subpart_set_mismatch', 'a subset cannot masquerade as an identical version replay');
@@ -273,12 +273,12 @@ select extensions.throws_ok($$select private.register_assignment_version_subpart
   private.register_assignment_version(private.register_assignment_definition('test-course-a','invalid-contract'), '1.0.0', 'static', 5),
   'answer', 'learner_answer', 5, true, 'trim-v1', 'shared', null)$$,
   '23514', null, 'stored contract enforces answer bounds even through the lower-level API');
-select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r3')::uuid,
+select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-test-course-a-local', current_setting('publication.r3')::uuid,
   jsonb_set(pg_temp.publication_manifest('1.2.0', 9), '{0,subparts}',
     '[{"subpart_key":"generated","subpart_type":"learner_answer","weight":1,"is_required":true,"normalizer":"trim-v1","verifier_kind":"generated","max_answer_bytes":128}]'),
   current_setting('publication.r2')::uuid)$$,
   'PT400', 'static_assignment_requires_shared_verifier', 'static publication cannot require an unavailable builder flag');
-select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-local', current_setting('publication.r3')::uuid,
+select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-test-course-a-local', current_setting('publication.r3')::uuid,
   jsonb_set(pg_temp.publication_manifest('1.2.0', 9), '{0,subparts}',
     '[{"subpart_key":"read","subpart_type":"bookmark","weight":0,"is_required":true},{"subpart_key":"read","subpart_type":"bookmark","weight":0,"is_required":true}]'),
   current_setting('publication.r2')::uuid)$$,

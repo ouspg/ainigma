@@ -1,4 +1,4 @@
-import { isCourseOfferingKey } from "./identifiers";
+import { isCourseOfferingKey, isCourseDefinitionKey } from "./identifiers";
 import type { LearningActivitySnapshot } from "./repository";
 import { routes } from "../routes";
 
@@ -25,12 +25,23 @@ function isPositiveSafeInteger(value: unknown): value is number {
 
 function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
   if (!isRecord(value)) throw new Error("Activity endpoint returned an invalid event.");
-  const { assignmentId, assignmentKey, eventId, isCleared, kind, occurredAt, offeringKey } = value;
+  const {
+    assignmentId,
+    assignmentKey,
+    eventId,
+    isCleared,
+    kind,
+    occurredAt,
+    offeringKey,
+    courseDefinitionKey,
+  } = value;
 
   if (
     !isPositiveSafeInteger(eventId) ||
     typeof offeringKey !== "string" ||
     !isCourseOfferingKey(offeringKey) ||
+    typeof courseDefinitionKey !== "string" ||
+    !isCourseDefinitionKey(courseDefinitionKey) ||
     typeof kind !== "string" ||
     typeof occurredAt !== "string" ||
     !Number.isFinite(Date.parse(occurredAt)) ||
@@ -46,6 +57,7 @@ function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
     return {
       eventId,
       offeringKey,
+      courseDefinitionKey,
       assignmentId: null,
       assignmentKey: null,
       kind,
@@ -67,6 +79,7 @@ function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
   return {
     eventId,
     offeringKey,
+    courseDefinitionKey,
     assignmentId,
     assignmentKey,
     kind: kind as "artifact_ready" | "instance_ready",

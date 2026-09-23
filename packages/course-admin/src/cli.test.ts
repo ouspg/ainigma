@@ -21,6 +21,7 @@ describe("offering CLI", () => {
     expect(captured.out()).toContain("requests approve");
     expect(captured.out()).toContain("allowlist import");
     expect(captured.out()).toContain("--request-id UUID");
+    expect(captured.out()).toContain("--definition KEY");
     expect(captured.err()).toBe("");
   });
 
@@ -34,7 +35,16 @@ describe("offering CLI", () => {
 
     await expect(
       run(
-        ["mode", "set", "--offering", "security-2026", "--mode", "allowlist_auto"],
+        [
+          "mode",
+          "set",
+          "--definition",
+          "security-fundamentals",
+          "--offering",
+          "security-2026",
+          "--mode",
+          "allowlist_auto",
+        ],
         captured.io,
         operations,
       ),
@@ -42,7 +52,10 @@ describe("offering CLI", () => {
     expect(calls).toEqual([
       {
         name: "set_course_enrollment_mode",
-        args: { p_offering_key: "security-2026", p_enrollment_mode: "allowlist_auto" },
+        args: {
+          p_course_route_key: "security-fundamentals-security-2026",
+          p_enrollment_mode: "allowlist_auto",
+        },
       },
     ]);
     expect(captured.out()).toContain('"enrollment_mode": "allowlist_auto"');
@@ -52,10 +65,48 @@ describe("offering CLI", () => {
   it("requires an explicit learner request selection mode", async () => {
     const captured = recordingIo();
     await expect(
-      run(["requests", "approve", "--offering", "security-2026"], captured.io),
+      run(
+        [
+          "requests",
+          "approve",
+          "--definition",
+          "security-fundamentals",
+          "--offering",
+          "security-2026",
+        ],
+        captured.io,
+      ),
     ).resolves.toBe(2);
     expect(captured.err()).toContain("--all");
     expect(captured.err()).toContain("--request-id UUID");
+  });
+
+  it("requires the definition and distinguishes identical offering keys", async () => {
+    const captured = recordingIo();
+    const calls: string[] = [];
+    const operations = createOfferingOperationsFromRpc(async (_name, args) => {
+      calls.push(args.p_course_route_key as string);
+      return { data: [], error: null };
+    });
+
+    await expect(
+      run(["requests", "list", "--offering", "autumn-2026"], captured.io, operations),
+    ).resolves.toBe(2);
+    expect(calls).toEqual([]);
+
+    for (const definition of ["software-hardware-security", "network-security"]) {
+      await expect(
+        run(
+          ["requests", "list", "--definition", definition, "--offering", "autumn-2026"],
+          recordingIo().io,
+          operations,
+        ),
+      ).resolves.toBe(0);
+    }
+    expect(calls).toEqual([
+      "software-hardware-security-autumn-2026",
+      "network-security-autumn-2026",
+    ]);
   });
 
   it("imports GitHub external user IDs from a JSON file", async () => {
@@ -84,6 +135,8 @@ describe("offering CLI", () => {
         [
           "allowlist",
           "import",
+          "--definition",
+          "security-fundamentals",
           "--offering",
           "security-2026",
           "--provider",
@@ -106,7 +159,7 @@ describe("offering CLI", () => {
       {
         name: "add_course_roster_allowlist_entry",
         args: {
-          p_offering_key: "security-2026",
+          p_course_route_key: "security-fundamentals-security-2026",
           p_identifier_kind: "external_user_id",
           p_identifier_value: "123",
         },
@@ -114,7 +167,7 @@ describe("offering CLI", () => {
       {
         name: "add_course_roster_allowlist_entry",
         args: {
-          p_offering_key: "security-2026",
+          p_course_route_key: "security-fundamentals-security-2026",
           p_identifier_kind: "external_user_id",
           p_identifier_value: "456",
         },

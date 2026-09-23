@@ -32,6 +32,8 @@ export {
   decisionReasonSchema,
   enrollmentModeSchema,
   identifierValueSchema,
+  courseDefinitionKeySchema,
+  courseRouteKeySchema,
   offeringKeySchema,
   requestIdSchema,
   type AccessRequest,

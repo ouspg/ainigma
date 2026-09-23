@@ -124,6 +124,19 @@ select extensions.throws_ok(
   'GitHub bootstrap never retargets existing external configuration'
 );
 
+select extensions.throws_ok(
+  $$select private.configure_github_course_definition(
+    p_course_definition_key => 'github-duplicate-organization-test',
+    p_external_group_id => '320458245',
+    p_external_group_handle => 'renamed-organization',
+    p_repository_template_owner => 'ouspg',
+    p_repository_template_name => 'SoftwareHardwareSec-template'
+  )$$,
+  '23505',
+  null,
+  'a different course definition cannot reuse a GitHub organization ID even with another handle'
+);
+
 select set_config(
   'ainigma_live_offering_test.github_course_id',
   private.provision_live_course_offering(
@@ -146,12 +159,52 @@ select set_config(
   )::text,
   true
 );
+select set_config(
+  'ainigma_live_offering_test.same_short_key_course_id',
+  private.provision_live_course_offering(
+    p_offering_key => 'autumn-2026',
+    p_course_definition_key => 'test-course-a',
+    p_code => 'SAME-KEY',
+    p_owner_auth_user_id => pg_temp.test_auth_user_id('owner')
+  )::text,
+  true
+);
+reset role;
 select extensions.is(
   (select course.offering_key from public.courses as course
    where course.id = current_setting('ainigma_live_offering_test.short_key_course_id')::uuid),
   'autumn-2026',
   'the database stores the offering key without the definition prefix'
 );
+select extensions.is(
+  (select count(*)::integer from public.courses where offering_key = 'autumn-2026'),
+  2,
+  'two course definitions may own the same short offering key'
+);
+select extensions.ok(
+  current_setting('ainigma_live_offering_test.same_short_key_course_id')::uuid <>
+    current_setting('ainigma_live_offering_test.short_key_course_id')::uuid,
+  'the two offerings have independent course identities'
+);
+select extensions.is(
+  private.build_course_repository_name('autumn-2026', 'learner'),
+  'submissions-autumn-2026-learner',
+  'repository naming uses the offering key alone'
+);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
+select extensions.is(
+  public.set_course_enrollment_mode('test-course-a-autumn-2026', 'closed')::text,
+  'closed',
+  'staff administration resolves the definition and offering pair'
+);
+select pg_temp.test_reset_authentication();
+select extensions.is(
+  (select enrollment_mode::text from public.courses
+   where id = current_setting('ainigma_live_offering_test.short_key_course_id')::uuid),
+  'approval_required',
+  'changing one course does not change another with the same short offering key'
+);
+set local role ainigma_publisher;
 
 select extensions.throws_ok(
   $$select private.provision_live_course_offering(
@@ -304,7 +357,7 @@ select extensions.is(
 set local role ainigma_publisher;
 select extensions.throws_ok(
   $$select private.publish_course_offering_assignments(
-    'test-course-a-live-web-test',
+    'test-course-a-test-course-a-live-web-test',
     '[]'::jsonb
   )$$,
   'PT409',

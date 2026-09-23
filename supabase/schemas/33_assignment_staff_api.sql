@@ -3,7 +3,7 @@
 -- exposes one retained answer only after offering-scoped authorization.
 
 create function public.review_assignment_submission(
-  p_offering_key text,
+  p_course_route_key text,
   p_submission_id uuid,
   p_completed boolean,
   p_points_awarded_numerator integer,
@@ -80,7 +80,7 @@ begin
   select course.id
   into v_course_id
   from public.courses as course
-  where course.offering_key = p_offering_key;
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'course_not_found';
@@ -362,7 +362,7 @@ end
 $function$;
 
 create function public.list_course_assignment_grades(
-  p_offering_key text,
+  p_course_route_key text,
   p_assignment_key text default null,
   p_cursor_event_id bigint default null,
   p_limit integer default 50
@@ -402,7 +402,7 @@ begin
   select course.id
   into v_course_id
   from public.courses as course
-  where course.offering_key = p_offering_key;
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
 
   if v_course_id is null
     or not private.has_course_role(
@@ -493,7 +493,7 @@ end
 $function$;
 
 create function public.list_course_assignment_submissions(
-  p_offering_key text,
+  p_course_route_key text,
   p_assignment_key text default null,
   p_cursor_submitted_at timestamptz default null,
   p_cursor_submission_id uuid default null,
@@ -538,7 +538,7 @@ begin
   select course.id
   into v_course_id
   from public.courses as course
-  where course.offering_key = p_offering_key;
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
 
   if v_course_id is null
     or not private.has_course_role(
@@ -645,7 +645,7 @@ end
 $function$;
 
 create function public.get_course_assignment_submission(
-  p_offering_key text,
+  p_course_route_key text,
   p_submission_id uuid
 )
 returns table (
@@ -692,7 +692,7 @@ begin
   select course.id
   into v_course_id
   from public.courses as course
-  where course.offering_key = p_offering_key;
+  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
 
   if v_course_id is null
     or not private.has_course_role(

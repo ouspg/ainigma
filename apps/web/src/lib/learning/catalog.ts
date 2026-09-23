@@ -23,9 +23,11 @@ import type {
 } from "../auth/course-access";
 function courseForAnnouncement(
   item: LearningAnnouncementSnapshot,
-  courseByOfferingKey: Map<CourseInfo["offeringKey"], CourseInfo>,
+  courseByRouteKey: Map<ReturnType<typeof buildCourseRouteKey>, CourseInfo>,
 ): CourseInfo {
-  const course = courseByOfferingKey.get(item.offeringKey);
+  const course = courseByRouteKey.get(
+    buildCourseRouteKey(item.courseDefinitionKey, item.offeringKey),
+  );
   if (!course) {
     throw new Error(
       `Learning workspace returned announcement ${item.id} for non-member offering ${item.offeringKey}`,
@@ -212,7 +214,9 @@ export function getCoursePageData(input: CoursePageInput): CoursePageData {
   const { accessState, availableOfferings, offering } = input;
   const availableCourses = buildCourseCatalog(availableOfferings);
   const availableCourse = availableCourses.find(
-    (course) => course.offeringKey === offering.offeringKey,
+    (course) =>
+      course.offeringKey === offering.offeringKey &&
+      course.courseDefinitionKey === offering.courseDefinitionKey,
   );
   if (!availableCourse) {
     throw new Error(
@@ -227,7 +231,9 @@ export function getCoursePageData(input: CoursePageInput): CoursePageData {
     input.accessState === "anonymous"
       ? undefined
       : input.learning.courseOfferings.find(
-          (candidate) => candidate.offeringKey === offering.offeringKey,
+          (candidate) =>
+            candidate.offeringKey === offering.offeringKey &&
+            candidate.courseDefinitionKey === offering.courseDefinitionKey,
         );
   const course = snapshot ? buildCourse(offering, snapshot) : availableCourse;
 
@@ -323,8 +329,11 @@ function buildWorkspace(
   learning: LearningSnapshot,
   courses: CourseInfo[],
 ): LearningWorkspace {
-  const courseByOfferingKey = new Map(
-    courses.map((course) => [course.offeringKey, course] as const),
+  const courseByRouteKey = new Map(
+    courses.map(
+      (course) =>
+        [buildCourseRouteKey(course.courseDefinitionKey, course.offeringKey), course] as const,
+    ),
   );
 
   return {
@@ -333,7 +342,7 @@ function buildWorkspace(
     courses,
     agenda: [],
     announcements: learning.announcements.map((item): Announcement => {
-      const course = courseForAnnouncement(item, courseByOfferingKey);
+      const course = courseForAnnouncement(item, courseByRouteKey);
       const announcementPage = course.pages.find((page) => page.page === "announcements");
       return {
         ...item,

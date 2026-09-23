@@ -211,9 +211,9 @@ begin
     raise sqlstate 'PT400' using message = 'owner_auth_user_id_required';
   end if;
 
-  -- Serialize retries for one offering key before checking and inserting the row.
+  -- Serialize retries for one definition and offering pair before checking and inserting the row.
   perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended('course-offering:' || p_offering_key, 0)
+    pg_catalog.hashtextextended('course-offering:' || p_course_definition_key || ':' || p_offering_key, 0)
   );
 
   if not exists (
@@ -230,13 +230,10 @@ begin
   into v_course
   from public.courses as course
   where course.offering_key = p_offering_key
+    and course.course_definition_key = p_course_definition_key
   for update;
 
   if found then
-    if v_course.course_definition_key <> p_course_definition_key then
-      raise sqlstate 'PT409' using message = 'offering_key_definition_conflict';
-    end if;
-
     select membership.profile_id
     into v_existing_owner_profile_id
     from public.course_memberships as membership

@@ -31,6 +31,25 @@ pub(crate) fn validate_oci_reference(reference: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn validate_local_image_id(reference: &str) -> Result<()> {
+    let invalid = || {
+        WorkerError::InvalidSpec(
+            "local Podman image must be sha256:<64 lowercase hex digits>".into(),
+        )
+    };
+    let Some(id) = reference.strip_prefix("sha256:") else {
+        return Err(invalid());
+    };
+    if id.len() != 64
+        || !id
+            .bytes()
+            .all(|c| (b'0'..=b'9').contains(&c) || (b'a'..=b'f').contains(&c))
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 /// Attach the committed digest to a registry reference, without trusting a
 /// mutable tag or accepting an inconsistent embedded digest.
 pub(crate) fn committed_oci_reference(reference: &str, digest: &str) -> Result<String> {
@@ -97,5 +116,12 @@ mod tests {
                 validate_oci_reference(&format!("{repository}@sha256:{}", "a".repeat(64))).is_err()
             );
         }
+    }
+
+    #[test]
+    fn accepts_only_full_local_image_ids() {
+        assert!(validate_local_image_id(&format!("sha256:{}", "a".repeat(64))).is_ok());
+        assert!(validate_local_image_id(&format!("sha256:{}", "A".repeat(64))).is_err());
+        assert!(validate_local_image_id("registry.example/app").is_err());
     }
 }

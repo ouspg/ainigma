@@ -1,6 +1,6 @@
 # ainigma-sandbox-worker
 
-The Ainigma capability-worker crate for `provision_vm`. Its durable supervisor,
+The Ainigma capability-worker crate for `provision_instance`. Its durable supervisor,
 capacity accounting, port allocation, recovery, and database contracts are
 runtime-neutral. `SandboxBackend` currently supports:
 
@@ -10,9 +10,10 @@ runtime-neutral. `SandboxBackend` currently supports:
 
 Both map the declared TCP service to a worker-owned loopback port in the
 reserved range `40000`–`40099`. OCI references are digest-pinned; local
-`docker save`/`podman save` archives are content-checked before use.
+Podman image IDs use the `sha256:<64-hex-id>` form accepted by
+`podman run --rm` and are never pulled.
 
-`provision_vm`, `cleanup_vm`, and the `ainigma_vm_worker` database role remain
+`provision_instance`, `cleanup_instance`, and the `ainigma_instance_worker` database role remain
 the established durable database contract. The crate, executable, service,
 configuration, and runtime-neutral Rust API use “sandbox worker.”
 
@@ -44,7 +45,7 @@ ingress destination selected by the durable instance binding.
 ## Fleet manager (`SandboxSupervisor`)
 
 `SandboxSupervisor` manages named sandboxes under one supervisor. The database
-still names the established capability `provision_vm`:
+still names the established capability `provision_instance`:
 
 - **Registry + transient handles:** records are the source of truth; sandboxes are
   detached at start (they outlive the handle) and re-attached by name for
@@ -127,7 +128,7 @@ failures use the fenced terminal-failure RPC.
 
 The database describes event outcomes, not continuous VM health. `ready`
 means the worker verified readiness during provisioning. A delayed durable
-`cleanup_vm` event enforces expiry, while explicit stop/revocation events make
+`cleanup_instance` event enforces expiry, while explicit stop/revocation events make
 the cleanup immediately visible. The worker stores the public ingress
 descriptor in the database, never its private loopback forward.
 
@@ -174,7 +175,8 @@ claim about any particular host.
 
 `AINIGMA_SANDBOX_ARTIFACT_ROOT` is optional: setting it enables the legacy,
 digest-checked `file:///absolute/path.tar` channel below that directory.
-OCI inputs do not need it.
+OCI and local Podman image-ID inputs do not need it. Local image IDs require
+the builder and sandbox to use the same Podman store.
 
 Challenge relay serving is disabled unless `AINIGMA_SANDBOX_CHALLENGE_SOCKET` names
 a bounded absolute Unix socket path. When enabled,

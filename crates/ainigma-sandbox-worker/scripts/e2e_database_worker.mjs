@@ -23,7 +23,7 @@ const container = process.env.SUPABASE_DB_CONTAINER || "supabase_db_supabase";
 const databaseHost = process.env.SUPABASE_DB_HOST || "127.0.0.1";
 const databasePort = process.env.SUPABASE_DB_PORT || "54322";
 const databasePassword = process.env.SUPABASE_DB_PASSWORD || "postgres";
-const database = `ainigma_vm_worker_e2e_${process.pid}`;
+const database = `ainigma_instance_worker_e2e_${process.pid}`;
 const workerLogin = `ainigma_vm_e2e_${process.pid}`;
 const password = randomUUID();
 const run = `${process.pid}_${Date.now()}`;
@@ -34,7 +34,7 @@ const builderProcessGeneration = randomUUID();
 const image = resolve(root, "crates/ainigma-sandbox-worker/demo-image.tar");
 const migration = resolve(
   root,
-  "supabase/migrations/20260916154037_vm_worker_notifications_and_recovery.sql",
+  "supabase/migrations/20260916154037_instance_worker_notifications_and_recovery.sql",
 );
 const imageDigest = createHash("sha256").update(readFileSync(image)).digest("hex");
 const artifactRef = `file://${image}`;
@@ -240,18 +240,18 @@ try {
 
   sql(
     `create role ${workerLogin} login password '${password}';
-     grant ainigma_vm_worker to ${workerLogin};`,
+     grant ainigma_instance_worker to ${workerLogin};`,
     "postgres",
     "supabase_admin",
   );
   loginCreated = true;
   sql(`
     select private.register_worker_host(
-      '${workerHostId}', '${workerLogin}', 'vm_worker', 'e2e-${run}',
+      '${workerHostId}', '${workerLogin}', 'instance_worker', 'e2e-${run}',
       (select id from public.courses where offering_key = 'test-course-a-local')
     );
     select private.register_worker_assignment_support(
-      '${workerHostId}', 'vm', '1.0.0'
+      '${workerHostId}', 'instance', '1.0.0'
     );
   `);
 
@@ -301,7 +301,7 @@ try {
     set local role ainigma_publisher;
     select set_config('e2e.version', private.register_assignment_version(
       private.register_assignment_definition('test-course-a', '${assignmentKey}'),
-      '1.0.0', 'vm'
+      '1.0.0', 'instance'
     )::text, true);
     select private.register_assignment_version_subpart(
       current_setting('e2e.version')::uuid, 'answer', 'learner_answer', 1,
@@ -337,7 +337,7 @@ try {
     insert into private.worker_hosts (
       worker_host_id, database_login_role, worker_kind, host_label
     ) values ('${builderHostId}', 'postgres', 'artifact_builder', 'e2e-builder-${run}');
-    select private.register_worker_assignment_support('${builderHostId}', 'vm', '1.0.0');
+    select private.register_worker_assignment_support('${builderHostId}', 'instance', '1.0.0');
     set local role ainigma_artifact_builder;
     select private.start_worker_process('${builderProcessGeneration}');
     select set_config('e2e.build_op', operation_id::text, true),
@@ -371,7 +371,7 @@ try {
       }
       const instance = queryJson(`
       select row_to_json(instance)
-      from private.assignment_vm_instances as instance
+      from private.assignment_instances as instance
       join private.assignments as assignment on assignment.id = instance.assignment_id
       where assignment.assignment_key = '${assignmentKey}'
     `);
@@ -413,7 +413,7 @@ try {
     () => {
       const instance = queryJson(`
       select row_to_json(instance)
-      from private.assignment_vm_instances as instance
+      from private.assignment_instances as instance
       where instance.instance_id = '${ready.instance_id}'
     `);
       return instance?.state === "stopped" ? instance : null;
@@ -429,7 +429,7 @@ try {
   assert.equal(stopped.state, "stopped");
   assert.equal(await connectionFails(binding.local_host_port), true);
   assert.equal(
-    sql(`select count(*) from private.assignment_vm_control_operations
+    sql(`select count(*) from private.assignment_instance_control_operations
          where instance_id='${ready.instance_id}' and status='completed'`).trim(),
     "1",
   );

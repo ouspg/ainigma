@@ -8,7 +8,7 @@
 
 use super::podman_cli::{CommandOutput, run_podman};
 use super::{SandboxBackend, SandboxInstance, wait_for_loopback_service};
-use crate::image::validate_oci_reference;
+use crate::image::{validate_local_image_id, validate_oci_reference};
 use crate::{
     ImageRef, InstanceId, IsolationProfile, Result, SandboxRuntime, SandboxSpec, WorkerError,
 };
@@ -222,7 +222,7 @@ fn validate_podman_spec(spec: &SandboxSpec) -> Result<()> {
     }
     if matches!(spec.image, ImageRef::RootfsDir(_)) {
         return Err(WorkerError::InvalidSpec(
-            "Podman requires an OCI reference or OCI image archive".into(),
+            "Podman requires an OCI reference, local image ID, or image archive".into(),
         ));
     }
     Ok(())
@@ -241,6 +241,17 @@ fn prepare_image(image: &ImageRef) -> Result<String> {
                 _ => return Err(podman_error(exists.stderr.trim().to_owned())),
             }
             Ok(reference.clone())
+        }
+        ImageRef::Local(reference) => {
+            validate_local_image_id(reference)?;
+            let exists = command(&["image", "exists", reference], COMMAND_TIMEOUT)?;
+            match exists.code {
+                0 => Ok(reference.clone()),
+                1 => Err(podman_error(format!(
+                    "local image {reference} is not present in this Podman store"
+                ))),
+                _ => Err(podman_error(exists.stderr.trim().to_owned())),
+            }
         }
         ImageRef::Tar(path) => load_archive(path),
         ImageRef::RootfsDir(_) => Err(WorkerError::InvalidSpec(
@@ -270,7 +281,7 @@ fn load_archive(path: &Path) -> Result<String> {
         ));
     }
     let inspect = command(
-        &["image", "inspect", "--format", "{{.Id}}", reference],
+        &["image", "inspect", "--format", "{{.ID}}", reference],
         COMMAND_TIMEOUT,
     )?
     .success("image inspect")?;

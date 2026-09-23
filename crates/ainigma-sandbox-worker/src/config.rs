@@ -167,6 +167,9 @@ pub enum ImageRef {
     /// Fully qualified, immutable registry reference: registry/repo@sha256:….
     /// Backends retain shared layers without exposing registry credentials.
     Oci(String),
+    /// An immutable image ID already present in the worker's local Podman
+    /// store. This is never pulled from a registry.
+    Local(String),
     /// A `docker save` / `podman save` tar archive (optionally gzipped).
     Tar(PathBuf),
     /// An already-unpacked root filesystem directory (used as-is, no extraction).
@@ -174,11 +177,13 @@ pub enum ImageRef {
 }
 
 impl ImageRef {
-    /// Validate a pinned OCI reference or a non-empty local path. Local
-    /// existence and OCI availability are checked during image preparation.
+    /// Validate a pinned OCI reference, local Podman image ID, or non-empty
+    /// local path. Local existence and OCI availability are checked during
+    /// image preparation.
     pub fn validate(&self) -> Result<()> {
         match self {
             ImageRef::Oci(reference) => crate::image::validate_oci_reference(reference),
+            ImageRef::Local(reference) => crate::image::validate_local_image_id(reference),
             ImageRef::Tar(path) | ImageRef::RootfsDir(path) => {
                 if path.as_os_str().is_empty() {
                     return Err(WorkerError::InvalidSpec(

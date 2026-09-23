@@ -5,14 +5,17 @@ The worker now delegates OCI transport and layer storage to host Podman. See
 
 Use a private OCI registry, not a database blob or one full tar per generated artifact.
 
-Digest-pinned registry inputs are the default channel; local `file://…tar`
-inputs remain opt-in under the artifact root. A changed tar defeats layer reuse
-because the legacy cache treats the whole tar as one input.
+Digest-pinned registry inputs remain the multi-host channel. For the colocated
+Podman MVP, the artifact builder commits a local `sha256:<image-id>` and the
+sandbox resolves it from the same store without pulling; `file://…tar` remains
+the explicit cross-store fallback. A changed tar defeats layer reuse because
+the legacy cache treats the whole tar as one input.
 
 The target contract should be:
 
 ```text
 DB: registry.example/ainigma/task-image  +  sha256:<immutable manifest digest>
+    (or sha256:<local image ID> when builder and sandbox share one store)
 supervisor: admits and persists the VM intent, then spawns its start thread
 start thread: Podman pull/cache → owned mount → SmolVM start → ready result
 ```
@@ -24,7 +27,7 @@ OCI is designed for this: a manifest references content-addressed blobs/layers, 
 Recommended flow:
 
 1. Artifact builder pushes immutable OCI layers and the final manifest to the private registry.
-2. It commits the repository reference and manifest digest through the existing artifact-completion transaction, which then enqueues `provision_vm`.
+2. It commits the repository reference and manifest digest through the existing artifact-completion transaction, which then enqueues `provision_instance`.
 3. The worker claims the operation and the supervisor durably records `Starting`.
 4. Its per-VM start thread asks Podman for the pinned image; same-image locks
    serialize preparation and cached layers are reused.

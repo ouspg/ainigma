@@ -992,7 +992,7 @@ impl Database {
 
     async fn claim_provision(&self) -> Result<Option<ProvisionClaim>, DatabaseWorkerError> {
         let row = sqlx::query(
-            "select operation_id, claim from private.claim_next_assignment_work($1, 'provision_vm', $2)",
+            "select operation_id, claim from private.claim_next_assignment_work($1, 'provision_instance', $2)",
         )
         .bind(self.process_generation)
         .bind(self.lease_seconds)
@@ -1007,7 +1007,7 @@ impl Database {
 
     async fn claim_cleanup(&self) -> Result<Option<CleanupClaim>, DatabaseWorkerError> {
         let row = sqlx::query(
-            "select operation_id, claim from private.claim_next_assignment_work($1, 'cleanup_vm', $2)",
+            "select operation_id, claim from private.claim_next_assignment_work($1, 'cleanup_instance', $2)",
         )
         .bind(self.process_generation)
         .bind(self.lease_seconds)
@@ -1052,7 +1052,7 @@ impl Database {
     }
 
     async fn renew_provision(&self, claim: &ProvisionClaim) -> Result<(), DatabaseWorkerError> {
-        sqlx::query("select private.renew_assignment_vm_provision($1, $2, $3)")
+        sqlx::query("select private.renew_assignment_instance_provision($1, $2, $3)")
             .bind(claim.operation_id)
             .bind(claim.lease_token)
             .bind(self.lease_seconds)
@@ -1062,7 +1062,7 @@ impl Database {
     }
 
     async fn renew_cleanup(&self, claim: &CleanupClaim) -> Result<(), DatabaseWorkerError> {
-        sqlx::query("select private.renew_assignment_vm_cleanup($1, $2, $3)")
+        sqlx::query("select private.renew_assignment_instance_cleanup($1, $2, $3)")
             .bind(claim.control_operation_id)
             .bind(claim.lease_token)
             .bind(self.lease_seconds)
@@ -1079,7 +1079,7 @@ impl Database {
     ) -> Result<(), DatabaseWorkerError> {
         let provider_ref = format!("smolvm:{}", claim.instance_id);
         sqlx::query(
-            "select 1 from private.complete_assignment_vm_provision($1, $2, $3, $4, $5, 'tcp', $6, $7)",
+            "select 1 from private.complete_assignment_instance_provision($1, $2, $3, $4, $5, 'tcp', $6, $7)",
         )
         .bind(claim.operation_id)
         .bind(claim.lease_token)
@@ -1098,7 +1098,7 @@ impl Database {
         claim: &ProvisionClaim,
         reason: &str,
     ) -> Result<(), DatabaseWorkerError> {
-        sqlx::query("select 1 from private.fail_assignment_vm_provision($1, $2, $3, $4, $5)")
+        sqlx::query("select 1 from private.fail_assignment_instance_provision($1, $2, $3, $4, $5)")
             .bind(claim.operation_id)
             .bind(claim.lease_token)
             .bind(claim.instance_id)
@@ -1110,7 +1110,7 @@ impl Database {
     }
 
     async fn complete_cleanup(&self, claim: &CleanupClaim) -> Result<(), DatabaseWorkerError> {
-        sqlx::query("select 1 from private.complete_assignment_vm_cleanup($1, $2, $3, $4)")
+        sqlx::query("select 1 from private.complete_assignment_instance_cleanup($1, $2, $3, $4)")
             .bind(claim.control_operation_id)
             .bind(claim.lease_token)
             .bind(claim.instance_id)
@@ -1402,9 +1402,17 @@ fn json_uuid(value: &serde_json::Value, key: &str) -> Result<Uuid, DatabaseWorke
         .map_err(|_| DatabaseWorkerError::LocalState(format!("claim contained invalid UUID {key}")))
 }
 
-/// OCI is the default channel. This only validates/pins the reference: Podman
-/// runs later on the per-sandbox start thread. Local archives remain opt-in.
+/// OCI is the default channel. Local `sha256:<image-id>` values are accepted
+/// only for the colocated Podman store and are never pulled.
 fn artifact_image(input: &WorkInput, artifact_root: Option<&Path>) -> Result<ImageRef, String> {
+    if input.image_ref.starts_with("sha256:") {
+        crate::image::validate_local_image_id(&input.image_ref).map_err(|e| e.to_string())?;
+        let expected = format!("sha256:{}", input.image_digest);
+        if input.image_ref != expected {
+            return Err("local image ID does not match its committed SHA-256 digest".to_string());
+        }
+        return Ok(ImageRef::Local(input.image_ref.clone()));
+    }
     let Some(path) = input.image_ref.strip_prefix("file://") else {
         return crate::image::committed_oci_reference(&input.image_ref, &input.image_digest)
             .map(ImageRef::Oci)
@@ -1889,8 +1897,8 @@ fn is_fence_loss(error: &DatabaseWorkerError) -> bool {
         "worker_process_fenced"
             | "assignment_operation_lease_conflict"
             | "assignment_operation_not_claimed"
-            | "vm_cleanup_lease_conflict"
-            | "vm_cleanup_lease_expired"
+            | "instance_cleanup_lease_conflict"
+            | "instance_cleanup_lease_expired"
     )
 }
 
@@ -2756,6 +2764,28 @@ mod tests {
     }
 
     #[test]
+    fn committed_local_image_id_is_run_without_a_pull() {
+        let digest = "a".repeat(64);
+        let input = WorkInput {
+            image_ref: format!("sha256:{digest}"),
+            image_digest: digest,
+        };
+        assert_eq!(
+            artifact_image(&input, None).unwrap(),
+            ImageRef::Local(input.image_ref)
+        );
+    }
+
+    #[test]
+    fn local_image_id_must_match_the_committed_digest() {
+        let input = WorkInput {
+            image_ref: format!("sha256:{}", "a".repeat(64)),
+            image_digest: "b".repeat(64),
+        };
+        assert!(artifact_image(&input, None).is_err());
+    }
+
+    #[test]
     fn only_a_digest_checked_file_uri_under_the_artifact_root_is_accepted() {
         let root = fs::canonicalize(temporary_dir("artifact")).expect("canonical artifact root");
         let artifact = root.join("echo.tar");
@@ -2957,7 +2987,7 @@ mod tests {
     }
 
     #[test]
-    fn resource_profile_must_fit_the_host_per_vm_capacity() {
+    fn resource_profile_must_fit_the_host_per_instance_capacity() {
         let supervisor = SupervisorConfig::default();
         assert!(validate_resource_profile(ResourceSpec::default(), &supervisor).is_ok());
 

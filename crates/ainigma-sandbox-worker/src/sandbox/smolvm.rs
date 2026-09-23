@@ -58,6 +58,11 @@ pub(crate) fn resolve_local_image(source: &ImageRef) -> Result<PreparedImage> {
                 "OCI sources require instance-owned SmolVM image preparation".into(),
             ));
         }
+        ImageRef::Local(_) => {
+            return Err(WorkerError::Image(
+                "local Podman image IDs require the Podman runtime".into(),
+            ));
+        }
         ImageRef::Tar(path) => ImageSource::Archive(ArchiveInput::File(path.clone())),
         ImageRef::RootfsDir(path) => ImageSource::Directory(path.clone()),
     };
@@ -199,6 +204,9 @@ impl SmolVmInstance {
     fn prepare_image(&self, source: &ImageRef) -> Result<PreparedImage> {
         match source {
             ImageRef::Oci(reference) => image::prepare(&self.instance_id, reference),
+            ImageRef::Local(_) => Err(WorkerError::Image(
+                "local Podman image IDs require the Podman runtime".into(),
+            )),
             local => resolve_local_image(local),
         }
     }

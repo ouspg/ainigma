@@ -6,6 +6,7 @@
   npmDepsHash,
   publicAuthMode,
   publicFeatureFinnish,
+  publicFeatureNextActivity,
   publicSupabaseUrl,
   publicSupabasePublishableKey,
 }: let
@@ -88,6 +89,7 @@
       NODE_ENV = "production";
       PUBLIC_AUTH_MODE = publicAuthMode;
       PUBLIC_FEATURE_FINNISH = publicFeatureFinnish;
+      PUBLIC_FEATURE_NEXT_ACTIVITY = publicFeatureNextActivity;
       PUBLIC_SUPABASE_URL = publicSupabaseUrl;
       PUBLIC_SUPABASE_PUBLISHABLE_KEY = publicSupabasePublishableKey;
     };

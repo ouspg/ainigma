@@ -35,7 +35,7 @@ creation_rules:
           - *ainigma-recover
 
   - path_regex: (^|/)nix/secrets/workers/staging/worker/[^/]+\.ya?ml$
-    encrypted_regex: "^(DATABASE_URL|AINIGMA_SANDBOX_WORKER_DATABASE_URL|AINIGMA_INGRESS_DATABASE_URL)$"
+    encrypted_regex: "^(DATABASE_URL|AINIGMA_SANDBOX_WORKER_DATABASE_URL|AINIGMA_INGRESS_DATABASE_URL|AINIGMA_ARTIFACT_STORAGE_TOKEN)$"
     key_groups:
       - age:
           - *ainigma-worker

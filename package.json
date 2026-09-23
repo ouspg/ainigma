@@ -45,6 +45,7 @@
     "supabase:assignment-fixtures": "psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/assignment-seed.sql",
     "supabase:reset:assignments": "npm run supabase:reset && npm run supabase:assignment-fixtures",
     "supabase:test:db": "vp exec supabase test db --local",
+    "supabase:test:storage": "node supabase/tests/assignment_storage_e2e.mjs",
     "supabase:migrations:list": "vp exec supabase migration list --local",
     "supabase:schema:sync": "vp exec supabase db schema declarative sync --no-apply --strict-coverage",
     "supabase:fixtures": "node apps/web/scripts/build-dev-auth-fixtures.mjs",
@@ -52,15 +53,17 @@
     "supabase:types:public": "vp exec supabase gen types typescript --local --schema public > packages/supabase-types/src/database.public.types.ts",
     "supabase:types:private": "vp exec supabase gen types typescript --local --schema private > packages/supabase-types/src/database.private.types.ts",
     "sqlx:prepare": "cargo sqlx prepare --workspace",
-    "sqlx:check": "cargo sqlx prepare --workspace --check"
+    "sqlx:check": "cargo sqlx prepare --workspace --check",
+    "astryx": "node node_modules/@astryxdesign/cli/clients/cli/bin/astryx.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.112.4"
+    "@supabase/supabase-js": "^2.117.0"
   },
   "devDependencies": {
-    "@types/node": "^26.2.0",
-    "supabase": "^2.115.0",
-    "vite-plus": "^0.3.0"
+    "@types/node": "^26.6.2",
+    "supabase": "^2.117.0",
+    "vite-plus": "^0.3.3",
+    "@astryxdesign/cli": "^0.6.2"
   },
   "devEngines": {
     "packageManager": {
@@ -74,6 +77,7 @@
   },
   "allowScripts": {
     "@astryxdesign/core": false,
+    "@astryxdesign/cli": false,
     "@pulumi/command": false,
     "esbuild@0.28.2": true,
     "fsevents": false,

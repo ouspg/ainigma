@@ -87,6 +87,8 @@ describe("assignment progress RPC adapter", () => {
       assignmentKey: "packet-triage",
       assignmentVersion: "1.0.0",
       completedSteps: ["unusual-exchange"],
+      answerSubparts: ["application-protocol"],
+      generationLocked: false,
       status: "in-progress",
     });
     expect(supabase.calls).toEqual([
@@ -109,6 +111,42 @@ describe("assignment progress RPC adapter", () => {
     await expect(
       loadAssignmentProgress(supabase as never, courseRouteKey, "packet-triage"),
     ).rejects.toThrow();
+  });
+
+  it("rejects progress for a different assignment key", async () => {
+    const supabase = fakeSupabase({ data: progressRows, error: null });
+    await expect(
+      loadAssignmentProgress(supabase as never, courseRouteKey, "another-assignment"),
+    ).rejects.toThrow("inconsistent progress rows");
+  });
+
+  it("rejects inconsistent generation locks across progress rows", async () => {
+    const supabase = fakeSupabase({
+      data: [progressRows[0], { ...progressRows[1], generation_locked: true }],
+      error: null,
+    });
+    await expect(
+      loadAssignmentProgress(supabase as never, courseRouteKey, "packet-triage"),
+    ).rejects.toThrow("inconsistent progress rows");
+  });
+
+  it("maps completed assignment progress and its generation lock", async () => {
+    const supabase = fakeSupabase({
+      data: progressRows.map((row) => ({
+        ...row,
+        completed: true,
+        generation_locked: true,
+        progress_status: "completed",
+      })),
+      error: null,
+    });
+    await expect(
+      loadAssignmentProgress(supabase as never, courseRouteKey, "packet-triage"),
+    ).resolves.toMatchObject({
+      status: "completed",
+      generationLocked: true,
+      completedSteps: ["unusual-exchange", "application-protocol"],
+    });
   });
 
   it("maps a successful submission and sends its idempotency key", async () => {

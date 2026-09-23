@@ -4,7 +4,9 @@ import { withFetchTimeout, type Fetcher } from "../http/fetch-timeout";
 import { routes } from "../routes";
 import {
   assignmentWorkspaceResponseSchema,
+  assignmentWorkspaceAnswerResponseSchema,
   challengeTicketResponseSchema,
+  type AssignmentWorkspaceAnswerResponse,
   type AssignmentWorkspaceResponse,
   type ChallengeTicket,
 } from "./contract";
@@ -41,6 +43,40 @@ export async function loadAssignmentWorkspace(
 
 export function createWorkspaceIdempotencyKey(): string {
   return `workspace-${globalThis.crypto.randomUUID()}`;
+}
+
+export function createWorkspaceAnswerIdempotencyKey(): string {
+  return `answer-${globalThis.crypto.randomUUID()}`;
+}
+
+export async function submitAssignmentWorkspaceAnswer(
+  courseRouteKey: CourseRouteKey,
+  assignmentKey: string,
+  subpartKey: string,
+  value: string,
+  idempotencyKey: string,
+  fetcher: ConnectionFetcher = globalThis.fetch,
+): Promise<AssignmentWorkspaceAnswerResponse | null> {
+  try {
+    const response = await withFetchTimeout(fetcher, 15_000)(
+      routes.courseAssignmentWorkspace.path({ courseRouteKey }),
+      {
+        body: JSON.stringify({
+          action: "submit_answer",
+          assignmentKey,
+          subpartKey,
+          value,
+          idempotencyKey,
+        }),
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      },
+    );
+    return parseResponse(response, assignmentWorkspaceAnswerResponseSchema);
+  } catch {
+    return null;
+  }
 }
 
 export async function startAssignmentWorkspace(

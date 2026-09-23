@@ -7,9 +7,10 @@ import { requireRouteContext } from "../../lib/middleware/request-state";
 
 interface Props {
   assignmentKey: string;
+  answerKind?: "answer" | "flag";
 }
 
-const { assignmentKey } = Astro.props;
+const { assignmentKey, answerKind = "answer" } = Astro.props;
 const { offering } = requireRouteContext(Astro.locals.routeContext, "course");
 const courseRouteKey = buildCourseRouteKey(offering.courseDefinitionKey, offering.offeringKey);
 const locale = getLocale(Astro.currentLocale);
@@ -20,6 +21,7 @@ const locale = getLocale(Astro.currentLocale);
     <AssignmentWorkspaceIsland
       client:idle
       {assignmentKey}
+      {answerKind}
       {locale}
       courseRouteKey={courseRouteKey}
     />

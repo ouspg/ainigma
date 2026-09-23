@@ -7,6 +7,8 @@ const dependencies = vi.hoisted(() => ({
   listCourseAccessRequests: vi.fn(),
   listCourseMemberships: vi.fn(),
   loadAssignmentProgress: vi.fn(),
+  loadAssignmentWorkspaceStatus: vi.fn(),
+  loadChallengeConnectionStatus: vi.fn(),
   loadCourseCatalogForRequest: vi.fn(),
   loadLearningSnapshot: vi.fn(),
   loadStudentProfile: vi.fn(),
@@ -36,7 +38,12 @@ vi.mock("./lib/auth/profile", () => ({
 
 vi.mock("./lib/assignment-workspace/repository", async (importOriginal) => {
   const original = await importOriginal<typeof import("./lib/assignment-workspace/repository")>();
-  return { ...original, resolveAssignmentDownload: dependencies.resolveAssignmentDownload };
+  return {
+    ...original,
+    loadAssignmentWorkspaceStatus: dependencies.loadAssignmentWorkspaceStatus,
+    loadChallengeConnectionStatus: dependencies.loadChallengeConnectionStatus,
+    resolveAssignmentDownload: dependencies.resolveAssignmentDownload,
+  };
 });
 
 vi.mock("./lib/auth/public-course-catalog-cache", async (importOriginal) => {
@@ -79,6 +86,10 @@ import {
   POST as submitChallenge,
 } from "./pages/api/courses/[offering]/challenge";
 import { GET as getAssignmentDownload } from "./pages/api/courses/[offering]/assignment-downloads/[output]";
+import {
+  GET as getAssignmentWorkspace,
+  POST as mutateAssignmentWorkspace,
+} from "./pages/api/courses/[offering]/assignment-workspace";
 import { GET as finishAuthentication } from "./pages/auth/callback";
 import { POST as signOut } from "./pages/auth/sign-out";
 import { POST as startAuthentication } from "./pages/auth/start";
@@ -132,6 +143,8 @@ const assignmentProgress = {
   assignmentKey: "investigation-flag",
   assignmentVersion: "v1",
   completedSteps: [],
+  answerSubparts: ["answer"],
+  generationLocked: false,
   status: "in-progress" as const,
 };
 
@@ -284,6 +297,19 @@ beforeEach(() => {
   dependencies.listCourseAccessRequests.mockResolvedValue([]);
   dependencies.listCourseMemberships.mockResolvedValue([membership]);
   dependencies.loadAssignmentProgress.mockResolvedValue(assignmentProgress);
+  dependencies.loadAssignmentWorkspaceStatus.mockResolvedValue({
+    assignmentId: assignmentProgress.assignmentId,
+    assignmentKey: assignmentProgress.assignmentKey,
+    assignmentVersion: assignmentProgress.assignmentVersion,
+    hasInstance: true,
+    state: "stopped",
+    generationId: "90000000-0000-4000-8000-000000000004",
+    instanceId: "90000000-0000-4000-8000-000000000005",
+    requestedAt: "2026-09-18T10:00:00Z",
+    failureCode: null,
+    supportReference: null,
+  });
+  dependencies.loadChallengeConnectionStatus.mockResolvedValue(null);
   dependencies.loadCourseCatalogForRequest.mockResolvedValue([offering]);
   dependencies.loadLearningSnapshot.mockResolvedValue(learning);
   dependencies.loadStudentProfile.mockResolvedValue(profile);
@@ -300,7 +326,12 @@ beforeEach(() => {
     data: { signedUrl: `${origin}/storage/v1/object/sign/assignment-downloads/signed` },
     error: null,
   });
-  dependencies.submitAssignmentAnswer.mockResolvedValue({ verdict: "correct" });
+  dependencies.submitAssignmentAnswer.mockResolvedValue({
+    assignmentId: assignmentProgress.assignmentId,
+    subpartKey: "answer",
+    generationId: "90000000-0000-4000-8000-000000000004",
+    verdict: "correct",
+  });
 });
 
 afterEach(() => {
@@ -494,6 +525,25 @@ describe("endpoint behavior baseline", () => {
         { offering: courseRouteKey },
       ),
     );
+    const workspaceResponse = await runEndpoint(
+      mutateAssignmentWorkspace,
+      routes.courseAssignmentWorkspace.pattern,
+      endpointContext(
+        `/api/courses/${courseRouteKey}/assignment-workspace`,
+        {
+          method: "POST",
+          headers: { ...crossOrigin, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "submit_answer",
+            assignmentKey: "investigation-flag",
+            subpartKey: "answer",
+            value: "answer",
+            idempotencyKey: "answer-request-0001",
+          }),
+        },
+        { offering: courseRouteKey },
+      ),
+    );
     const repositoryResponse = await runEndpoint(
       requestCourseRepository,
       routes.courseRepository.pattern,
@@ -526,6 +576,7 @@ describe("endpoint behavior baseline", () => {
       accessResponse,
       repositoryResponse,
       challengeResponse,
+      workspaceResponse,
       authResponse,
       signOutResponse,
     ]) {
@@ -769,6 +820,158 @@ describe("endpoint behavior baseline", () => {
       subpartKey: null,
     });
     expect(dependencies.loadAssignmentProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it("binds a workspace flag to the authenticated course assignment and published subpart", async () => {
+    authenticate();
+    const response = await runEndpoint(
+      mutateAssignmentWorkspace,
+      routes.courseAssignmentWorkspace.pattern,
+      endpointContext(
+        `/api/courses/${courseRouteKey}/assignment-workspace`,
+        {
+          method: "POST",
+          headers: { Origin: origin, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "submit_answer",
+            assignmentKey: "investigation-flag",
+            subpartKey: "answer",
+            value: "flag{candidate}",
+            idempotencyKey: "answer-request-0001",
+          }),
+        },
+        { offering: courseRouteKey },
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expectPrivate(response);
+    await expect(response.json()).resolves.toEqual({
+      subpartKey: "answer",
+      generationId: "90000000-0000-4000-8000-000000000004",
+      verdict: "correct",
+    });
+    expect(dependencies.loadAssignmentProgress).toHaveBeenCalledWith(
+      supabase,
+      courseRouteKey,
+      "investigation-flag",
+    );
+    expect(dependencies.submitAssignmentAnswer).toHaveBeenCalledWith(supabase, {
+      assignmentId: assignmentProgress.assignmentId,
+      subpartKey: "answer",
+      answer: "flag{candidate}",
+      idempotencyKey: "answer-request-0001",
+    });
+  });
+
+  it("returns overall completion even after the instance stops", async () => {
+    authenticate();
+    dependencies.loadAssignmentProgress.mockResolvedValueOnce({
+      ...assignmentProgress,
+      completedSteps: ["answer"],
+      generationLocked: true,
+      status: "completed",
+    });
+    const response = await runEndpoint(
+      getAssignmentWorkspace,
+      routes.courseAssignmentWorkspace.pattern,
+      endpointContext(
+        `/api/courses/${courseRouteKey}/assignment-workspace?assignmentKey=investigation-flag`,
+        { method: "GET" },
+        { offering: courseRouteKey },
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expectPrivate(response);
+    await expect(response.json()).resolves.toMatchObject({
+      workspace: { state: "stopped" },
+      progress: { status: "completed", generationLocked: true },
+      answers: [{ subpartKey: "answer", completed: true }],
+    });
+  });
+
+  it("rejects a workspace from a different assignment version", async () => {
+    authenticate();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    dependencies.loadAssignmentWorkspaceStatus.mockResolvedValueOnce({
+      assignmentId: assignmentProgress.assignmentId,
+      assignmentKey: assignmentProgress.assignmentKey,
+      assignmentVersion: "other-version",
+    });
+    const response = await runEndpoint(
+      getAssignmentWorkspace,
+      routes.courseAssignmentWorkspace.pattern,
+      endpointContext(
+        `/api/courses/${courseRouteKey}/assignment-workspace?assignmentKey=investigation-flag`,
+        { method: "GET" },
+        { offering: courseRouteKey },
+      ),
+    );
+
+    expect(response.status).toBe(503);
+    expect(dependencies.loadChallengeConnectionStatus).not.toHaveBeenCalled();
+    expect(logged).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a workspace subpart not published for the assignment", async () => {
+    authenticate();
+    const response = await runEndpoint(
+      mutateAssignmentWorkspace,
+      routes.courseAssignmentWorkspace.pattern,
+      endpointContext(
+        `/api/courses/${courseRouteKey}/assignment-workspace`,
+        {
+          method: "POST",
+          headers: { Origin: origin, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "submit_answer",
+            assignmentKey: "investigation-flag",
+            subpartKey: "other-stage",
+            value: "flag{candidate}",
+            idempotencyKey: "answer-request-0002",
+          }),
+        },
+        { offering: courseRouteKey },
+      ),
+    );
+
+    expect(response.status).toBe(404);
+    expect(dependencies.submitAssignmentAnswer).not.toHaveBeenCalled();
+  });
+
+  it("fails closed if grading returns a different assignment identity", async () => {
+    authenticate();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    dependencies.submitAssignmentAnswer.mockResolvedValueOnce({
+      assignmentId: "90000000-0000-0000-0000-000000000099",
+      subpartKey: "answer",
+      generationId: "90000000-0000-4000-8000-000000000004",
+      verdict: "correct",
+    });
+    const response = await runEndpoint(
+      mutateAssignmentWorkspace,
+      routes.courseAssignmentWorkspace.pattern,
+      endpointContext(
+        `/api/courses/${courseRouteKey}/assignment-workspace`,
+        {
+          method: "POST",
+          headers: { Origin: origin, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "submit_answer",
+            assignmentKey: "investigation-flag",
+            subpartKey: "answer",
+            value: "flag{candidate}",
+            idempotencyKey: "answer-request-0001",
+          }),
+        },
+        { offering: courseRouteKey },
+      ),
+    );
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({ error: "activity_unavailable" });
+    expect(logged).toHaveBeenCalledOnce();
   });
 
   it("starts OAuth with a same-origin callback and a safe next path", async () => {

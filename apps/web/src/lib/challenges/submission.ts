@@ -31,5 +31,5 @@ export const challengeSubmissionSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
-export { assignmentKeySchema };
+export { answerSchema, assignmentKeySchema, idempotencyKeySchema, subpartKeySchema };
 export type ChallengeSubmission = z.infer<typeof challengeSubmissionSchema>;

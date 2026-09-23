@@ -1,11 +1,19 @@
 import { z } from "astro/zod";
 import type { Database } from "@ainigma/supabase-types/public";
-import { assignmentKeySchema } from "../challenges/submission";
+import {
+  answerSchema,
+  assignmentKeySchema,
+  idempotencyKeySchema,
+  subpartKeySchema,
+} from "../challenges/submission";
 import { exhaustiveStringEnumSchema } from "../supabase/rpc-contract";
+import { assignmentProgressSchema } from "../progress/assignment-progress-contract";
 
 type AssignmentWorkspaceState = Database["public"]["Enums"]["assignment_workspace_state"];
 type ChallengeInstanceState =
   Database["public"]["Functions"]["get_my_challenge_connection_status"]["Returns"][number]["instance_state"];
+type AssignmentVerdict =
+  Database["public"]["Functions"]["submit_assignment_answer"]["Returns"][number]["verdict"];
 
 export const assignmentWorkspaceStateSchema =
   exhaustiveStringEnumSchema<AssignmentWorkspaceState>()([
@@ -104,8 +112,22 @@ export const assignmentDownloadSchema = z.object({
 
 export const assignmentWorkspaceResponseSchema = z.object({
   workspace: assignmentWorkspaceStatusSchema,
+  progress: assignmentProgressSchema.pick({ status: true, generationLocked: true }),
   downloads: z.array(assignmentDownloadSchema),
+  answers: z.array(z.object({ subpartKey: subpartKeySchema, completed: z.boolean() })),
   connection: challengeConnectionStatusSchema.nullable(),
+});
+
+export const assignmentWorkspaceAnswerResponseSchema = z.object({
+  subpartKey: subpartKeySchema,
+  generationId: z.uuid(),
+  verdict: exhaustiveStringEnumSchema<AssignmentVerdict>()([
+    "correct",
+    "incorrect",
+    "invalid_format",
+    "verifier_error",
+    "submitted_for_review",
+  ]),
 });
 
 export const challengeTicketResponseSchema = z.object({ ticket: challengeTicketSchema });
@@ -114,7 +136,14 @@ export const assignmentWorkspaceMutationSchema = z.discriminatedUnion("action", 
   z.object({
     action: z.literal("start"),
     assignmentKey: assignmentKeySchema,
-    idempotencyKey: z.string().regex(/^\S{8,128}$/),
+    idempotencyKey: idempotencyKeySchema,
+  }),
+  z.object({
+    action: z.literal("submit_answer"),
+    assignmentKey: assignmentKeySchema,
+    subpartKey: subpartKeySchema,
+    value: answerSchema,
+    idempotencyKey: idempotencyKeySchema,
   }),
   z.object({ action: z.literal("reveal"), assignmentKey: assignmentKeySchema }),
   z.object({
@@ -128,4 +157,7 @@ export type AssignmentWorkspaceStatus = z.infer<typeof assignmentWorkspaceStatus
 export type AssignmentDownload = z.infer<typeof assignmentDownloadSchema>;
 export type ChallengeConnectionStatus = z.infer<typeof challengeConnectionStatusSchema>;
 export type AssignmentWorkspaceResponse = z.infer<typeof assignmentWorkspaceResponseSchema>;
+export type AssignmentWorkspaceAnswerResponse = z.infer<
+  typeof assignmentWorkspaceAnswerResponseSchema
+>;
 export type ChallengeTicket = z.infer<typeof challengeTicketSchema>;

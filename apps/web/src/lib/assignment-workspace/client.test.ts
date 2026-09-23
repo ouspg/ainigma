@@ -5,6 +5,7 @@ import {
   revealChallengeTicket,
   rotateChallengeTicket,
   startAssignmentWorkspace,
+  submitAssignmentWorkspaceAnswer,
 } from "./client";
 import { challengeConnectionExamples } from "./examples";
 
@@ -59,12 +60,24 @@ describe("assignment workspace client", () => {
     const result = await loadAssignmentWorkspace(courseRouteKey, assignmentKey, async (input) => {
       requested =
         typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      return jsonResponse({ workspace, downloads: [], connection: status });
+      return jsonResponse({
+        workspace,
+        progress: { status: "in-progress", generationLocked: false },
+        downloads: [],
+        answers: [{ subpartKey: "answer", completed: false }],
+        connection: status,
+      });
     });
     expect(requested).toBe(
       "/api/courses/test-course-a-local/assignment-workspace?assignmentKey=packet-triage",
     );
-    expect(result).toEqual({ workspace, downloads: [], connection: status });
+    expect(result).toEqual({
+      workspace,
+      progress: { status: "in-progress", generationLocked: false },
+      downloads: [],
+      answers: [{ subpartKey: "answer", completed: false }],
+      connection: status,
+    });
   });
 
   it("starts a lab with the caller-owned idempotency key", async () => {
@@ -78,7 +91,9 @@ describe("assignment workspace client", () => {
         body = JSON.parse(init.body);
         return jsonResponse({
           workspace: { ...workspace, state: "building" },
+          progress: { status: "in-progress", generationLocked: false },
           downloads: [],
+          answers: [{ subpartKey: "answer", completed: false }],
           connection: null,
         });
       },
@@ -89,6 +104,52 @@ describe("assignment workspace client", () => {
       idempotencyKey: "lab-request-0001",
     });
     expect(result?.workspace.state).toBe("building");
+  });
+
+  it("accepts completed progress even when the instance is stopped", async () => {
+    const result = await loadAssignmentWorkspace(courseRouteKey, assignmentKey, async () =>
+      jsonResponse({
+        workspace: { ...workspace, state: "stopped" },
+        progress: { status: "completed", generationLocked: true },
+        downloads: [],
+        answers: [{ subpartKey: "answer", completed: true }],
+        connection: null,
+      }),
+    );
+    expect(result?.progress).toEqual({ status: "completed", generationLocked: true });
+    expect(result?.workspace.state).toBe("stopped");
+  });
+
+  it("submits one published answer subpart without a client-supplied assignment ID", async () => {
+    let body: unknown;
+    const result = await submitAssignmentWorkspaceAnswer(
+      courseRouteKey,
+      assignmentKey,
+      "answer",
+      "flag{candidate}",
+      "answer-request-0001",
+      async (_input, init) => {
+        if (typeof init?.body !== "string") throw new Error("Expected a JSON request body");
+        body = JSON.parse(init.body);
+        return jsonResponse({
+          subpartKey: "answer",
+          generationId: workspace.generationId,
+          verdict: "incorrect",
+        });
+      },
+    );
+    expect(body).toEqual({
+      action: "submit_answer",
+      assignmentKey,
+      subpartKey: "answer",
+      value: "flag{candidate}",
+      idempotencyKey: "answer-request-0001",
+    });
+    expect(result).toEqual({
+      subpartKey: "answer",
+      generationId: workspace.generationId,
+      verdict: "incorrect",
+    });
   });
 
   it("reveals and rotates only through explicit same-origin JSON mutations", async () => {

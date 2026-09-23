@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vite-plus/test";
+import type { AssignmentWorkspaceResponse } from "../../lib/assignment-workspace/contract";
+import { getMessages } from "../../lib/i18n";
+import { assignmentWorkspaceDisplayState } from "./AssignmentWorkspaceIsland";
+
+const copy = getMessages("en").assignmentWorkspace;
+const response = {
+  workspace: {
+    assignmentId: "70000000-0000-4000-8000-000000000001",
+    assignmentKey: "shellcoding-lab3-task-3a",
+    assignmentVersion: "1.0.0",
+    hasInstance: true,
+    state: "ready",
+    generationId: "70000000-0000-4000-8000-000000000002",
+    instanceId: "70000000-0000-4000-8000-000000000003",
+    requestedAt: "2026-09-19T09:55:00Z",
+    failureCode: null,
+    supportReference: null,
+  },
+  progress: { status: "in-progress", generationLocked: false },
+  downloads: [],
+  answers: [{ subpartKey: "answer", completed: false }],
+  connection: null,
+} satisfies AssignmentWorkspaceResponse;
+
+describe("assignment workspace presentation", () => {
+  it("keeps the flag form available for an unfinished ready assignment", () => {
+    expect(assignmentWorkspaceDisplayState(response, false, false, copy)).toMatchObject({
+      isCompleted: false,
+      isWorkspaceReady: true,
+      showAnswerForms: true,
+      label: copy.state.labReady,
+      canStart: false,
+    });
+  });
+
+  it.each(["ready", "stopping", "stopped"] as const)(
+    "keeps overall completion visible when the instance is %s",
+    (state) => {
+      const completed = {
+        ...response,
+        workspace: { ...response.workspace, state },
+        progress: { status: "completed" as const, generationLocked: true },
+        answers: [{ subpartKey: "answer", completed: true }],
+      } satisfies AssignmentWorkspaceResponse;
+      expect(assignmentWorkspaceDisplayState(completed, false, false, copy)).toMatchObject({
+        isCompleted: true,
+        showAnswerForms: false,
+        label: copy.state.completed,
+        canStart: false,
+        statusVariant: "success",
+      });
+    },
+  );
+
+  it("does not infer overall completion from one accepted subpart", () => {
+    const partial = {
+      ...response,
+      workspace: { ...response.workspace, state: "stopped" as const },
+      progress: { status: "in-progress" as const, generationLocked: true },
+      answers: [{ subpartKey: "answer", completed: true }],
+    } satisfies AssignmentWorkspaceResponse;
+    expect(assignmentWorkspaceDisplayState(partial, false, false, copy)).toMatchObject({
+      isCompleted: false,
+      canStart: false,
+      label: copy.state.stopped,
+    });
+  });
+
+  it("keeps optional unanswered subparts available after required work is complete", () => {
+    const completed = {
+      ...response,
+      progress: { status: "completed" as const, generationLocked: true },
+      answers: [
+        { subpartKey: "answer", completed: true },
+        { subpartKey: "optional", completed: false },
+      ],
+    } satisfies AssignmentWorkspaceResponse;
+    expect(assignmentWorkspaceDisplayState(completed, false, false, copy)).toMatchObject({
+      isCompleted: true,
+      showAnswerForms: true,
+      canStart: false,
+    });
+  });
+});

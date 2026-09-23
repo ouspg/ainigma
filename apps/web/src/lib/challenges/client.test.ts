@@ -9,6 +9,8 @@ const progress = {
   assignmentKey,
   assignmentVersion: "1.0.0",
   completedSteps: ["unusual-exchange"],
+  answerSubparts: ["application-protocol"],
+  generationLocked: false,
   status: "in-progress" as const,
 };
 

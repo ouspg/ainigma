@@ -176,12 +176,14 @@ export async function loadAssignmentProgress(
   const rows = assignmentProgressRowsSchema.parse(data);
   const first = firstRow(rows, "progress rows");
   if (
+    first.assignment_key !== assignmentKey ||
     !rows.every(
       (row) =>
         row.assignment_id === first.assignment_id &&
         row.assignment_key === first.assignment_key &&
         row.assignment_version === first.assignment_version &&
-        row.progress_status === first.progress_status,
+        row.progress_status === first.progress_status &&
+        row.generation_locked === first.generation_locked,
     )
   ) {
     throw new Error("The assignment service returned inconsistent progress rows.");
@@ -192,6 +194,12 @@ export async function loadAssignmentProgress(
     assignmentKey: first.assignment_key,
     assignmentVersion: first.assignment_version,
     completedSteps: rows.filter((row) => row.completed).map((row) => row.subpart_key),
+    answerSubparts: rows
+      .filter(
+        (row) => row.subpart_type === "learner_answer" || row.subpart_type === "shared_answer",
+      )
+      .map((row) => row.subpart_key),
+    generationLocked: first.generation_locked,
     status: progressStatus(first.progress_status),
   };
 }

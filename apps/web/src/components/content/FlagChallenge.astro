@@ -1,6 +1,7 @@
 ---
 import FlagChallengeIsland from "../islands/FlagChallengeIsland";
 import CourseInteraction from "./CourseInteraction.astro";
+import { buildCourseRouteKey } from "../../lib/learning/identifiers";
 import { getFlagChallenge } from "../../lib/challenges/repository";
 import { requireRouteContext } from "../../lib/middleware/request-state";
 
@@ -10,16 +11,17 @@ interface Props {
 
 const { assignmentKey } = Astro.props;
 const { offering } = requireRouteContext(Astro.locals.routeContext, "course");
+const courseRouteKey = buildCourseRouteKey(offering.courseDefinitionKey, offering.offeringKey);
 const challenge = getFlagChallenge(offering.courseDefinitionKey, assignmentKey);
 ---
 
 <section class="assignment-island-anchor" data-assignment-key={assignmentKey}>
-  <CourseInteraction offeringKey={offering.offeringKey}>
+  <CourseInteraction courseRouteKey={courseRouteKey}>
     <FlagChallengeIsland
       client:idle
       {assignmentKey}
       {challenge}
-      offeringKey={offering.offeringKey}
+      courseRouteKey={courseRouteKey}
     />
   </CourseInteraction>
 </section>

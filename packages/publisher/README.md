@@ -90,7 +90,7 @@ Then create an offering using the seeded owner:
 
 ```sh
 vp -C packages/publisher run ainigma offering create \
-  --offering test-course-a-cli \
+  --offering cli \
   --definition test-course-a \
   --code CLI-A \
   --owner 50000000-0000-0000-0000-000000000001
@@ -103,7 +103,7 @@ same atomic command:
 
 ```sh
 vp -C packages/publisher run ainigma offering create \
-  --offering software-hardware-security-autumn-2026 \
+  --offering autumn-2026 \
   --definition software-hardware-security \
   --code IC00AJ74 \
   --owner 50000000-0000-0000-0000-000000000001 \
@@ -141,7 +141,7 @@ the remote artifact builder:
 
 ```sh
 vp -C packages/publisher run ainigma course publish-bootstrap-assignment \
-  --offering test-course-a-cli \
+  --offering cli \
   --definition test-course-a \
   --assignment buffer-overflow \
   --deadline 2026-12-31T23:59:59Z \

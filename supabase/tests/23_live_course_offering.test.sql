@@ -136,16 +136,21 @@ select set_config(
   true
 );
 
-select extensions.throws_ok(
-  $$select private.provision_live_course_offering(
+select set_config(
+  'ainigma_live_offering_test.short_key_course_id',
+  private.provision_live_course_offering(
     p_offering_key => 'autumn-2026',
     p_course_definition_key => 'github-configured-definition-test',
-    p_code => 'INVALID-KEY',
+    p_code => 'SHORT-KEY',
     p_owner_auth_user_id => pg_temp.test_auth_user_id('owner')
-  )$$,
-  '23514',
-  'new row for relation "courses" violates check constraint "courses_offering_key_definition_prefix_check"',
-  'an offering key must belong to its course-definition namespace'
+  )::text,
+  true
+);
+select extensions.is(
+  (select course.offering_key from public.courses as course
+   where course.id = current_setting('ainigma_live_offering_test.short_key_course_id')::uuid),
+  'autumn-2026',
+  'the database stores the offering key without the definition prefix'
 );
 
 select extensions.throws_ok(

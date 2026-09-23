@@ -10,6 +10,7 @@ import { loadCourseContentPageData, type CourseContentPageData } from "./course-
 import type { CourseFile } from "./course-files";
 import type { CourseEntryKind } from "./course-manifest";
 import type { CourseInfo, WeekInfo } from "./types";
+import { buildCourseRouteKey } from "./identifiers";
 
 export interface ReadingPageLink {
   href: AppPath;
@@ -251,7 +252,7 @@ export function coursePageEyebrow(
 export function coursePagePath(course: CourseInfo, page: CoursePageName): AppPath {
   return courseRouteTargetPath({
     route: "coursePage",
-    offeringKey: course.offeringKey,
+    courseRouteKey: buildCourseRouteKey(course.courseDefinitionKey, course.offeringKey),
     page,
   });
 }

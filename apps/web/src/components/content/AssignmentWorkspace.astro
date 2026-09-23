@@ -1,6 +1,7 @@
 ---
 import AssignmentWorkspaceIsland from "../islands/AssignmentWorkspaceIsland";
 import CourseInteraction from "./CourseInteraction.astro";
+import { buildCourseRouteKey } from "../../lib/learning/identifiers";
 import { getLocale } from "../../lib/i18n";
 import { requireRouteContext } from "../../lib/middleware/request-state";
 
@@ -10,16 +11,17 @@ interface Props {
 
 const { assignmentKey } = Astro.props;
 const { offering } = requireRouteContext(Astro.locals.routeContext, "course");
+const courseRouteKey = buildCourseRouteKey(offering.courseDefinitionKey, offering.offeringKey);
 const locale = getLocale(Astro.currentLocale);
 ---
 
 <section class="assignment-island-anchor" data-assignment-key={assignmentKey}>
-  <CourseInteraction offeringKey={offering.offeringKey}>
+  <CourseInteraction courseRouteKey={courseRouteKey}>
     <AssignmentWorkspaceIsland
       client:idle
       {assignmentKey}
       {locale}
-      offeringKey={offering.offeringKey}
+      courseRouteKey={courseRouteKey}
     />
   </CourseInteraction>
 </section>

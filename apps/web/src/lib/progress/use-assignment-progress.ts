@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadChallengeProgress } from "../challenges/client";
-import type { CourseOfferingKey } from "../learning/identifiers";
+import type { CourseRouteKey } from "../learning/identifiers";
 import type { AssignmentProgress } from "./assignment-progress-contract";
 
 export interface AssignmentProgressState {
@@ -17,7 +17,7 @@ export interface AssignmentProgressState {
  * browser persistence: Supabase is the source of truth.
  */
 export function useAssignmentProgress(
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
   assignmentKey: string,
 ): AssignmentProgressState {
   const [progress, setProgress] = useState<AssignmentProgress | null>(null);
@@ -31,13 +31,13 @@ export function useAssignmentProgress(
     setIsLoading(true);
     setHasError(false);
 
-    const nextProgress = await loadChallengeProgress(offeringKey, assignmentKey);
+    const nextProgress = await loadChallengeProgress(courseRouteKey, assignmentKey);
     if (requestIdRef.current !== requestId) return;
 
     setProgress(nextProgress);
     setHasError(nextProgress === null);
     setIsLoading(false);
-  }, [assignmentKey, offeringKey]);
+  }, [assignmentKey, courseRouteKey]);
 
   useEffect(() => {
     setProgress(null);

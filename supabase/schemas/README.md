@@ -53,7 +53,9 @@ branch with `CASE` in `BEGIN ATOMIC` currently triggers a known
 Course identity has four deliberately separate forms:
 
 - `courses.id` is the internal UUID used by foreign keys.
-- `courses.offering_key` identifies one term, cohort, or operational course space.
+- `courses.offering_key` identifies one term, cohort, or operational course space. It is stored
+  without the definition prefix; the web URL segment joins `course_definition_key` and
+  `offering_key` with a hyphen.
 - `courses.course_definition_key` identifies the reusable Git/MDX course definition rendered for
   that offering.
 - `courses.course_definition_release_id` identifies the latest compiler output reached by that

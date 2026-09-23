@@ -1,5 +1,4 @@
 import type { Locale } from "../i18n";
-import { routes } from "../routes";
 import type { LearningActivitySnapshot } from "./repository";
 import type { ActivityKind, CourseInfo, LearnerActivity } from "./types";
 
@@ -24,12 +23,18 @@ export function buildLearnerActivity(
 
   return snapshots.map((snapshot): LearnerActivity => {
     if (snapshot.kind === "course_access_granted") {
+      const course = courseByOfferingKey.get(snapshot.offeringKey);
+      if (!course) {
+        throw new Error(
+          `Learning workspace returned activity ${snapshot.eventId} for non-member offering ${snapshot.offeringKey}`,
+        );
+      }
       return {
         id: String(snapshot.eventId),
         eventId: snapshot.eventId,
         offeringKey: snapshot.offeringKey,
         occurredAt: snapshot.occurredAt,
-        href: routes.course.path({ offeringKey: snapshot.offeringKey }),
+        href: course.href,
         isCleared: snapshot.isCleared,
         assignmentId: null,
         assignmentKey: null,

@@ -1,5 +1,5 @@
 import type { z } from "astro/zod";
-import type { CourseOfferingKey } from "../learning/identifiers";
+import type { CourseRouteKey } from "../learning/identifiers";
 import { withFetchTimeout, type Fetcher } from "../http/fetch-timeout";
 import { routes } from "../routes";
 import {
@@ -22,12 +22,12 @@ async function parseResponse<T>(response: Response, schema: z.ZodType<T>): Promi
 }
 
 export async function loadAssignmentWorkspace(
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
   assignmentKey: string,
   fetcher: ConnectionFetcher = globalThis.fetch,
 ): Promise<AssignmentWorkspaceResponse | null> {
   try {
-    const endpoint = routes.courseAssignmentWorkspace.path({ offeringKey });
+    const endpoint = routes.courseAssignmentWorkspace.path({ courseRouteKey });
     const response = await withFetchTimeout(fetcher, 15_000)(
       `${endpoint}?assignmentKey=${encodeURIComponent(assignmentKey)}`,
       { credentials: "same-origin", headers: { Accept: "application/json" }, method: "GET" },
@@ -44,14 +44,14 @@ export function createWorkspaceIdempotencyKey(): string {
 }
 
 export async function startAssignmentWorkspace(
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
   assignmentKey: string,
   idempotencyKey: string,
   fetcher: ConnectionFetcher = globalThis.fetch,
 ): Promise<AssignmentWorkspaceResponse | null> {
   try {
     const response = await withFetchTimeout(fetcher, 15_000)(
-      routes.courseAssignmentWorkspace.path({ offeringKey }),
+      routes.courseAssignmentWorkspace.path({ courseRouteKey }),
       {
         body: JSON.stringify({ action: "start", assignmentKey, idempotencyKey }),
         credentials: "same-origin",
@@ -66,13 +66,13 @@ export async function startAssignmentWorkspace(
 }
 
 async function ticketMutation(
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
   body: Readonly<Record<string, unknown>>,
   fetcher: ConnectionFetcher,
 ): Promise<ChallengeTicket | null> {
   try {
     const response = await withFetchTimeout(fetcher, 15_000)(
-      routes.courseAssignmentWorkspace.path({ offeringKey }),
+      routes.courseAssignmentWorkspace.path({ courseRouteKey }),
       {
         body: JSON.stringify(body),
         credentials: "same-origin",
@@ -88,21 +88,21 @@ async function ticketMutation(
 }
 
 export function revealChallengeTicket(
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
   assignmentKey: string,
   fetcher: ConnectionFetcher = globalThis.fetch,
 ): Promise<ChallengeTicket | null> {
-  return ticketMutation(offeringKey, { action: "reveal", assignmentKey }, fetcher);
+  return ticketMutation(courseRouteKey, { action: "reveal", assignmentKey }, fetcher);
 }
 
 export function rotateChallengeTicket(
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
   assignmentKey: string,
   expectedGeneration: number,
   fetcher: ConnectionFetcher = globalThis.fetch,
 ): Promise<ChallengeTicket | null> {
   return ticketMutation(
-    offeringKey,
+    courseRouteKey,
     { action: "rotate", assignmentKey, expectedGeneration },
     fetcher,
   );

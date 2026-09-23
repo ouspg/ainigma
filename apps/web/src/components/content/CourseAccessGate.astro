@@ -6,12 +6,12 @@ import { Heading, Text } from "@astryxdesign/core/Text";
 import { KeyRound } from "lucide-react";
 import type { CourseAccessState } from "../../lib/auth/course-access";
 import { getMessages, type Locale } from "../../lib/i18n";
-import type { CourseOfferingKey } from "../../lib/learning/identifiers";
+import type { CourseRouteKey } from "../../lib/learning/identifiers";
 import { localizedPath, routes } from "../../lib/routes";
 
 interface Props {
   accessState: CourseAccessState;
-  offeringKey: CourseOfferingKey;
+  courseRouteKey: CourseRouteKey;
   nextPath?: string;
   locale?: Locale;
   compact?: boolean;
@@ -19,7 +19,7 @@ interface Props {
 
 const {
   accessState,
-  offeringKey,
+  courseRouteKey,
   nextPath,
   locale = "en",
   compact = false,
@@ -65,7 +65,7 @@ const compactAlignment = compact ? { vAlign: "center" as const } : {};
     ) : accessState === "empty" ? (
       <form
         class={compact ? "course-access-gate-action" : undefined}
-        action={routes.courseAccessRequest.path({ offeringKey })}
+        action={routes.courseAccessRequest.path({ courseRouteKey })}
         method="post"
       >
         <Button label={copy.action} type="submit" variant="primary" />

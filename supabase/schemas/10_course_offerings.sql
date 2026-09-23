@@ -18,11 +18,6 @@ create table public.courses (
   constraint courses_offering_key_check check (
     offering_key ~ '^[a-z][a-z0-9-]{2,127}$'
   ),
-  constraint courses_offering_key_definition_prefix_check check (
-    offering_key ~ (
-      '^' || course_definition_key || '-[a-z0-9]+(-[a-z0-9]+)*$'
-    )
-  ),
   constraint courses_course_definition_key_check check (
     (course_definition_key::private.course_definition_key) is not null
   ),
@@ -49,7 +44,7 @@ create table public.courses (
 comment on table public.courses is
   'Operational course offerings. Titles, navigation, and authored content remain in Git. Non-archived offerings follow successive compiler releases; a new offering may start without one and render the deployed web definition until the first release is published. Assignment publication still requires a concrete release.';
 comment on column public.courses.offering_key is
-  'Globally unique immutable key for one term, cohort, or operational course space. It is namespaced as <course_definition_key>-<instance>.';
+  'Globally unique immutable key for one term, cohort, or operational course space. Web routes append it to the course definition key; the stored value stays separate.';
 comment on column public.courses.course_definition_key is
   'Immutable key of the reusable Git-authored course definition rendered for this offering.';
 comment on column public.courses.course_definition_release_id is
@@ -59,6 +54,8 @@ comment on column public.courses.membership_verification is
 
 create index courses_course_definition_key_idx
   on public.courses (course_definition_key);
+create unique index courses_route_key_unique
+  on public.courses ((course_definition_key || '-' || offering_key));
 create index courses_course_definition_release_id_idx
   on public.courses (course_definition_release_id);
 

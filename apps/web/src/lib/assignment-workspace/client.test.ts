@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseCourseOfferingKey } from "../learning/identifiers";
+import { parseCourseRouteKey } from "../learning/identifiers";
 import {
   loadAssignmentWorkspace,
   revealChallengeTicket,
@@ -8,7 +8,7 @@ import {
 } from "./client";
 import { challengeConnectionExamples } from "./examples";
 
-const offeringKey = parseCourseOfferingKey("test-course-a-local");
+const courseRouteKey = parseCourseRouteKey("test-course-a-local");
 const assignmentKey = "packet-triage";
 const status = {
   assignmentId: "70000000-0000-4000-8000-000000000001",
@@ -56,7 +56,7 @@ function jsonResponse(body: unknown, statusCode = 200): Response {
 describe("assignment workspace client", () => {
   it("loads non-secret status through the assignment-scoped endpoint", async () => {
     let requested = "";
-    const result = await loadAssignmentWorkspace(offeringKey, assignmentKey, async (input) => {
+    const result = await loadAssignmentWorkspace(courseRouteKey, assignmentKey, async (input) => {
       requested =
         typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       return jsonResponse({ workspace, downloads: [], connection: status });
@@ -70,7 +70,7 @@ describe("assignment workspace client", () => {
   it("starts a lab with the caller-owned idempotency key", async () => {
     let body: unknown;
     const result = await startAssignmentWorkspace(
-      offeringKey,
+      courseRouteKey,
       assignmentKey,
       "lab-request-0001",
       async (_input, init) => {
@@ -98,10 +98,10 @@ describe("assignment workspace client", () => {
       bodies.push(JSON.parse(init.body));
       return jsonResponse({ ticket });
     };
-    await expect(revealChallengeTicket(offeringKey, assignmentKey, fetcher)).resolves.toEqual(
+    await expect(revealChallengeTicket(courseRouteKey, assignmentKey, fetcher)).resolves.toEqual(
       ticket,
     );
-    await expect(rotateChallengeTicket(offeringKey, assignmentKey, 4, fetcher)).resolves.toEqual(
+    await expect(rotateChallengeTicket(courseRouteKey, assignmentKey, 4, fetcher)).resolves.toEqual(
       ticket,
     );
     expect(bodies).toEqual([

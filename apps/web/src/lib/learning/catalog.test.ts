@@ -18,7 +18,7 @@ import type {
   LearningSnapshot,
 } from "./repository";
 
-const courseAOfferingKey = parseCourseOfferingKey("test-course-a-local");
+const courseAOfferingKey = parseCourseOfferingKey("local");
 const courseADefinitionKey = parseCourseDefinitionKey("test-course-a");
 const courseAReleaseId = parseCourseDefinitionReleaseId("60000000-0000-0000-0000-000000000001");
 
@@ -70,7 +70,7 @@ describe("buildCourseCatalog", () => {
   it("orders the public catalog by authored order with stable title ties", () => {
     const catalog = buildCourseCatalog([
       {
-        offeringKey: parseCourseOfferingKey("test-course-b-local"),
+        offeringKey: parseCourseOfferingKey("local-b"),
         courseDefinitionKey: parseCourseDefinitionKey("test-course-b"),
         courseDefinitionReleaseId: parseCourseDefinitionReleaseId(
           "60000000-0000-0000-0000-000000000003",
@@ -82,7 +82,7 @@ describe("buildCourseCatalog", () => {
         externalUrl: null,
       },
       {
-        offeringKey: parseCourseOfferingKey("test-course-a-local"),
+        offeringKey: parseCourseOfferingKey("local"),
         courseDefinitionKey: parseCourseDefinitionKey("test-course-a"),
         courseDefinitionReleaseId: parseCourseDefinitionReleaseId(
           "60000000-0000-0000-0000-000000000001",
@@ -94,7 +94,7 @@ describe("buildCourseCatalog", () => {
         externalUrl: null,
       },
       {
-        offeringKey: parseCourseOfferingKey("software-hardware-security-local"),
+        offeringKey: parseCourseOfferingKey("autumn-2026"),
         courseDefinitionKey: parseCourseDefinitionKey("software-hardware-security"),
         courseDefinitionReleaseId: parseCourseDefinitionReleaseId(
           "60000000-0000-0000-0000-000000000004",
@@ -113,6 +113,7 @@ describe("buildCourseCatalog", () => {
       "test-course-b",
     ]);
     expect(catalog.every((course) => course.learner === undefined)).toBe(true);
+    expect(catalog[0]?.href).toBe("/courses/software-hardware-security-autumn-2026/");
     expect(catalog.find((course) => course.courseDefinitionKey === "test-course-a")?.href).toBe(
       "/courses/test-course-a-local/",
     );
@@ -141,7 +142,7 @@ describe("getLearningWorkspace", () => {
 
   it("keeps two offerings of one authored definition as separate course spaces", () => {
     const originalOffering = courseSnapshot();
-    const secondOfferingKey = parseCourseOfferingKey("test-course-a-retake-local");
+    const secondOfferingKey = parseCourseOfferingKey("retake-local");
     const secondOffering = courseSnapshot(secondOfferingKey, {
       startDate: "2027-01-11T00:00:00+00:00",
       endDate: "2027-05-16T00:00:00+00:00",
@@ -156,7 +157,7 @@ describe("getLearningWorkspace", () => {
     );
     expect(matchingOfferings).toHaveLength(2);
     expect(new Set(matchingOfferings.map((course) => course.offeringKey))).toEqual(
-      new Set(["test-course-a-local", secondOfferingKey]),
+      new Set(["local", secondOfferingKey]),
     );
     expect(new Set(matchingOfferings.map((course) => course.href)).size).toBe(2);
     expect(new Set(matchingOfferings.map((course) => course.courseDefinitionReleaseId))).toEqual(

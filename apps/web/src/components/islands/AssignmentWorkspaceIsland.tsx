@@ -17,13 +17,13 @@ import type {
   ChallengeTicket,
 } from "../../lib/assignment-workspace/contract";
 import { getMessages, type Locale } from "../../lib/i18n";
-import type { CourseOfferingKey } from "../../lib/learning/identifiers";
+import type { CourseRouteKey } from "../../lib/learning/identifiers";
 import AssignmentIsland from "./AssignmentIsland";
 
 interface Props {
   assignmentKey: string;
   locale: Locale;
-  offeringKey: CourseOfferingKey;
+  courseRouteKey: CourseRouteKey;
 }
 
 const pollingStates = new Set<AssignmentWorkspaceStatus["state"]>([
@@ -118,7 +118,11 @@ function Detail({ label, value }: { label: string; value: string }) {
   );
 }
 
-export default function AssignmentWorkspaceIsland({ assignmentKey, locale, offeringKey }: Props) {
+export default function AssignmentWorkspaceIsland({
+  assignmentKey,
+  locale,
+  courseRouteKey,
+}: Props) {
   const copy = getMessages(locale).assignmentWorkspace;
   const [response, setResponse] = useState<AssignmentWorkspaceResponse | null>(null);
   const [ticket, setTicket] = useState<ChallengeTicket | null>(null);
@@ -154,17 +158,17 @@ export default function AssignmentWorkspaceIsland({ assignmentKey, locale, offer
   const refresh = useCallback(
     async (showLoading = true) => {
       if (showLoading) setIsLoading(true);
-      const result = await loadAssignmentWorkspace(offeringKey, assignmentKey);
+      const result = await loadAssignmentWorkspace(courseRouteKey, assignmentKey);
       applyWorkspace(result);
       if (showLoading) setIsLoading(false);
       return result;
     },
-    [applyWorkspace, assignmentKey, offeringKey],
+    [applyWorkspace, assignmentKey, courseRouteKey],
   );
 
   useEffect(() => {
     let active = true;
-    void loadAssignmentWorkspace(offeringKey, assignmentKey).then((result) => {
+    void loadAssignmentWorkspace(courseRouteKey, assignmentKey).then((result) => {
       if (!active) return;
       applyWorkspace(result);
       setIsLoading(false);
@@ -172,7 +176,7 @@ export default function AssignmentWorkspaceIsland({ assignmentKey, locale, offer
     return () => {
       active = false;
     };
-  }, [applyWorkspace, assignmentKey, offeringKey]);
+  }, [applyWorkspace, assignmentKey, courseRouteKey]);
 
   useEffect(() => {
     const state = workspace?.state ?? null;
@@ -189,7 +193,7 @@ export default function AssignmentWorkspaceIsland({ assignmentKey, locale, offer
     let active = true;
     const delay = Math.min(2_000 * 2 ** pollAttempt.current, 10_000);
     const timeout = globalThis.setTimeout(() => {
-      void loadAssignmentWorkspace(offeringKey, assignmentKey).then((result) => {
+      void loadAssignmentWorkspace(courseRouteKey, assignmentKey).then((result) => {
         if (!active) return;
         pollAttempt.current += 1;
         applyWorkspace(result);
@@ -200,7 +204,7 @@ export default function AssignmentWorkspaceIsland({ assignmentKey, locale, offer
       active = false;
       globalThis.clearTimeout(timeout);
     };
-  }, [applyWorkspace, assignmentKey, workspace?.state, offeringKey, pollRevision]);
+  }, [applyWorkspace, assignmentKey, workspace?.state, courseRouteKey, pollRevision]);
 
   useEffect(() => {
     if (workspace?.state !== "ready" || !workspace.hasInstance) {
@@ -232,7 +236,7 @@ export default function AssignmentWorkspaceIsland({ assignmentKey, locale, offer
     setIsStarting(true);
     setNotice("");
     const result = await startAssignmentWorkspace(
-      offeringKey,
+      courseRouteKey,
       assignmentKey,
       startIdempotencyKey.current,
     );
@@ -252,7 +256,7 @@ export default function AssignmentWorkspaceIsland({ assignmentKey, locale, offer
       return;
     }
     setIsTicketLoading(true);
-    const revealed = await revealChallengeTicket(offeringKey, assignmentKey);
+    const revealed = await revealChallengeTicket(courseRouteKey, assignmentKey);
     setTicket(revealed);
     setNotice(revealed ? copy.ticketRevealed : copy.ticketUnavailable);
     setIsTicketLoading(false);
@@ -276,7 +280,7 @@ export default function AssignmentWorkspaceIsland({ assignmentKey, locale, offer
       return;
     }
     setIsTicketLoading(true);
-    const rotated = await rotateChallengeTicket(offeringKey, assignmentKey, ticket.generation);
+    const rotated = await rotateChallengeTicket(courseRouteKey, assignmentKey, ticket.generation);
     setTicket(rotated);
     setRotationPending(false);
     setNotice(rotated ? copy.ticketRotated : copy.rotationFailed);

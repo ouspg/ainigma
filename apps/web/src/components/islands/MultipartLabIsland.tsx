@@ -8,24 +8,24 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
 import { createIdempotencyKey, submitChallenge } from "../../lib/challenges/client";
 import type { MultipartChallengeData } from "../../lib/challenges/types";
-import type { CourseOfferingKey } from "../../lib/learning/identifiers";
+import type { CourseRouteKey } from "../../lib/learning/identifiers";
 import { useAssignmentProgress } from "../../lib/progress/use-assignment-progress";
 import AssignmentIsland from "./AssignmentIsland";
 
 interface Props {
   assignmentKey: string;
   challenge: MultipartChallengeData;
-  offeringKey: CourseOfferingKey;
+  courseRouteKey: CourseRouteKey;
 }
 
-export default function MultipartLabIsland({ assignmentKey, challenge, offeringKey }: Props) {
+export default function MultipartLabIsland({ assignmentKey, challenge, courseRouteKey }: Props) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<Record<string, { isCorrect: boolean; message: string }>>(
     {},
   );
   const [submittingStep, setSubmittingStep] = useState<string | null>(null);
   const { progress, isLoading, hasError, refresh, updateProgress } = useAssignmentProgress(
-    offeringKey,
+    courseRouteKey,
     assignmentKey,
   );
   const submissionKeysRef = useRef<Record<string, string>>({});
@@ -55,7 +55,7 @@ export default function MultipartLabIsland({ assignmentKey, challenge, offeringK
     const previousIsComplete = index === 0 || completed[index - 1];
     if (!step?.requiresAnswer || !canInteract || !previousIsComplete) return;
     setSubmittingStep(step.id);
-    const evaluation = await submitChallenge(offeringKey, {
+    const evaluation = await submitChallenge(courseRouteKey, {
       type: "step",
       assignmentKey,
       stepId: step.id,
@@ -84,7 +84,7 @@ export default function MultipartLabIsland({ assignmentKey, challenge, offeringK
     const previousIsComplete = index === 0 || completed[index - 1];
     if (!step || step.requiresAnswer || !canInteract || !previousIsComplete) return;
     setSubmittingStep(step.id);
-    const evaluation = await submitChallenge(offeringKey, {
+    const evaluation = await submitChallenge(courseRouteKey, {
       type: "bookmark",
       assignmentKey,
       stepId: step.id,

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseCourseOfferingKey } from "../learning/identifiers";
+import { parseCourseRouteKey } from "../learning/identifiers";
 import { loadChallengeProgress, submitChallenge } from "./client";
 
-const offeringKey = parseCourseOfferingKey("test-course-a-local");
+const courseRouteKey = parseCourseRouteKey("test-course-a-local");
 const assignmentKey = "packet-triage";
 const progress = {
   assignmentId: "70000000-0000-4000-8000-000000000001",
@@ -24,7 +24,7 @@ describe("challenge API client", () => {
     let resolveResponse: (response: Response) => void = () => {};
     let settled = false;
     const request = loadChallengeProgress(
-      offeringKey,
+      courseRouteKey,
       assignmentKey,
       () =>
         new Promise<Response>((resolve) => {
@@ -44,7 +44,7 @@ describe("challenge API client", () => {
 
   it("turns a lost network connection into an unavailable result", async () => {
     await expect(
-      loadChallengeProgress(offeringKey, assignmentKey, async () => {
+      loadChallengeProgress(courseRouteKey, assignmentKey, async () => {
         throw new TypeError("network offline");
       }),
     ).resolves.toBeNull();
@@ -52,7 +52,7 @@ describe("challenge API client", () => {
 
   it("turns an API error response into an unavailable result", async () => {
     await expect(
-      loadChallengeProgress(offeringKey, assignmentKey, async () =>
+      loadChallengeProgress(courseRouteKey, assignmentKey, async () =>
         jsonResponse({ error: "activity_unavailable" }, 503),
       ),
     ).resolves.toBeNull();
@@ -62,7 +62,7 @@ describe("challenge API client", () => {
     let requestedUrl = "";
     let requestedBody = "";
     const result = await submitChallenge(
-      offeringKey,
+      courseRouteKey,
       {
         type: "step",
         assignmentKey,

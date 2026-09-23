@@ -35,7 +35,7 @@ vp run check
 - Every course overview declares an immutable `courseDefinitionKey`. The top-level directory name
   is only its mutable definition slug: renaming a directory must leave `courseDefinitionKey`
   unchanged.
-- Course URLs carry the immutable `offeringKey`. The route guard resolves that exact public
+- Course URLs carry the immutable `courseDefinitionKey-offeringKey` pair. The route guard resolves that exact public
   offering, then uses its `course_definition_key` to select the shared MDX definition and its
   nullable `course_definition_release_id` to carry the latest compiler release reached by that
   rolling offering. Before its first release, the offering still renders the deployed definition

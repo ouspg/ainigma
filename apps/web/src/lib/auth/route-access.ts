@@ -14,6 +14,7 @@ import { loadLearningSnapshot } from "../learning/repository";
 import { safeNextPath, signInPath } from "./redirects";
 import { loadVerifiedUserId } from "./viewer";
 import { isSessionInvalidatingError } from "./session-errors";
+import { findOfferingForRouteKey } from "../learning/identifiers";
 
 type LoadedViewer = Extract<ViewerLoadState, { kind: "loaded" }>;
 type PublicRouteContextLoader = (
@@ -195,8 +196,7 @@ async function loadPublicCourseContext(
   );
   if ("response" in catalog) return catalog.response;
 
-  const availableOffering =
-    catalog.value.find((offering) => offering.offeringKey === route.params.offeringKey) ?? null;
+  const availableOffering = findOfferingForRouteKey(catalog.value, route.params.courseRouteKey);
   if (!availableOffering) return rewriteToStatus(context, 404);
 
   if (viewer.viewer.kind === "anonymous") {
@@ -228,7 +228,7 @@ async function loadPublicCourseContext(
     accessState: getCourseAccessState(
       learning.courseOfferings,
       accessRequests,
-      route.params.offeringKey,
+      availableOffering.offeringKey,
     ),
     profile,
     learning,

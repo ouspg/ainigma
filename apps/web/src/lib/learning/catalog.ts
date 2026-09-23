@@ -15,6 +15,7 @@ import type {
 } from "./repository";
 import { buildLearnerActivity } from "./activity";
 import { COURSE_DEFINITION_BY_KEY, type PublishedCourseDefinition } from "./course-manifest";
+import { buildCourseRouteKey } from "./identifiers";
 import type {
   AvailableCourseOffering,
   CourseAccessState,
@@ -38,16 +39,17 @@ function nextActivity(
   definition: PublishedCourseDefinition,
   snapshot: CourseOfferingSnapshot,
 ): NextActivity {
+  const courseRouteKey = buildCourseRouteKey(offering.courseDefinitionKey, offering.offeringKey);
   const week = definition.weeks.find((candidate) => candidate.assignments.length > 0);
   const assignment = week?.assignments[0];
   const href =
     week && assignment
       ? routes.courseWeekContent.path({
           content: courseWeekContentSubpath({ kind: "assignment", slug: assignment.slug }),
-          offeringKey: offering.offeringKey,
+          courseRouteKey,
           week: week.slug,
         })
-      : routes.course.path({ offeringKey: offering.offeringKey });
+      : routes.course.path({ courseRouteKey });
   const totalSteps = Math.max(snapshot.totalActivities, 1);
 
   return {
@@ -66,6 +68,7 @@ function buildCourse(
   offering: CourseOfferingReference,
   snapshot?: CourseOfferingSnapshot,
 ): CourseInfo {
+  const courseRouteKey = buildCourseRouteKey(offering.courseDefinitionKey, offering.offeringKey);
   const definition = COURSE_DEFINITION_BY_KEY.get(offering.courseDefinitionKey);
   if (!definition || definition.draft) {
     throw new Error(
@@ -86,12 +89,12 @@ function buildCourse(
   }
   const weeks = definition.weeks.map((week) => ({
     ...week,
-    href: routes.courseWeek.path({ offeringKey: offering.offeringKey, week: week.slug }),
+    href: routes.courseWeek.path({ courseRouteKey, week: week.slug }),
     assignments: week.assignments.map((assignment) => ({
       ...assignment,
       href: routes.courseWeekContent.path({
         content: courseWeekContentSubpath({ kind: "assignment", slug: assignment.slug }),
-        offeringKey: offering.offeringKey,
+        courseRouteKey,
         week: week.slug,
       }),
     })),
@@ -99,7 +102,7 @@ function buildCourse(
       ...reading,
       href: routes.courseWeekContent.path({
         content: courseWeekContentSubpath({ kind: "reading", slug: reading.slug }),
-        offeringKey: offering.offeringKey,
+        courseRouteKey,
         week: week.slug,
       }),
     })),
@@ -108,7 +111,7 @@ function buildCourse(
     ...page,
     href: courseRouteTargetPath({
       route: "coursePage",
-      offeringKey: offering.offeringKey,
+      courseRouteKey,
       page: page.page,
     }),
   }));
@@ -122,7 +125,7 @@ function buildCourse(
     navMark: definition.navMark,
     title: definition.title,
     summary: definition.summary,
-    href: routes.course.path({ offeringKey: offering.offeringKey }),
+    href: routes.course.path({ courseRouteKey }),
     ...(definition.catalogUrl ? { catalogUrl: definition.catalogUrl } : {}),
     tone: definition.tone,
     weeks,

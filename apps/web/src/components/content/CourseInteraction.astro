@@ -1,16 +1,16 @@
 ---
 import CourseAccessGate from "./CourseAccessGate.astro";
 import { getLocale } from "../../lib/i18n";
-import type { CourseOfferingKey } from "../../lib/learning/identifiers";
+import type { CourseRouteKey } from "../../lib/learning/identifiers";
 import { requireRouteContext } from "../../lib/middleware/request-state";
 
 interface Props {
-  offeringKey: CourseOfferingKey;
+  courseRouteKey: CourseRouteKey;
 }
 
 const { accessState } = requireRouteContext(Astro.locals.routeContext, "course");
 const locale = getLocale(Astro.currentLocale);
-const { offeringKey } = Astro.props;
+const { courseRouteKey } = Astro.props;
 ---
 
 {accessState === "accepted" ? (
@@ -20,6 +20,6 @@ const { offeringKey } = Astro.props;
     {accessState}
     {locale}
     nextPath={`${Astro.url.pathname}${Astro.url.search}`}
-    {offeringKey}
+    {courseRouteKey}
   />
 )}

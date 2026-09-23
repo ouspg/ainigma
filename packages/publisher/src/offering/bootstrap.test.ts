@@ -37,13 +37,13 @@ function request(overrides: Partial<OfferingCreateInput> = {}): OfferingCreateRe
 }
 
 describe("offering bootstrap statement", () => {
-  it("rejects an offering key outside its course-definition namespace", () => {
-    expect(() =>
+  it("accepts an offering key separate from the course definition key", () => {
+    expect(
       request({
         offeringKey: "autumn-2026",
         courseDefinitionKey: "software-hardware-security",
-      }),
-    ).toThrow(/software-hardware-security-/u);
+      }).offeringKey,
+    ).toBe("autumn-2026");
   });
 
   it("binds every placeholder exactly once", () => {

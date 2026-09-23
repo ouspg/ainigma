@@ -12,7 +12,7 @@ import { assignmentKeySchema } from "../../../../lib/challenges/submission";
 import {
   jsonResponse,
   mapAssignmentError,
-  parseOfferingParam,
+  parseCourseRouteParam,
   requireCourseMembership,
   requireSameOriginJson,
 } from "../../../../lib/http/endpoint";
@@ -20,7 +20,7 @@ import { readBoundedJson } from "../../../../lib/http/request-body";
 import { markPrivateNoStore } from "../../../../lib/http/response-cache";
 import { loadAssignmentProgress } from "../../../../lib/progress/assignment-progress";
 import { routes } from "../../../../lib/routes";
-import type { CourseOfferingKey } from "../../../../lib/learning/identifiers";
+import type { CourseRouteKey } from "../../../../lib/learning/identifiers";
 
 export const prerender = false;
 
@@ -29,7 +29,7 @@ type AssignmentProgress = Awaited<ReturnType<typeof loadAssignmentProgress>>;
 
 async function loadWorkspaceResponse(
   supabase: WorkspaceSupabaseClient,
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
   progress: AssignmentProgress,
 ) {
   const workspace = await loadAssignmentWorkspaceStatus(supabase, progress.assignmentId);
@@ -44,7 +44,7 @@ async function loadWorkspaceResponse(
   const downloads = downloadRecords.map((download) => ({
     ...download,
     href: routes.courseAssignmentDownload.path({
-      offeringKey,
+      courseRouteKey,
       assignmentKey: progress.assignmentKey,
       outputId: download.outputId,
     }),
@@ -53,10 +53,11 @@ async function loadWorkspaceResponse(
 }
 
 export const GET: APIRoute = async (context) => {
-  const offeringKey = parseOfferingParam(context.params);
-  if (!offeringKey) return jsonResponse({ error: "course_not_found" }, 404);
-  const authorized = await requireCourseMembership(context, offeringKey);
+  const courseRouteKey = parseCourseRouteParam(context.params);
+  if (!courseRouteKey) return jsonResponse({ error: "course_not_found" }, 404);
+  const authorized = await requireCourseMembership(context, courseRouteKey);
   if (authorized instanceof Response) return authorized;
+  const offeringKey = authorized.membership.offeringKey;
   const assignmentKey = assignmentKeySchema.safeParse(
     new URL(context.request.url).searchParams.get("assignmentKey"),
   );
@@ -71,7 +72,7 @@ export const GET: APIRoute = async (context) => {
       assignmentKey.data,
     );
     return markPrivateNoStore(
-      jsonResponse(await loadWorkspaceResponse(authorized.supabase, offeringKey, progress)),
+      jsonResponse(await loadWorkspaceResponse(authorized.supabase, courseRouteKey, progress)),
     );
   } catch (error) {
     return mapAssignmentError(error);
@@ -81,10 +82,11 @@ export const GET: APIRoute = async (context) => {
 export const POST: APIRoute = async (context) => {
   const originError = requireSameOriginJson(context.request);
   if (originError) return originError;
-  const offeringKey = parseOfferingParam(context.params);
-  if (!offeringKey) return jsonResponse({ error: "course_not_found" }, 404);
-  const authorized = await requireCourseMembership(context, offeringKey);
+  const courseRouteKey = parseCourseRouteParam(context.params);
+  if (!courseRouteKey) return jsonResponse({ error: "course_not_found" }, 404);
+  const authorized = await requireCourseMembership(context, courseRouteKey);
   if (authorized instanceof Response) return authorized;
+  const offeringKey = authorized.membership.offeringKey;
   const body = await readBoundedJson(context.request, 1_024);
   if ("response" in body) return body.response;
   const mutation = assignmentWorkspaceMutationSchema.safeParse(body.data);
@@ -106,7 +108,7 @@ export const POST: APIRoute = async (context) => {
         mutation.data.idempotencyKey,
       );
       return markPrivateNoStore(
-        jsonResponse(await loadWorkspaceResponse(authorized.supabase, offeringKey, progress)),
+        jsonResponse(await loadWorkspaceResponse(authorized.supabase, courseRouteKey, progress)),
       );
     }
 

@@ -1,5 +1,5 @@
 import { z } from "astro/zod";
-import type { CourseOfferingKey } from "../learning/identifiers";
+import type { CourseRouteKey } from "../learning/identifiers";
 import {
   assignmentProgressSchema,
   type AssignmentProgress,
@@ -38,12 +38,12 @@ export function createIdempotencyKey(): string {
 }
 
 export async function loadChallengeProgress(
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
   assignmentKey: string,
   fetcher: ChallengeFetcher = globalThis.fetch,
 ): Promise<AssignmentProgress | null> {
   try {
-    const url = `${routes.courseChallenge.path({ offeringKey })}?assignmentKey=${encodeURIComponent(assignmentKey)}`;
+    const url = `${routes.courseChallenge.path({ courseRouteKey })}?assignmentKey=${encodeURIComponent(assignmentKey)}`;
     const response = await withFetchTimeout(fetcher, 15_000)(url, {
       credentials: "same-origin",
       headers: { Accept: "application/json" },
@@ -57,13 +57,13 @@ export async function loadChallengeProgress(
 }
 
 export async function submitChallenge(
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
   submission: ChallengeSubmission,
   fetcher: ChallengeFetcher = globalThis.fetch,
 ): Promise<ChallengeResult | null> {
   try {
     const response = await withFetchTimeout(fetcher, 15_000)(
-      routes.courseChallenge.path({ offeringKey }),
+      routes.courseChallenge.path({ courseRouteKey }),
       {
         body: JSON.stringify(submission),
         credentials: "same-origin",

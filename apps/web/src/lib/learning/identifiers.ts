@@ -13,6 +13,7 @@ const COURSE_DEFINITION_RELEASE_ID_PATTERN = new RegExp(
 );
 
 declare const courseOfferingKeyBrand: unique symbol;
+declare const courseRouteKeyBrand: unique symbol;
 declare const courseDefinitionKeyBrand: unique symbol;
 declare const courseDefinitionSlugBrand: unique symbol;
 declare const courseDefinitionReleaseIdBrand: unique symbol;
@@ -20,6 +21,11 @@ declare const courseDefinitionReleaseIdBrand: unique symbol;
 /** Globally unique identity of one operational term, cohort, or course space. */
 export type CourseOfferingKey = string & {
   readonly [courseOfferingKeyBrand]: "CourseOfferingKey";
+};
+
+/** Public URL segment derived from a definition and its stored offering key. */
+export type CourseRouteKey = string & {
+  readonly [courseRouteKeyBrand]: "CourseRouteKey";
 };
 
 /** Immutable identity of one reusable Git/MDX course definition. */
@@ -46,6 +52,34 @@ export function parseCourseOfferingKey(value: string): CourseOfferingKey {
     throw new Error(`Invalid course offering key: ${value}`);
   }
   return value;
+}
+
+export function buildCourseRouteKey(
+  courseDefinitionKey: CourseDefinitionKey,
+  offeringKey: CourseOfferingKey,
+): CourseRouteKey {
+  return `${courseDefinitionKey}-${offeringKey}` as CourseRouteKey;
+}
+
+export function isCourseRouteKey(value: string): value is CourseRouteKey {
+  return /^[a-z][a-z0-9-]{6,192}$/.test(value);
+}
+
+export function parseCourseRouteKey(value: string): CourseRouteKey {
+  if (!isCourseRouteKey(value)) {
+    throw new Error(`Invalid course route key: ${value}`);
+  }
+  return value;
+}
+
+export function findOfferingForRouteKey<
+  T extends { courseDefinitionKey: CourseDefinitionKey; offeringKey: CourseOfferingKey },
+>(offerings: readonly T[], key: CourseRouteKey): T | null {
+  return (
+    offerings.find(
+      (offering) => buildCourseRouteKey(offering.courseDefinitionKey, offering.offeringKey) === key,
+    ) ?? null
+  );
 }
 
 export function isCourseDefinitionKey(value: string): value is CourseDefinitionKey {

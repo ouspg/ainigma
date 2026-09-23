@@ -1,7 +1,7 @@
 import { defaultLocale, locales, type Locale } from "./i18n";
 import { courseAssetUrl, courseFilePreviewUrl } from "./learning/course-asset-path";
 import type { CoursePageName } from "./learning/course-grammar";
-import { isCourseOfferingKey, type CourseOfferingKey } from "./learning/identifiers";
+import { isCourseRouteKey, type CourseRouteKey } from "./learning/identifiers";
 
 export type AppPath = `/${string}`;
 export type AstroRoutePattern = `/${string}`;
@@ -131,32 +131,32 @@ function requiredParam(params: AstroRouteParams, name: string): string | null {
   return value && value.length > 0 ? value : null;
 }
 
-function courseOfferingParams(
+function courseRouteParams(
   params: AstroRouteParams,
-): { readonly offeringKey: CourseOfferingKey } | null {
-  const offeringKey = requiredParam(params, "offering");
-  return offeringKey && isCourseOfferingKey(offeringKey) ? { offeringKey } : null;
+): { readonly courseRouteKey: CourseRouteKey } | null {
+  const courseRouteKey = requiredParam(params, "offering");
+  return courseRouteKey && isCourseRouteKey(courseRouteKey) ? { courseRouteKey } : null;
 }
 
 function coursePageParams<const Page extends CoursePageName>(
   params: AstroRouteParams,
   page: Page,
-): { readonly offeringKey: CourseOfferingKey; readonly page: Page } | null {
-  const offering = courseOfferingParams(params);
+): { readonly courseRouteKey: CourseRouteKey; readonly page: Page } | null {
+  const offering = courseRouteParams(params);
   return offering ? { ...offering, page } : null;
 }
 
 function courseWeekParams(
   params: AstroRouteParams,
-): { readonly offeringKey: CourseOfferingKey; readonly week: string } | null {
-  const offering = courseOfferingParams(params);
+): { readonly courseRouteKey: CourseRouteKey; readonly week: string } | null {
+  const offering = courseRouteParams(params);
   const week = requiredParam(params, "week");
   return offering && week ? { ...offering, week } : null;
 }
 
 function courseWeekContentParams(params: AstroRouteParams): {
   readonly content: string;
-  readonly offeringKey: CourseOfferingKey;
+  readonly courseRouteKey: CourseRouteKey;
   readonly week: string;
 } | null {
   const week = courseWeekParams(params);
@@ -274,32 +274,32 @@ export const routes = {
     kind: "page",
     pattern: "/courses/[offering]",
     ...routePolicy("publicCourse"),
-    path: ({ offeringKey }: { offeringKey: CourseOfferingKey }) =>
-      asAppPath(`/courses/${encodeSegment(offeringKey)}/`),
-    parseParams: courseOfferingParams,
+    path: ({ courseRouteKey }: { courseRouteKey: CourseRouteKey }) =>
+      asAppPath(`/courses/${encodeSegment(courseRouteKey)}/`),
+    parseParams: courseRouteParams,
   }),
   courseAnnouncements: defineRoute({
     kind: "page",
     pattern: "/courses/[offering]/announcements",
     ...routePolicy("publicCourse"),
-    path: ({ offeringKey }: { offeringKey: CourseOfferingKey }) =>
-      asAppPath(`/courses/${encodeSegment(offeringKey)}/announcements/`),
+    path: ({ courseRouteKey }: { courseRouteKey: CourseRouteKey }) =>
+      asAppPath(`/courses/${encodeSegment(courseRouteKey)}/announcements/`),
     parseParams: (params) => coursePageParams(params, "announcements"),
   }),
   courseMaterials: defineRoute({
     kind: "page",
     pattern: "/courses/[offering]/materials",
     ...routePolicy("publicCourse"),
-    path: ({ offeringKey }: { offeringKey: CourseOfferingKey }) =>
-      asAppPath(`/courses/${encodeSegment(offeringKey)}/materials/`),
+    path: ({ courseRouteKey }: { courseRouteKey: CourseRouteKey }) =>
+      asAppPath(`/courses/${encodeSegment(courseRouteKey)}/materials/`),
     parseParams: (params) => coursePageParams(params, "materials"),
   }),
   courseWeek: defineRoute({
     kind: "page",
     pattern: "/courses/[offering]/[week]",
     ...routePolicy("publicCourse"),
-    path: ({ offeringKey, week }: { offeringKey: CourseOfferingKey; week: string }) =>
-      asAppPath(`/courses/${encodeSegment(offeringKey)}/${encodeSegment(week)}/`),
+    path: ({ courseRouteKey, week }: { courseRouteKey: CourseRouteKey; week: string }) =>
+      asAppPath(`/courses/${encodeSegment(courseRouteKey)}/${encodeSegment(week)}/`),
     parseParams: courseWeekParams,
   }),
   courseWeekContent: defineRoute({
@@ -307,16 +307,16 @@ export const routes = {
     pattern: "/courses/[offering]/[week]/[...content]",
     ...routePolicy("publicCourse"),
     path: ({
-      offeringKey,
+      courseRouteKey,
       content,
       week,
     }: {
       content: string;
-      offeringKey: CourseOfferingKey;
+      courseRouteKey: CourseRouteKey;
       week: string;
     }) =>
       asAppPath(
-        `/courses/${encodeSegment(offeringKey)}/${encodeSegment(week)}/${encodeSubpath(content)}/`,
+        `/courses/${encodeSegment(courseRouteKey)}/${encodeSegment(week)}/${encodeSubpath(content)}/`,
       ),
     parseParams: courseWeekContentParams,
   }),
@@ -345,17 +345,17 @@ export const routes = {
     kind: "endpoint",
     pattern: "/api/courses/[offering]/access-request",
     methods: { POST: routePolicy("authenticatedCourseMutation") },
-    path: ({ offeringKey }: { offeringKey: CourseOfferingKey }) =>
-      asAppPath(`/api/courses/${encodeSegment(offeringKey)}/access-request`),
-    parseParams: courseOfferingParams,
+    path: ({ courseRouteKey }: { courseRouteKey: CourseRouteKey }) =>
+      asAppPath(`/api/courses/${encodeSegment(courseRouteKey)}/access-request`),
+    parseParams: courseRouteParams,
   }),
   courseRepository: defineRoute({
     kind: "endpoint",
     pattern: "/api/courses/[offering]/repository",
     methods: { POST: routePolicy("authenticatedCourseMutation") },
-    path: ({ offeringKey }: { offeringKey: CourseOfferingKey }) =>
-      asAppPath(`/api/courses/${encodeSegment(offeringKey)}/repository`),
-    parseParams: courseOfferingParams,
+    path: ({ courseRouteKey }: { courseRouteKey: CourseRouteKey }) =>
+      asAppPath(`/api/courses/${encodeSegment(courseRouteKey)}/repository`),
+    parseParams: courseRouteParams,
   }),
   courseChallenge: defineRoute({
     kind: "endpoint",
@@ -364,9 +364,9 @@ export const routes = {
       GET: routePolicy("authenticatedCourseQuery"),
       POST: routePolicy("authenticatedCourseMutation"),
     },
-    path: ({ offeringKey }: { offeringKey: CourseOfferingKey }) =>
-      asAppPath(`/api/courses/${encodeSegment(offeringKey)}/challenge`),
-    parseParams: courseOfferingParams,
+    path: ({ courseRouteKey }: { courseRouteKey: CourseRouteKey }) =>
+      asAppPath(`/api/courses/${encodeSegment(courseRouteKey)}/challenge`),
+    parseParams: courseRouteParams,
   }),
   courseAssignmentWorkspace: defineRoute({
     kind: "endpoint",
@@ -375,27 +375,27 @@ export const routes = {
       GET: routePolicy("authenticatedCourseQuery"),
       POST: routePolicy("authenticatedCourseMutation"),
     },
-    path: ({ offeringKey }: { offeringKey: CourseOfferingKey }) =>
-      asAppPath(`/api/courses/${encodeSegment(offeringKey)}/assignment-workspace`),
-    parseParams: courseOfferingParams,
+    path: ({ courseRouteKey }: { courseRouteKey: CourseRouteKey }) =>
+      asAppPath(`/api/courses/${encodeSegment(courseRouteKey)}/assignment-workspace`),
+    parseParams: courseRouteParams,
   }),
   courseAssignmentDownload: defineRoute({
     kind: "endpoint",
     pattern: "/api/courses/[offering]/assignment-downloads/[output]",
     methods: { GET: routePolicy("authenticatedCourseQuery") },
     path: ({
-      offeringKey,
+      courseRouteKey,
       assignmentKey,
       outputId,
     }: {
-      offeringKey: CourseOfferingKey;
+      courseRouteKey: CourseRouteKey;
       assignmentKey: string;
       outputId: string;
     }) =>
       asAppPath(
-        `/api/courses/${encodeSegment(offeringKey)}/assignment-downloads/${encodeSegment(outputId)}?assignmentKey=${encodeSegment(assignmentKey)}`,
+        `/api/courses/${encodeSegment(courseRouteKey)}/assignment-downloads/${encodeSegment(outputId)}?assignmentKey=${encodeSegment(assignmentKey)}`,
       ),
-    parseParams: courseOfferingParams,
+    parseParams: courseRouteParams,
   }),
   courseAsset: defineRoute({
     kind: "endpoint",
@@ -582,13 +582,13 @@ export function localizedPath(locale: Locale, path: AppPath): AppPath {
 }
 
 export type CourseRouteTarget =
-  | { route: "course"; offeringKey: CourseOfferingKey }
-  | { route: "coursePage"; offeringKey: CourseOfferingKey; page: CoursePageName }
-  | { route: "courseWeek"; offeringKey: CourseOfferingKey; week: string }
+  | { route: "course"; courseRouteKey: CourseRouteKey }
+  | { route: "coursePage"; courseRouteKey: CourseRouteKey; page: CoursePageName }
+  | { route: "courseWeek"; courseRouteKey: CourseRouteKey; week: string }
   | {
       route: "courseWeekContent";
       content: string;
-      offeringKey: CourseOfferingKey;
+      courseRouteKey: CourseRouteKey;
       week: string;
     };
 

@@ -6,25 +6,25 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
 import { createIdempotencyKey, submitChallenge } from "../../lib/challenges/client";
 import type { FlagChallengeData } from "../../lib/challenges/types";
-import type { CourseOfferingKey } from "../../lib/learning/identifiers";
+import type { CourseRouteKey } from "../../lib/learning/identifiers";
 import { useAssignmentProgress } from "../../lib/progress/use-assignment-progress";
 import AssignmentIsland from "./AssignmentIsland";
 
 interface Props {
   assignmentKey: string;
   challenge: FlagChallengeData;
-  offeringKey: CourseOfferingKey;
+  courseRouteKey: CourseRouteKey;
 }
 
 type Result = "idle" | "incorrect" | "correct";
 
-export default function FlagChallengeIsland({ assignmentKey, challenge, offeringKey }: Props) {
+export default function FlagChallengeIsland({ assignmentKey, challenge, courseRouteKey }: Props) {
   const [value, setValue] = useState("");
   const [result, setResult] = useState<Result>("idle");
   const [message, setMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { progress, isLoading, hasError, refresh, updateProgress } = useAssignmentProgress(
-    offeringKey,
+    courseRouteKey,
     assignmentKey,
   );
   const submissionKeyRef = useRef("");
@@ -57,7 +57,7 @@ export default function FlagChallengeIsland({ assignmentKey, challenge, offering
     }
     setIsSubmitting(true);
     if (!submissionKeyRef.current) submissionKeyRef.current = createIdempotencyKey();
-    const evaluation = await submitChallenge(offeringKey, {
+    const evaluation = await submitChallenge(courseRouteKey, {
       type: "flag",
       assignmentKey,
       value,

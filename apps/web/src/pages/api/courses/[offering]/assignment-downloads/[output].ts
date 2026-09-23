@@ -5,7 +5,7 @@ import { assignmentKeySchema } from "../../../../../lib/challenges/submission";
 import {
   jsonResponse,
   mapAssignmentError,
-  parseOfferingParam,
+  parseCourseRouteParam,
   requireCourseMembership,
 } from "../../../../../lib/http/endpoint";
 import { markPrivateNoStore } from "../../../../../lib/http/response-cache";
@@ -17,10 +17,11 @@ const outputIdSchema = z.uuid();
 const SIGNED_DOWNLOAD_TTL_SECONDS = 60;
 
 export const GET: APIRoute = async (context) => {
-  const offeringKey = parseOfferingParam(context.params);
-  if (!offeringKey) return jsonResponse({ error: "course_not_found" }, 404);
-  const authorized = await requireCourseMembership(context, offeringKey);
+  const courseRouteKey = parseCourseRouteParam(context.params);
+  if (!courseRouteKey) return jsonResponse({ error: "course_not_found" }, 404);
+  const authorized = await requireCourseMembership(context, courseRouteKey);
   if (authorized instanceof Response) return authorized;
+  const offeringKey = authorized.membership.offeringKey;
 
   const assignmentKey = assignmentKeySchema.safeParse(
     new URL(context.request.url).searchParams.get("assignmentKey"),

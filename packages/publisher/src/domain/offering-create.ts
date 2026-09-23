@@ -5,7 +5,6 @@ import {
   authUserIdSchema,
   courseDefinitionKeySchema,
   courseOfferingKeySchema,
-  type CourseDefinitionKey,
   type CourseOfferingKey,
 } from "./course-identifiers.ts";
 import { err, ok, type Result } from "./result.ts";
@@ -108,15 +107,6 @@ export type GithubCourseDefinitionConfiguration = z.output<
   typeof githubCourseDefinitionConfigurationSchema
 >;
 
-function isOfferingKeyForDefinition(
-  offeringKey: CourseOfferingKey,
-  courseDefinitionKey: CourseDefinitionKey,
-): boolean {
-  const prefix = `${courseDefinitionKey}-`;
-  if (!offeringKey.startsWith(prefix)) return false;
-  return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(offeringKey.slice(prefix.length));
-}
-
 /**
  * The closed request contract. Unknown fields are errors because every field
  * here maps to an explicit database parameter, and the parsed output is the
@@ -134,14 +124,6 @@ export const offeringCreateRequestSchema = z
     membershipVerification: membershipVerificationSchema,
     status: offeringCreateStatusSchema,
     githubCourseDefinitionConfiguration: githubCourseDefinitionConfigurationSchema.nullable(),
-  })
-  .superRefine((request, context) => {
-    if (isOfferingKeyForDefinition(request.offeringKey, request.courseDefinitionKey)) return;
-    context.addIssue({
-      code: "custom",
-      message: `Offering key must start with "${request.courseDefinitionKey}-" and end with a non-empty lowercase instance key.`,
-      path: ["offeringKey"],
-    });
   })
   .readonly();
 

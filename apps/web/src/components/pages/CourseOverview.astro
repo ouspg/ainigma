@@ -22,6 +22,7 @@ import { getMessages, type Locale } from "../../lib/i18n";
 import type { CourseInfo, CourseStatus } from "../../lib/learning/types";
 import type { CourseRepositoryPanelState } from "../../lib/learning/course-repository";
 import { localizedPath } from "../../lib/routes";
+import { buildCourseRouteKey } from "../../lib/learning/identifiers";
 
 interface Props {
   accessState: CourseAccessState;
@@ -37,6 +38,7 @@ const statusVariants: Record<CourseStatus, "neutral" | "accent" | "success"> = {
 };
 
 const { accessState, course, locale, repository } = Astro.props;
+const courseRouteKey = buildCourseRouteKey(course.courseDefinitionKey, course.offeringKey);
 const learner = course.learner;
 const completedWeeks = learner
   ? course.weeks.filter((week) => learner.weekStatuses[week.slug] === "completed").length
@@ -144,7 +146,7 @@ function getWeekContentSummary(week: CourseInfo["weeks"][number]): string {
             <CourseRepositoryCard
               compact
               copy={copy.repository}
-              offeringKey={course.offeringKey}
+              courseRouteKey={courseRouteKey}
               {repository}
             />
           ) : null}
@@ -174,7 +176,7 @@ function getWeekContentSummary(week: CourseInfo["weeks"][number]): string {
           <VStack className="course-repository-collapsed">
             <CourseRepositoryCard
               copy={copy.repository}
-              offeringKey={course.offeringKey}
+              courseRouteKey={courseRouteKey}
               {repository}
             />
           </VStack>
@@ -183,7 +185,7 @@ function getWeekContentSummary(week: CourseInfo["weeks"][number]): string {
         {learner && repository && repository.state !== "ready" ? (
           <CourseRepositoryCard
             copy={copy.repository}
-            offeringKey={course.offeringKey}
+            courseRouteKey={courseRouteKey}
             {repository}
           />
         ) : null}
@@ -230,7 +232,7 @@ function getWeekContentSummary(week: CourseInfo["weeks"][number]): string {
             compact
             {locale}
             nextPath={course.href}
-            offeringKey={course.offeringKey}
+            courseRouteKey={courseRouteKey}
           />
         ) : null}
 

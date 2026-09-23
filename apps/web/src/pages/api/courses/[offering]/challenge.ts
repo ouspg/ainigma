@@ -12,7 +12,7 @@ import {
 import {
   jsonResponse,
   mapAssignmentError,
-  parseOfferingParam,
+  parseCourseRouteParam,
   requireCourseMembership,
   requireSameOriginJson,
 } from "../../../../lib/http/endpoint";
@@ -22,11 +22,12 @@ export const prerender = false;
 
 export const GET: APIRoute = async (context) => {
   const { params, request } = context;
-  const offeringKey = parseOfferingParam(params);
-  if (!offeringKey) return jsonResponse({ error: "course_not_found" }, 404);
+  const courseRouteKey = parseCourseRouteParam(params);
+  if (!courseRouteKey) return jsonResponse({ error: "course_not_found" }, 404);
 
-  const authorized = await requireCourseMembership(context, offeringKey);
+  const authorized = await requireCourseMembership(context, courseRouteKey);
   if (authorized instanceof Response) return authorized;
+  const offeringKey = authorized.membership.offeringKey;
 
   const assignmentKey = assignmentKeySchema.safeParse(
     new URL(request.url).searchParams.get("assignmentKey"),
@@ -50,11 +51,12 @@ export const POST: APIRoute = async (context) => {
   const originError = requireSameOriginJson(request);
   if (originError) return originError;
 
-  const offeringKey = parseOfferingParam(params);
-  if (!offeringKey) return jsonResponse({ error: "course_not_found" }, 404);
+  const courseRouteKey = parseCourseRouteParam(params);
+  if (!courseRouteKey) return jsonResponse({ error: "course_not_found" }, 404);
 
-  const authorized = await requireCourseMembership(context, offeringKey);
+  const authorized = await requireCourseMembership(context, courseRouteKey);
   if (authorized instanceof Response) return authorized;
+  const offeringKey = authorized.membership.offeringKey;
 
   const body = await readBoundedJson(request, 256 * 1024);
   if ("response" in body) return body.response;

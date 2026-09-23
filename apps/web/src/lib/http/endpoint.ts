@@ -1,10 +1,10 @@
 import type { APIContext } from "astro";
+import { listCourseMemberships, type CourseMembership } from "../auth/course-access";
 import {
-  findCourseMembership,
-  listCourseMemberships,
-  type CourseMembership,
-} from "../auth/course-access";
-import { parseCourseOfferingKey, type CourseOfferingKey } from "../learning/identifiers";
+  findOfferingForRouteKey,
+  isCourseRouteKey,
+  type CourseRouteKey,
+} from "../learning/identifiers";
 import { AssignmentRpcError } from "../progress/assignment-progress";
 import type { AppPath } from "../routes";
 import { createServerSupabaseClient } from "../supabase/server";
@@ -64,14 +64,9 @@ export function sameOriginFormDestination(request: Request, fallback: AppPath): 
   }
 }
 
-export function parseOfferingParam(params: APIContext["params"]): CourseOfferingKey | null {
+export function parseCourseRouteParam(params: APIContext["params"]): CourseRouteKey | null {
   const value = params.offering;
-  if (!value) return null;
-  try {
-    return parseCourseOfferingKey(value);
-  } catch {
-    return null;
-  }
+  return value && isCourseRouteKey(value) ? value : null;
 }
 
 export async function requireAuthenticatedViewer(
@@ -95,14 +90,14 @@ export async function requireAuthenticatedViewer(
 
 export async function requireCourseMembership(
   context: EndpointContext,
-  offeringKey: CourseOfferingKey,
+  courseRouteKey: CourseRouteKey,
 ): Promise<CourseMemberEndpointRequest | Response> {
   const authenticated = await requireAuthenticatedViewer(context);
   if (authenticated instanceof Response) return authenticated;
 
   try {
     const memberships = await listCourseMemberships(authenticated.supabase);
-    const membership = findCourseMembership(memberships, offeringKey);
+    const membership = findOfferingForRouteKey(memberships, courseRouteKey);
     return membership
       ? { ...authenticated, membership }
       : jsonResponse({ error: "course_access_required" }, 403);

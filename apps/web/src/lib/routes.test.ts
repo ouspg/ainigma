@@ -2,7 +2,11 @@ import { readdirSync } from "node:fs";
 import { extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
-import { parseCourseOfferingKey } from "./learning/identifiers";
+import {
+  buildCourseRouteKey,
+  parseCourseDefinitionKey,
+  parseCourseOfferingKey,
+} from "./learning/identifiers";
 import {
   canonicalPath,
   courseRouteTargetPath,
@@ -15,7 +19,10 @@ import {
   type AppRouteResolution,
 } from "./routes";
 
-const offeringKey = parseCourseOfferingKey("security-fundamentals-2026-spring");
+const courseRouteKey = buildCourseRouteKey(
+  parseCourseDefinitionKey("security-fundamentals"),
+  parseCourseOfferingKey("2026-spring"),
+);
 const pagesDirectory = fileURLToPath(new URL("../pages", import.meta.url));
 const pageExtensions = new Set([".astro", ".html", ".js", ".md", ".mdx", ".ts"]);
 
@@ -53,37 +60,39 @@ function matchedRoute(resolution: AppRouteResolution) {
 
 describe("application route contract", () => {
   it("generates canonical and localized paths", () => {
-    expect(routes.course.path({ offeringKey })).toBe("/courses/security-fundamentals-2026-spring/");
-    expect(routes.courseWeek.path({ offeringKey, week: "week 04" })).toBe(
+    expect(routes.course.path({ courseRouteKey })).toBe(
+      "/courses/security-fundamentals-2026-spring/",
+    );
+    expect(routes.courseWeek.path({ courseRouteKey, week: "week 04" })).toBe(
       "/courses/security-fundamentals-2026-spring/week%2004/",
     );
     expect(
       courseRouteTargetPath({
         route: "courseWeekContent",
         content: "readings/part 1",
-        offeringKey,
+        courseRouteKey,
         week: "week-04",
       }),
     ).toBe("/courses/security-fundamentals-2026-spring/week-04/readings/part%201/");
-    expect(localizedPath("fi", routes.course.path({ offeringKey }))).toBe(
+    expect(localizedPath("fi", routes.course.path({ courseRouteKey }))).toBe(
       "/fi/courses/security-fundamentals-2026-spring/",
     );
-    expect(routes.courseChallenge.path({ offeringKey })).toBe(
+    expect(routes.courseChallenge.path({ courseRouteKey })).toBe(
       "/api/courses/security-fundamentals-2026-spring/challenge",
     );
-    expect(routes.courseAssignmentWorkspace.path({ offeringKey })).toBe(
+    expect(routes.courseAssignmentWorkspace.path({ courseRouteKey })).toBe(
       "/api/courses/security-fundamentals-2026-spring/assignment-workspace",
     );
     expect(
       routes.courseAssignmentDownload.path({
-        offeringKey,
+        courseRouteKey,
         assignmentKey: "packet triage",
         outputId: "70000000-0000-4000-8000-000000000001",
       }),
     ).toBe(
       "/api/courses/security-fundamentals-2026-spring/assignment-downloads/70000000-0000-4000-8000-000000000001?assignmentKey=packet%20triage",
     );
-    expect(routes.courseRepository.path({ offeringKey })).toBe(
+    expect(routes.courseRepository.path({ courseRouteKey })).toBe(
       "/api/courses/security-fundamentals-2026-spring/repository",
     );
     expect(routes.activityFeed.path()).toBe("/api/activity");
@@ -114,26 +123,26 @@ describe("application route contract", () => {
       matchedRoute(
         resolveAppRoute(
           routes.courseWeekContent.pattern,
-          { offering: offeringKey, week: "week-04", content: "readings/part-1" },
+          { offering: courseRouteKey, week: "week-04", content: "readings/part-1" },
           "GET",
         ),
       ),
     ).toMatchObject({
       id: "courseWeekContent",
       profile: "publicCourse",
-      params: { content: "readings/part-1", offeringKey, week: "week-04" },
+      params: { content: "readings/part-1", courseRouteKey, week: "week-04" },
     });
   });
 
   it("assigns endpoint policy per method and rejects unsupported methods", () => {
     expect(
       matchedRoute(
-        resolveAppRoute(routes.courseChallenge.pattern, { offering: offeringKey }, "GET"),
+        resolveAppRoute(routes.courseChallenge.pattern, { offering: courseRouteKey }, "GET"),
       ),
     ).toMatchObject({ method: "GET", profile: "authenticatedCourseQuery" });
     expect(
       matchedRoute(
-        resolveAppRoute(routes.courseChallenge.pattern, { offering: offeringKey }, "POST"),
+        resolveAppRoute(routes.courseChallenge.pattern, { offering: courseRouteKey }, "POST"),
       ),
     ).toMatchObject({ method: "POST", profile: "authenticatedCourseMutation" });
     expect(matchedRoute(resolveAppRoute(routes.activityFeed.pattern, {}, "GET"))).toMatchObject({
@@ -157,7 +166,7 @@ describe("application route contract", () => {
     });
 
     expect(
-      resolveAppRoute(routes.courseChallenge.pattern, { offering: offeringKey }, "DELETE"),
+      resolveAppRoute(routes.courseChallenge.pattern, { offering: courseRouteKey }, "DELETE"),
     ).toEqual({
       status: "methodNotAllowed",
       id: "courseChallenge",

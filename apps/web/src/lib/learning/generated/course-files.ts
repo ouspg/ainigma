@@ -20,14 +20,26 @@ export const COURSE_ASSIGNMENT_FILES: Readonly<Record<string, readonly CourseFil
       "language": "Makefile",
       "sizeBytes": 361,
       "previewUrl": "/course-file-previews/software-hardware-security/week-03/src/vuln_progs/Makefile"
+    }
+  ],
+  "software-hardware-security/week-03/task-2-arbitrary-code-execution": [
+    {
+      "id": "overflow-source",
+      "name": "overflow.c",
+      "url": "/course-assets/software-hardware-security/week-03/src/vuln_progs/overflow.c",
+      "sourcePath": "software-hardware-security/week-03/assets/src/vuln_progs/overflow.c",
+      "language": "C",
+      "sizeBytes": 359,
+      "previewUrl": "/course-file-previews/software-hardware-security/week-03/src/vuln_progs/overflow.c"
     },
     {
-      "id": "task-1-binary",
-      "name": "task1",
-      "url": "/course-assets/software-hardware-security/week-03/prog_bins/task1",
-      "sourcePath": "software-hardware-security/week-03/assets/prog_bins/task1",
-      "language": "Binary",
-      "sizeBytes": 15256
+      "id": "overflow-makefile",
+      "name": "Makefile",
+      "url": "/course-assets/software-hardware-security/week-03/src/vuln_progs/Makefile",
+      "sourcePath": "software-hardware-security/week-03/assets/src/vuln_progs/Makefile",
+      "language": "Makefile",
+      "sizeBytes": 361,
+      "previewUrl": "/course-file-previews/software-hardware-security/week-03/src/vuln_progs/Makefile"
     }
   ],
   "software-hardware-security/week-03/task-3-defeating-nx": [

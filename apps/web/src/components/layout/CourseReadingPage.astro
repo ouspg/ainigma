@@ -1,4 +1,5 @@
 ---
+import CourseMap from "../content/CourseMap.astro";
 import CourseReadingLayout from "./CourseReadingLayout.astro";
 import type { RenderResult } from "astro:content";
 import type { CourseReadingPageViewProps } from "../../lib/learning/course-reading-page";
@@ -36,5 +37,5 @@ const {
   {summary}
   {title}
 >
-  <Content />
+  <Content components={{ CourseMap }} />
 </CourseReadingLayout>

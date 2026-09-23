@@ -1,6 +1,6 @@
 import { z } from "astro/zod";
 import type { ExternalUrl } from "../external-links";
-import { coursePageNameSchema, courseToneSchema } from "./course-grammar.ts";
+import { courseToneSchema } from "./course-grammar.ts";
 import { courseDefinitionKeySchema } from "./identifier-schemas.ts";
 
 const externalUrlSchema = z
@@ -47,7 +47,8 @@ export const courseEntrySchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("course-page"),
-    page: coursePageNameSchema,
+    page: z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/),
+    hidden: z.boolean().default(false),
     order: z.number().int().nonnegative(),
     title: z.string(),
     navLabel: z.string().optional(),

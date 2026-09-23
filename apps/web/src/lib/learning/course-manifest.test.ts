@@ -109,6 +109,57 @@ describe("course manifest", () => {
     ]);
   });
 
+  it("orders week pages alongside assignments by their authored order", () => {
+    const definition = buildCourseDefinitions([
+      course("course-a"),
+      week("course-a", "week-01", 1),
+      assignment("course-a", "week-01", "task-one", 1),
+      record("course-a/week-01/grading.md", {
+        kind: "course-page",
+        page: "grading",
+        order: 0,
+        title: "Grading",
+        summary: "Grading details",
+      }),
+    ])[0];
+
+    expect(definition?.weeks[0]?.navigation).toEqual([
+      { kind: "page", slug: "grading", title: "Grading" },
+      { kind: "assignment", slug: "task-one", title: "Assignment task-one" },
+    ]);
+  });
+
+  it("excludes hidden course pages from generated definitions", () => {
+    const definition = buildCourseDefinitions([
+      course("course-a"),
+      week("course-a", "week-01", 1),
+      assignment("course-a", "week-01", "task-one", 1),
+      record("course-a/week-01/grading.md", {
+        kind: "course-page",
+        page: "grading",
+        hidden: true,
+        order: 0,
+        title: "Grading",
+        summary: "Grading details",
+      }),
+      record("course-a/materials.md", {
+        kind: "course-page",
+        page: "materials",
+        hidden: true,
+        order: 0,
+        title: "Materials",
+        summary: "Course materials",
+      }),
+    ])[0];
+
+    expect(definition?.pages).toEqual([]);
+    expect(definition?.weeks[0]?.pages).toEqual([]);
+    expect(definition?.weeks[0]?.navigation).toEqual([
+      { kind: "assignment", slug: "task-one", title: "Assignment task-one" },
+    ]);
+    expect(definition?.assignmentCount).toBe(1);
+  });
+
   it("builds highlighted text previews while keeping binary files as downloads", async () => {
     const records = [
       assignmentWithFiles("software-hardware-security", "week-03", "task-1-buffer-overflows", [

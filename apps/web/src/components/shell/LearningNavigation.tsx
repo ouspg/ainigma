@@ -163,7 +163,8 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
             {course.weeks.map((week) => {
               const weekKey = `${course.offeringKey}/${week.slug}`;
               const readingGroupKey = `${weekKey}/readings`;
-              const hasWeekContent = week.assignments.length > 0 || week.readings.length > 0;
+              const hasWeekContent =
+                week.assignments.length > 0 || week.readings.length > 0 || week.pages.length > 0;
               const isReadingActive = week.readings.some((reading) => reading.href === currentPath);
 
               return (
@@ -183,12 +184,12 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
                   label={`${courseCopy.week} ${week.number} · ${week.title}`}
                   size="sm"
                 >
-                  {week.assignments.map((assignment) => (
+                  {week.navigation.map((item) => (
                     <SideNavItem
-                      href={localizedPath(locale, assignment.href)}
-                      isSelected={currentPath === assignment.href}
-                      key={assignment.slug}
-                      label={assignment.title}
+                      href={localizedPath(locale, item.href)}
+                      isSelected={currentPath === item.href}
+                      key={`${item.kind}/${item.slug}`}
+                      label={item.title}
                       size="sm"
                     />
                   ))}

@@ -87,26 +87,57 @@ function buildCourse(
         `${offering.courseDefinitionReleaseId} !== ${snapshot.courseDefinitionReleaseId}`,
     );
   }
-  const weeks = definition.weeks.map((week) => ({
-    ...week,
-    href: routes.courseWeek.path({ courseRouteKey, week: week.slug }),
-    assignments: week.assignments.map((assignment) => ({
+  const weeks = definition.weeks.map((week) => {
+    const assignments = week.assignments.map((assignment) => ({
       ...assignment,
       href: routes.courseWeekContent.path({
         content: courseWeekContentSubpath({ kind: "assignment", slug: assignment.slug }),
         courseRouteKey,
         week: week.slug,
       }),
-    })),
-    readings: week.readings.map((reading) => ({
+    }));
+    const readings = week.readings.map((reading) => ({
       ...reading,
       href: routes.courseWeekContent.path({
         content: courseWeekContentSubpath({ kind: "reading", slug: reading.slug }),
         courseRouteKey,
         week: week.slug,
       }),
-    })),
-  }));
+    }));
+    const pages = (week.pages ?? []).map((page) => ({
+      ...page,
+      href: routes.courseWeekContent.path({
+        content: page.slug,
+        courseRouteKey,
+        week: week.slug,
+      }),
+    }));
+    const navigation = week.navigation
+      ? week.navigation.map((item) => ({
+          ...item,
+          href: routes.courseWeekContent.path({
+            content:
+              item.kind === "assignment"
+                ? courseWeekContentSubpath({ kind: "assignment", slug: item.slug })
+                : item.slug,
+            courseRouteKey,
+            week: week.slug,
+          }),
+        }))
+      : [
+          ...assignments.map((assignment) => ({ ...assignment, kind: "assignment" as const })),
+          ...pages.map((page) => ({ ...page, kind: "page" as const })),
+        ];
+
+    return {
+      ...week,
+      href: routes.courseWeek.path({ courseRouteKey, week: week.slug }),
+      assignments,
+      readings,
+      pages,
+      navigation,
+    };
+  });
   const pages = definition.pages.map((page) => ({
     ...page,
     href: courseRouteTargetPath({

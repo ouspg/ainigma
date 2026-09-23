@@ -45,6 +45,21 @@ export interface ReadingInfo extends WeekContentDefinition {
   href: AppPath;
 }
 
+interface WeekPageDefinition {
+  slug: string;
+  title: string;
+}
+
+type WeekNavigationDefinition =
+  | { kind: "assignment"; slug: string; title: string }
+  | { kind: "page"; slug: string; title: string };
+
+export type WeekNavigationInfo = WeekNavigationDefinition & { href: AppPath };
+
+export interface WeekPageInfo extends WeekPageDefinition {
+  href: AppPath;
+}
+
 interface WeekDefinition {
   slug: string;
   number: number;
@@ -52,6 +67,8 @@ interface WeekDefinition {
   summary: string;
   assignments: readonly AssignmentDefinition[];
   readings: readonly WeekContentDefinition[];
+  pages?: readonly WeekPageDefinition[];
+  navigation?: readonly WeekNavigationDefinition[];
 }
 
 interface PageDefinition {
@@ -72,10 +89,15 @@ export interface CourseDefinition extends CourseOverviewFields {
   assignmentCount: number;
 }
 
-export interface WeekInfo extends Omit<WeekDefinition, "assignments" | "readings"> {
+export interface WeekInfo extends Omit<
+  WeekDefinition,
+  "assignments" | "readings" | "pages" | "navigation"
+> {
   href: AppPath;
   assignments: readonly AssignmentInfo[];
   readings: readonly ReadingInfo[];
+  pages: readonly WeekPageInfo[];
+  navigation: readonly WeekNavigationInfo[];
 }
 
 export interface CoursePageInfo extends PageDefinition {

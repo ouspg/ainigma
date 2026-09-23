@@ -1,5 +1,6 @@
 ---
 import LearningLayout from "../../../components/layout/LearningLayout.astro";
+import CourseMap from "../../../components/content/CourseMap.astro";
 import CourseOverview from "../../../components/pages/CourseOverview.astro";
 import { loadCourseOverviewContent } from "../../../lib/learning/course-reading-page";
 import {
@@ -49,6 +50,6 @@ if (accessState === "accepted" && course.learner) {
   {locale}
 >
   <CourseOverview {course} {accessState} {locale} {repository}>
-    <Content />
+    <Content components={{ CourseMap }} />
   </CourseOverview>
 </LearningLayout>

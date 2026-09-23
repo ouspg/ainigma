@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "astro/zod";
 import { JSON_SCHEMA, load } from "js-yaml";
 import { codeToHtml } from "shiki";
+import { coursePageNameSchema, type CoursePageName } from "../src/lib/learning/course-grammar.ts";
 import { courseEntrySchema, type CourseEntryData } from "../src/lib/learning/course-frontmatter.ts";
 import { canonicalCourseEntryId } from "../src/lib/learning/content-entry-id.ts";
 import { courseAssetUrl, courseFilePreviewUrl } from "../src/lib/learning/course-asset-path.ts";
@@ -44,12 +45,13 @@ interface WeekGroup {
   readonly slug: string;
   readonly assignments: Map<string, CourseEntryDataOfKind<"assignment">>;
   readonly readings: Map<string, CourseEntryDataOfKind<"reading">>;
+  readonly pages: Map<string, CourseEntryDataOfKind<"course-page">>;
   overview?: CourseEntryDataOfKind<"week">;
 }
 
 interface CourseGroup {
   readonly slug: string;
-  readonly pages: Map<string, CourseEntryDataOfKind<"course-page">>;
+  readonly pages: Map<CoursePageName, CourseEntryDataOfKind<"course-page">>;
   readonly weeks: Map<string, WeekGroup>;
   overview?: CourseEntryDataOfKind<"course">;
 }
@@ -145,7 +147,12 @@ function getWeekGroup(course: CourseGroup, slug: string): WeekGroup {
   const existing = course.weeks.get(slug);
   if (existing) return existing;
 
-  const group: WeekGroup = { slug, assignments: new Map(), readings: new Map() };
+  const group: WeekGroup = {
+    slug,
+    assignments: new Map(),
+    readings: new Map(),
+    pages: new Map(),
+  };
   course.weeks.set(slug, group);
   return group;
 }
@@ -187,6 +194,31 @@ function buildDefinition(group: CourseGroup): CourseDefinition {
         summary: reading.summary,
         estimatedMinutes: reading.estimatedMinutes,
       }));
+      const pages = inAuthoredOrder(week.pages).map(([slug, page]) => ({
+        slug,
+        title: page.navLabel ?? page.title,
+      }));
+      const navigation = [
+        ...[...week.assignments].map(([slug, assignment]) => ({
+          kind: "assignment" as const,
+          slug,
+          title: assignment.navLabel ?? assignment.title,
+          order: assignment.order,
+        })),
+        ...[...week.pages].map(([slug, page]) => ({
+          kind: "page" as const,
+          slug,
+          title: page.navLabel ?? page.title,
+          order: page.order,
+        })),
+      ]
+        .sort(
+          (left, right) =>
+            left.order - right.order ||
+            compareText(left.slug, right.slug) ||
+            compareText(left.kind, right.kind),
+        )
+        .map(({ order: _order, ...item }) => item);
 
       return {
         slug: week.slug,
@@ -195,14 +227,19 @@ function buildDefinition(group: CourseGroup): CourseDefinition {
         summary: weekOverview.summary,
         assignments,
         readings,
+        pages,
+        navigation,
       };
     })
     .sort((left, right) => left.number - right.number || compareText(left.slug, right.slug));
 
-  const pages = [...group.pages.values()]
-    .sort((left, right) => left.order - right.order || compareText(left.page, right.page))
-    .map((page) => ({
-      page: page.page,
+  const pages = [...group.pages.entries()]
+    .sort(
+      ([leftName, left], [rightName, right]) =>
+        left.order - right.order || compareText(leftName, rightName),
+    )
+    .map(([pageName, page]) => ({
+      page: pageName,
       title: page.title,
       label: page.navLabel ?? page.title,
     }));
@@ -336,7 +373,15 @@ export async function buildCourseFileManifest(
   records: readonly AuthoredCourseRecord[],
 ): Promise<Readonly<Record<string, readonly GeneratedCourseFile[]>>> {
   const filesByEntryId: Record<string, readonly GeneratedCourseFile[]> = {};
-  const sourceByAssetUrl = new Map<string, string>();
+  const sourceByAssetUrl = new Map<
+    string,
+    {
+      readonly sourcePath: string;
+      readonly entryIds: Set<string>;
+      previewLanguage?: string;
+      previewHtml?: string;
+    }
+  >();
 
   const orderedRecords = [...records].sort((left, right) =>
     compareText(canonicalCourseEntryId(left.sourcePath), canonicalCourseEntryId(right.sourcePath)),
@@ -356,14 +401,6 @@ export async function buildCourseFileManifest(
       assertRegularCourseAsset(asset, `${file.path} (${record.sourcePath})`);
 
       const url = courseAssetUrl(asset.assetRelativePath);
-      const previousSource = sourceByAssetUrl.get(url);
-      if (previousSource !== undefined) {
-        throw new Error(
-          `Assignment files collide at ${url}: ${previousSource}, ${record.sourcePath}`,
-        );
-      }
-      sourceByAssetUrl.set(url, record.sourcePath);
-
       const bytes = readFileSync(asset.absolutePath);
       if (file.preview && bytes.byteLength > previewLimitBytes) {
         throw new Error(
@@ -377,17 +414,56 @@ export async function buildCourseFileManifest(
         throw new Error(`Preview file ${file.path} must declare a language`);
       }
 
+      const entryId = canonicalCourseEntryId(record.sourcePath);
+      let registration = sourceByAssetUrl.get(url);
+      if (registration !== undefined) {
+        if (registration.sourcePath !== asset.sourcePath) {
+          throw new Error(
+            `Assignment files collide at ${url}: ${registration.sourcePath}, ${asset.sourcePath}`,
+          );
+        }
+        if (registration.entryIds.has(entryId)) {
+          throw new Error(
+            `Assignment file ${url} is listed more than once in ${record.sourcePath}`,
+          );
+        }
+        if (
+          file.preview &&
+          registration.previewLanguage !== undefined &&
+          registration.previewLanguage !== file.language
+        ) {
+          throw new Error(`Assignments declare conflicting preview languages for ${url}`);
+        }
+        registration.entryIds.add(entryId);
+        if (file.preview && file.language !== undefined) {
+          registration.previewLanguage = file.language;
+        }
+      } else {
+        registration = {
+          sourcePath: asset.sourcePath,
+          entryIds: new Set([entryId]),
+          ...(file.preview && file.language !== undefined
+            ? { previewLanguage: file.language }
+            : {}),
+        };
+        sourceByAssetUrl.set(url, registration);
+      }
+
       // Shiki escapes source text before adding its own spans. Keep this as
       // the only producer of previewHtml; the preview endpoint returns only
       // this generated markup, never file contents or request data directly.
-      const previewHtml = file.preview
-        ? await codeToHtml(bytes.toString("utf8"), {
+      let previewHtml: string | undefined;
+      if (file.preview) {
+        previewHtml =
+          registration.previewHtml ??
+          (await codeToHtml(bytes.toString("utf8"), {
             lang: normalizeShikiLanguage(file.language),
             themes: shikiThemes,
             defaultColor: false,
             meta: { "data-line-numbers": "on" },
-          })
-        : undefined;
+          }));
+        registration.previewHtml = previewHtml;
+      }
       const displayLanguage = file.language ?? "Binary";
       const generatedFile = {
         id: file.id,
@@ -460,14 +536,29 @@ export function buildCourseDefinitions(
         break;
       }
       case "course-page": {
-        if (sourceParts.length !== 2) invalidStructure(record, `${courseSlug}/${data.page}.mdx`);
+        if (sourceParts.length === 3 && sourceParts[1]) {
+          const filePage = markdownStem(sourceParts[2] ?? "");
+          if (filePage !== data.page) {
+            throw new Error(
+              `Week page filename ${filePage} disagrees with page field ${data.page}`,
+            );
+          }
+          const week = getWeekGroup(group, sourceParts[1]);
+          if (!data.hidden) week.pages.set(data.page, data);
+          break;
+        }
+        if (sourceParts.length !== 2) invalidStructure(record, `${courseSlug}/<page>.mdx`);
         const filePage = markdownStem(sourceParts[1] ?? "");
         if (filePage !== data.page) {
           throw new Error(
             `Course page filename ${filePage} disagrees with page field ${data.page}`,
           );
         }
-        group.pages.set(data.page, data);
+        const pageName = coursePageNameSchema.safeParse(data.page);
+        if (!pageName.success) {
+          throw new Error(`Unsupported root course page ${data.page}`);
+        }
+        if (!data.hidden) group.pages.set(pageName.data, data);
         break;
       }
       case "week": {
@@ -574,8 +665,13 @@ function renderFilePreview(previewHtml: string): string {
 function renderFilePreviewLoaders(
   files: Readonly<Record<string, readonly GeneratedCourseFile[]>>,
 ): string {
-  const entries = allGeneratedFiles(files)
-    .filter(isGeneratedCourseFilePreview)
+  const previewsByUrl = new Map<string, GeneratedCourseFilePreview>();
+  for (const file of allGeneratedFiles(files)) {
+    if (isGeneratedCourseFilePreview(file) && !previewsByUrl.has(file.previewUrl)) {
+      previewsByUrl.set(file.previewUrl, file);
+    }
+  }
+  const entries = [...previewsByUrl.values()]
     .sort((left, right) => compareText(left.previewUrl, right.previewUrl))
     .map(
       (file) =>

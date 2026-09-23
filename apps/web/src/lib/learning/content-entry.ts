@@ -8,5 +8,8 @@ export async function getPublishedCourseEntry(id: string): Promise<CourseEntry |
   const courseDefinitionSlug = entryId.split("/")[0] ?? "";
   if (!isPublishedCourseDefinitionSlug(courseDefinitionSlug)) return undefined;
 
-  return ((await getEntry("courses", entryId)) as CourseEntry | undefined | null) ?? undefined;
+  const entry =
+    ((await getEntry("courses", entryId)) as CourseEntry | undefined | null) ?? undefined;
+  if (!entry || (entry.data.kind === "course-page" && entry.data.hidden)) return undefined;
+  return entry;
 }

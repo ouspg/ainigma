@@ -74,6 +74,29 @@ export const COURSE_DEFINITIONS = [
             "summary": "Look up ASCII control, printable, and extended character values.",
             "estimatedMinutes": 10
           }
+        ],
+        "pages": [],
+        "navigation": [
+          {
+            "kind": "assignment",
+            "slug": "task-1-buffer-overflows",
+            "title": "Task 1 · Buffer overflows"
+          },
+          {
+            "kind": "assignment",
+            "slug": "task-2-arbitrary-code-execution",
+            "title": "Task 2 · Arbitrary code execution"
+          },
+          {
+            "kind": "assignment",
+            "slug": "task-3-defeating-nx",
+            "title": "Task 3 · Defeating NX"
+          },
+          {
+            "kind": "assignment",
+            "slug": "task-4-advanced-rop",
+            "title": "Task 4 · Advanced ROP"
+          }
         ]
       },
       {
@@ -118,7 +141,35 @@ export const COURSE_DEFINITIONS = [
             "points": 1
           }
         ],
-        "readings": []
+        "readings": [],
+        "pages": [],
+        "navigation": [
+          {
+            "kind": "assignment",
+            "slug": "task-1-reverse-engineering",
+            "title": "Task 1 · Reverse engineering"
+          },
+          {
+            "kind": "assignment",
+            "slug": "task-2-malicious-documents",
+            "title": "Task 2 · Malicious documents"
+          },
+          {
+            "kind": "assignment",
+            "slug": "task-3-office-document-analysis",
+            "title": "Task 3 · Office document analysis"
+          },
+          {
+            "kind": "assignment",
+            "slug": "task-4-trojan-analysis",
+            "title": "Task 4 · Trojan analysis"
+          },
+          {
+            "kind": "assignment",
+            "slug": "task-5-wannacry-analysis",
+            "title": "Task 5 · WannaCry analysis"
+          }
+        ]
       }
     ],
     "pages": [],
@@ -150,7 +201,15 @@ export const COURSE_DEFINITIONS = [
             "points": 6
           }
         ],
-        "readings": []
+        "readings": [],
+        "pages": [],
+        "navigation": [
+          {
+            "kind": "assignment",
+            "slug": "packet-traces",
+            "title": "Packet traces"
+          }
+        ]
       },
       {
         "slug": "week-02",
@@ -158,7 +217,9 @@ export const COURSE_DEFINITIONS = [
         "title": "Web protocols",
         "summary": "Prepare for the next set of exercises on HTTP semantics and proxy behavior.",
         "assignments": [],
-        "readings": []
+        "readings": [],
+        "pages": [],
+        "navigation": []
       }
     ],
     "pages": [

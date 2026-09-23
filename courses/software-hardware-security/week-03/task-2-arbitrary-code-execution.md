@@ -6,6 +6,15 @@ navLabel: "Task 2 · Arbitrary code execution"
 summary: "Craft shellcode and execute it through the vulnerable program."
 estimatedMinutes: 120
 points: 2
+files:
+  - id: overflow-source
+    path: assets/src/vuln_progs/overflow.c
+    language: C
+    preview: true
+  - id: overflow-makefile
+    path: assets/src/vuln_progs/Makefile
+    language: Makefile
+    preview: true
 ---
 
 How about creating a more advanced payload — some arbitrary code that we want to execute — and passing it to the vulnerable program we created earlier?

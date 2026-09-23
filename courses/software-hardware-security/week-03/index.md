@@ -34,38 +34,6 @@ In this exercise, we will examine the practical implications of memory bugs at a
 
 As a primary theoretical source, we use the online book "Low-Level Software Security for Compiler Developers" [^5].
 
-## Grading
-
-<details open><summary>Details </summary>
-Make a short step-by-step report (what, why and how) of the following tasks, and include source codes and the most important command line commands used in those tasks.
-It's recommended to read all tasks before starting.
-
-Actual instructions for what to do are _**in bold and italics**_ on each task.
-
-You are eligible for the following grades in this exercise by completing the tasks as defined. Great ideas and implementations can compensate for some poorly implemented ones.
-_Upper grade requires that all previous tasks have been done as well._
-
-It is estimated that you can do Tasks 1 & 2 during the lab session (4 hours).
-
-Tasks 3 & 4 are more advanced than the earlier ones. The implementation will very likely take considerably more time.
-
-| Task                                                                                                       | Points | Description                                           |
-| ---------------------------------------------------------------------------------------------------------- | :----: | ----------------------------------------------------- |
-| [Task 1](./task-1-buffer-overflows/ "Task 1 : Basics of buffer overflows")                         |   1    | Analyzing buffer overflow and changing execution flow |
-| [Task 2](./task-2-arbitrary-code-execution/ "Task 2 : Arbitrary code execution")                             |   2    | Arbitrary code execution in the vulnerable program    |
-| [Task 3](./task-3-defeating-nx/ "Task 3 : Defeating No-eXecute")                                     |   1    | Code reuse attack techniques: ret2libc & ROP          |
-| [Task 4](./task-4-advanced-rop/ "Task 4 : A bit more advanced ROP implementation") |   1    | A bit more advanced ROP implementation                |
-
-Part A of Task 2 alone compensates for 0.5 points.
-Part B is worth 1.5 points out of the total of 2.
-
-Difficulty on tasks is expected to rise exponentially as you go forward with them.
-Without understanding the previous task, the next one could be very ambiguous.
-
-_Return completed tasks to your private GitHub repository!_
-
-</details>
-
 ## Introduction
 
 Below is a summary of memory errors and their dangers.

@@ -126,9 +126,46 @@ export async function loadWeekContentReadingContent(
 ) {
   const location = parseCourseWeekContentSubpath(contentPath);
   if (!location) return null;
-  return location.kind === "reading"
-    ? loadReadingContent(context, weekSlug, location.slug, currentLocale)
-    : loadAssignmentContent(context, weekSlug, location.slug, currentLocale);
+  if (location.kind === "reading") {
+    return loadReadingContent(context, weekSlug, location.slug, currentLocale);
+  }
+  return (
+    (await loadAssignmentContent(context, weekSlug, location.slug, currentLocale)) ??
+    loadWeekPageContent(context, weekSlug, location.slug, currentLocale)
+  );
+}
+
+async function loadWeekPageContent(
+  context: CourseRouteContext,
+  weekSlug: string,
+  pageSlug: string,
+  currentLocale: string | undefined,
+) {
+  const content = await loadCourseContentPageData(
+    context,
+    (course) => `${course.courseDefinitionSlug}/${weekSlug}/${pageSlug}`,
+    "course-page",
+  );
+  if (!content || content.entry.data.page !== pageSlug) return null;
+
+  const { course } = content.page;
+  const week = course.weeks.find((candidate) => candidate.slug === weekSlug);
+  if (!week) throw new Error(`Missing week manifest for supplemental page: ${content.entry.id}`);
+
+  const locale = getLocale(currentLocale);
+  return {
+    Content: content.Content,
+    ...courseReadingPageProps(content, locale, {
+      currentPath: courseRouteTargetPath({
+        route: "courseWeekContent",
+        courseRouteKey: buildCourseRouteKey(course.courseDefinitionKey, course.offeringKey),
+        week: weekSlug,
+        content: pageSlug,
+      }),
+      eyebrow: weekEyebrow(course, week.number, locale),
+      previous: { href: week.href, label: weekOverviewLabel(week, locale) },
+    }),
+  };
 }
 
 async function loadAssignmentContent(

@@ -15,21 +15,12 @@ files:
     path: assets/src/vuln_progs/Makefile
     language: Makefile
     preview: true
-  - id: task-1-binary
-    label: task1
-    path: assets/prog_bins/task1
-    preview: false
 ---
 
 import Callout from "@course-components/Callout.astro";
-import ChallengeConnection from "@course-components/ChallengeConnection.astro";
+import AssignmentWorkspace from "@course-components/AssignmentWorkspace.astro";
 
-<Callout status="info" title="Note">
-  You will need Python and the `pwntools` [^14] dependency for the later parts
-  of this task.
-</Callout>
-
-<ChallengeConnection assignmentKey="task-1-buffer-overflows" />
+<AssignmentWorkspace assignmentKey="shellcoding-lab3-task-1" />
 
 Let's examine this in a real-world scenario.
 
@@ -73,7 +64,12 @@ We want to understand the very basics of what happens to the stack and to the ma
 Try it out by yourself.
 It is not necessary if you are already very familiar with the topic and are able to answer the bolded questions.
 
-### A) Using a program with improper input validation and analyzing the overflow.
+<Callout status="info" title="Note">
+  You will need Python and the `pwntools` [^14] dependency for the automated
+  parts of this task.
+</Callout>
+
+## Using a program with improper input validation and analyzing the overflow.
 
 What makes the `rip` register so interesting? What does the `ret` instruction have to do with the `rip` register in most cases of buffer overflow?
 
@@ -91,7 +87,7 @@ Stack canaries can cause problems if you are using a modern distribution; disabl
 > _**3. Next, analyze this program with `gdb` and try to find a suitable size for the overflow (padding size) at which your input starts to fill up the instruction pointer register.**_
 > **Provide a screenshot when the overflow occurs and one byte from your input reaches the instruction pointer register.**
 
-### B) Adding hidden (non-used) function to the previous program. (And still executing it)
+## Adding hidden (non-used) function to the previous program. (And still executing it)
 
 Let's add a new function to the previously used program, but never actually use it.
 
@@ -138,7 +134,7 @@ _**Use `gdb` or a similar program to analyze your program; disassembling might h
 Tip: If your hidden function prints something, end the string with a newline.
 Otherwise you may see no output at all, because the output buffer needs to be flushed.
 
-### C) Reproduce the previous with `pwntools`
+## Reproduce the previous with `pwntools`
 
 Install `pwntools`, if you haven't already [^14].
 

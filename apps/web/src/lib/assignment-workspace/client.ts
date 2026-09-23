@@ -3,9 +3,9 @@ import type { CourseOfferingKey } from "../learning/identifiers";
 import { withFetchTimeout, type Fetcher } from "../http/fetch-timeout";
 import { routes } from "../routes";
 import {
-  challengeConnectionResponseSchema,
+  assignmentWorkspaceResponseSchema,
   challengeTicketResponseSchema,
-  type ChallengeConnectionResponse,
+  type AssignmentWorkspaceResponse,
   type ChallengeTicket,
 } from "./contract";
 
@@ -21,37 +21,37 @@ async function parseResponse<T>(response: Response, schema: z.ZodType<T>): Promi
   }
 }
 
-export async function loadChallengeConnection(
+export async function loadAssignmentWorkspace(
   offeringKey: CourseOfferingKey,
   assignmentKey: string,
   fetcher: ConnectionFetcher = globalThis.fetch,
-): Promise<ChallengeConnectionResponse | null> {
+): Promise<AssignmentWorkspaceResponse | null> {
   try {
-    const endpoint = routes.courseChallengeConnection.path({ offeringKey });
+    const endpoint = routes.courseAssignmentWorkspace.path({ offeringKey });
     const response = await withFetchTimeout(fetcher, 15_000)(
       `${endpoint}?assignmentKey=${encodeURIComponent(assignmentKey)}`,
       { credentials: "same-origin", headers: { Accept: "application/json" }, method: "GET" },
     );
-    const result = await parseResponse(response, challengeConnectionResponseSchema);
+    const result = await parseResponse(response, assignmentWorkspaceResponseSchema);
     return result ?? null;
   } catch {
     return null;
   }
 }
 
-export function createLabIdempotencyKey(): string {
-  return `lab-${globalThis.crypto.randomUUID()}`;
+export function createWorkspaceIdempotencyKey(): string {
+  return `workspace-${globalThis.crypto.randomUUID()}`;
 }
 
-export async function startChallengeLab(
+export async function startAssignmentWorkspace(
   offeringKey: CourseOfferingKey,
   assignmentKey: string,
   idempotencyKey: string,
   fetcher: ConnectionFetcher = globalThis.fetch,
-): Promise<ChallengeConnectionResponse | null> {
+): Promise<AssignmentWorkspaceResponse | null> {
   try {
     const response = await withFetchTimeout(fetcher, 15_000)(
-      routes.courseChallengeConnection.path({ offeringKey }),
+      routes.courseAssignmentWorkspace.path({ offeringKey }),
       {
         body: JSON.stringify({ action: "start", assignmentKey, idempotencyKey }),
         credentials: "same-origin",
@@ -59,7 +59,7 @@ export async function startChallengeLab(
         method: "POST",
       },
     );
-    return parseResponse(response, challengeConnectionResponseSchema);
+    return parseResponse(response, assignmentWorkspaceResponseSchema);
   } catch {
     return null;
   }
@@ -72,7 +72,7 @@ async function ticketMutation(
 ): Promise<ChallengeTicket | null> {
   try {
     const response = await withFetchTimeout(fetcher, 15_000)(
-      routes.courseChallengeConnection.path({ offeringKey }),
+      routes.courseAssignmentWorkspace.path({ offeringKey }),
       {
         body: JSON.stringify(body),
         credentials: "same-origin",

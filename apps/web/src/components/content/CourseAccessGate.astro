@@ -28,6 +28,7 @@ const copy = getMessages(locale).course.accessGate[accessState];
 const isAnonymous = accessState === "anonymous";
 const loginPath = localizedPath(locale, routes.login.path());
 const loginHref = nextPath ? `${loginPath}?next=${encodeURIComponent(nextPath)}` : loginPath;
+const compactAlignment = compact ? { vAlign: "center" as const } : {};
 ---
 
 <Card
@@ -38,8 +39,8 @@ const loginHref = nextPath ? `${loginPath}?next=${encodeURIComponent(nextPath)}`
     className={compact ? "course-access-gate-layout" : undefined}
     direction={compact ? "horizontal" : "vertical"}
     gap={compact ? 4 : 3}
-    vAlign={compact ? "center" : undefined}
     wrap={compact ? "wrap" : "nowrap"}
+    {...compactAlignment}
   >
     <VStack className={compact ? "course-access-gate-copy" : undefined} gap={1}>
       {!compact ? (

@@ -1,12 +1,13 @@
 import type { APIRoute } from "astro";
 import {
-  loadAssignmentLabStatus,
+  loadAssignmentDownloads,
+  loadAssignmentWorkspaceStatus,
   loadChallengeConnectionStatus,
-  requestAssignmentLab,
+  requestAssignmentWorkspace,
   revealChallengeTicket,
   rotateChallengeTicket,
-} from "../../../../lib/challenge-connection/repository";
-import { challengeConnectionMutationSchema } from "../../../../lib/challenge-connection/contract";
+} from "../../../../lib/assignment-workspace/repository";
+import { assignmentWorkspaceMutationSchema } from "../../../../lib/assignment-workspace/contract";
 import { assignmentKeySchema } from "../../../../lib/challenges/submission";
 import {
   jsonResponse,
@@ -18,8 +19,38 @@ import {
 import { readBoundedJson } from "../../../../lib/http/request-body";
 import { markPrivateNoStore } from "../../../../lib/http/response-cache";
 import { loadAssignmentProgress } from "../../../../lib/progress/assignment-progress";
+import { routes } from "../../../../lib/routes";
+import type { CourseOfferingKey } from "../../../../lib/learning/identifiers";
 
 export const prerender = false;
+
+type WorkspaceSupabaseClient = Parameters<typeof loadAssignmentWorkspaceStatus>[0];
+type AssignmentProgress = Awaited<ReturnType<typeof loadAssignmentProgress>>;
+
+async function loadWorkspaceResponse(
+  supabase: WorkspaceSupabaseClient,
+  offeringKey: CourseOfferingKey,
+  progress: AssignmentProgress,
+) {
+  const workspace = await loadAssignmentWorkspaceStatus(supabase, progress.assignmentId);
+  const [downloadRecords, connection] = await Promise.all([
+    workspace.state === "ready" && workspace.generationId
+      ? loadAssignmentDownloads(supabase, progress.assignmentId, workspace.generationId)
+      : Promise.resolve([]),
+    workspace.hasInstance
+      ? loadChallengeConnectionStatus(supabase, progress.assignmentId)
+      : Promise.resolve(null),
+  ]);
+  const downloads = downloadRecords.map((download) => ({
+    ...download,
+    href: routes.courseAssignmentDownload.path({
+      offeringKey,
+      assignmentKey: progress.assignmentKey,
+      outputId: download.outputId,
+    }),
+  }));
+  return { workspace, downloads, connection };
+}
 
 export const GET: APIRoute = async (context) => {
   const offeringKey = parseOfferingParam(context.params);
@@ -30,7 +61,7 @@ export const GET: APIRoute = async (context) => {
     new URL(context.request.url).searchParams.get("assignmentKey"),
   );
   if (!assignmentKey.success) {
-    return jsonResponse({ error: "invalid_challenge_request" }, 400);
+    return jsonResponse({ error: "invalid_assignment_workspace_request" }, 400);
   }
 
   try {
@@ -39,11 +70,9 @@ export const GET: APIRoute = async (context) => {
       offeringKey,
       assignmentKey.data,
     );
-    const [lab, status] = await Promise.all([
-      loadAssignmentLabStatus(authorized.supabase, progress.assignmentId),
-      loadChallengeConnectionStatus(authorized.supabase, progress.assignmentId),
-    ]);
-    return markPrivateNoStore(jsonResponse({ lab, status }));
+    return markPrivateNoStore(
+      jsonResponse(await loadWorkspaceResponse(authorized.supabase, offeringKey, progress)),
+    );
   } catch (error) {
     return mapAssignmentError(error);
   }
@@ -58,9 +87,9 @@ export const POST: APIRoute = async (context) => {
   if (authorized instanceof Response) return authorized;
   const body = await readBoundedJson(context.request, 1_024);
   if ("response" in body) return body.response;
-  const mutation = challengeConnectionMutationSchema.safeParse(body.data);
+  const mutation = assignmentWorkspaceMutationSchema.safeParse(body.data);
   if (!mutation.success) {
-    return jsonResponse({ error: "invalid_challenge_request" }, 400);
+    return jsonResponse({ error: "invalid_assignment_workspace_request" }, 400);
   }
 
   try {
@@ -70,17 +99,23 @@ export const POST: APIRoute = async (context) => {
       mutation.data.assignmentKey,
     );
     if (mutation.data.action === "start") {
-      await requestAssignmentLab(
+      await requestAssignmentWorkspace(
         authorized.supabase,
         progress.assignmentId,
         progress.assignmentVersion,
         mutation.data.idempotencyKey,
       );
-      const [lab, status] = await Promise.all([
-        loadAssignmentLabStatus(authorized.supabase, progress.assignmentId),
-        loadChallengeConnectionStatus(authorized.supabase, progress.assignmentId),
-      ]);
-      return markPrivateNoStore(jsonResponse({ lab, status }));
+      return markPrivateNoStore(
+        jsonResponse(await loadWorkspaceResponse(authorized.supabase, offeringKey, progress)),
+      );
+    }
+
+    const workspace = await loadAssignmentWorkspaceStatus(
+      authorized.supabase,
+      progress.assignmentId,
+    );
+    if (!workspace.hasInstance) {
+      return jsonResponse({ error: "assignment_has_no_remote_instance" }, 409);
     }
 
     // Ticket RPCs deliberately remain account-scoped and reusable. Loading

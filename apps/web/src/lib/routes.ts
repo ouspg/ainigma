@@ -368,15 +368,33 @@ export const routes = {
       asAppPath(`/api/courses/${encodeSegment(offeringKey)}/challenge`),
     parseParams: courseOfferingParams,
   }),
-  courseChallengeConnection: defineRoute({
+  courseAssignmentWorkspace: defineRoute({
     kind: "endpoint",
-    pattern: "/api/courses/[offering]/challenge-connection",
+    pattern: "/api/courses/[offering]/assignment-workspace",
     methods: {
       GET: routePolicy("authenticatedCourseQuery"),
       POST: routePolicy("authenticatedCourseMutation"),
     },
     path: ({ offeringKey }: { offeringKey: CourseOfferingKey }) =>
-      asAppPath(`/api/courses/${encodeSegment(offeringKey)}/challenge-connection`),
+      asAppPath(`/api/courses/${encodeSegment(offeringKey)}/assignment-workspace`),
+    parseParams: courseOfferingParams,
+  }),
+  courseAssignmentDownload: defineRoute({
+    kind: "endpoint",
+    pattern: "/api/courses/[offering]/assignment-downloads/[output]",
+    methods: { GET: routePolicy("authenticatedCourseQuery") },
+    path: ({
+      offeringKey,
+      assignmentKey,
+      outputId,
+    }: {
+      offeringKey: CourseOfferingKey;
+      assignmentKey: string;
+      outputId: string;
+    }) =>
+      asAppPath(
+        `/api/courses/${encodeSegment(offeringKey)}/assignment-downloads/${encodeSegment(outputId)}?assignmentKey=${encodeSegment(assignmentKey)}`,
+      ),
     parseParams: courseOfferingParams,
   }),
   courseAsset: defineRoute({

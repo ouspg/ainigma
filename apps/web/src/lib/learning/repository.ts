@@ -29,7 +29,7 @@ const databaseProgressStatusSchema = exhaustiveStringEnumSchema<DatabaseProgress
 ]);
 const databaseActivityKindSchema = exhaustiveStringEnumSchema<DatabaseActivityKind>()([
   "artifact_ready",
-  "vm_ready",
+  "instance_ready",
   "repository_ready",
   "course_access_granted",
 ]);

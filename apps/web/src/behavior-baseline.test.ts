@@ -2,6 +2,7 @@ import type { APIContext, APIRoute, AstroCookies } from "astro";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const dependencies = vi.hoisted(() => ({
+  createSignedUrl: vi.fn(),
   createServerSupabaseClient: vi.fn(),
   listCourseAccessRequests: vi.fn(),
   listCourseMemberships: vi.fn(),
@@ -9,6 +10,7 @@ const dependencies = vi.hoisted(() => ({
   loadCourseCatalogForRequest: vi.fn(),
   loadLearningSnapshot: vi.fn(),
   loadStudentProfile: vi.fn(),
+  resolveAssignmentDownload: vi.fn(),
   submitAssignmentAnswer: vi.fn(),
 }));
 
@@ -31,6 +33,11 @@ vi.mock("./lib/auth/course-access", async (importOriginal) => {
 vi.mock("./lib/auth/profile", () => ({
   loadStudentProfile: dependencies.loadStudentProfile,
 }));
+
+vi.mock("./lib/assignment-workspace/repository", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./lib/assignment-workspace/repository")>();
+  return { ...original, resolveAssignmentDownload: dependencies.resolveAssignmentDownload };
+});
 
 vi.mock("./lib/auth/public-course-catalog-cache", async (importOriginal) => {
   const original = await importOriginal<typeof import("./lib/auth/public-course-catalog-cache")>();
@@ -70,6 +77,7 @@ import {
   GET as getChallenge,
   POST as submitChallenge,
 } from "./pages/api/courses/[offering]/challenge";
+import { GET as getAssignmentDownload } from "./pages/api/courses/[offering]/assignment-downloads/[output]";
 import { GET as finishAuthentication } from "./pages/auth/callback";
 import { POST as signOut } from "./pages/auth/sign-out";
 import { POST as startAuthentication } from "./pages/auth/start";
@@ -135,6 +143,9 @@ function createSupabaseDouble() {
       verifyOtp: vi.fn(),
     },
     rpc: vi.fn(),
+    storage: {
+      from: vi.fn(() => ({ createSignedUrl: dependencies.createSignedUrl })),
+    },
   };
 }
 
@@ -274,6 +285,19 @@ beforeEach(() => {
   dependencies.loadCourseCatalogForRequest.mockResolvedValue([offering]);
   dependencies.loadLearningSnapshot.mockResolvedValue(learning);
   dependencies.loadStudentProfile.mockResolvedValue(profile);
+  dependencies.resolveAssignmentDownload.mockResolvedValue({
+    outputId: "90000000-0000-4000-8000-000000000002",
+    outputKey: "starter",
+    downloadName: "starter-files.zip",
+    mediaType: "application/zip",
+    objectRef: "90000000-0000-0000-0000-000000000003/starter/" + "a".repeat(64),
+    digest: "a".repeat(64),
+    sizeBytes: 4096,
+  });
+  dependencies.createSignedUrl.mockResolvedValue({
+    data: { signedUrl: `${origin}/storage/v1/object/sign/assignment-downloads/signed` },
+    error: null,
+  });
   dependencies.submitAssignmentAnswer.mockResolvedValue({ verdict: "correct" });
 });
 
@@ -650,6 +674,42 @@ describe("endpoint behavior baseline", () => {
     expect(response.status).toBe(403);
     expectPrivate(response);
     expect(dependencies.loadAssignmentProgress).not.toHaveBeenCalled();
+  });
+
+  it("binds a private assignment download to the authorized route before signing it", async () => {
+    authenticate();
+    const outputId = "90000000-0000-4000-8000-000000000002";
+    const response = await runEndpoint(
+      getAssignmentDownload,
+      routes.courseAssignmentDownload.pattern,
+      endpointContext(
+        `/api/courses/${offeringKey}/assignment-downloads/${outputId}?assignmentKey=investigation-flag`,
+        { method: "GET" },
+        { offering: offeringKey, output: outputId },
+      ),
+    );
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe(
+      `${origin}/storage/v1/object/sign/assignment-downloads/signed`,
+    );
+    expectPrivate(response);
+    expect(dependencies.loadAssignmentProgress).toHaveBeenCalledWith(
+      supabase,
+      offeringKey,
+      "investigation-flag",
+    );
+    expect(dependencies.resolveAssignmentDownload).toHaveBeenCalledWith(
+      supabase,
+      assignmentProgress.assignmentId,
+      outputId,
+    );
+    expect(supabase.storage.from).toHaveBeenCalledWith("assignment-downloads");
+    expect(dependencies.createSignedUrl).toHaveBeenCalledWith(
+      `90000000-0000-0000-0000-000000000003/starter/${"a".repeat(64)}`,
+      60,
+      { download: "starter-files.zip" },
+    );
   });
 
   it("submits a challenge answer and returns refreshed progress", async () => {

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { parseCourseOfferingKey } from "../learning/identifiers";
 import {
-  loadChallengeConnection,
+  loadAssignmentWorkspace,
   revealChallengeTicket,
   rotateChallengeTicket,
-  startChallengeLab,
+  startAssignmentWorkspace,
 } from "./client";
 import { challengeConnectionExamples } from "./examples";
 
@@ -13,7 +13,7 @@ const assignmentKey = "packet-triage";
 const status = {
   assignmentId: "70000000-0000-4000-8000-000000000001",
   assignmentKey,
-  vmState: "ready" as const,
+  instanceState: "ready" as const,
   connectionHost: "challenge.example.test",
   connectionPort: 31_337,
   challengeEnabled: true,
@@ -33,10 +33,11 @@ const ticket = {
   createdAt: "2026-09-19T10:00:00Z",
   rotatedAt: "2026-09-19T11:00:00Z",
 };
-const lab = {
+const workspace = {
   assignmentId: status.assignmentId,
   assignmentKey,
   assignmentVersion: "1.0.0",
+  hasInstance: true,
   state: "ready" as const,
   generationId: "70000000-0000-4000-8000-000000000002",
   instanceId: "70000000-0000-4000-8000-000000000003",
@@ -52,30 +53,34 @@ function jsonResponse(body: unknown, statusCode = 200): Response {
   });
 }
 
-describe("challenge connection client", () => {
+describe("assignment workspace client", () => {
   it("loads non-secret status through the assignment-scoped endpoint", async () => {
     let requested = "";
-    const result = await loadChallengeConnection(offeringKey, assignmentKey, async (input) => {
+    const result = await loadAssignmentWorkspace(offeringKey, assignmentKey, async (input) => {
       requested =
         typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      return jsonResponse({ lab, status });
+      return jsonResponse({ workspace, downloads: [], connection: status });
     });
     expect(requested).toBe(
-      "/api/courses/test-course-a-local/challenge-connection?assignmentKey=packet-triage",
+      "/api/courses/test-course-a-local/assignment-workspace?assignmentKey=packet-triage",
     );
-    expect(result).toEqual({ lab, status });
+    expect(result).toEqual({ workspace, downloads: [], connection: status });
   });
 
   it("starts a lab with the caller-owned idempotency key", async () => {
     let body: unknown;
-    const result = await startChallengeLab(
+    const result = await startAssignmentWorkspace(
       offeringKey,
       assignmentKey,
       "lab-request-0001",
       async (_input, init) => {
         if (typeof init?.body !== "string") throw new Error("expected a JSON request body");
         body = JSON.parse(init.body);
-        return jsonResponse({ lab: { ...lab, state: "building" }, status: null });
+        return jsonResponse({
+          workspace: { ...workspace, state: "building" },
+          downloads: [],
+          connection: null,
+        });
       },
     );
     expect(body).toEqual({
@@ -83,7 +88,7 @@ describe("challenge connection client", () => {
       assignmentKey,
       idempotencyKey: "lab-request-0001",
     });
-    expect(result?.lab.state).toBe("building");
+    expect(result?.workspace.state).toBe("building");
   });
 
   it("reveals and rotates only through explicit same-origin JSON mutations", async () => {

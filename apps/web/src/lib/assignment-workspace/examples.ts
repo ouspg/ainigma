@@ -1,13 +1,14 @@
 export interface ConnectionExample {
   readonly label: string;
   readonly command: string;
-  readonly note: string;
+  readonly note: "netcat" | "ncat" | "pwntools";
 }
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
+/** Build ticket-free commands for a ready remote assignment instance. */
 export function challengeConnectionExamples(
   host: string,
   port: number,
@@ -17,17 +18,17 @@ export function challengeConnectionExamples(
     {
       label: "netcat",
       command: `{ printf 'AINIGMA/1 %s\\n' "$AINIGMA_TICKET"; cat; } | nc -N ${destination}`,
-      note: "OpenBSD netcat's -N half-closes writes after Ctrl-D while output remains readable. The first returned line is the ingress OK response.",
+      note: "netcat",
     },
     {
       label: "Ncat",
       command: `{ printf 'AINIGMA/1 %s\\n' "$AINIGMA_TICKET"; cat; } | ncat ${destination}`,
-      note: "Use the same raw handshake when Ncat is available instead of traditional nc.",
+      note: "ncat",
     },
     {
       label: "pwntools",
       command: `from pwn import remote\nimport os\n\nio = remote(${JSON.stringify(host)}, ${port})\nio.sendline(b"AINIGMA/1 " + os.environ["AINIGMA_TICKET"].encode())\nassert io.recvline() == b"OK\\n"\nio.interactive()`,
-      note: "Read the success line before sending challenge traffic so it cannot be mistaken for backend output.",
+      note: "pwntools",
     },
     // {
     //   label: "curl (HTTP backends only)",

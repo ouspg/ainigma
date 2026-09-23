@@ -9,7 +9,7 @@ function assignmentActivityKind(
   switch (kind) {
     case "artifact_ready":
       return "artifact";
-    case "vm_ready":
+    case "instance_ready":
       return "instance";
   }
 }

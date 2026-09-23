@@ -2,7 +2,7 @@ import { isCourseOfferingKey } from "./identifiers";
 import type { LearningActivitySnapshot } from "./repository";
 import { routes } from "../routes";
 
-const assignmentActivityKinds = new Set(["artifact_ready", "vm_ready"]);
+const assignmentActivityKinds = new Set(["artifact_ready", "instance_ready"]);
 const assignmentKeyPattern = /^[a-z][a-z0-9_-]{2,127}$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const userTopicPattern = /^user:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -69,7 +69,7 @@ function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
     offeringKey,
     assignmentId,
     assignmentKey,
-    kind: kind as "artifact_ready" | "vm_ready",
+    kind: kind as "artifact_ready" | "instance_ready",
     occurredAt,
     isCleared,
   };

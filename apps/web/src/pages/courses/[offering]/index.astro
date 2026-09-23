@@ -28,7 +28,7 @@ if (accessState === "accepted" && course.learner) {
     repository = await loadMyCourseRepository(viewerState.supabase, course.offeringKey);
   } catch (error) {
     if (error instanceof PublicRpcError && error.rpcCode === "PT404") {
-      repository = { state: "unavailable" };
+      repository = { offeringKey: course.offeringKey, state: "unavailable" };
     } else {
       console.error("[ainigma repository]", {
         event: "course.repository.load.error",

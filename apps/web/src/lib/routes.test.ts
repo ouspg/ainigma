@@ -71,8 +71,17 @@ describe("application route contract", () => {
     expect(routes.courseChallenge.path({ offeringKey })).toBe(
       "/api/courses/security-fundamentals-2026-spring/challenge",
     );
-    expect(routes.courseChallengeConnection.path({ offeringKey })).toBe(
-      "/api/courses/security-fundamentals-2026-spring/challenge-connection",
+    expect(routes.courseAssignmentWorkspace.path({ offeringKey })).toBe(
+      "/api/courses/security-fundamentals-2026-spring/assignment-workspace",
+    );
+    expect(
+      routes.courseAssignmentDownload.path({
+        offeringKey,
+        assignmentKey: "packet triage",
+        outputId: "70000000-0000-4000-8000-000000000001",
+      }),
+    ).toBe(
+      "/api/courses/security-fundamentals-2026-spring/assignment-downloads/70000000-0000-4000-8000-000000000001?assignmentKey=packet%20triage",
     );
     expect(routes.courseRepository.path({ offeringKey })).toBe(
       "/api/courses/security-fundamentals-2026-spring/repository",

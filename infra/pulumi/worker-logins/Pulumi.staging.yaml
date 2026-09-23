@@ -1,5 +1,4 @@
 config:
-  ainigma-worker-logins:infrastructureStack: ainigma-infrastructure/staging
   ainigma-worker-logins:workers:
     ainigma_publisher_staging:
       profile: publisher
@@ -13,3 +12,10 @@ config:
     ainigma_ingress_staging_host01:
       profile: ingress
       passwordVersion: 1
+  postgresql:host: 127.0.0.1
+  postgresql:port: "15432"
+  postgresql:username: postgres.ainigma-v1
+  postgresql:sslmode: disable
+  postgresql:password:
+    secure: v1:gkWtCrroZqI3MX3C:CgbaWV/ylbxzaD/OX0/4rvKFVq9TRm6GxzItQr04snfTSJLAzpd6KwBApYq9b4dS
+encryptionsalt: v1:6VtuV7dYF00=:v1:NddVMaFTsrZhI/Ou:AhEUTmAsWnMCZnJ2S/iCQF3th3ctVg==

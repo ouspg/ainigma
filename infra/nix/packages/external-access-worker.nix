@@ -14,17 +14,27 @@ assert pkgs.stdenv.hostPlatform.isLinux; let
   entrypointFor = worker:
     pkgs.writeShellApplication {
       name = "${name}-entrypoint";
-      runtimeInputs = [pkgs.sops];
+      runtimeInputs = [
+        pkgs.sops
+        pkgs.util-linux
+      ];
       text = ''
         if [ -n "''${SOPS_SECRETS_FILE:-}" ]; then
-          # SOPS invokes /bin/sh. Quote each argument for the Bash
-          # supplied by binSh, then replace the shell with the worker.
-          printf -v command '%q ' ${worker}/bin/${name} "$@"
-          sops_args=(exec-env --same-process)
           if [ -n "''${SOPS_EXEC_USER:-}" ]; then
-            sops_args+=(--user "$SOPS_EXEC_USER")
+            # SOPS provides the decrypted environment to this command. Drop
+            # credentials only after decryption, and enable NNP for the worker.
+            printf -v command '%q ' \
+              ${pkgs.util-linux}/bin/setpriv \
+              "--reuid=$SOPS_EXEC_USER" \
+              "--regid=$SOPS_EXEC_USER" \
+              --init-groups \
+              --no-new-privs \
+              -- \
+              ${worker}/bin/${name} "$@"
+          else
+            printf -v command '%q ' ${worker}/bin/${name} "$@"
           fi
-          exec sops "''${sops_args[@]}" "$SOPS_SECRETS_FILE" "exec $command"
+          exec sops exec-env --same-process "$SOPS_SECRETS_FILE" "exec $command"
         fi
         exec ${worker}/bin/${name} "$@"
       '';

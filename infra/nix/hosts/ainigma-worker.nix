@@ -8,9 +8,13 @@
 
   networking.hostName = "ainigma-worker";
 
-  # cPouta has no nested KVM, but it can run the temporary rootless-Podman
-  # sandbox profile. Keep admission disabled until the dedicated worker
-  # logins/SOPS files and endpoint registration are supplied by deployment.
-  ainigma.challengeWorkers.enable = false;
-  ainigma.challengeWorkers.admissionEnabled = false;
+  # The Rust ingress and sandbox-worker crates require separate database
+  # identities. Deploy their encrypted URLs, but keep network admission closed
+  # until endpoint registration and the private pilot checks are complete.
+  ainigma.challengeWorkers = {
+    enable = true;
+    admissionEnabled = false;
+    ingressSopsFile = ../secrets/workers/staging/worker/ainigma_ingress_staging_host01.yaml;
+    sandboxWorkerSopsFile = ../secrets/workers/staging/worker/ainigma_instance_worker_staging_host01.yaml;
+  };
 }

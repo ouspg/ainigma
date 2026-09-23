@@ -1,7 +1,7 @@
 ---
 kind: course-page
 page: grading
-hidden: true
+hidden: false
 order: 1
 title: Grading
 summary: The point distribution of the assignments

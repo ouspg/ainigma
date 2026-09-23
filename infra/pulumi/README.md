@@ -3,8 +3,9 @@
 Pulumi provisions CSC cPouta resources and NixOS configures the hosts.
 
 Worker database logins use the separate [worker-logins project](worker-logins/README.md).
-It connects through SSH/direct Postgres and can rotate credentials without an
-OpenStack deployment. Application grants remain owned by Supabase schemas.
+It connects through an SSH tunnel to Supavisor session mode on the data host and
+can rotate credentials without an OpenStack deployment. Application grants
+remain owned by Supabase schemas.
 
 ## Add Pulumi in NixOS with Node support:
 
@@ -76,6 +77,7 @@ stores it encrypted in stack state. After a successful update, deploy only its
 bcrypt hash to the front host's SOPS file:
 
 ```sh
+. "${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/ainigma/staging/environment.sh"
 vp -C infra/pulumi run front-secrets:sync staging
 pulumi -C infra/pulumi stack output frontBasicAuthPassword --stack staging --show-secrets
 ```
@@ -86,11 +88,39 @@ SOPS and redeploy NixOS only when intentionally rotating the credential.
 
 After the Supabase schemas and their capability roles are deployed, apply the
 separate [worker-login stack](worker-logins/README.md), then synchronize its
-credentials into the environment- and host-specific SOPS files:
+credentials into the environment- and host-specific SOPS files. Source the
+operator environment created by `age-keys:bootstrap` first; repeat this in each
+new shell before running a SOPS sync:
 
 ```sh
+. "${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/ainigma/staging/environment.sh"
 vp -C infra/pulumi run worker-secrets:sync staging
 ```
+
+The sync writes encrypted files into the checkout; Pulumi does not upload them
+to hosts. Review and commit the changed file(s), then deploy the consuming
+NixOS host. Remote deployment transfers only ciphertext. The external-access
+worker secret is selected by `ainigma-data.nix`; its entrypoint decrypts it at
+service start on `ainigma-data`, deriving an age identity from the host SSH key
+with the pinned `ssh-to-age` package. `ainigma-worker.nix` selects the ingress
+and sandbox-worker database files required by their Rust crates; ingress
+admission remains disabled until its separate pilot checks pass. See the
+[NixOS secret deployment workflow](../nix/README.md#supabase-secrets-and-host-replacement).
+
+The `worker-logins` Pulumi project has its own stack state, separate from
+`ainigma-infrastructure`. Initialize it once with `pulumi stack init staging`
+in that project and backend; later select it with `pulumi stack select staging`.
+The project derives its infrastructure StackReference from the matching
+environment name, so no `infrastructureStack` setting is needed. A
+`Pulumi.staging.yaml` file supplies stack configuration but does not initialize
+stack state. The worker-login runbook explains the first-time prompts, including
+the Pulumi secrets passphrase and the database password prompt. The capability
+roles must already be installed by the Supabase schema deployment; an absent or
+unsafe role fails the preflight with `worker_capability_not_eligible`. The
+preflight also requires the roles to have no memberships, database settings, or
+owned objects. A failed update may save generated password resources without
+creating the affected login; preserve stack state and retry after fixing the
+role prerequisite.
 
 Redeploy or restart the affected NixOS worker services after synchronization so
 they consume the updated credentials. Re-running the command is idempotent and

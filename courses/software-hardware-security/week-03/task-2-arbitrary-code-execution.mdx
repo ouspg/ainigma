@@ -6,6 +6,10 @@ navLabel: "Task 2 · Arbitrary code execution"
 summary: "Craft shellcode and execute it through the vulnerable program."
 estimatedMinutes: 120
 points: 2
+workspace:
+  assignmentKey: shellcoding-lab3-task-2
+  answerKind: flag
+  placement: inline
 files:
   - id: overflow-source
     path: assets/src/vuln_progs/overflow.c
@@ -18,8 +22,6 @@ files:
 ---
 
 import AssignmentWorkspace from "@course-components/AssignmentWorkspace.astro";
-
-<AssignmentWorkspace assignmentKey="shellcoding-lab3-task-2" answerKind="flag" />
 
 How about creating a more advanced payload — some arbitrary code that we want to execute — and passing it to the vulnerable program we created earlier?
 
@@ -42,7 +44,7 @@ For a deeper understanding, consider the previously cited book and the following
 - https://dhavalkapil.com/blogs/Shellcode-Injection/
 - http://hackoftheday.securitytube.net/2013/04/demystifying-execve-shellcode-stack.html
 
-## A) Crafting the payload
+## Crafting the payload
 
 Let's take a look into the following C code:
 
@@ -138,8 +140,7 @@ Disassembly of section .text:
 
 The second column shows the machine code for the assembly instructions, in hexadecimal.
 
-For a first task, take these machine code pieces, combine them, and test their execution in a C program.
-You can look at the blogs listed above for a more detailed explanation.
+Combine the instruction bytes into a C byte string (for example, `"\x31\xc0..."`) and test them in a small C program. The articles above explain the instructions in more detail.
 
 The test program could be the following, for example:
 
@@ -156,11 +157,16 @@ int main(void)
 }
 ```
 
-Compile the test program with the correct compiler flags and run the shellcode.
+Replace `<your shellcode>` with the byte string, then compile and run the test program with an executable stack:
 
-> _**Provide the commands for compiling the program, the source code of the test C program with shellcode, and a screenshot when you successfully open a shell by executing the shellcode.**_
+```bash
+gcc -m32 -fno-stack-protector -z execstack -no-pie shellcode_test.c -o shellcode_test
+./shellcode_test
+```
 
-## B) Executing the payload in another program
+You should get a shell. Type `exit` to leave it.
+
+## Executing the payload in another program
 
 In Task 1 we figured out that we can redirect the execution flow to a specific address by overflowing the stack so that the instruction pointer is altered.
 We did that by executing a function that was never normally called.
@@ -185,17 +191,11 @@ flowchart LR
     A[Program receives input] --> B[Buffer overflows]
     B --> C[Alter instruction pointer]
     C --> D[Execution jumps to shellcode or NOP instruction]
-    D --> E[Shellcode executed from 'buffer' variable]
+    D --> E[Shellcode executes from the input in memory]
     E -- Shell opens --> A
 ```
 
-Consult the previously mentioned materials if you get stuck.
-
-> _**1. First, you need to open a shell by executing the shellcode in the provided sample program, inside `gdb`. Adjust the padding, find the correct memory address and run the shellcode! Provide the command and screenshot when it succeeds. Explain how you obtained the memory address and the logic of your command.**_
-
-> _**2. Second, let's run the same shellcode with `pwntools`, outside of the debugger. You will have to brute force the address, but it should be quite close to the one you found in `gdb`. Return your code and a screenshot of the success. Briefly explain what you had to do.**_
-
-Make sure to disable ASLR, and remember to work with raw bytes instead of encoded strings — for example, use the following instead of `print` when generating payloads with Python 3:
+First, make the local program open a shell under `gdb`. Find the overwrite distance and the address of your shellcode; adjust the padding and return address until the payload works. Then try the same approach with `pwntools` outside the debugger. Addresses may differ because `gdb` often changes address randomization, so the local address may need adjustment. Work with raw bytes rather than encoded strings; for example:
 
 ```bash
 python3 -c 'import sys; sys.stdout.buffer.write(b"payload")'
@@ -203,7 +203,20 @@ python3 -c 'import sys; sys.stdout.buffer.write(b"payload")'
 
 A NOP sled can also help significantly with hitting the correct memory address.
 
-> [!NOTE]
-> The external grading system grades this whole task automatically at once. It uses the container targets that [docker/README.md](../readings/remote-targets/) describes. You can build the same targets and test your exploit locally before you submit it. Each target is a network service, and it prints the flag when your exploit succeeds. You can prepare with those containers before the external system becomes public. The remote system leaks the stack address, and you need to use that address as base for implementing your exploit.
+## Trying against the remote target
+
+Start the lab in the workspace below and download its generated `overflow` binary. This is a separate 32-bit build with a per-instance buffer size, so inspect this binary rather than reusing the local padding length:
+
+```bash
+objdump -d -M intel --disassemble=stackoverflow ./overflow
+```
+
+Find the buffer's position relative to `ebp` as the saved return address is at `[ebp+4]`. On connection, the target prints `[*] stack @ <address>`. This is the address of the input buffer in `main`, which holds the bytes you send. Use that leak to aim the overwritten return address at your shellcode or its NOP sled. The target reads your payload from standard input over the connection, not from a command-line argument. A successful exploit opens a shell in the target; use it to find and print the per-instance flag under `/home/player`, then submit the flag in the workspace.
+
+<AssignmentWorkspace
+  id="assignment-workspace"
+  assignmentKey="shellcoding-lab3-task-2"
+  answerKind="flag"
+/>
 
 [^1]: [Smashing The Stack For Fun And Profit](http://phrack.org/issues/49/14.html)

@@ -17,14 +17,6 @@ import AssignmentWorkspace from "@course-components/AssignmentWorkspace.astro";
 
 The remote exercise has two separate targets. Start and submit each part in its own workspace.
 
-### Remote part A
-
-<AssignmentWorkspace assignmentKey="shellcoding-lab3-task-3a" answerKind="flag" />
-
-### Remote part B
-
-<AssignmentWorkspace assignmentKey="shellcoding-lab3-task-3b" answerKind="flag" />
-
 In the previous task we executed arbitrary code straight from the stack.
 That is a rather simple, old method, and it was prevented a (long) time ago.
 
@@ -54,11 +46,11 @@ Functions of the vulnerable program itself can be reused in the same way (see Ta
 One very common library is **libc** (which probably gave this method its name, 'ret2libc'), and it offers a lot of flexibility. Arguably the most useful function there is _system()_: given _/bin/sh_ as its argument, it starts a shell.
 If we pass the correct argument to `system()`, the code is not executed on the stack, but at the address of `system()`. This was one of the earliest methods for bypassing NX protection.
 
-> _**In this task, you should make an example implementation of this ret2libc method. It could be, for example, spawning a local shell. This time, **do not** disable NX protection (do not use the `-z execstack` flag in the compiler). Disabling other protections is still required. As before, make a step-by-step report (what, why, how) including possible source files and the command-line commands that led you to shell access.**_
+> _**Make a local example of the ret2libc method, such as spawning a shell. This time, **do not** disable NX protection (do not use the `-z execstack` flag in the compiler). Disabling other protections is still required. Work through the source code and commands until you can reach the shell without executing code on the stack.**_
 
 To be noted:
 
-- You should check whether ASCII Armoring is present on your system. If the address of the `system` function contains null bytes, it is enough to describe how you could have done the task.
+- You should check whether ASCII Armoring is present on your system. If the address of the `system` function contains null bytes, account for `strcpy` stopping at the first null byte; consider an alternative address or technique.
 - This task is much easier with 32-bit binaries; the function parameters are passed differently than on a 64-bit system. (Stack vs. registers?)
 
 A simple example implementation can be found in [this paper](https://shellblade.net/files/docs/ret2libc.pdf).
@@ -67,6 +59,8 @@ Extra: The method was first published [here](https://seclists.org/bugtraq/1997/A
 
 > [!NOTE]
 > The external grading system grades this task automatically. It uses the container targets that [docker/README.md](../readings/remote-targets/) describes. You can build the same targets and test your exploit locally before you submit it. Each target is a network service, and it prints the flag when your exploit succeeds. You can prepare with those containers before the external system becomes public. This task is relatively simple - just use the leaked address as base for calculating the payload, with the help of the `glibc` you can get from the provided container.
+
+<AssignmentWorkspace assignmentKey="shellcoding-lab3-task-3a" answerKind="flag" />
 
 ### B) Return-oriented programming (aka ROP)
 
@@ -114,6 +108,8 @@ Extra: What if you use symbols with `pwntools` and load the `libc` binary with i
 > [!NOTE]
 > The external grading system grades this task automatically. It uses the container targets that [docker/README.md](../readings/remote-targets/) describes. You can build the same targets and test your exploit locally before you submit it. Each target is a network service, and it prints the flag when your exploit succeeds. You can prepare with those containers before the external system becomes public.
 > In this case, the ROP demonstration must read root-owned flag by using the `setuid` process capabilities. Spawning a shell would drop your privileges, so you must make a proper chain to read and print the contents of the leaked flag address with your ROP chain.
+
+<AssignmentWorkspace assignmentKey="shellcoding-lab3-task-3b" answerKind="flag" />
 
 [^16]: [NX bit](https://en.wikipedia.org/wiki/NX_bit)
 

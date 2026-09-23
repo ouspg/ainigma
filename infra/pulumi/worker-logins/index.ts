@@ -17,7 +17,9 @@ import {
 const config = new pulumi.Config();
 const database = new pulumi.Config("postgresql");
 const environment = workerEnvironment(pulumi.getStack());
-const infrastructure = new pulumi.StackReference(config.require("infrastructureStack"));
+const infrastructure = new pulumi.StackReference(
+  `organization/ainigma-infrastructure/${environment}`,
+);
 const databasePrivateIpv4 = infrastructure.requireOutput("databasePrivateIpv4");
 const definitions = configuredWorkers(config.requireObject<unknown>("workers"));
 const workers = definitions.map((worker) => ({

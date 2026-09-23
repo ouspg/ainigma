@@ -4,11 +4,9 @@
   pkgs,
   externalAccessWorkerPackageSet,
   ...
-}:
-let
+}: let
   cfg = config.ainigma.externalAccessWorker;
-in
-{
+in {
   options.ainigma.externalAccessWorker = {
     enable = lib.mkEnableOption "the Ainigma external access worker";
 
@@ -71,15 +69,24 @@ in
       group = cfg.group;
     };
 
+    environment.etc."ainigma/external-access-worker-secrets.yaml".source = cfg.sopsFile;
+
     systemd.services.ainigma-external-access-worker = {
       description = "Ainigma external access worker";
-      wantedBy = [ "multi-user.target" ];
+      environment = {
+        SOPS_SECRETS_FILE = "/etc/ainigma/external-access-worker-secrets.yaml";
+        SOPS_AGE_KEY_CMD = "${pkgs.ssh-to-age}/bin/ssh-to-age -private-key -i /etc/ssh/ssh_host_ed25519_key";
+        SOPS_EXEC_USER = cfg.user;
+        RUST_LOG = cfg.logLevel;
+        SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+      };
+      wantedBy = ["multi-user.target"];
       after = [
         "network-online.target"
         "supabase.service"
       ];
-      requires = [ "supabase.service" ];
-      wants = [ "network-online.target" ];
+      requires = ["supabase.service"];
+      wants = ["network-online.target"];
 
       serviceConfig = {
         ExecStart = lib.concatStringsSep " " [
@@ -91,20 +98,16 @@ in
           "--full-sweep-seconds"
           (toString cfg.fullSweepSeconds)
         ];
-        Environment = [
-          "SOPS_SECRETS_FILE=${cfg.sopsFile}"
-          "SOPS_AGE_SSH_PRIVATE_KEY_FILE=/etc/ssh/ssh_host_ed25519_key"
-          "SOPS_EXEC_USER=${cfg.user}"
-          "RUST_LOG=${cfg.logLevel}"
-          "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
-        ];
-        # SOPS must read the root-owned SSH host key, then drops privileges
-        # before execing the worker through SOPS_EXEC_USER.
+        # SOPS needs root to read the host SSH key. The entrypoint passes the
+        # decrypted environment to setpriv, which drops to cfg.user and sets
+        # no-new-privileges before executing the worker.
         User = "root";
         Restart = "on-failure";
         RestartSec = "15s";
         TimeoutStopSec = "30s";
-        NoNewPrivileges = true;
+        # The root bootstrap must be able to drop credentials. setpriv enables
+        # no-new-privileges on the worker immediately before exec.
+        NoNewPrivileges = false;
         PrivateDevices = true;
         PrivateTmp = true;
         ProtectControlGroups = true;

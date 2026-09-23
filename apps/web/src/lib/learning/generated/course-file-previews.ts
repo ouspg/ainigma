@@ -4,6 +4,4 @@ export const COURSE_FILE_PREVIEW_LOADERS: Readonly<Record<string, () => Promise<
   "/course-file-previews/software-hardware-security/week-03/src/vuln_progs/Makefile": () => import("./course-file-previews/software-hardware-security/week-03/src/vuln_progs/Makefile.ts").then((module) => module.default),
   "/course-file-previews/software-hardware-security/week-03/src/vuln_progs/overflow.c": () => import("./course-file-previews/software-hardware-security/week-03/src/vuln_progs/overflow.c.ts").then((module) => module.default),
   "/course-file-previews/software-hardware-security/week-03/src/vuln_progs/task4.c": () => import("./course-file-previews/software-hardware-security/week-03/src/vuln_progs/task4.c.ts").then((module) => module.default),
-  "/course-file-previews/software-hardware-security/week-04/misc/sandbox.py": () => import("./course-file-previews/software-hardware-security/week-04/misc/sandbox.py.ts").then((module) => module.default),
-  "/course-file-previews/software-hardware-security/week-04/see/README.md": () => import("./course-file-previews/software-hardware-security/week-04/see/README.md.ts").then((module) => module.default),
 };

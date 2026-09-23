@@ -1789,9 +1789,20 @@ async fn commit_provision(
         _ => return Ok(()),
     };
     supervisor.mark_ready(local_instance_id.to_string()).await?;
-    database
+    if let Err(error) = database
         .complete_provision(&claim, &config.ingress_host, config.ingress_port)
-        .await?;
+        .await
+    {
+        if is_provision_deadline(&error) {
+            database
+                .fail_provision(&claim, "instance_provisioning_deadline_expired")
+                .await?;
+            active.remove(local_instance_id);
+            tracing::warn!(instance_id = %claim.instance_id, "sandbox provision exceeded its deadline; cleanup queued");
+            return Ok(());
+        }
+        return Err(error);
+    }
     active.remove(local_instance_id);
     tracing::info!(
         instance_id = %claim.instance_id,
@@ -1900,6 +1911,15 @@ fn is_fence_loss(error: &DatabaseWorkerError) -> bool {
             | "instance_cleanup_lease_conflict"
             | "instance_cleanup_lease_expired"
     )
+}
+
+fn is_provision_deadline(error: &DatabaseWorkerError) -> bool {
+    let DatabaseWorkerError::Database(error) = error else {
+        return false;
+    };
+    error.as_database_error().is_some_and(|database_error| {
+        database_error.message() == "instance_provisioning_deadline_expired"
+    })
 }
 
 // -------------------------------------------------------------------------
@@ -2354,6 +2374,20 @@ fn handle_supervisor_command(
     }
 }
 
+// The host port is assigned by the local supervisor after admission. It is
+// runtime state, so a redelivered claim must not treat it as a spec change.
+fn same_immutable_spec(existing: &SandboxSpec, requested: &SandboxSpec) -> bool {
+    let mut existing = existing.clone();
+    let mut requested = requested.clone();
+    if let Some(service) = existing.service.as_mut() {
+        service.host_port = None;
+    }
+    if let Some(service) = requested.service.as_mut() {
+        service.host_port = None;
+    }
+    existing == requested
+}
+
 fn provision_on_supervisor(
     supervisor: &mut SandboxSupervisor,
     bindings: &mut BindingStore,
@@ -2364,7 +2398,7 @@ fn provision_on_supervisor(
     let existing = supervisor.info(&spec.instance_id);
     if existing
         .as_ref()
-        .is_some_and(|info| info.record.spec != spec)
+        .is_some_and(|info| !same_immutable_spec(&info.record.spec, &spec))
     {
         return SupervisorReply::Terminal(
             "existing local sandbox has a different immutable specification".to_string(),
@@ -2746,6 +2780,29 @@ mod tests {
         ));
         fs::create_dir_all(&path).expect("temporary directory");
         path
+    }
+
+    #[test]
+    fn allocated_host_port_does_not_change_the_claim_spec() {
+        let requested = SandboxSpec {
+            instance_id: crate::InstanceId::from("sandbox-retry"),
+            assignment_id: AssignmentId::new("assignment-retry"),
+            runtime: SandboxRuntime::Podman,
+            isolation: IsolationProfile::SetuidExercise,
+            image: ImageRef::Local(format!("sha256:{}", "a".repeat(64))),
+            resources: ResourceSpec::default(),
+            service: Some(ServiceSpec {
+                guest_port: 1337,
+                host_port: None,
+            }),
+            lifetime: Duration::from_secs(60),
+            warn_ahead: Duration::ZERO,
+        };
+        let mut saved = requested.clone();
+        saved.service.as_mut().unwrap().host_port = Some(40000);
+        assert!(same_immutable_spec(&saved, &requested));
+        saved.service.as_mut().unwrap().guest_port = 1338;
+        assert!(!same_immutable_spec(&saved, &requested));
     }
 
     #[test]

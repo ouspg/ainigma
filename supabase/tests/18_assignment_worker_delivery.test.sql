@@ -379,6 +379,73 @@ select extensions.throws_ok(
   'PT409', 'assignment_operation_lease_conflict',
   'the predecessor lease token is fenced after recovery'
 );
+-- Expiry during an active lease is a terminal provision failure, not a
+-- process fence. Its cleanup delivery must be ready before the RPC returns.
+savepoint expired_active_provision;
+select pg_temp.test_reset_authentication();
+update private.assignment_instances
+set authorized_at = clock_timestamp() - interval '2 minutes',
+    provisioning_deadline_at = clock_timestamp() - interval '1 second'
+where instance_id = current_setting('delivery.instance')::uuid;
+set local role ainigma_instance_worker;
+select extensions.throws_ok(
+  $$select private.complete_assignment_instance_provision(
+    current_setting('delivery.instance_op')::uuid,
+    current_setting('delivery.instance_token')::uuid,
+    current_setting('delivery.instance')::uuid,
+    current_setting('delivery.incarnation')::uuid, 'provider-delivery')$$,
+  'PT409', 'instance_provisioning_deadline_expired',
+  'an active provision reports its hard deadline separately from fencing');
+select private.fail_assignment_instance_provision(
+  current_setting('delivery.instance_op')::uuid,
+  current_setting('delivery.instance_token')::uuid,
+  current_setting('delivery.instance')::uuid,
+  current_setting('delivery.incarnation')::uuid,
+  'instance_provisioning_deadline_expired');
+select pg_temp.test_reset_authentication();
+select extensions.ok(
+  (select state = 'cleanup_pending' from private.assignment_instances
+   where instance_id = current_setting('delivery.instance')::uuid)
+  and exists (select 1 from pgmq.a_provision_instance
+              where message->>'operation_id' = current_setting('delivery.instance_op'))
+  and exists (select 1 from private.assignment_instance_control_operations as control
+              join pgmq.q_cleanup_instance as message
+                on message.message->>'control_operation_id' = control.control_operation_id::text
+              where control.instance_id = current_setting('delivery.instance')::uuid
+                and message.vt <= clock_timestamp() + interval '5 seconds'),
+  'failed provision archives its delivery and queues immediate cleanup');
+rollback to savepoint expired_active_provision;
+release savepoint expired_active_provision;
+
+-- A replacement worker must never receive an already expired reservation.
+savepoint expired_reclaimed_provision;
+select pg_temp.test_reset_authentication();
+update private.assignment_instances
+set authorized_at = clock_timestamp() - interval '2 minutes',
+    provisioning_deadline_at = clock_timestamp() - interval '1 second'
+where instance_id = current_setting('delivery.instance')::uuid;
+set local role ainigma_instance_worker;
+select private.start_worker_process('71000000-0000-0000-0000-000000000104');
+select extensions.is((select count(*)::integer from private.claim_next_assignment_work(
+  '71000000-0000-0000-0000-000000000104', 'provision_instance')), 0,
+  'replacement worker receives no expired provision');
+select pg_temp.test_reset_authentication();
+select extensions.ok(
+  (select state = 'cleanup_pending' from private.assignment_instances
+   where instance_id = current_setting('delivery.instance')::uuid)
+  and (select status = 'failed' from private.assignment_generation_operations
+       where operation_id = current_setting('delivery.instance_op')::uuid)
+  and exists (select 1 from pgmq.a_provision_instance
+              where message->>'operation_id' = current_setting('delivery.instance_op'))
+  and exists (select 1 from private.assignment_instance_control_operations as control
+              join pgmq.q_cleanup_instance as message
+                on message.message->>'control_operation_id' = control.control_operation_id::text
+              where control.instance_id = current_setting('delivery.instance')::uuid
+                and message.vt <= clock_timestamp() + interval '5 seconds'),
+  'expired reclaim atomically fails provision, archives delivery and queues cleanup');
+rollback to savepoint expired_reclaimed_provision;
+release savepoint expired_reclaimed_provision;
+
 select pg_temp.test_reset_authentication();
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(

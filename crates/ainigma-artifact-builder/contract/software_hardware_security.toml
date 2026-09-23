@@ -1,0 +1,96 @@
+# Worker build contract. Assignment points and submission policy live in PostgreSQL.
+# A new assignment needs a published DB definition, this TOML entry and task files.
+schema_version = 2
+course_definition_key = "software-hardware-security"
+name = "Software and Hardware Security"
+version = "1.0.0"
+
+[[categories]]
+number = 3
+name = "Shellcoding"
+
+[[categories.assignments]]
+id = "shellcoding-lab3-task-1"
+name = "Shellcoding lab 3 task 1"
+backend = "instance"
+stages = [{ id = "answer", flag = { kind = "pure_random" } }]
+[categories.assignments.build]
+directory = "shellcoding_tmp/docker"
+builder = { shell = { entrypoint = "build.sh" } }
+parameters = { TASK = "1", PART = "A" }
+[[categories.assignments.build.output]]
+kind = { instance = "image-id.txt" }
+[[categories.assignments.build.output]]
+key = "overflow"
+kind = { resource = "overflow" }
+name = "overflow"
+
+[[categories.assignments]]
+id = "shellcoding-lab3-task-2"
+name = "Shellcoding lab 3 task 2"
+backend = "instance"
+stages = [{ id = "answer", flag = { kind = "pure_random" } }]
+[categories.assignments.build]
+directory = "shellcoding_tmp/docker"
+builder = { shell = { entrypoint = "build.sh" } }
+parameters = { TASK = "2", PART = "A" }
+[[categories.assignments.build.output]]
+kind = { instance = "image-id.txt" }
+[[categories.assignments.build.output]]
+key = "overflow"
+kind = { resource = "overflow" }
+name = "overflow"
+
+[[categories.assignments]]
+id = "shellcoding-lab3-task-3a"
+name = "Shellcoding lab 3 task 3A"
+backend = "instance"
+stages = [{ id = "answer", flag = { kind = "pure_random" } }]
+[categories.assignments.build]
+directory = "shellcoding_tmp/docker"
+builder = { shell = { entrypoint = "build.sh" } }
+parameters = { TASK = "3", PART = "A" }
+[[categories.assignments.build.output]]
+kind = { instance = "image-id.txt" }
+[[categories.assignments.build.output]]
+key = "overflow"
+kind = { resource = "overflow" }
+name = "overflow"
+
+[[categories.assignments]]
+id = "shellcoding-lab3-task-3b"
+name = "Shellcoding lab 3 task 3B"
+backend = "instance"
+stages = [{ id = "answer", flag = { kind = "pure_random" } }]
+[categories.assignments.build]
+directory = "shellcoding_tmp/docker"
+builder = { shell = { entrypoint = "build.sh" } }
+parameters = { TASK = "3", PART = "B" }
+[[categories.assignments.build.output]]
+kind = { instance = "image-id.txt" }
+[[categories.assignments.build.output]]
+key = "overflow"
+kind = { resource = "overflow" }
+name = "overflow"
+
+[[categories]]
+number = 4
+name = "Reverse engineering"
+
+[[categories.assignments]]
+id = "week4-malware-task-1"
+name = "Malware reverse engineering"
+backend = "artifact"
+stages = [{ id = "answer", flag = { kind = "pure_random" } }]
+[categories.assignments.build]
+directory = "crates/ainigma-artifact-builder/examples/assets"
+builder = { shell = { entrypoint = "build_week4.sh" } }
+[[categories.assignments.build.output]]
+key = "binary"
+kind = { resource = "reversable.bin" }
+name = "reversable.bin"
+[[categories.assignments.build.output]]
+key = "encrypted-output"
+kind = { resource = "encrypted_output.txt" }
+name = "encrypted_output.txt"
+media_type = "text/plain"

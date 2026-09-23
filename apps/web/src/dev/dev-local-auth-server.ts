@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { withFetchTimeout } from "../lib/http/fetch-timeout";
-import { getSupabasePublicConfig } from "../lib/supabase/config";
+import { getSupabaseServerConfig } from "../lib/supabase/config";
 import type { Database } from "@ainigma/supabase-types/public";
 import { isLocalAuthPersona } from "./dev-local-auth";
 import { localAuthPersonaRecords, type LocalAuthPersonaRecord } from "./dev-local-auth.generated";
@@ -12,7 +12,7 @@ export function getLocalAuthPersona(value: string | null): LocalAuthPersonaRecor
 }
 
 export function createLocalSupabaseAdmin() {
-  const { url } = getSupabasePublicConfig();
+  const { url } = getSupabaseServerConfig();
   const secretKey =
     import.meta.env.SUPABASE_SECRET_KEY ?? import.meta.env.SUPABASE_SERVICE_ROLE_KEY;
 

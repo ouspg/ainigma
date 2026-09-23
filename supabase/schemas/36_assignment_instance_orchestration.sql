@@ -314,6 +314,26 @@ begin
     if v_instance.state <> 'provisioning' then
       raise sqlstate 'PT409' using message = 'instance_instance_state_conflict';
     end if;
+    -- A provision has a hard deadline independent of its renewable lease.
+    -- Retire an expired reservation instead of giving a new process a claim
+    -- that can never complete. This also schedules cleanup of a stray sandbox.
+    if v_instance.provisioning_deadline_at <= clock_timestamp()
+      or v_instance.expires_at <= clock_timestamp()
+    then
+      update private.assignment_instances as instance
+      set state = 'cleanup_pending', failure_reason = 'instance_provisioning_deadline_expired'
+      where instance.instance_id = v_instance.instance_id;
+      update private.assignment_generations as generation
+      set slot = null, status = 'failed', failed_at = clock_timestamp(),
+          terminal_reason = 'instance_provisioning_deadline_expired'
+      where generation.generation_id = v_operation.generation_id
+        and generation.status = 'pending';
+      update private.assignment_generation_operations as operation
+      set status = 'failed', failed_at = clock_timestamp(),
+          terminal_reason = 'instance_provisioning_deadline_expired'
+      where operation.operation_id = v_operation.operation_id;
+      return;
+    end if;
     if v_operation.status = 'claimed' and v_operation.worker_host_id = v_worker_host_id
       and v_operation.process_generation = p_process_generation
       and v_operation.lease_expires_at > clock_timestamp()
@@ -509,8 +529,9 @@ begin
   end if;
   if v_operation.status <> 'claimed' or v_operation.lease_expires_at <= clock_timestamp()
     or v_instance.state <> 'provisioning' or v_instance.provision_lease_token <> p_provision_lease_token
-    or v_instance.provisioning_deadline_at <= clock_timestamp() or v_instance.expires_at <= clock_timestamp()
   then raise sqlstate 'PT409' using message = 'assignment_operation_not_claimed'; end if;
+  if v_instance.provisioning_deadline_at <= clock_timestamp() or v_instance.expires_at <= clock_timestamp()
+  then raise sqlstate 'PT409' using message = 'instance_provisioning_deadline_expired'; end if;
   if v_generation.backend <> 'instance' or v_generation.slot <> 'pending' or v_generation.status <> 'pending'
   then raise sqlstate 'PT409' using message = 'assignment_generation_not_pending'; end if;
   if not private.assignment_generation_instance_prerequisites_complete(v_generation.generation_id) then

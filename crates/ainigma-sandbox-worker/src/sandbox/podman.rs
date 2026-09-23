@@ -326,9 +326,10 @@ fn create_arguments(spec: &SandboxSpec, image: &str) -> Result<Vec<String>> {
         memory,
         "--cpus".into(),
         cpus,
+        // RLIMIT_NPROC would count unrelated processes owned by the rootless host UID.
+        // The container cgroup provides the intended per-sandbox task bound.
         "--pids-limit=128".into(),
         "--ulimit=nofile=256:256".into(),
-        "--ulimit=nproc=128:128".into(),
         "--ulimit=core=0:0".into(),
         "--log-driver=k8s-file".into(),
         "--log-opt=max-size=1mb".into(),
@@ -624,6 +625,7 @@ mod tests {
             );
         }
         assert!(!setuid.iter().any(|arg| arg == "--privileged"));
+        assert!(!setuid.iter().any(|arg| arg.starts_with("--ulimit=nproc=")));
     }
 
     #[test]

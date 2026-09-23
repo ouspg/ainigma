@@ -8,7 +8,7 @@ const dependencies = vi.hoisted(() => ({
 
 vi.mock("@supabase/ssr", () => dependencies);
 vi.mock("./config", () => ({
-  getSupabasePublicConfig: () => ({
+  getSupabaseServerConfig: () => ({
     url: "https://supabase.example.test",
     publishableKey: "test-publishable-key",
   }),
@@ -57,6 +57,11 @@ describe("Supabase SSR response state", () => {
     initializeRequestPipeline(context, resolveAppRoute(routes.home.pattern, {}, "GET"));
 
     expect(createServerSupabaseClient(context)).toBe(client);
+    expect(dependencies.createServerClient).toHaveBeenCalledWith(
+      "https://supabase.example.test",
+      "test-publishable-key",
+      expect.any(Object),
+    );
     expect(cookieAdapter.getAll()).toEqual([{ name: "session", value: "old" }]);
 
     cookieAdapter.setAll([{ name: "session", value: "new", options: { httpOnly: true } }], {

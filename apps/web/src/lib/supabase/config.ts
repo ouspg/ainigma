@@ -14,3 +14,11 @@ export function getSupabasePublicConfig(): SupabasePublicConfig {
 
   return { url, publishableKey };
 }
+
+// Server requests stay on the host's local gateway when PUBLIC_SUPABASE_URL
+// points through an SSH tunnel that exists only in the developer's browser.
+export function getSupabaseServerConfig(): SupabasePublicConfig {
+  const publicConfig = getSupabasePublicConfig();
+  const internalUrl = import.meta.env.SUPABASE_INTERNAL_URL;
+  return { ...publicConfig, url: internalUrl || publicConfig.url };
+}

@@ -487,7 +487,7 @@ struct JobState {
 /// Read the repository job fields that the tests assert.
 async fn job_state(database: &PgPool, course_id: Uuid, profile_id: Uuid) -> JobState {
     let row = sqlx::query(
-        "select state, last_error, attempt_count,
+        "select state::text as state, last_error, attempt_count,
                 extract(epoch from ((select vt from pgmq.q_course_repositories where msg_id = work_message_id) - clock_timestamp()))::bigint as next_attempt_in,
                 external_repository_id
          from private.course_repository_provisioning

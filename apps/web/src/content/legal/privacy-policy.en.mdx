@@ -4,6 +4,8 @@ Last updated: 31 August 2026
 
 This notice supplements the University of Oulu's [general data privacy information](https://www.oulu.fi/en/data-privacy) by describing how the University's learning-related purposes for processing apply within Ainigma, including what personal data Ainigma directly processes, why it is needed, and where it is stored. It is limited to the Ainigma learning environment. The University's general information and any applicable University-specific notices continue to apply to processing outside Ainigma.
 
+The applicable lawful bases for this learning-related processing are those described in the University's [data privacy notice for students](https://www.oulu.fi/en/data-privacy/data-privacy-notice-processing-students-personal-data-university-oulu) and other applicable University policies.
+
 ## Data controller and contacts
 
 The data controller is the University of Oulu:
@@ -28,7 +30,7 @@ When you use Ainigma, technical request and security logs are generated to opera
 
 For the current setup, you need a standard GitHub account to sign in to Ainigma. Access to the University of Oulu's protected GitHub resources also requires the University's sign-in. Ainigma checks course access separately before enabling interactive features.
 
-To support sign-in and account identification, Ainigma may process account details received from GitHub. These may include your GitHub username and a verified email address when GitHub provides it. Ainigma also maintains an internal account identifier. Ainigma does not receive your GitHub password.
+To support sign-in and account identification, Ainigma receives and stores your GitHub account identity, including your GitHub user identifier and username. It may also store a verified email address when GitHub provides it. Ainigma maintains an internal account identifier and does not receive your GitHub password.
 For more, see [Supabase's GitHub provider](https://supabase.com/docs/guides/auth/social-login/auth-github).
 
 GitHub account use follows the University of Oulu's applicable policies. GitHub's [terms](https://github.com/customer-terms) and [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) also apply to GitHub's processing.
@@ -67,19 +69,15 @@ If an approved course enables external GitHub access or repository provisioning,
 | CSC cPouta                               | The Ainigma application, accounts, course access data, course progress, database, and service logs                                   |
 | CSC Allas                                | Files and backups used by the deployment                                                                                             |
 | University of Oulu's GitHub organization | GitHub sign-in and any GitHub-side organization or repository activity (most of the learners work that is not automatically graded). |
-| Your browser                             | Necessary sign-in cookies, an appearance preference cookie, and local activity state                                                 |
+| Your browser                             | Supabase Auth cookies and an appearance preference cookie                                                                            |
 
 CSC's applicable [privacy information](https://csc.fi/en/security-privacy-data-policy-and-open-source-policy/privacy/) and service terms apply to its services.
 
-## Cookies and local browser storage
+## Cookies and activity progress
 
-Ainigma does not read or set advertising, analytics, or tracking cookies. It uses only technically necessary cookies: Supabase Auth session cookies that maintain a signed-in session and enforce course access, and one appearance preference cookie that records the selected theme and color mode so the page can link the matching theme stylesheet. That cookie is written by the page in your browser, carries no identifier, and is read only to render the theme.
+Ainigma does not read or set advertising, analytics, or tracking cookies. Supabase Auth cookies maintain a signed-in session and enforce course access. The page also writes one appearance preference cookie containing the selected theme and color mode for up to one year. It contains no account identifier and is read to render the selected theme.
 
-Separately, the browser may store the following in `localStorage`:
-
-- activity progress associated with a course page and activity identifier.
-
-Local browser data is not sent to Ainigma merely because it is stored. Activity progress is sent only when a feature explicitly makes a request to the service.
+Activity progress is stored by Ainigma and loaded or updated through authenticated requests.
 
 ## Recipients and transfers
 
@@ -90,7 +88,7 @@ Processing by GitHub and CSC is governed by the applicable service terms and dat
 ## Retention
 
 Ainigma retains account, profile, course-access, learning progress, and any other membership-related data only up to 31.12.2026 during its Alpha phase.
-Then, all the data will be deleted.
+At the end of the Alpha phase, this data will be deleted manually. The planned deletion date is 31.12.2026.
 
 ## Your rights
 

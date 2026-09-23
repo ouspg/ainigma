@@ -1,5 +1,6 @@
 ---
 import BaseLayout from "../../layouts/BaseLayout.astro";
+import SiteFooter from "./SiteFooter.astro";
 import PageFrame from "../shell/PageFrame.astro";
 import type { Locale } from "../../lib/i18n";
 import type { LearningShellContext } from "../../lib/learning/catalog";
@@ -27,4 +28,9 @@ const { workspace } = frame;
   >
     <slot />
   </PageFrame>
+  <div class="learning-footer-band">
+    <div class="public-footer-frame">
+      <SiteFooter {locale} />
+    </div>
+  </div>
 </BaseLayout>

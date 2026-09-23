@@ -75,8 +75,18 @@ export const COURSE_DEFINITIONS = [
             "estimatedMinutes": 10
           }
         ],
-        "pages": [],
+        "pages": [
+          {
+            "slug": "grading",
+            "title": "Grading"
+          }
+        ],
         "navigation": [
+          {
+            "kind": "page",
+            "slug": "grading",
+            "title": "Grading"
+          },
           {
             "kind": "assignment",
             "slug": "task-1-buffer-overflows",

@@ -392,6 +392,11 @@ a {
   margin-block-start: auto;
 }
 
+.learning-footer-band {
+  width: 100%;
+  background: var(--color-background-surface);
+}
+
 .public-footer-frame {
   --ainigma-public-max: 72rem;
   width: min(100%, var(--ainigma-public-max));

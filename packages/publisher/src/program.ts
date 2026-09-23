@@ -6,6 +6,7 @@ import { defineProgram } from "@optique/core/program";
 import packageMetadata from "../package.json" with { type: "json" };
 import { checkCommandParser } from "./commands/check.ts";
 import { bootstrapAssignmentCommandParser } from "./commands/bootstrap-assignment.ts";
+import { publishAssignmentsCommandParser } from "./commands/publish-assignments.ts";
 import { dependencyCheckCommandParser, dependencyUpdateCommandParser } from "./commands/deps.ts";
 import { offeringCreateCommandParser } from "./commands/offering.ts";
 import { staticCommands } from "./domain/command.ts";
@@ -25,6 +26,9 @@ const courseParser = command(
     }),
     command("publish-bootstrap-assignment", bootstrapAssignmentCommandParser, {
       brief: message`Publish one temporary remote-instance assignment for hard-coded remote workers.`,
+    }),
+    command("publish-assignments", publishAssignmentsCommandParser, {
+      brief: message`Publish a validated TOML assignment release to one offering.`,
     }),
   ),
   { brief: message`Validate, build, diff, and test course releases.` },

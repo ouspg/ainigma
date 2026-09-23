@@ -102,7 +102,7 @@ export function bootstrapAssignmentParameters(
   ];
 }
 
-function describeFailure(error: {
+export function assignmentPublicationFailure(error: {
   readonly code?: string | undefined;
   readonly message: string;
 }): BootstrapAssignmentFailure {
@@ -147,6 +147,9 @@ function describeFailure(error: {
         "assignment_subpart_metadata_mismatch",
         "assignment_subpart_set_mismatch",
         "assignment_publication_conflict",
+        "release_assignment_set_mismatch",
+        "release_assignment_mapping_conflict",
+        "assignment_version_published",
       ].includes(error.message)) ||
     error.message === "course_definition_release_metadata_mismatch"
   ) {
@@ -194,7 +197,7 @@ export function postgresBootstrapAssignmentDatabase(
       }
       return ok(row.data);
     } catch (error: unknown) {
-      return err(describeFailure(postgresFailure(error)));
+      return err(assignmentPublicationFailure(postgresFailure(error)));
     } finally {
       await client.end().catch(() => undefined);
     }

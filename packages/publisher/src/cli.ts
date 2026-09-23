@@ -4,6 +4,10 @@ import { fileURLToPath } from "node:url";
 import { runDependencyCommand } from "./deps/command.ts";
 import { runBootstrapAssignmentCommand } from "./course/command.ts";
 import type { BootstrapAssignmentDatabase } from "./course/bootstrap-assignment.ts";
+import {
+  runPublishAssignmentsCommand,
+  type PublishAssignmentsDatabase,
+} from "./course/publish-assignments.ts";
 import { processExecutor } from "./deps/process.ts";
 import type { AinigmaCommand } from "./domain/command.ts";
 import {
@@ -37,10 +41,15 @@ export type CliRuntime = {
   readonly database?: OfferingDatabase;
   /** Injected temporary assignment-publication boundary; resolved from the environment when absent. */
   readonly assignmentDatabase?: BootstrapAssignmentDatabase;
+  /** Injected TOML assignment-release publication boundary. */
+  readonly publishAssignmentsDatabase?: PublishAssignmentsDatabase;
 };
-type Runtime = Required<Omit<CliRuntime, "database" | "assignmentDatabase">> & {
+type Runtime = Required<
+  Omit<CliRuntime, "database" | "assignmentDatabase" | "publishAssignmentsDatabase">
+> & {
   readonly database: OfferingDatabase | undefined;
   readonly assignmentDatabase: BootstrapAssignmentDatabase | undefined;
+  readonly publishAssignmentsDatabase: PublishAssignmentsDatabase | undefined;
 };
 
 const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -97,6 +106,7 @@ function runtimeFor(command: AinigmaCommand, runtime: CliRuntime | undefined, io
       confirmMajorUpdate: runtime.confirmMajorUpdate ?? confirmMajorUpdate,
       database: runtime.database,
       assignmentDatabase: runtime.assignmentDatabase,
+      publishAssignmentsDatabase: runtime.publishAssignmentsDatabase,
     };
   }
   const level =
@@ -115,6 +125,7 @@ function runtimeFor(command: AinigmaCommand, runtime: CliRuntime | undefined, io
     confirmMajorUpdate,
     database: undefined,
     assignmentDatabase: undefined,
+    publishAssignmentsDatabase: undefined,
   };
 }
 
@@ -152,6 +163,13 @@ async function execute(
       io,
       environment: process.env,
       database: runtime.assignmentDatabase,
+    });
+  }
+  if (command.kind === "course.publish-assignments") {
+    return runPublishAssignmentsCommand(command, {
+      io,
+      environment: process.env,
+      database: runtime.publishAssignmentsDatabase,
     });
   }
   switch (command.kind) {

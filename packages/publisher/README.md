@@ -20,6 +20,15 @@ assignment key. Generated artifact, generation, instance, offering, and learner
 IDs still come from the normal database state machine; the command does not
 manufacture completed state.
 
+`course publish-assignments` is the TOML-driven path for the local artifact
+builder. It reads the same schema-version-2 contract as the worker, registers
+the generated-verifier subparts and exact points, and atomically publishes all
+assignments into one offering. The bundled contract has four Week 3 instance
+assignments and the Week 4 download assignment. A new assignment needs a TOML
+entry and its build assets, not a publisher code branch. Currently, only
+`pure_random` generated flags can be published as scored stages. Static and
+unscored read-only assignments may omit stages.
+
 ## Offering database authentication
 
 Offering creation uses a direct PostgreSQL connection because its private RPC is
@@ -135,6 +144,37 @@ The GitHub adapter fixes the identity issuer to the exact value
 identities. It is deliberately not a CLI option. Identifier lookup uses exact
 issuer equality, so aliases such as `github` or `https://github.com` are not
 equivalent.
+
+Publish the bundled Week 3 and Week 4 assignment definitions after the offering
+exists and its matching source bundle is deployed to the worker:
+
+```sh
+vp -C packages/publisher run ainigma course publish-assignments \
+  --contract crates/ainigma-artifact-builder/contract/software_hardware_security.toml \
+  --offering autumn-2026 \
+  --source-commit 0123456789abcdef0123456789abcdef01234567 \
+  --source-digest 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+  --source-ref artifact://software-hardware-security/source.tar.zst
+```
+
+Use the actual immutable commit, source-bundle digest and reference; this
+command records provenance but does not package or upload the source. The
+running builder must load the matching TOML and assets. The TOML content digest
+does not hash task files, so change an assignment's `version` when its entrypoint
+or assets change. For later releases, pass the previous
+`course_definition_release_id` as `--expected-release`; an identical retry is
+safe. `--deadline` optionally initializes new assignment groups' deadlines.
+Existing group deadlines are staff-managed and are not overwritten by a retry.
+
+Worker-host registration and assignment support remain separate operator
+steps. Both the artifact-builder and instance worker must advertise the
+`isolation.profile=setuid-exercise` label for Week 3 Task 3B, and the sandbox
+host must actually use the matching isolation profile. The publisher does not
+register hosts, provision instances, or enable ingress. The local artifact-builder
+prototype is still excluded from the root Cargo workspace, so publication alone
+does not make the build/instance flow runnable yet. The Week 4 course
+instructions are unchanged; this command publishes its database assignment,
+but those instructions do not yet include a web workspace or download buttons.
 
 Publish a temporary remote-instance assignment whose source bundle is already available to
 the remote artifact builder:

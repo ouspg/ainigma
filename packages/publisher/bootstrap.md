@@ -38,7 +38,7 @@ Nesting under `course` would be wrong: `ainigma course check/build/publish` oper
 | `auth-user:`    | `auth_user_links.auth_user_id`                  | exact, no lookup                                  |
 | `profile:`      | `profiles.id`                                   | exact, no lookup                                  |
 
-On whether to use `--kind`/`--value` instead (mirroring `offering-ops allowlist add`): I'd go with the prefix. The five kinds have genuinely different domains — uuid vs numeric vs login vs email — so a single `--value` typed as `string` throws away the validation precision the repo is otherwise careful about, and it splits the identity across two options that can disagree. The prefix gives one validated value object, keeps the scheme visible at the call site, and maps 1:1 onto the resolver's `(kind, value)` pair.
+On whether to use `--kind`/`--value` instead (mirroring `course-admin allowlist add`): I'd go with the prefix. The five kinds have genuinely different domains — uuid vs numeric vs login vs email — so a single `--value` typed as `string` throws away the validation precision the repo is otherwise careful about, and it splits the identity across two options that can disagree. The prefix gives one validated value object, keeps the scheme visible at the call site, and maps 1:1 onto the resolver's `(kind, value)` pair.
 
 **Two caveats that shape the UX, both real:**
 
@@ -75,7 +75,7 @@ ainigma offering create \
 
 **Why `--definition` takes a directory.** `courses/<slug>/index.mdx` frontmatter already carries `courseDefinitionKey` and `code` (`courses/software-hardware-security/index.mdx` has `code: IC00AJ74`), and `apps/web/scripts/build-course-manifest.ts` already validates them at build time. Reading them keeps the definition directory as the single source, so `--code` becomes an override rather than a value the operator must retype. Accept a bare key too, for definitions admitted without a local directory (the `test-course-a`-style fixtures).
 
-**Why `--enrollment-mode` defaults to `closed`, not `approval_required`.** I checked, and `closed` is genuinely fail-closed: `request_course_access` raises `PT403 course_enrollment_closed` _before_ inserting any request. So `published` + `closed` makes the offering discoverable (and `list_available_courses` does return `enrollment_mode`, so the web app can render it accurately) while admitting nobody until an operator deliberately opens it via `ainigma-offering mode set`. That avoids the trap I flagged earlier: a `draft` offering is invisible to `list_available_courses` and returns `PT404 course_not_found` from `request_course_access`, which reads like a bug rather than a policy.
+**Why `--enrollment-mode` defaults to `closed`, not `approval_required`.** I checked, and `closed` is genuinely fail-closed: `request_course_access` raises `PT403 course_enrollment_closed` _before_ inserting any request. So `published` + `closed` makes the offering discoverable (and `list_available_courses` does return `enrollment_mode`, so the web app can render it accurately) while admitting nobody until an operator deliberately opens it via `ainigma-course-admin mode set`. That avoids the trap I flagged earlier: a `draft` offering is invisible to `list_available_courses` and returns `PT404 course_not_found` from `request_course_access`, which reads like a bug rather than a policy.
 
 **Why `--release` defaults to `latest`.** Release-backed is the intended steady state; `provision_live_course_offering`'s NULL-release mode is documented as temporary and cannot carry assignments, so it should be opt-in. Note `--release latest` selects the newest release by `created_at desc, id desc` — the same rule `staging_pub/init.sql` already hand-rolls.
 
@@ -97,8 +97,8 @@ ainigma offering create \
   --definition courses/test-course-a \
   --owner auth-user:50000000-0000-0000-0000-000000000001
 
-ainigma-offering allowlist add --offering test-course-a-live --kind email --value learner@example.test
-ainigma-offering mode set --offering test-course-a-live --mode allowlist_auto
+ainigma-course-admin allowlist add --offering test-course-a-live --kind email --value learner@example.test
+ainigma-course-admin mode set --offering test-course-a-live --mode allowlist_auto
 ```
 
 `--dry-run` earns its place because the dominant failure is "owner has never signed in", and that's discoverable without writing anything.
@@ -133,7 +133,7 @@ This is the part that constrains the CLI, so it should be decided before writing
 
 The publisher uses `pg` with a dedicated `AINIGMA_DATABASE_URL`. Its generated login inherits `ainigma_publisher` and cannot `SET ROLE`; the CLI never accepts the generic `DATABASE_URL`. For staging, Pulumi generates the login and a loopback URL used through the reviewed SSH tunnel.
 
-Worth stating explicitly, because it will look like an inconsistency later: **this is deliberately a different trust plane from `offering-ops`.** `offering-ops` speaks PostgREST with a user JWT; the publisher speaks SQL with a restricted publisher capability login. The birth functions aren't exposed over PostgREST and shouldn't be. Don't unify them.
+Worth stating explicitly, because it will look like an inconsistency later: **this is deliberately a different trust plane from `course-admin`.** `course-admin` speaks PostgREST with a user JWT; the publisher speaks SQL with a restricted publisher capability login. The birth functions aren't exposed over PostgREST and shouldn't be. Don't unify them.
 
 ## 7. Sequencing, and two things to verify
 
@@ -141,7 +141,11 @@ Worth stating explicitly, because it will look like an inconsistency later: **th
 
 **Verify before implementing:**
 
-- **The issuer value for GitHub.** `sync_auth_identity` sets `issuer` from `identity_data->>'iss'` falling back to `provider`, so it could be `github` or `https://github.com` depending on the payload. I did not confirm which is actually stored. The resolver needs to match on the real value — either normalize, or accept any issuer and fail closed on ambiguity. Check `select issuer, kind, count(*) from private.profile_identifiers group by 1,2` on a database with real GitHub sign-ins.
+- **The issuer value for GitHub.** Supabase Auth stores `https://api.github.com`
+  in the GitHub identity payload. `configure_github_course_definition` fixes the
+  course-definition issuer to that exact value; it is internal adapter policy,
+  not publisher input. Identifier lookup deliberately uses exact issuer
+  equality.
 - **Whether GitHub numeric ids fit your assumptions.** `normalized_value` is text, so store and compare as text; validate `^[0-9]{1,20}$` in the CLI rather than parsing to a number.
 
 **Out of scope but adjacent:** `offering show`, `offering owner transfer`, `offering release advance` (wrapping `advance_open_course_offerings_to_release`), and instructor provisioning. Instructor provisioning is the one that actually hurts — today there's no public RPC for it at all — but it's a member-management command, not bootstrap.

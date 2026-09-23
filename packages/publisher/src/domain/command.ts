@@ -2,6 +2,7 @@ import type { CheckCommand } from "./check-command.ts";
 import type { BootstrapAssignmentCommand } from "./bootstrap-assignment.ts";
 import type { DependencyCommand } from "./dependency-update.ts";
 import type { OfferingCreateCommand } from "./offering-create.ts";
+import type { PublishAssignmentsCommand } from "./publish-assignments.ts";
 
 export const staticCommands = {
   courseBuild: { kind: "course.build" },
@@ -18,4 +19,5 @@ export type AinigmaCommand =
   | CheckCommand
   | DependencyCommand
   | OfferingCreateCommand
+  | PublishAssignmentsCommand
   | StaticCommand;

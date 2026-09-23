@@ -214,12 +214,7 @@ const labels = copy.status;
           />
         ) : null}
 
-        <VStack as="section" aria-labelledby="about-course-heading" gap={4}>
-          <Heading id="about-course-heading" level={2}>
-            {copy.about}
-          </Heading>
-          <article class="course-prose"><slot /></article>
-        </VStack>
+        <article class="course-prose"><slot /></article>
       </VStack>
     </LayoutContent>
   </Layout>

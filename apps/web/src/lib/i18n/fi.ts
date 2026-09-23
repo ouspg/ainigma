@@ -188,7 +188,6 @@ export const fi = {
     reading: "lukumateriaali",
     readings: "lukumateriaalia",
     comingSoon: "Tulossa",
-    about: "Tietoa kurssista",
     repository: {
       eyebrow: "Kurssityötila",
       title: "Repositoriosi",

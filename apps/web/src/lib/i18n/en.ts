@@ -186,7 +186,6 @@ export const en = {
     reading: "reading",
     readings: "readings",
     comingSoon: "Coming soon",
-    about: "About this course",
     repository: {
       eyebrow: "Course workspace",
       title: "Your repository",

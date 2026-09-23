@@ -2,7 +2,7 @@
 
 ## Core Principles
 
-Build secure-by-design systems that are clear, durable, and easy to maintain. Use KISS as the driving principle: choose the simplest design that fully satisfies the correctness, security, and operational requirements.
+Build secure-by-design systems that are clear, durable, and easy to maintain. Use KISS and Occam's razor as the driving principle: choose the simplest design that fully satisfies the correctness, security, and operational requirements.
 
 - Prefer simple, explicit code over cleverness. Remove duplication when it clarifies ownership, but do not introduce abstractions without a concrete benefit.
 - Make invalid states impossible to represent where practical. Use precise types, enums, validated constructors, and exhaustive handling instead of loosely related flags, strings, or optional fields.
@@ -58,6 +58,14 @@ release. Add a tool name to select part of the graph. For example, run
 <!--VITE PLUS END-->
 
 Vite Plus applies to every TypeScript and JavaScript workspace, including `infra/pulumi`. Run Pulumi's package-specific and integration tests through `vp run`; do not migrate their existing runner solely for toolchain uniformity.
+
+## Rust
+
+Reproducible Rust builds, checks and deployments run through the flake with crane. One dependency derivation per system is shared by every crate and keyed only by the manifests, `Cargo.lock` and the toolchain, so crate source edits never rebuild the dependency graph.
+
+- Use `nix develop` (or direnv) for the local edit loop. It points `CARGO_TARGET_DIR` outside the repository and never redirect it back into the checkout. Whenever you run code, run it with `nix develop`
+- In the final release, `nix build .#packages.<system>.<worker>` and `nix build .#checks.<system>.{clippy,fmt,rust-toolchain}` are the supported commands. Do not add a second Rust build path, such as `rustPlatform.buildRustPackage`.
+- The Rust toolchain follows the `nixpkgs-unstable` input; deployment and runtime packages stay on the pinned stable channel. `rust-toolchain.toml` mirrors that toolchain, and the `rust-toolchain` check fails when the two drift apart.
 
 ## Local server for Astro
 

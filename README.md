@@ -7,7 +7,7 @@ It may or may not be completed. Heavily work-in-progress.
 
 - `apps/web`: Astro frontend. Astro renders the mostly static site and MDX course material, while
   dynamic behavior is isolated to small interactive islands.
-- `crates/ainigma`: Rust workers for task generation and grading.
+- `crates/ainigma`: dormant assignment generation/grading prototype, currently outside the active Rust workspace.
 - `courses`: course source code, authored content, and MDX presentation.
 - `supabase`: backend database, authentication, authorization, configuration, and tests.
 - `infra/pulumi`: CSC cPouta infrastructure.
@@ -27,21 +27,32 @@ as validation, publishing, course setup, and operational maintenance.
 The intended design is for course MDX to register reusable Astro interactive islands against
 versioned workers. A worker would declare its capabilities and state/evaluation contract. An island
 would declare the worker kind and version it supports, along with the required capabilities and a stable
-`taskId` (the task's build-time configuration). The compiler would resolve these declarations and
+`assignmentKey` (the assignment's build-time configuration). The compiler would resolve these declarations and
 reject incompatible courses before deployment.
 
-| Contract item | Build-time requirement |
-| --- | --- |
-| Worker kind and version | A registered island supports that exact contract |
-| Capabilities | Required capabilities are a subset of the worker's capabilities |
-| `taskId` | The task exists in the immutable course manifest |
-| State and evaluation | The island uses the worker's declared interfaces |
+| Contract item           | Build-time requirement                                          |
+| ----------------------- | --------------------------------------------------------------- |
+| Worker kind and version | A registered island supports that exact contract                |
+| Capabilities            | Required capabilities are a subset of the worker's capabilities |
+| `assignmentKey`         | The assignment exists in the immutable course manifest          |
+| State and evaluation    | The island uses the worker's declared interfaces                |
 
-For example, a reverse-engineering task would register an `ArtifactGenerator` island with an
-`artifact-generator` worker and a task-specific `taskId`. Each learner-started worker build would
+For example, a reverse-engineering assignment would register an `ArtifactGenerator` island with an
+`artifact-generator` worker and an assignment-specific `assignmentKey`. Each learner-started worker build would
 produce a fresh artifact and inject a new flag bound to that authenticated learner. The worker would
 then evaluate submissions against that run-scoped state. The flag would never be a shared course
 constant.
+
+## Primary dependencies
+
+A lot of thought went into choosing project dependencies that are both suitable for the job and likely to remain viable over time.
+
+Could the business models of the companies maintaining these tools eventually limit their use? For now, these companies have substantial resources and rely heavily on their own ecosystems, which makes the tools seem reasonably stable:
+
+- Astro - bought by Cloudflare in [January 2026](https://www.cloudflare.com/press/press-releases/2026/cloudflare-acquires-astro-to-accelerate-the-future-of-high-performance-web-development/)
+- Vite+ toolchain - originally developed by VoidZero, later aquired by Cloudflare in [June 2026](https://www.cloudflare.net/news/news-details/2026/Cloudflare-Acquires-VoidZero-to-Build-the-Future-of-the-AI-Native-Web/default.aspx)
+- [Nimbus for docs](https://nimbus-docs.com/) used and developed by Cloudflare
+- React, Astryx and Stylex by Meta for interactive parts of the web and allowing wide access to existing components with 100% accessebility and easy customisation.
 
 ## Agent skills
 

@@ -56,6 +56,7 @@ export const accessRequestSchema = z.object({
   request_id: z.string().uuid(),
   offering_key: z.string().min(1),
   display_name: z.string(),
+  external_user_id: z.string().nullable(),
   external_user_handle: z.string().nullable(),
   verified_email: z.string().nullable(),
   reason: z.string().nullable(),

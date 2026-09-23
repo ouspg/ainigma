@@ -453,6 +453,7 @@ export type Database = {
             | "failed"
             | "revoked"
           external_user_handle: string
+          external_user_id: string
           offering_key: string
           reason: string
           request_id: string

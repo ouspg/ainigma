@@ -91,6 +91,9 @@ select extensions.ok(current_setting('delivery.build_op') <> '', 'compatible bui
 select extensions.ok((select source_ref is not null and image_ref is null
   from private.get_assignment_work_input(current_setting('delivery.build_op')::uuid, current_setting('delivery.build_token')::uuid)),
   'builder loads compiler source from the pinned release');
+select extensions.is((select course_definition_key
+  from private.get_assignment_work_input(current_setting('delivery.build_op')::uuid, current_setting('delivery.build_token')::uuid)),
+  'test-course-a', 'leased builder input identifies the authored course definition');
 select extensions.throws_ok($$select private.register_assignment_generation_output(
   current_setting('delivery.build_op')::uuid, current_setting('delivery.build_token')::uuid,
   'Invalid-Key', 'instruction_data', null, null, null, null, null, '{}'::jsonb)$$,

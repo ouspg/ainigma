@@ -3,7 +3,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(86);
+select extensions.plan(87);
 
 select extensions.has_table('private', 'course_access_requests', 'access request table exists');
 select extensions.has_table('private', 'course_roster_allowlist', 'roster allowlist table exists');
@@ -316,6 +316,16 @@ select extensions.throws_ok(
 
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
 
+select extensions.is(
+  (select external_user_id
+   from public.list_course_access_requests(
+     'access-gate-course-access-gate-course-test',
+     'pending',
+     null
+   )),
+  '97000001',
+  'the staff request listing returns the requester external user ID'
+);
 select extensions.is(
   (select count(*)::bigint
    from public.list_course_access_requests(

@@ -5,8 +5,10 @@
 // database/container/volume it created. The development database and its
 // object volume are never written.
 import assert from "node:assert/strict";
-import { createHash, createHmac, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const databaseContainer = process.env.SUPABASE_DB_CONTAINER || "supabase_db_supabase";
@@ -17,16 +19,19 @@ const database = `ainigma_assignment_storage_${suffix}`;
 const storageContainer = `ainigma-storage-test-${suffix}`;
 const storageVolume = `ainigma_storage_test_${suffix}`;
 const uploaderRole = "ainigma_artifact_storage_uploader";
+const e2eLogin = `ainigma_week4_${suffix}`;
 let databaseCreated = false;
 let containerCreated = false;
 let volumeCreated = false;
 let uploaderRoleExisted = false;
+let e2eLoginCreated = false;
 
-function run(command, args, input = "") {
+function run(command, args, input = "", options = {}) {
   const result = spawnSync(command, args, {
     input,
     encoding: "utf8",
     maxBuffer: 128 * 1024 * 1024,
+    ...options,
   });
   if (result.status !== 0) {
     throw new Error(result.stderr || result.stdout || `${command} failed`);
@@ -80,6 +85,28 @@ function signJwt(secret, claims) {
   const payload = base64url(JSON.stringify(claims));
   const signature = createHmac("sha256", secret).update(`${header}.${payload}`).digest("base64url");
   return `${header}.${payload}.${signature}`;
+}
+
+function learnerSql(authUserId, query) {
+  assert.match(authUserId, /^[0-9a-f-]{36}$/i, "learner Auth ID must be a UUID");
+  return `begin;
+    set local role authenticated;
+    set local request.jwt.claim.sub = '${authUserId}';
+    set local request.jwt.claims = '{"sub":"${authUserId}","role":"authenticated"}';
+    ${query}
+    commit;`;
+}
+
+function solveWeek4(binary, ciphertext) {
+  for (let offset = 0; offset + 32 <= binary.length; offset += 1) {
+    const candidate = binary.subarray(offset, offset + 32).toString("ascii");
+    if (!/^[0-9a-f]{32}$/i.test(candidate)) continue;
+    const key = Buffer.from([...candidate].reverse().join(""), "hex");
+    const answer = Buffer.from(ciphertext, "binary").map((byte, index) => byte ^ key[index % key.length]);
+    const flag = answer.toString("utf8");
+    if (/^flag\{[0-9a-f]{32}\}$/.test(flag)) return flag;
+  }
+  throw new Error("could not recover the generated flag from the downloaded ELF and ciphertext");
 }
 
 function decodeClaims(token) {
@@ -473,6 +500,165 @@ try {
   );
   assert(!response.ok, "learner must not upload objects");
   console.log("PASS: disposable Storage API upload/download authorization");
+
+  const e2ePassword = randomBytes(24).toString("hex");
+  psql(`create role ${e2eLogin} login password '${e2ePassword}';
+    grant ainigma_artifact_builder to ${e2eLogin};
+    grant connect on database ${database} to ${e2eLogin};`, "postgres", "supabase_admin");
+  e2eLoginCreated = true;
+  const fixture = testFixture("./fixtures/week4_artifact_builder_e2e.sql").replaceAll(
+    "ainigma_week4_e2e",
+    e2eLogin,
+  );
+  const fixtureOutput = psql(fixture).trim().split(/\r?\n/).at(-1);
+  const week4 = JSON.parse(fixtureOutput);
+  assert.match(week4.assignment_id, /^[0-9a-f-]{36}$/i);
+  assert.match(week4.generation_id, /^[0-9a-f-]{36}$/i);
+  assert.equal(
+    psql(`select count(*) from private.assignment_generation_operations
+      where generation_id='${week4.generation_id}' and operation_kind='build_assignment_artifact'
+        and status='queued';`).trim(),
+    "1",
+    "Week 4 fixture must enqueue exactly one artifact build",
+  );
+  assert.equal(
+    psql(
+      learnerSql(
+        week4.owner_auth_id,
+        `select workspace_state::text
+        from public.get_my_assignment_workspace_status('${week4.assignment_id}'::uuid);`,
+      ),
+    ).trim(),
+    "building",
+    "authenticated learner RPC must show the queued artifact generation",
+  );
+  console.log("PASS: Week 4 assignment fixture publishes and queues one artifact build");
+
+  if (process.platform !== "linux" || process.arch !== "x64") {
+    console.log(
+      `SKIP: native malware artifact E2E requires an x86_64 Linux host; current host is ${process.platform}/${process.arch}`,
+    );
+  } else {
+    const databasePortMapping = docker(["port", databaseContainer, "5432/tcp"]).trim();
+    const databasePort = databasePortMapping.match(/:(\d+)$/)?.[1];
+    assert(databasePort, `cannot determine host port for ${databaseContainer}: ${databasePortMapping}`);
+    const workerDatabaseUrl = new URL(sourceDatabaseUrl);
+    workerDatabaseUrl.hostname = "127.0.0.1";
+    workerDatabaseUrl.port = databasePort;
+    workerDatabaseUrl.username = e2eLogin;
+    workerDatabaseUrl.password = e2ePassword;
+    workerDatabaseUrl.pathname = `/${database}`;
+
+    const tokenIssuedAt = Math.floor(Date.now() / 1000);
+    const workerToken = signJwt(jwtSecret, {
+      iss: baseClaims.iss || "supabase",
+      aud: "authenticated",
+      sub: randomUUID(),
+      role: uploaderRole,
+      worker_login: e2eLogin,
+      iat: tokenIssuedAt,
+      exp: tokenIssuedAt + 3600,
+    });
+    const workdir = mkdtempSync(join(tmpdir(), "ainigma-week4-artifact-e2e-"));
+    try {
+      const workerResult = run(
+        "nix",
+        ["develop", "-c", "cargo", "run", "-p", "ainigma-artifact-builder", "--example", "software_hardware_security"],
+        "",
+        {
+          cwd: new URL("../../", import.meta.url).pathname,
+          timeout: 60 * 60 * 1000,
+          env: {
+            ...process.env,
+            AINIGMA_ARTIFACT_BUILDER_ONCE: "1",
+            DATABASE_URL: workerDatabaseUrl.toString(),
+            PEPPER_KEY_ID: week4.pepper_id,
+            FLAG_SALT: randomBytes(32).toString("hex"),
+            WORKDIR: workdir,
+            SUPABASE_URL: origin,
+            SUPABASE_PUBLISHABLE_KEY: apiKey,
+            AINIGMA_ARTIFACT_STORAGE_TOKEN: workerToken,
+          },
+        },
+      );
+      assert.equal(workerResult.status, 0, `artifact worker failed:\n${workerResult.stderr}\n${workerResult.stdout}`);
+
+      const assignmentId = week4.assignment_id;
+      const authId = week4.owner_auth_id;
+      const week4LearnerToken = signJwt(jwtSecret, {
+        iss: baseClaims.iss || "supabase",
+        aud: "authenticated",
+        sub: authId,
+        role: "authenticated",
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 600,
+      });
+      const outputs = JSON.parse(
+        psql(
+          learnerSql(
+            authId,
+            `select coalesce(json_agg(json_build_object(
+              'generation_id', output.generation_id,
+              'output_id', output.output_id,
+              'output_key', output.output_key,
+              'download_name', output.download_name,
+              'object_ref', download.object_ref,
+              'object_digest', download.object_digest,
+              'size_bytes', download.size_bytes
+            ) order by output.output_key), '[]'::json)::text
+            from public.get_my_assignment_outputs('${assignmentId}'::uuid) as output
+            cross join lateral public.get_my_assignment_download(
+              '${assignmentId}'::uuid, output.output_id
+            ) as download
+            where output.output_kind = 'download';`,
+          ),
+        ),
+      );
+      assert.deepEqual(outputs.map((output) => output.download_name).sort(), [
+        "encrypted_output.txt",
+        "reversable.bin",
+      ]);
+      assert.deepEqual(outputs.map((output) => output.output_key).sort(), [
+        "binary",
+        "encrypted-output",
+      ]);
+
+      const downloaded = new Map();
+      for (const output of outputs) {
+        const downloadResponse = await fetch(
+          `${origin}/object/assignment-downloads/${output.object_ref}`,
+          { headers: authHeaders(apiKey, week4LearnerToken) },
+        );
+        assert(downloadResponse.ok, `learner download failed for ${output.download_name}: ${downloadResponse.status}`);
+        const contents = Buffer.from(await downloadResponse.arrayBuffer());
+        assert.equal(createHash("sha256").update(contents).digest("hex"), output.object_digest);
+        assert.equal(contents.length, Number(output.size_bytes));
+        downloaded.set(output.download_name, contents);
+      }
+      const binary = downloaded.get("reversable.bin");
+      assert(binary.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])));
+      assert.equal(binary[4], 2, "generated challenge must be ELF64");
+      assert.equal(binary[5], 1, "generated challenge must be little-endian ELF");
+      assert.equal(binary.readUInt16LE(18), 62, "generated challenge must target x86_64");
+      const flag = solveWeek4(binary, downloaded.get("encrypted_output.txt"));
+      const submission = JSON.parse(
+        psql(
+          learnerSql(
+            authId,
+            `select row_to_json(result)::text
+            from public.submit_assignment_answer(
+              '${assignmentId}'::uuid, '${flag}', '${randomUUID()}', 'answer'
+            ) as result;`,
+          ),
+        ),
+      );
+      assert.equal(submission.verdict, "correct", "answer recovered from learner downloads must grade correct");
+      assert.equal(Number(submission.points_awarded_numerator), 1);
+      console.log("PASS: queued Week 4 generation → native ELF + ciphertext → Storage upload → learner download → solve → correct grade");
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  }
 } finally {
   if (containerCreated) {
     spawnSync("docker", ["rm", "-f", storageContainer], { stdio: "ignore" });
@@ -486,6 +672,18 @@ try {
     } catch {
       // Preserve the original failure; the unique disposable DB is safe to
       // remove manually if Docker/Postgres itself became unavailable.
+    }
+  }
+  if (e2eLoginCreated) {
+    try {
+      psql(
+        `revoke ainigma_artifact_builder from ${e2eLogin};
+          drop role if exists ${e2eLogin};`,
+        "postgres",
+        "supabase_admin",
+      );
+    } catch {
+      // This login exists only to exercise the worker against the disposable DB.
     }
   }
   if (!uploaderRoleExisted) {

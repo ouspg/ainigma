@@ -181,7 +181,7 @@ create function private.get_assignment_work_input(p_operation_id uuid, p_lease_t
 returns table (
   input_schema_version integer, generation_id uuid, assignment_key text,
   assignment_version text, backend text, source_ref text, source_digest text,
-  image_ref text, image_digest text
+  image_ref text, image_digest text, course_definition_key text
 )
 language plpgsql security definer set search_path = ''
 as $function$
@@ -208,7 +208,8 @@ begin
     case when v_host.worker_kind = 'artifact_builder' then release.artifact_ref end,
     case when v_host.worker_kind = 'artifact_builder' then release.course_release_digest end,
     case when v_host.worker_kind = 'instance_worker' then artifact.artifact_ref end,
-    case when v_host.worker_kind = 'instance_worker' then artifact.artifact_digest end
+    case when v_host.worker_kind = 'instance_worker' then artifact.artifact_digest end,
+    generation.course_definition_key
   from private.assignment_generations as generation
   join private.assignment_versions as version on version.id = generation.assignment_version_id
   join private.course_definition_releases as release on release.id = generation.course_definition_release_id

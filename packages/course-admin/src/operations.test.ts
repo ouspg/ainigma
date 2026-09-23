@@ -3,6 +3,47 @@ import { describe, expect, it } from "vite-plus/test";
 import { createOfferingOperationsFromRpc } from "./operations.ts";
 
 describe("offering operations", () => {
+  it("returns provider user IDs from access request listings", async () => {
+    const requests = [
+      {
+        request_id: "11111111-1111-4111-8111-111111111111",
+        offering_key: "security-2026",
+        display_name: "Learner One",
+        external_user_id: "12345678",
+        external_user_handle: "learner-one",
+        verified_email: "learner@example.com",
+        reason: null,
+        status: "pending",
+        authorization_status: "preauthorized",
+        requested_at: "2026-09-23T10:00:00Z",
+        decided_at: null,
+        external_access_state: null,
+      },
+      {
+        request_id: "22222222-2222-4222-8222-222222222222",
+        offering_key: "security-2026",
+        display_name: "Learner Two",
+        external_user_id: null,
+        external_user_handle: null,
+        verified_email: null,
+        reason: null,
+        status: "pending",
+        authorization_status: "unverified",
+        requested_at: "2026-09-23T10:00:00Z",
+        decided_at: null,
+        external_access_state: null,
+      },
+    ];
+    const operations = createOfferingOperationsFromRpc(async () => ({
+      data: requests,
+      error: null,
+    }));
+
+    await expect(
+      operations.listAccessRequests("security-fundamentals-security-2026"),
+    ).resolves.toEqual(requests);
+  });
+
   it("calls the enrollment policy RPC with the offering-scoped mode", async () => {
     const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
     const operations = createOfferingOperationsFromRpc(async (name, args) => {

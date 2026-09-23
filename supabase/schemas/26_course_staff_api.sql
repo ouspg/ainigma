@@ -52,6 +52,7 @@ returns table (
   request_id uuid,
   offering_key text,
   display_name text,
+  external_user_id text,
   external_user_handle text,
   verified_email text,
   reason text,
@@ -96,6 +97,11 @@ begin
     request_row.id,
     course.offering_key,
     profile.display_name,
+    private.unique_active_profile_identifier(
+      request_row.requester_profile_id,
+      'external_user_id',
+      v_provider_issuer
+    ),
     private.unique_active_profile_identifier(
       request_row.requester_profile_id,
       'external_user_handle',

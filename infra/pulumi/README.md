@@ -48,6 +48,28 @@ pulumi -C infra/pulumi up \
   --verbose 3
 ```
 
+After the VMs are ready and the `ainigma-data`, `ainigma-front`, and
+`ainigma-worker` SSH aliases work, create local deployment-specific SOPS age
+material:
+
+```sh
+vp -C infra/pulumi run age-keys:bootstrap staging
+```
+
+The recovery identity is stored outside the repository under
+`$XDG_CONFIG_HOME/sops/age/ainigma/staging` (or `~/.config/...`). Host SSH
+public keys and derived age recipients are stored beside it. The command prints
+the proposed SOPS and Nix path updates; pass `--apply-paths` after review to
+apply them and retain `.bak` files:
+
+```sh
+vp -C infra/pulumi run age-keys:bootstrap staging --apply-paths
+```
+
+This is an operator command separate from the Pulumi resource program. Follow
+the [fresh deployment workflow](../nix/README.md#supabase-secrets-and-host-replacement)
+and the instructions printed by the command before encrypting new secrets.
+
 The update requires `htpasswd` locally (`apache2-utils` on Debian/Ubuntu,
 `apacheHttpd` on Nix). Pulumi generates a stable 32-character password and
 stores it encrypted in stack state. After a successful update, deploy only its

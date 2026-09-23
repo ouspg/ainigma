@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "age-keys:bootstrap": "nix shell nixpkgs#age nixpkgs#openssh nixpkgs#ssh-to-age nixpkgs#nodejs_24 --command node scripts/bootstrap-age-keys.ts",
     "base-image:publish": "node scripts/publish-base-image.ts",
     "lint": "vp -C ../.. lint infra/pulumi --type-aware --type-check --tsconfig infra/pulumi/tsconfig.json --deny-warnings",
     "test:deployment": "node --test tests/challenge-ingress.test.ts tests/deployment.test.ts tests/front-secrets.test.ts tests/image.test.ts",
@@ -13,12 +14,12 @@
   },
   "dependencies": {
     "@pulumi/command": "1.2.1",
-    "@pulumi/openstack": "^5.5.1",
-    "@pulumi/postgresql": "3.18.0",
-    "@pulumi/pulumi": "^3.259.0",
-    "@pulumi/random": "4.21.1"
+    "@pulumi/openstack": "^5.5.2",
+    "@pulumi/postgresql": "3.18.1",
+    "@pulumi/pulumi": "^3.263.0",
+    "@pulumi/random": "4.21.2"
   },
   "devDependencies": {
-    "typescript": "^7.0.2"
+    "typescript": "^6.0.0"
   }
 }

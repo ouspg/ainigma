@@ -1,5 +1,6 @@
 import { z } from "astro/zod";
 import type { ExternalUrl } from "../external-links";
+import { assignmentKeySchema } from "../challenges/submission.ts";
 import { courseToneSchema } from "./course-grammar.ts";
 import { courseDefinitionKeySchema } from "./identifier-schemas.ts";
 
@@ -31,6 +32,14 @@ const assignmentFileSchema = z.strictObject({
   // a bounded, syntax-highlighted text preview.
   preview: z.boolean().default(false),
 });
+
+const assignmentWorkspaceSchema = z.strictObject({
+  assignmentKey: assignmentKeySchema,
+  answerKind: z.enum(["answer", "flag"]).default("answer"),
+  placement: z.enum(["after-content", "inline"]).default("after-content"),
+});
+
+export type AssignmentWorkspaceDefinition = z.output<typeof assignmentWorkspaceSchema>;
 
 export const courseEntrySchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -65,6 +74,7 @@ export const courseEntrySchema = z.discriminatedUnion("kind", [
     ...orderedWeekContentFields,
     points: z.number().int().nonnegative(),
     files: z.array(assignmentFileSchema).default([]),
+    workspace: assignmentWorkspaceSchema.optional(),
   }),
   z.strictObject({
     kind: z.literal("reading"),

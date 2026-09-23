@@ -21,6 +21,7 @@ const {
   previous,
   summary,
   title,
+  workspace,
 } = Astro.props;
 ---
 
@@ -36,6 +37,7 @@ const {
   {previous}
   {summary}
   {title}
+  {...(workspace ? { workspace } : {})}
 >
   <Content components={{ CourseMap }} />
 </CourseReadingLayout>

@@ -1309,6 +1309,36 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
   padding-inline-start: var(--spacing-5);
 }
 
+.assignment-nav-card {
+  display: block;
+  margin-block: var(--spacing-2);
+  padding: var(--spacing-2);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-element);
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  font-size: var(--text-supporting-size);
+  text-decoration: none;
+}
+
+.assignment-nav-card #assignment-page-status-nav {
+  margin-block-start: var(--spacing-2);
+  color: var(--color-text-secondary);
+}
+
+.assignment-nav-card[data-status="completed"] #assignment-page-status-nav {
+  color: var(--color-success);
+}
+
+.assignment-nav-card:hover {
+  text-decoration: underline;
+}
+
+.assignment-nav-card:focus-visible {
+  outline: var(--spacing-0-5) solid var(--color-accent);
+  outline-offset: var(--spacing-0-5);
+}
+
 .assignment-island-anchor {
   scroll-margin-block-start: var(--spacing-12);
 }

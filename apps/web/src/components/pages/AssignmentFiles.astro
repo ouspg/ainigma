@@ -177,10 +177,11 @@ function dialogId(file: CourseFile): string {
       copyPreview(copyButton);
       return;
     }
-    const trigger = target.closest<HTMLButtonElement>("[data-file-preview]");
+    const trigger = target.closest<HTMLElement>("[data-file-preview]");
     if (!trigger) return;
     const dialog = document.getElementById(trigger.dataset.filePreview ?? "");
     if (dialog instanceof HTMLDialogElement) {
+      event.preventDefault();
       if (!dialog.open) dialog.showModal();
       loadPreview(dialog);
     }

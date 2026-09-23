@@ -230,6 +230,8 @@ export const en = {
   },
   assignmentWorkspace: {
     eyebrow: "Assignment workspace",
+    completionLabel: "Assignment completion",
+    statusLabel: "Assignment status",
     labTitle: "Lab workspace",
     filesTitle: "Generated files",
     labDescription: "Prepare generated files and connect to the remote assignment environment.",

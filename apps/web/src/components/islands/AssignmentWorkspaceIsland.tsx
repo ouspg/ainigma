@@ -14,6 +14,7 @@ import {
   submitAssignmentWorkspaceAnswer,
 } from "../../lib/assignment-workspace/client";
 import { challengeConnectionExamples } from "../../lib/assignment-workspace/examples";
+import { announceAssignmentWorkspaceChanged } from "../../lib/assignment-workspace/events";
 import type {
   AssignmentWorkspaceResponse,
   AssignmentWorkspaceStatus,
@@ -397,6 +398,7 @@ export default function AssignmentWorkspaceIsland({
       startIdempotencyKey.current,
     );
     applyWorkspace(result);
+    if (result) announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
     if (!result) {
       setNotice(copy.startUnconfirmed);
       await refresh(false);
@@ -652,7 +654,10 @@ export default function AssignmentWorkspaceIsland({
                   }
                   completed={answer.completed}
                   copy={copy.answer}
-                  onSubmitted={() => void refresh(false)}
+                  onSubmitted={() => {
+                    announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
+                    void refresh(false);
+                  }}
                 />
               );
             })}

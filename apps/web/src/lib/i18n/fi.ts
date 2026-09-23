@@ -231,6 +231,8 @@ export const fi = {
   },
   assignmentWorkspace: {
     eyebrow: "Tehtävän työtila",
+    completionLabel: "Tehtävän suoritus",
+    statusLabel: "Tehtävän tila",
     labTitle: "Laboratorion työtila",
     filesTitle: "Luodut tiedostot",
     labDescription: "Luo tehtävän tiedostot ja muodosta yhteys etätehtäväympäristöön.",

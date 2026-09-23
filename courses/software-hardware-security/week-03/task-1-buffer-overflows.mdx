@@ -6,6 +6,10 @@ navLabel: "Task 1 · Buffer overflows"
 summary: "Analyze a buffer overflow and redirect execution to a hidden function."
 estimatedMinutes: 120
 points: 1
+workspace:
+  assignmentKey: shellcoding-lab3-task-1
+  answerKind: flag
+  placement: inline
 files:
   - id: overflow-source
     path: assets/src/vuln_progs/overflow.c
@@ -20,14 +24,12 @@ files:
 import Callout from "@course-components/Callout.astro";
 import AssignmentWorkspace from "@course-components/AssignmentWorkspace.astro";
 
-<AssignmentWorkspace assignmentKey="shellcoding-lab3-task-1" answerKind="flag" />
-
 Let's examine this in a real-world scenario.
 
 In this initial task, we are using a simple program with a buffer overflow vulnerability.
 With specifically crafted input we will change the behavior to something unintended for the program, but intended for us.
 
-We have the following code (also located in [src/vuln_progs/overflow.c](/course-assets/software-hardware-security/week-03/src/vuln_progs/overflow.c)):
+We have the following code (also located in <a href="/course-assets/software-hardware-security/week-03/src/vuln_progs/overflow.c" data-file-preview="assignment-file-overflow-source" aria-haspopup="dialog">src/vuln_progs/overflow.c</a>):
 
 ```c line-numbers
 #include <string.h>
@@ -61,8 +63,7 @@ Go through the tutorial [here](../readings/gdb-tutorial/) to get started.
 
 We want to understand the very basics of what happens to the stack and to the machine's registers at the moment when a stack overflow occurs.
 
-Try it out by yourself.
-It is not necessary if you are already very familiar with the topic and are able to answer the bolded questions.
+Try the local example if you are new to stack overflows; otherwise, move on to the generated target below.
 
 <Callout status="info" title="Note">
   You will need Python and the `pwntools` [^14] dependency for the automated
@@ -71,21 +72,16 @@ It is not necessary if you are already very familiar with the topic and are able
 
 ## Using a program with improper input validation and analyzing the overflow.
 
-What makes the `rip` register so interesting? What does the `ret` instruction have to do with the `rip` register in most cases of buffer overflow?
-
-The answers lead to the conclusion that we usually need to place the buffer overflow in an external function. In this lab it is recommended to do so, so that things do not get too hard.
+The `ret` instruction loads a return address from the stack into the instruction pointer. An overflow in a called function can overwrite that address and redirect execution when the function returns.
 
 You can do this task in 32-bit or 64-bit versions.
 By default, the program is compiled as 64-bit.
 
 Stack canaries can cause problems if you are using a modern distribution; disable them.
 
-> _**1. Explain briefly the role of the `rip` register and `ret` instruction, and why we are interested in them.**_
+The <a href="/course-assets/software-hardware-security/week-03/src/vuln_progs/overflow.c" data-file-preview="assignment-file-overflow-source" aria-haspopup="dialog">example program</a> copies input into a fixed-size buffer without checking its length.
 
-> _**2. Explain what is causing the overflow in the [example program.](/course-assets/software-hardware-security/week-03/src/vuln_progs/overflow.c)**_
-
-> _**3. Next, analyze this program with `gdb` and try to find a suitable size for the overflow (padding size) at which your input starts to fill up the instruction pointer register.**_
-> **Provide a screenshot when the overflow occurs and one byte from your input reaches the instruction pointer register.**
+Use `gdb` to observe the stack and find the padding length at which input reaches the saved return address. Once you are able to do that, you are very close to making your first exploit!
 
 ## Adding hidden (non-used) function to the previous program. (And still executing it)
 
@@ -121,15 +117,9 @@ Illegal instruction
 ```
 
 The script above expects the program to take its input as a command-line argument. The padding sizes shown are only illustrative — yours will depend on the binary.
-Also, the way the memory address is passed as input is not straightforward. (Is your system little- or big-endian?)
+Pay attention to the system's endianness when placing the address in the payload.
 
-_**Use `gdb` or a similar program to analyze your program; disassembling might help. Find a suitable address, figure out what needs to be overflowed with it and how to get the correct values in there, and finally execute the function this way.**_
-
-> _**1. Return your whole program with new function as code snippet!**_
-
-> _**2. Return the command you used for running the function. How did you execute function by just overflowing the input?**_
-
-> _**3. Take a screenshot when you manage to execute the function.**_
+Use `gdb` or disassembly to locate the hidden function, then adjust the padding and address until the local program executes it.
 
 Tip: If your hidden function prints something, end the string with a newline.
 Otherwise you may see no output at all, because the output buffer needs to be flushed.
@@ -176,7 +166,7 @@ def main():
     PADDING_SIZE = '?'
     payload = b"A" * PADDING_SIZE
     # Get address of the function automatically!
-    # What are symbols of the compiled program?
+    # Look up the hidden function in the compiled program's symbols
     secret = task_bin.symbols['?']
     # 'I' means unsigned int; it converts the integer to bytes with the correct alignment
     payload += struct.pack('I', secret)
@@ -191,9 +181,22 @@ if __name__ == "__main__":
 
 Getting used to `pwntools` now will help with the following tasks.
 
-> _**Return a screenshot when you manage to execute the "secret" function by using `pwntools` and also return your Python source code.**_
+## Trying against remote target
 
-> [!NOTE]
-> The external grading system grades this whole task automatically. It uses the container targets that [docker/README.md](../readings/remote-targets/) describes. You can build the same targets and test your exploit locally before you submit it. Each target is a network service, and it prints the flag when your exploit succeeds. You can prepare with those containers before the external system becomes public. The 1C part on the remote target gives one point, and leaks you the binary's base address. The exploit logic should be based on this address leak.
+For this task, start the lab in the workspace below and download its generated `overflow` binary. This is a separate 32-bit build: its buffer size varies by instance, so do not reuse the padding length from the local example. Disassemble the downloaded binary to inspect the `stackoverflow` function:
+
+```bash
+objdump -d -M intel --disassemble=stackoverflow ./overflow
+```
+
+Find where the function places its buffer relative to `ebp`; the saved return address is at `[ebp+4]`. Use that distance to determine the padding before your replacement address.
+
+On connection, the target prints `[*] base @ <address>`. This is the executable's load base; use it with offsets from the downloaded binary when reasoning about code addresses. The Task 1 binary is non-PIE, so symbol addresses reported by tools such as `nm -n ./overflow` are already absolute and can be checked against the leak. Unlike the local command-line example, this target reads your payload from standard input over the connection. Adapt your exploit to reach `secret` function, print the flag, and submit it in the workspace. The local exercises do not require a separate submission.
+
+<AssignmentWorkspace
+  id="assignment-workspace"
+  assignmentKey="shellcoding-lab3-task-1"
+  answerKind="flag"
+/>
 
 [^14]: [pwntools - CTF toolkit](https://github.com/Gallopsled/pwntools)

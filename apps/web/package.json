@@ -13,7 +13,7 @@
     "course:check": "node scripts/build-course-manifest.ts --check",
     "bundle:baseline": "node scripts/client-bundle-baseline.mjs --check",
     "bundle:baseline:update": "node scripts/client-bundle-baseline.mjs --write",
-    "check": "vp check && node scripts/build-course-manifest.ts --check && astro check",
+    "check": "vp check && node scripts/build-course-manifest.ts --check && astro sync && node scripts/check-types.mjs",
     "test": "vp test",
     "preview": "astro preview --port 4323",
     "astro": "astro"
@@ -37,10 +37,10 @@
     "satteri": "^0.10.5"
   },
   "devDependencies": {
-    "@astrojs/check": "^0.9.10",
+    "@astrojs/ts-content-mapper": "0.2.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "shiki": "^4.4.3",
-    "typescript": "^6.0.0"
+    "typescript": "7.1.0-dev.20260923.1"
   }
 }

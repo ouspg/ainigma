@@ -67,6 +67,24 @@ export default defineConfig({
     checkOrigin: true,
   },
   vite: {
+    build: {
+      rolldownOptions: {
+        onLog(level, log, defaultHandler) {
+          // Astro emits this marker for content asset propagation. Rolldown
+          // cannot preserve custom directives in bundled modules, but Astro's
+          // propagation data is carried by the generated module's export.
+          if (
+            level === "warn" &&
+            log.code === "MODULE_LEVEL_DIRECTIVE" &&
+            log.id?.includes("?astroPropagatedAssets") &&
+            log.message.includes("use astro:head-inject")
+          ) {
+            return;
+          }
+          defaultHandler(level, log);
+        },
+      },
+    },
     resolve: {
       alias: {
         "@course-components": fileURLToPath(new URL("./src/components/content", import.meta.url)),

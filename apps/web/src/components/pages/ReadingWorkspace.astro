@@ -5,8 +5,12 @@ import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { ArrowLeft, ArrowRight, Clock3, Star } from "lucide-react";
 import AssignmentFiles from "./AssignmentFiles.astro";
+import AssignmentWorkspace from "../content/AssignmentWorkspace.astro";
+import AssignmentPageStatusIsland from "../islands/AssignmentPageStatusIsland";
 import type { OutlineSection } from "../../lib/learning/catalog";
 import type { CourseFile } from "../../lib/learning/course-files";
+import type { AssignmentWorkspaceDefinition } from "../../lib/learning/course-frontmatter";
+import type { CourseRouteKey } from "../../lib/learning/identifiers";
 import type {
   ReadingHeaderMeta,
   ReadingPageLink,
@@ -24,6 +28,9 @@ interface Props {
   previous?: ReadingPageLink;
   next?: ReadingPageLink;
   locale: Locale;
+  courseRouteKey: CourseRouteKey;
+  isMember: boolean;
+  workspace?: AssignmentWorkspaceDefinition;
 }
 
 const {
@@ -36,9 +43,16 @@ const {
   previous,
   next,
   locale,
+  courseRouteKey,
+  isMember,
+  workspace,
 } = Astro.props;
 const copy = getMessages(locale).reading;
 const courseCopy = getMessages(locale).course;
+const workspaceCopy = getMessages(locale).assignmentWorkspace;
+const footnotesIndex = outline.findIndex((section) => section.slug === "footnote-label");
+const outlineBeforeWorkspace = footnotesIndex < 0 ? outline : outline.slice(0, footnotesIndex);
+const outlineAfterWorkspace = footnotesIndex < 0 ? [] : outline.slice(footnotesIndex);
 ---
 
 <VStack className="reading-workspace" gap={8} padding={8}>
@@ -95,27 +109,55 @@ const courseCopy = getMessages(locale).course;
         ))}
       </HStack>
     )}
+    {workspace && isMember && (
+      <AssignmentPageStatusIsland
+        client:idle
+        assignmentKey={workspace.assignmentKey}
+        {courseRouteKey}
+        {locale}
+      />
+    )}
   </VStack>
 
   <Layout className="reading-layout" height="auto">
-    {outline.length > 0 || files.length > 0 ? (
+    {outline.length > 0 || files.length > 0 || workspace ? (
       <LayoutPanel
         slot="end"
         className="reading-outline-panel reading-resource-panel"
         isScrollable={false}
-        label={outline.length > 0 ? copy.onThisPage : copy.files}
+        label={outline.length > 0 || workspace ? copy.onThisPage : copy.files}
         padding={0}
         width={240}
       >
         <VStack gap={6}>
-          {outline.length > 0 ? (
+          {outline.length > 0 || workspace ? (
             <nav class="outline-nav" aria-label={copy.onThisPage}>
               <VStack gap={2}>
                 <Text type="supporting" color="secondary" weight="medium">
                   {copy.onThisPage}
                 </Text>
                 <VStack gap={0}>
-                  {outline.map((section) => (
+                  {outlineBeforeWorkspace.map((section) => (
+                    <a
+                      class={`outline-link${section.depth === 3 ? " is-nested" : ""}`}
+                      href={`#${section.slug}`}
+                    >
+                      {section.text}
+                    </a>
+                  ))}
+                  {workspace ? (
+                    <a
+                      class="assignment-nav-card"
+                      data-status={isMember ? "loading" : "not-started"}
+                      href="#assignment-workspace"
+                    >
+                      <Text type="supporting" weight="semibold">
+                        {workspaceCopy.completionLabel}
+                      </Text>
+                      {isMember ? <VStack id="assignment-page-status-nav" gap={0} /> : null}
+                    </a>
+                  ) : null}
+                  {outlineAfterWorkspace.map((section) => (
                     <a
                       class={`outline-link${section.depth === 3 ? " is-nested" : ""}`}
                       href={`#${section.slug}`}
@@ -145,6 +187,14 @@ const courseCopy = getMessages(locale).course;
     ) : null}
     <LayoutContent isScrollable={false} label={copy.material} padding={0}>
       <article class="reading-prose"><slot /></article>
+
+      {workspace && workspace.placement === "after-content" ? (
+        <AssignmentWorkspace
+          id="assignment-workspace"
+          assignmentKey={workspace.assignmentKey}
+          answerKind={workspace.answerKind}
+        />
+      ) : null}
 
       {files.length > 0 ? (
         <AssignmentFiles

@@ -3,6 +3,8 @@ import LearningLayout from "./LearningLayout.astro";
 import ReadingWorkspace from "../pages/ReadingWorkspace.astro";
 import type { CoursePageData, OutlineSection } from "../../lib/learning/catalog";
 import type { CourseFile } from "../../lib/learning/course-files";
+import type { AssignmentWorkspaceDefinition } from "../../lib/learning/course-frontmatter";
+import { buildCourseRouteKey } from "../../lib/learning/identifiers";
 import type {
   ReadingHeaderMeta,
   ReadingPageLink,
@@ -22,6 +24,7 @@ interface Props {
   previous?: ReadingPageLink;
   summary: string;
   title: string;
+  workspace?: AssignmentWorkspaceDefinition;
 }
 
 const {
@@ -36,7 +39,9 @@ const {
   previous,
   summary,
   title,
+  workspace,
 } = Astro.props;
+const courseRouteKey = buildCourseRouteKey(page.course.courseDefinitionKey, page.course.offeringKey);
 ---
 
 <LearningLayout
@@ -52,6 +57,9 @@ const {
     {title}
     {summary}
     {locale}
+    {courseRouteKey}
+    isMember={page.accessState === "accepted"}
+    {...(workspace ? { workspace } : {})}
     {...(meta ? { meta } : {})}
     {...(outline ? { outline } : {})}
     {...(previous ? { previous } : {})}

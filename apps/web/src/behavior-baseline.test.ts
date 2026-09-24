@@ -135,6 +135,7 @@ const learning = {
       totalActivities: 1,
     },
   ],
+  assignments: [],
   announcements: [],
   activity: [],
 } satisfies LearningSnapshot;

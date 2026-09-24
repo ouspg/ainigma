@@ -10,8 +10,6 @@ import type {
 
 export type { CourseStatus, CourseTone } from "./course-grammar";
 
-export type AgendaItemType = "lab" | "reading" | "setup";
-export type AgendaStatus = "todo" | "in-progress" | "completed";
 export type ActivityKind = "artifact" | "instance" | "repository" | "course-access" | "completed";
 
 interface CourseOverviewFields {
@@ -35,6 +33,13 @@ interface WeekContentDefinition {
 
 interface AssignmentDefinition extends WeekContentDefinition {
   points: number;
+  assignmentLinks?: readonly AssignmentLinkDefinition[];
+}
+
+interface AssignmentLinkDefinition {
+  assignmentKey: string;
+  navLabel?: string;
+  anchor?: string;
 }
 
 export interface AssignmentInfo extends AssignmentDefinition {
@@ -145,16 +150,15 @@ export interface CourseInfo extends CourseOverviewFields {
   learner?: CourseLearnerState;
 }
 
-export interface AgendaItem {
+export interface DashboardAssignment {
   id: string;
   offeringKey: CourseOfferingKey;
   courseDefinitionKey: CourseDefinitionKey;
-  type: AgendaItemType;
   title: string;
   supporting: string;
-  dueLabel: string;
+  effectiveDeadline: string | null;
   href: AppPath;
-  status: AgendaStatus;
+  status: CourseStatus;
 }
 
 export interface Announcement {
@@ -205,7 +209,7 @@ export interface LearningWorkspace {
   profile: StudentProfile;
   term: AcademicTerm;
   courses: CourseInfo[];
-  agenda: AgendaItem[];
+  assignments: DashboardAssignment[];
   announcements: Announcement[];
   activity: LearnerActivity[];
 }

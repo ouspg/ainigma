@@ -9,7 +9,7 @@ import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { ArrowRight, ChevronRight, Clock3 } from "lucide-react";
-import DashboardAgenda from "../islands/DashboardAgenda";
+import DashboardAssignments from "../islands/DashboardAssignments";
 import CourseUpdatesList from "./CourseUpdatesList.astro";
 import { features } from "../../lib/features";
 import { getMessages, type Locale } from "../../lib/i18n";
@@ -164,10 +164,9 @@ const focus = focusCourse?.learner ? { course: focusCourse, learner: focusCourse
             </VStack>
           ) : null}
 
-          <DashboardAgenda
+          <DashboardAssignments
             client:visible
-            agenda={workspace.agenda}
-            courses={workspace.courses}
+            assignments={workspace.assignments}
             {locale}
           />
 

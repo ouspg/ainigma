@@ -13,7 +13,7 @@ import type { AssignmentWorkspaceDefinition } from "../../lib/learning/course-fr
 import type { CourseRouteKey } from "../../lib/learning/identifiers";
 import {
   assignmentPageStatusNavId,
-  assignmentWorkspaceAnchor,
+  assignmentWorkspaceNavigationAnchor,
 } from "../../lib/assignment-workspace/anchors";
 import type {
   ReadingHeaderMeta,
@@ -58,7 +58,7 @@ const footnotesIndex = outline.findIndex((section) => section.slug === "footnote
 const outlineBeforeWorkspace = footnotesIndex < 0 ? outline : outline.slice(0, footnotesIndex);
 const outlineAfterWorkspace = footnotesIndex < 0 ? [] : outline.slice(footnotesIndex);
 const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
-  workspaces.length === 1 ? "assignment-workspace" : assignmentWorkspaceAnchor(workspace.assignmentKey);
+  assignmentWorkspaceNavigationAnchor(workspace.assignmentKey, workspace.placement, workspaces.length);
 ---
 
 <VStack className="reading-workspace" gap={8} padding={8}>

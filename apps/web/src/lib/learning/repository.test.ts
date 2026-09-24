@@ -29,7 +29,7 @@ const response = {
       published_at: "2026-08-24T08:00:00+00:00",
     },
   ],
-  agenda: [],
+  assignments: [],
   activity: [
     {
       event_id: 42,

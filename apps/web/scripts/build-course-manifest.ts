@@ -15,6 +15,7 @@ import { JSON_SCHEMA, load } from "js-yaml";
 import { codeToHtml } from "shiki";
 import { coursePageNameSchema, type CoursePageName } from "../src/lib/learning/course-grammar.ts";
 import { courseEntrySchema, type CourseEntryData } from "../src/lib/learning/course-frontmatter.ts";
+import { assignmentWorkspaceNavigationAnchor } from "../src/lib/assignment-workspace/anchors.ts";
 import { canonicalCourseEntryId } from "../src/lib/learning/content-entry-id.ts";
 import { courseAssetUrl, courseFilePreviewUrl } from "../src/lib/learning/course-asset-path.ts";
 import { isCourseDefinitionSlug } from "../src/lib/learning/identifiers.ts";
@@ -187,6 +188,22 @@ function buildDefinition(group: CourseGroup): CourseDefinition {
         summary: assignment.summary,
         estimatedMinutes: assignment.estimatedMinutes,
         points: assignment.points,
+        ...(assignment.workspaces || assignment.assignmentLinks
+          ? {
+              assignmentLinks: [
+                ...(assignment.workspaces ?? []).map((workspace) => ({
+                  assignmentKey: workspace.assignmentKey,
+                  ...(workspace.navLabel ? { navLabel: workspace.navLabel } : {}),
+                  anchor: assignmentWorkspaceNavigationAnchor(
+                    workspace.assignmentKey,
+                    workspace.placement,
+                    assignment.workspaces?.length ?? 0,
+                  ),
+                })),
+                ...(assignment.assignmentLinks ?? []),
+              ],
+            }
+          : {}),
       }));
       const readings = inAuthoredOrder(week.readings).map(([slug, reading]) => ({
         slug,
@@ -232,6 +249,18 @@ function buildDefinition(group: CourseGroup): CourseDefinition {
       };
     })
     .sort((left, right) => left.number - right.number || compareText(left.slug, right.slug));
+
+  const assignmentKeys = new Set<string>();
+  for (const week of weeks) {
+    for (const assignment of week.assignments) {
+      for (const link of assignment.assignmentLinks ?? []) {
+        if (assignmentKeys.has(link.assignmentKey)) {
+          throw new Error(`Duplicate assignment key ${link.assignmentKey} in course ${group.slug}`);
+        }
+        assignmentKeys.add(link.assignmentKey);
+      }
+    }
+  }
 
   const pages = [...group.pages.entries()]
     .sort(

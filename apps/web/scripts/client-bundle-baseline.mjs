@@ -10,7 +10,7 @@ const budgetFile = join(webRoot, "baselines/client-bundles.json");
 
 const componentEntries = {
   ActivityCenter: "/src/components/islands/ActivityCenter.tsx",
-  DashboardAgenda: "/src/components/islands/DashboardAgenda.tsx",
+  DashboardAssignments: "/src/components/islands/DashboardAssignments.tsx",
   FlagChallengeIsland: "/src/components/islands/FlagChallengeIsland.tsx",
   LearningNavigation: "/src/components/shell/LearningNavigation.tsx",
   MobileNavToggle: "/src/components/shell/MobileNavToggle.tsx",
@@ -46,7 +46,7 @@ const profiles = [
   {
     id: "authenticatedDesk",
     route: "/desk/ (authenticated)",
-    initialEntries: ["LearningNavigation", "MobileNavToggle", "DashboardAgenda"],
+    initialEntries: ["LearningNavigation", "MobileNavToggle", "DashboardAssignments"],
     deferredEntries: ["ActivityCenter"],
     clientRouter: true,
   },

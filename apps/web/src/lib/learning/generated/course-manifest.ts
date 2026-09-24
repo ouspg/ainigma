@@ -25,21 +25,45 @@ export const COURSE_DEFINITIONS = [
             "title": "Task 1 · Buffer overflows",
             "summary": "Analyze a buffer overflow and redirect execution to a hidden function.",
             "estimatedMinutes": 120,
-            "points": 1
+            "points": 1,
+            "assignmentLinks": [
+              {
+                "assignmentKey": "shellcoding-lab3-task-1",
+                "anchor": "assignment-workspace-shellcoding-lab3-task-1"
+              }
+            ]
           },
           {
             "slug": "task-2-arbitrary-code-execution",
             "title": "Task 2 · Arbitrary code execution",
             "summary": "Craft shellcode and execute it through the vulnerable program.",
             "estimatedMinutes": 120,
-            "points": 2
+            "points": 2,
+            "assignmentLinks": [
+              {
+                "assignmentKey": "shellcoding-lab3-task-2",
+                "anchor": "assignment-workspace-shellcoding-lab3-task-2"
+              }
+            ]
           },
           {
             "slug": "task-3-defeating-nx",
             "title": "Task 3 · Defeating NX",
             "summary": "Apply return-to-libc and return-oriented programming without an executable stack.",
             "estimatedMinutes": 240,
-            "points": 1
+            "points": 1,
+            "assignmentLinks": [
+              {
+                "assignmentKey": "shellcoding-lab3-task-3a",
+                "navLabel": "Part A · Return-to-libc",
+                "anchor": "assignment-workspace-shellcoding-lab3-task-3a"
+              },
+              {
+                "assignmentKey": "shellcoding-lab3-task-3b",
+                "navLabel": "Part B · ROP",
+                "anchor": "assignment-workspace-shellcoding-lab3-task-3b"
+              }
+            ]
           },
           {
             "slug": "task-4-advanced-rop",
@@ -136,7 +160,19 @@ export const COURSE_DEFINITIONS = [
             "title": "Packet traces",
             "summary": "Read a short capture, isolate an anomaly, and document the evidence behind your conclusion.",
             "estimatedMinutes": 35,
-            "points": 6
+            "points": 6,
+            "assignmentLinks": [
+              {
+                "assignmentKey": "packet-triage",
+                "navLabel": "Guided analysis",
+                "anchor": "guided-analysis"
+              },
+              {
+                "assignmentKey": "investigation-flag",
+                "navLabel": "Submit the finding",
+                "anchor": "submit-the-finding"
+              }
+            ]
           }
         ],
         "readings": [],

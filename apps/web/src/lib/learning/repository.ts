@@ -69,39 +69,55 @@ const activitySchema = z.discriminatedUnion("activity_kind", [
   courseAccessActivitySchema,
 ]) satisfies z.ZodType<DatabaseActivityRow>;
 
-const workspaceResponseSchema = z.strictObject({
-  as_of: z.iso.datetime({ offset: true }),
-  courses: z.array(
-    z.strictObject({
-      offering_key: courseOfferingKeySchema,
-      course_definition_key: courseDefinitionKeySchema,
-      // A rolling offering awaiting its first release follows web content by key.
-      course_definition_release_id: courseDefinitionReleaseIdSchema.nullable(),
-      starts_at: z.iso.datetime({ offset: true }).nullable(),
-      ends_at: z.iso.datetime({ offset: true }).nullable(),
-      required_activities_completed: z.number().int().nonnegative(),
-      required_activities_total: z.number().int().nonnegative(),
-      earned_points_numerator: fractionPartSchema,
-      earned_points_denominator: positiveFractionPartSchema,
-      available_points_numerator: fractionPartSchema,
-      available_points_denominator: positiveFractionPartSchema,
-      progress_percent: z.number().int().min(0).max(100).nullable(),
-      progress_status: databaseProgressStatusSchema,
-    }),
-  ),
-  announcements: z.array(
-    z.strictObject({
-      id: z.uuid(),
-      offering_key: courseOfferingKeySchema,
-      course_definition_key: courseDefinitionKeySchema,
-      title: z.string().trim().min(1).max(240),
-      published_at: z.iso.datetime({ offset: true }),
-    }),
-  ),
-  // Agenda remains reserved until its durable event projection exists.
-  agenda: z.array(z.never()),
-  activity: z.array(activitySchema),
-});
+const workspaceResponseSchema = z
+  .strictObject({
+    as_of: z.iso.datetime({ offset: true }),
+    courses: z.array(
+      z.strictObject({
+        offering_key: courseOfferingKeySchema,
+        course_definition_key: courseDefinitionKeySchema,
+        // A rolling offering awaiting its first release follows web content by key.
+        course_definition_release_id: courseDefinitionReleaseIdSchema.nullable(),
+        starts_at: z.iso.datetime({ offset: true }).nullable(),
+        ends_at: z.iso.datetime({ offset: true }).nullable(),
+        required_activities_completed: z.number().int().nonnegative(),
+        required_activities_total: z.number().int().nonnegative(),
+        earned_points_numerator: fractionPartSchema,
+        earned_points_denominator: positiveFractionPartSchema,
+        available_points_numerator: fractionPartSchema,
+        available_points_denominator: positiveFractionPartSchema,
+        progress_percent: z.number().int().min(0).max(100).nullable(),
+        progress_status: databaseProgressStatusSchema,
+      }),
+    ),
+    announcements: z.array(
+      z.strictObject({
+        id: z.uuid(),
+        offering_key: courseOfferingKeySchema,
+        course_definition_key: courseDefinitionKeySchema,
+        title: z.string().trim().min(1).max(240),
+        published_at: z.iso.datetime({ offset: true }),
+      }),
+    ),
+    assignments: z
+      .array(
+        z.strictObject({
+          id: z.uuid(),
+          offering_key: courseOfferingKeySchema,
+          course_definition_key: courseDefinitionKeySchema,
+          assignment_key: z.string().regex(/^[a-z][a-z0-9_-]{2,127}$/),
+          effective_deadline: z.iso.datetime({ offset: true }).nullable(),
+          progress_status: databaseProgressStatusSchema,
+        }),
+      )
+      .optional(),
+    // Accept the previous RPC shape while a generated migration is applied.
+    agenda: z.array(z.never()).optional(),
+    activity: z.array(activitySchema),
+  })
+  .refine((response) => (response.assignments === undefined) !== (response.agenda === undefined), {
+    message: "Learning workspace must contain either assignments or the legacy agenda.",
+  });
 
 export interface CourseOfferingSnapshot extends CourseOfferingReference {
   readonly startDate: string | null;
@@ -120,6 +136,15 @@ export interface LearningAnnouncementSnapshot {
   readonly courseDefinitionKey: CourseDefinitionKey;
   readonly title: string;
   readonly publishedAt: string;
+}
+
+export interface LearningAssignmentSnapshot {
+  readonly id: string;
+  readonly offeringKey: CourseOfferingKey;
+  readonly courseDefinitionKey: CourseDefinitionKey;
+  readonly assignmentKey: string;
+  readonly effectiveDeadline: string | null;
+  readonly status: CourseStatus;
 }
 
 interface LearningActivitySnapshotBase {
@@ -152,6 +177,7 @@ export type LearningActivitySnapshot = LearningActivitySnapshotBase &
 export interface LearningSnapshot {
   readonly asOf: string;
   readonly courseOfferings: readonly CourseOfferingSnapshot[];
+  readonly assignments: readonly LearningAssignmentSnapshot[];
   readonly announcements: readonly LearningAnnouncementSnapshot[];
   readonly activity: readonly LearningActivitySnapshot[];
 }
@@ -225,6 +251,14 @@ export function parseLearningSnapshot(data: unknown): LearningSnapshot {
       courseDefinitionKey: announcement.course_definition_key,
       title: announcement.title,
       publishedAt: announcement.published_at,
+    })),
+    assignments: (result.assignments ?? []).map((assignment) => ({
+      id: assignment.id,
+      offeringKey: assignment.offering_key,
+      courseDefinitionKey: assignment.course_definition_key,
+      assignmentKey: assignment.assignment_key,
+      effectiveDeadline: assignment.effective_deadline,
+      status: courseStatus(assignment.progress_status),
     })),
     activity: result.activity.map(activitySnapshot),
   };

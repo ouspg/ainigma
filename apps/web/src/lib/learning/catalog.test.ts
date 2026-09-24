@@ -49,6 +49,7 @@ function learningSnapshot(
   return {
     asOf: "2026-09-18T12:00:00+00:00",
     courseOfferings,
+    assignments: [],
     announcements: [],
     activity,
   };
@@ -166,7 +167,7 @@ describe("getLearningWorkspace", () => {
     );
 
     expect(workspace.courses).toHaveLength(0);
-    expect(workspace.agenda).toHaveLength(0);
+    expect(workspace.assignments).toHaveLength(0);
     expect(workspace.announcements).toHaveLength(0);
     expect(workspace.activity).toHaveLength(0);
   });

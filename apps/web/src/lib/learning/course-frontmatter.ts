@@ -71,6 +71,16 @@ const assignmentWorkspacesSchema = z
     });
   });
 
+const assignmentLinksSchema = z
+  .array(
+    z.strictObject({
+      assignmentKey: assignmentKeySchema,
+      navLabel: z.string().trim().min(1),
+      anchor: z.string().regex(/^[a-z][a-z0-9-]*$/),
+    }),
+  )
+  .min(1);
+
 export type AssignmentWorkspaceDefinition = z.output<typeof assignmentWorkspaceSchema>;
 
 export const courseEntrySchema = z.discriminatedUnion("kind", [
@@ -107,6 +117,7 @@ export const courseEntrySchema = z.discriminatedUnion("kind", [
     points: z.number().int().nonnegative(),
     files: z.array(assignmentFileSchema).default([]),
     workspaces: assignmentWorkspacesSchema.optional(),
+    assignmentLinks: assignmentLinksSchema.optional(),
   }),
   z.strictObject({
     kind: z.literal("reading"),

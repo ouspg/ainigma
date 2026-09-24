@@ -4,12 +4,14 @@ import type { ActivityOutlineEntry } from "../markdown/satteri-activity-outline"
 import type {
   Announcement,
   CourseInfo,
+  DashboardAssignment,
   LearningWorkspace,
   NextActivity,
   StudentProfile,
 } from "./types";
 import type {
   CourseOfferingSnapshot,
+  LearningAssignmentSnapshot,
   LearningAnnouncementSnapshot,
   LearningSnapshot,
 } from "./repository";
@@ -34,6 +36,53 @@ function courseForAnnouncement(
     );
   }
   return course;
+}
+
+function dashboardAssignment(
+  item: LearningAssignmentSnapshot,
+  courseByRouteKey: Map<ReturnType<typeof buildCourseRouteKey>, CourseInfo>,
+): DashboardAssignment {
+  const course = courseByRouteKey.get(
+    buildCourseRouteKey(item.courseDefinitionKey, item.offeringKey),
+  );
+  if (!course) {
+    throw new Error(
+      `Learning workspace returned assignment ${item.id} for non-member offering ${item.offeringKey}`,
+    );
+  }
+
+  for (const week of course.weeks) {
+    for (const assignment of week.assignments) {
+      const link = assignment.assignmentLinks?.find(
+        (candidate) => candidate.assignmentKey === item.assignmentKey,
+      );
+      if (!link) continue;
+      const hasParts = (assignment.assignmentLinks?.length ?? 0) > 1;
+      return {
+        id: item.id,
+        offeringKey: item.offeringKey,
+        courseDefinitionKey: item.courseDefinitionKey,
+        title: hasParts ? (link.navLabel ?? assignment.title) : assignment.title,
+        supporting: `${course.title} · ${hasParts ? assignment.title : week.title}`,
+        effectiveDeadline: item.effectiveDeadline,
+        href: link.anchor ? `${assignment.href}#${link.anchor}` : assignment.href,
+        status: item.status,
+      };
+    }
+  }
+
+  // Operational assignments can be published ahead of their authored page.
+  // Keep them visible while providing a route into the owning course.
+  return {
+    id: item.id,
+    offeringKey: item.offeringKey,
+    courseDefinitionKey: item.courseDefinitionKey,
+    title: item.assignmentKey.replace(/[-_]+/g, " "),
+    supporting: course.title,
+    effectiveDeadline: item.effectiveDeadline,
+    href: course.href,
+    status: item.status,
+  };
 }
 
 function nextActivity(
@@ -340,7 +389,7 @@ function buildWorkspace(
     profile,
     term: buildAcademicTerm(learning),
     courses,
-    agenda: [],
+    assignments: learning.assignments.map((item) => dashboardAssignment(item, courseByRouteKey)),
     announcements: learning.announcements.map((item): Announcement => {
       const course = courseForAnnouncement(item, courseByRouteKey);
       const announcementPage = course.pages.find((page) => page.page === "announcements");

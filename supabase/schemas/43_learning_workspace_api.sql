@@ -19,7 +19,9 @@ begin
       course.course_definition_key,
       course.course_definition_release_id,
       course.starts_at,
-      course.ends_at
+      course.ends_at,
+      course.status,
+      membership.role
     from public.courses as course
     join public.course_memberships as membership
       on membership.course_id = course.id
@@ -27,6 +29,11 @@ begin
      and membership.status = 'active'
     where course.status in ('published', 'archived')
       or membership.role in ('owner', 'instructor')
+  ),
+  subpart_scores as (
+    select course.id as course_id, score.*
+    from enrolled_courses as course
+    cross join lateral private.assignment_subpart_scores(v_profile_id, course.id) as score
   ),
   course_progress as (
     select
@@ -43,9 +50,40 @@ begin
       ) as available_points,
       coalesce(bool_or(score.has_activity), false) as has_activity
     from enrolled_courses as course
-    left join lateral private.assignment_subpart_scores(v_profile_id, course.id) as score
-      on true
+    left join subpart_scores as score on score.course_id = course.id
     group by course.id
+  ),
+  assignment_progress as (
+    select
+      score.assignment_id,
+      count(*) filter (where score.is_required)::integer as required_total,
+      count(*) filter (where score.is_required and score.completed)::integer as required_completed,
+      coalesce(bool_or(score.has_activity), false) as has_activity
+    from subpart_scores as score
+    group by score.assignment_id
+  ),
+  available_assignments as (
+    select
+      assignment.id,
+      assignment.assignment_key,
+      course.offering_key,
+      course.course_definition_key,
+      private.effective_assignment_deadline(
+        assignment.id,
+        course.id,
+        v_profile_id
+      ) as effective_deadline,
+      private.assignment_progress_status(
+        coalesce(progress.required_total, 0),
+        coalesce(progress.required_completed, 0),
+        coalesce(progress.has_activity, false)
+      ) as progress_status
+    from enrolled_courses as course
+    join private.assignments as assignment on assignment.course_id = course.id
+    left join assignment_progress as progress on progress.assignment_id = assignment.id
+    where course.status = 'published'
+      and course.role = 'learner'
+      and assignment.availability = 'enabled'
   )
   select jsonb_build_object(
     'as_of', current_timestamp,
@@ -108,9 +146,24 @@ begin
       ),
       '[]'::jsonb
     ),
-    -- Agenda must come from real scheduling events. Keep its contract explicit
-    -- and empty until that durable projection exists.
-    'agenda', '[]'::jsonb,
+    'assignments', coalesce(
+      (
+        select jsonb_agg(
+          jsonb_build_object(
+            'id', assignment.id,
+            'offering_key', assignment.offering_key,
+            'course_definition_key', assignment.course_definition_key,
+            'assignment_key', assignment.assignment_key,
+            'effective_deadline', assignment.effective_deadline,
+            'progress_status', assignment.progress_status
+          )
+          order by assignment.effective_deadline nulls last,
+            assignment.offering_key, assignment.assignment_key
+        )
+        from available_assignments as assignment
+      ),
+      '[]'::jsonb
+    ),
     'activity', coalesce(
       (
         select jsonb_agg(

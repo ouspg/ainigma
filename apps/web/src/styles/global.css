@@ -483,7 +483,7 @@ a {
   min-height: var(--size-element-lg);
 }
 
-.agenda-list,
+.assignment-list,
 .course-list,
 .course-updates-list {
   border-block-start: var(--border-width) solid var(--color-border);
@@ -503,41 +503,29 @@ a {
   background: var(--color-background-muted);
 }
 
-.agenda-icon {
+.assignment-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  border: var(--border-width) solid var(--color-border);
-}
-
-.agenda-icon {
   width: var(--ainigma-icon-tile);
   height: var(--ainigma-icon-tile);
   border-radius: var(--radius-element);
-}
-
-.agenda-icon.type-lab {
+  border: var(--border-width) solid var(--color-border-orange);
   background: var(--color-background-orange);
-  border-color: var(--color-border-orange);
   color: var(--color-icon-orange);
 }
 
-.agenda-icon.type-reading {
-  background: var(--color-background-blue);
-  border-color: var(--color-border-blue);
-  color: var(--color-icon-blue);
-}
-
-.agenda-icon.type-setup {
+.assignment-icon.is-completed {
   background: var(--color-background-teal);
   border-color: var(--color-border-teal);
   color: var(--color-icon-teal);
 }
 
-.agenda-end {
-  min-width: 9.5rem;
+.assignment-end {
+  max-width: 15rem;
   justify-content: flex-end;
+  text-align: end;
 }
 
 .course-progress-cell {
@@ -1557,12 +1545,9 @@ html[data-appearance-theme="terminal"] .login-title {
     width: 8rem;
   }
 
-  .agenda-end {
+  .assignment-end {
     min-width: 0;
-  }
-
-  .agenda-end .astryx-stack[data-direction="vertical"] {
-    display: none;
+    max-width: 9rem;
   }
 
   .course-map-row {

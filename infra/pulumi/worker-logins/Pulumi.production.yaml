@@ -1,0 +1,18 @@
+encryptionsalt: v1:y1rvHToMld8=:v1:kc1ltGfYegyAdHpg:x5jEKhSwGfMs9e5XHJOMheGBv/NB+w==
+config:
+  postgresql:host: 127.0.0.1
+  postgresql:port: "15432"
+  postgresql:username: postgres.ainigma-v1
+  postgresql:sslmode: disable
+  postgresql:password:
+    secure: v1:oj4YuS9FS/vTw27u:W5e6gHsqu1jBEyUFhAXDoF/VAjQz0+f28IONBQIDGgZtNSP5skZpT9fpnsFrBQ9d
+  ainigma-worker-logins:workers:
+    ainigma_external_access_worker_production:
+      profile: github
+      passwordVersion: 1
+    ainigma_instance_worker_production_host01:
+      profile: instance_worker
+      passwordVersion: 1
+    ainigma_ingress_production_host01:
+      profile: ingress
+      passwordVersion: 1

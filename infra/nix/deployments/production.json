@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "environment": "production",
+  "stack": "production",
+  "frontPublicIpv4": "86.50.20.193",
+  "dataPrivateIpv4": "192.168.1.144",
+  "workerPrivateIpv4": "192.168.1.145"
+}

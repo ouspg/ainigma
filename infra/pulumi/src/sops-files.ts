@@ -7,15 +7,26 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
+import type { DeploymentEnvironment } from "./deployment.ts";
 
-function runSops(root: string, args: string[], stdin: string) {
+function sopsConfigPath(root: string, environment: DeploymentEnvironment) {
+  const configName = environment === "staging" ? ".sops.yaml" : ".sops.production.yaml";
+  return join(root, "infra", configName);
+}
+
+function runSops(
+  root: string,
+  environment: DeploymentEnvironment,
+  args: string[],
+  stdin: string,
+) {
   try {
     return execFileSync("sops", args, {
       cwd: root,
       input: stdin,
       encoding: "utf8",
-      env: { ...process.env, SOPS_CONFIG: `${root}/infra/.sops.yaml` },
+      env: { ...process.env, SOPS_CONFIG: sopsConfigPath(root, environment) },
       stdio: ["pipe", "pipe", "pipe"],
     });
   } catch {
@@ -28,10 +39,12 @@ export function setEncryptedValue(
   path: string,
   key: string,
   value: string,
+  environment: DeploymentEnvironment,
 ) {
   if (existsSync(path)) {
     runSops(
       root,
+      environment,
       [
         "set",
         "--idempotent",
@@ -46,6 +59,7 @@ export function setEncryptedValue(
   mkdirSync(dirname(path), { recursive: true });
   const encrypted = runSops(
     root,
+    environment,
     [
       "encrypt",
       "--filename-override",

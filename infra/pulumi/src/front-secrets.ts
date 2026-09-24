@@ -83,6 +83,12 @@ export function syncFrontBasicAuthSecret(value: unknown, root: string) {
     "infra/nix/secrets/front",
     `${secret.environment}.yaml`,
   );
-  setEncryptedValue(root, path, "BASIC_AUTH_HTPASSWD", secret.htpasswd);
+  setEncryptedValue(
+    root,
+    path,
+    "BASIC_AUTH_HTPASSWD",
+    secret.htpasswd,
+    secret.environment,
+  );
   return path;
 }

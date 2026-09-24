@@ -35,11 +35,14 @@ const scope = openstack.identity.getAuthScopeOutput({
 const config = new pulumi.Config();
 // Reject unmapped stacks before reading images or declaring cloud resources.
 const stack = deploymentStack(pulumi.getStack());
-const frontBasicAuth = createFrontBasicAuth(
-  stack,
-  config.require("frontBasicAuthUsername"),
-  config.requireNumber("frontBasicAuthPasswordVersion"),
-);
+const frontBasicAuth =
+  stack === "staging"
+    ? createFrontBasicAuth(
+        stack,
+        config.require("frontBasicAuthUsername"),
+        config.requireNumber("frontBasicAuthPasswordVersion"),
+      )
+    : undefined;
 
 const imagePath = resolveBaseImagePath(config.get("baseImagePath"));
 
@@ -56,7 +59,8 @@ const {
   ),
 );
 
-const keyPairName = "ainigma-main";
+const keyPairName = config.require("sshKeyPairName");
+const expectedSshPublicKey = config.require("sshPublicKey");
 const publicNetworkName = config.get("publicNetworkName") ?? "public";
 const privateNetworkName = config.get("networkName");
 const sshCidr = config.get("sshCidr") ?? "0.0.0.0/0";
@@ -75,9 +79,6 @@ const flavors: HostFlavors = {
   supabase: configuredFlavor(config.get("supabaseFlavor") ?? "standard.large"),
 };
 const vmBudget = validateVmBudget(flavors);
-
-const expectedSshPublicKey =
-  "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDO/2G0mCCGzuDPWc7CJ2HrgxRXZp9Cm6FSUAI7GH3xVGDfI0GvvkIVXC3jLfW+/uj8dPaDryqRuRojEWdnkzouxceT2WwL3ozKZXo6N4Ofrtad9LuTKgyT2E1tGt7Ri5fRQ2VcsF8t5h4e578+NNlfygjP9XY2JMtu9RcGyf9FDcED7O3Om6Is1Kt5ROLHMyoLGLjM7c+QxUtFr99cYfnkFeMZR5VAGWbaX8GKDFPcd6mEz3LsLBToHhfWH7JFMTXYjc9RRfv7wR/KDxtD2n3XA1hEp8R37rCXxQYbTY+n5XjWwRiUp4y01Mu/Itp1enbHckryWR8JlI2VXVprpNLL";
 
 const privateNetwork = openstack.networking.getNetworkOutput(
   privateNetworkName
@@ -207,8 +208,8 @@ export const deploymentInventoryPath = inventory.id.apply(
   () => `infra/nix/deployments/${stack}.json`,
 );
 export const databasePrivateIpv4 = dataPrivateIpv4;
-export const frontBasicAuthPassword = frontBasicAuth.password;
-export const frontBasicAuthSecret = frontBasicAuth.secret;
+export const frontBasicAuthPassword = frontBasicAuth?.password;
+export const frontBasicAuthSecret = frontBasicAuth?.secret;
 
 export const project = {
   id: scope.projectId,

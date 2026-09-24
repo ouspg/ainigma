@@ -41,6 +41,9 @@ pulumi -C infra/pulumi config set frontBasicAuthPasswordVersion 1
 pulumi -C infra/pulumi config set supabaseFlavor standard.large
 pulumi -C infra/pulumi config set frontFlavor standard.tiny
 pulumi -C infra/pulumi config set workerFlavor standard.small
+# Record the key pair that already exists in this OpenStack project.
+pulumi -C infra/pulumi config set sshKeyPairName ainigma-staging
+pulumi -C infra/pulumi config set sshPublicKey "$(cat ~/.ssh/ainigma-staging.pub)"
 # Restrict front-host SSH to the administrator's address before deployment.
 pulumi -C infra/pulumi config set sshCidr <ADMIN_IP>/32
 pulumi -C infra/pulumi preview
@@ -49,19 +52,45 @@ pulumi -C infra/pulumi up \
   --verbose 3
 ```
 
-After the VMs are ready and the `ainigma-data`, `ainigma-front`, and
-`ainigma-worker` SSH aliases work, create local deployment-specific SOPS age
-material:
+Production uses its own OpenStack key pair and public key. Set these while
+targeting the production stack, substituting the path to its `.pub` file:
+
+```sh
+pulumi -C infra/pulumi config set sshKeyPairName ainigma-prod --stack production
+pulumi -C infra/pulumi config set sshPublicKey "$(cat ~/.ssh/id_ainigma_prod.pub)" --stack production
+```
+
+The named key pair must already exist in the corresponding OpenStack project
+and contain that public key. Keep the private keys outside the repository.
+
+After the VMs are ready and the `ainigma-staging-data`,
+`ainigma-staging-front`, and `ainigma-staging-worker` SSH aliases work, create
+local deployment-specific SOPS age material:
 
 ```sh
 vp -C infra/pulumi run age-keys:bootstrap staging
 ```
 
+Configure `ainigma-prod-front`, `ainigma-prod-data`, and
+`ainigma-prod-worker` SSH aliases for production, then run:
+
+```sh
+vp -C infra/pulumi run age-keys:bootstrap production
+```
+
+This collects production host SSH keys and creates production recovery
+material under its own local key directory. Production SOPS encryption rules
+are in `infra/.sops.production.yaml`; the production NixOS secret files and
+host selection still need setup. Do not pass `--apply-paths` for production,
+because that option updates staging host files.
+
 The recovery identity is stored outside the repository under
-`$XDG_CONFIG_HOME/sops/age/ainigma/staging` (or `~/.config/...`). Host SSH
-public keys and derived age recipients are stored beside it. The command prints
-the proposed SOPS and Nix path updates; pass `--apply-paths` after review to
-apply them and retain `.bak` files:
+`$XDG_CONFIG_HOME/sops/age/ainigma/<deployment>` (or `~/.config/...`). Host SSH
+public keys and derived age recipients are stored beside it. On first contact,
+SSH records new host fingerprints in `~/.ssh/known_hosts` and rejects changed
+fingerprints on later connections. The staging command prints proposed SOPS
+and Nix path updates; pass `--apply-paths` after review to apply them and
+retain `.bak` files:
 
 ```sh
 vp -C infra/pulumi run age-keys:bootstrap staging --apply-paths
@@ -71,9 +100,9 @@ This is an operator command separate from the Pulumi resource program. Follow
 the [fresh deployment workflow](../nix/README.md#supabase-secrets-and-host-replacement)
 and the instructions printed by the command before encrypting new secrets.
 
-The update requires `htpasswd` locally (`apache2-utils` on Debian/Ubuntu,
+Staging Basic Auth requires `htpasswd` locally (`apache2-utils` on Debian/Ubuntu,
 `apacheHttpd` on Nix). Pulumi generates a stable 32-character password and
-stores it encrypted in stack state. After a successful update, deploy only its
+stores it encrypted in the staging stack state. After a successful update, deploy only its
 bcrypt hash to the front host's SOPS file:
 
 ```sh

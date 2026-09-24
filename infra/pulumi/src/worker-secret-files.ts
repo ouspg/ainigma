@@ -101,16 +101,24 @@ export function syncWorkerSecretFiles(value: unknown, root: string) {
         path,
         workerProfiles[worker.profile].environmentVariable,
         workerDatabaseUrl(worker, bundle.databasePrivateIpv4, tenantId, database),
+        bundle.environment,
       );
       if (worker.profile === "artifact_builder") {
         if (storage === undefined) throw new Error("Artifact Storage configuration is missing");
-        setEncryptedValue(root, path, "SUPABASE_URL", storage.url);
-        setEncryptedValue(root, path, "SUPABASE_PUBLISHABLE_KEY", storage.publishableKey);
+        setEncryptedValue(root, path, "SUPABASE_URL", storage.url, bundle.environment);
+        setEncryptedValue(
+          root,
+          path,
+          "SUPABASE_PUBLISHABLE_KEY",
+          storage.publishableKey,
+          bundle.environment,
+        );
         setEncryptedValue(
           root,
           path,
           "AINIGMA_ARTIFACT_STORAGE_TOKEN",
           artifactStorageToken(storage.jwtSecret, worker.name),
+          bundle.environment,
         );
       }
       return path;

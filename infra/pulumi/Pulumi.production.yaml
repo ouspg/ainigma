@@ -1,0 +1,12 @@
+encryptionsalt: v1:sBVzBMEQ3tg=:v1:XoiPxbTORJcaJZCv:eDEMz4luRISLEeRBjaS18ioXNG2LlQ==
+config:
+  ainigma-infrastructure:dataVolumeSizeGb: "40"
+  ainigma-infrastructure:supabaseFlavor: standard.large
+  ainigma-infrastructure:frontFlavor: standard.small
+  ainigma-infrastructure:workerFlavor: standard.small
+  ainigma-infrastructure:frontBasicAuthUsername: ainigma
+  ainigma-infrastructure:sshKeyPairName: ainigma-prod
+  ainigma-infrastructure:sshPublicKey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIxFXeFWXwa3U35QLoDEhC390BekkCoGlX306OSl/plX ainigma_prod
+  ainigma-infrastructure:baseImageMd5: 9fb5109eed683958d8087f0891b49fdb
+  ainigma-infrastructure:baseImageSha256: c94c909f14c6e0939abd65f597986d9949ac537c8680ed09db726c301e35d260
+  ainigma-infrastructure:sshCidr: 88.148.222.223/32

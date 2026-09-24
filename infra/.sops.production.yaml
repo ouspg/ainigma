@@ -1,0 +1,44 @@
+keys:
+  # Production host recipients and the production recovery identity.
+  - &ainigma-prod-data age12sl0x5m2jex86eq43vqpcag5tr5x2d7mfvk765h7ayfg54yx5ees2309kq
+  - &ainigma-prod-front age1ekuqjzjjzfshnlw7qff96qmz7nkn786jxfv7y3wq279z9g7lye3q804kds
+  - &ainigma-prod-worker age19u6fkaujr0qev4ypny367qu9ymh507yvjgrj3g4xf0x94c8tpdlq8n6yf0
+  - &ainigma-prod-recover age162dy7l576t5jdn3rnw9pnst5lalu7hc7a9qnt9e003u2zg5esf2sdankjw
+
+creation_rules:
+  - path_regex: (^|/)nix/supabase\.production\.env$
+    encrypted_regex: "^(POSTGRES_PASSWORD|JWT_SECRET|ANON_KEY|SERVICE_ROLE_KEY|\
+      SUPABASE_SECRET_KEY|JWT_(KEYS|JWKS)|\
+      DASHBOARD_PASSWORD|SECRET_KEY_BASE|\
+      (REALTIME_DB_ENC|VAULT_ENC|PG_META_CRYPTO)_KEY|\
+      LOGFLARE_(PUBLIC|PRIVATE)_ACCESS_TOKEN|\
+      S3_PROTOCOL_ACCESS_KEY_(ID|SECRET)|MINIO_ROOT_PASSWORD|SMTP_PASS|\
+      OPENAI_API_KEY|(GOOGLE|GITHUB|AZURE)_SECRET|\
+      SMS_TWILIO_(AUTH_TOKEN|MESSAGE_SERVICE_SID)|SAML_PRIVATE_KEY|\
+      (ANON|SERVICE_ROLE)_KEY_ASYMMETRIC)$"
+    mac_only_encrypted: true
+    key_groups:
+      - age:
+          - *ainigma-prod-data
+          - *ainigma-prod-recover
+
+  - path_regex: (^|/)nix/secrets/workers/production/data/[^/]+\.ya?ml$
+    encrypted_regex: "^(GITHUB_APP_PRIVATE_KEY|GITHUB_TOKEN|DATABASE_URL|TEST_EMAILS)$"
+    key_groups:
+      - age:
+          - *ainigma-prod-data
+          - *ainigma-prod-recover
+
+  - path_regex: (^|/)nix/secrets/workers/production/worker/[^/]+\.ya?ml$
+    encrypted_regex: "^(DATABASE_URL|AINIGMA_SANDBOX_WORKER_DATABASE_URL|AINIGMA_INGRESS_DATABASE_URL|AINIGMA_ARTIFACT_STORAGE_TOKEN)$"
+    key_groups:
+      - age:
+          - *ainigma-prod-worker
+          - *ainigma-prod-recover
+
+  - path_regex: (^|/)nix/secrets/front/production\.ya?ml$
+    encrypted_regex: "^BASIC_AUTH_HTPASSWD$"
+    key_groups:
+      - age:
+          - *ainigma-prod-front
+          - *ainigma-prod-recover

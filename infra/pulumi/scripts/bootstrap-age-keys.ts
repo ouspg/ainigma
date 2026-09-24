@@ -16,7 +16,8 @@ const fail = (message: string): never => {
   throw new Error(message);
 };
 function deployment(value: string | undefined): Deployment {
-  if (!value || !/^[a-z][a-z0-9-]*$/.test(value)) fail("deployment must match ^[a-z][a-z0-9-]*$");
+  if (value !== "staging" && value !== "production")
+    fail("deployment must be staging or production");
   return value as Deployment;
 }
 function recipient(value: string, source: string): Recipient {
@@ -47,11 +48,23 @@ function writeIfUnchanged(path: string, contents: string, mode: number): void {
   }
   fs.chmodSync(path, mode);
 }
-function hostKeys(host: Host, directory: string, temporary: string): Recipient {
+function sshAlias(deployment: Deployment, host: Host): string {
+  const environment = deployment === "production" ? "prod" : "staging";
+  return host.replace("ainigma-", `ainigma-${environment}-`);
+}
+
+function hostKeys(
+  host: Host,
+  alias: string,
+  directory: string,
+  temporary: string,
+): Recipient {
   const response = run("ssh", [
     "-o",
     "IgnoreUnknown=UseKeychain",
-    host,
+    "-o",
+    "StrictHostKeyChecking=accept-new",
+    alias,
     "cat /etc/ssh/ssh_host_ed25519_key.pub",
   ]);
   const publicKey = response.trim();
@@ -59,7 +72,7 @@ function hostKeys(host: Host, directory: string, temporary: string): Recipient {
     publicKey.split(/\r?\n/).length !== 1 ||
     !/^ssh-ed25519\s+[A-Za-z0-9+/]+={0,3}(?:\s+.*)?$/.test(publicKey)
   )
-    fail(`${host} returned an invalid SSH ed25519 public key`);
+    fail(`${alias} returned an invalid SSH ed25519 public key`);
   const publicKeyFile = join(directory, `${host}.ssh-host-ed25519.pub`);
   const recipientFile = join(directory, `${host}.age-recipient`);
   const temporaryKey = join(temporary, basename(publicKeyFile));
@@ -102,6 +115,8 @@ function main(): void {
   });
   if (positionals.length < 1 || positionals.length > 2) fail(usage);
   const name = deployment(positionals[0]);
+  if (name === "production" && values["apply-paths"])
+    fail("--apply-paths currently updates staging-only SOPS and NixOS files");
   const config = process.env["XDG_CONFIG_HOME"] || join(homedir(), ".config");
   const keyRoot = resolve(positionals[1] ?? join(config, "sops", "age", "ainigma"));
   const repo = fs.realpathSync(paths.repositoryDirectory);
@@ -132,7 +147,10 @@ function main(): void {
     const exports: Record<string, string> = {
       AINIGMA_DEPLOYMENT: name,
       AINIGMA_AGE_KEY_DIR: directory,
-      SOPS_CONFIG: join(paths.infrastructureDirectory, ".sops.yaml"),
+      SOPS_CONFIG: join(
+        paths.infrastructureDirectory,
+        name === "staging" ? ".sops.yaml" : `.sops.${name}.yaml`,
+      ),
       SOPS_AGE_KEY_FILE: keyFile,
       AINIGMA_RECOVER_AGE_KEY_FILE: keyFile,
       AINIGMA_RECOVER_AGE_RECIPIENT_FILE: recipientFile,
@@ -140,7 +158,8 @@ function main(): void {
     };
     let dataRecipient: Recipient | undefined;
     for (const host of hosts) {
-      const ageRecipient = hostKeys(host, directory, temporary);
+      const alias = sshAlias(name, host);
+      const ageRecipient = hostKeys(host, alias, directory, temporary);
       const envHost = host.slice("ainigma-".length).replaceAll("-", "_").toUpperCase();
       exports[`AINIGMA_${envHost}_SSH_HOST_PUBLIC_KEY_FILE`] = join(
         directory,
@@ -152,7 +171,7 @@ function main(): void {
     }
     exports["AINIGMA_SUPABASE_SOPS_FILE"] = resolve(
       paths.pulumiDirectory,
-      "../nix/supabase.staging.env",
+      `../nix/supabase.${name}.env`,
     );
     exports["AINIGMA_WORKER_SOPS_FILE"] = resolve(
       paths.pulumiDirectory,

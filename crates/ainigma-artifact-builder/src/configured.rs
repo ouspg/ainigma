@@ -17,12 +17,22 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use crate::MAX_INSTRUCTION_OUTPUT_BYTES;
+
+/// Assignment entrypoints are trusted course files, but a failed build is only
+/// diagnosable through what the task printed. Standard error is therefore
+/// captured, bounded, and cleared of every derived flag before it can reach the
+/// worker journal or the recorded terminal reason. Successful builds log
+/// nothing.
+const ENTRYPOINT_OUTPUT_LIMIT: usize = 8 * 1024;
+const ENTRYPOINT_JOURNAL_LINES: usize = 8;
+const ENTRYPOINT_REASON_LINES: usize = 3;
+const ENTRYPOINT_REASON_LINE_CHARS: usize = 300;
 
 pub struct ConfiguredAssignmentBuild {
     contract: AssignmentBuildContract,
@@ -143,6 +153,7 @@ impl ConfiguredAssignmentBuild {
         write_private_file(&seed_file, seed.as_bytes())?;
 
         let mut verifiers = Vec::with_capacity(assignment.stages().len());
+        let mut redactions = Vec::with_capacity(assignment.stages().len());
         for stage in assignment.stages() {
             let flag = match stage.flag().kind() {
                 FlagKind::PureRandom => format!(
@@ -159,6 +170,7 @@ impl ConfiguredAssignmentBuild {
                 ),
             };
             write_private_file(&flags_dir.join(stage.key()), flag.as_bytes())?;
+            redactions.push(flag.clone());
             verifiers.push(Verifier {
                 subpart_key: stage.key().to_owned(),
                 expected_answer: flag,
@@ -189,6 +201,7 @@ impl ConfiguredAssignmentBuild {
             &scratch,
             job,
             build.parameters(),
+            &redactions,
             abort,
         )?;
         if abort.load(Ordering::Relaxed) {
@@ -334,6 +347,7 @@ fn run_entrypoint(
     scratch: &Path,
     job: &Job,
     parameters: &std::collections::BTreeMap<String, String>,
+    redactions: &[String],
     abort: &AtomicBool,
 ) -> Result<(), String> {
     let mut command = Command::new("/bin/sh");
@@ -348,9 +362,15 @@ fn run_entrypoint(
         .env("AINIGMA_ASSIGNMENT_KEY", &job.assignment_key)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        // Only standard error is captured: task progress on standard output is
+        // noise, while every build tool reports failures there.
+        .stderr(Stdio::piped());
     // Pass only the host settings needed by Podman, Nix and the compiler. The
     // database URL, Storage token and flag salt never enter task processes.
+    // CONTAINERS_CONF carries the deployment's container engine settings;
+    // without it Podman uses the default systemd cgroup manager, which cannot
+    // reach a user session from a system unit, and crun then fails every
+    // container start with "sd-bus call: Permission denied".
     for key in [
         "PATH",
         "HOME",
@@ -360,6 +380,7 @@ fn run_entrypoint(
         "XDG_RUNTIME_DIR",
         "XDG_DATA_HOME",
         "XDG_CONFIG_HOME",
+        "CONTAINERS_CONF",
         "NIX_CONFIG",
         "CXX",
         "EXTRA_PLATFORMS",
@@ -375,6 +396,22 @@ fn run_entrypoint(
     let mut child = command
         .spawn()
         .map_err(|error| format!("cannot start assignment entrypoint: {error}"))?;
+    let output = child.stderr.take().map(|mut pipe| {
+        thread::spawn(move || {
+            let mut captured = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            while let Ok(read) = pipe.read(&mut buffer) {
+                if read == 0 {
+                    break;
+                }
+                captured.extend_from_slice(&buffer[..read]);
+                if captured.len() > ENTRYPOINT_OUTPUT_LIMIT {
+                    captured.drain(..captured.len() - ENTRYPOINT_OUTPUT_LIMIT);
+                }
+            }
+            captured
+        })
+    });
     loop {
         if abort.load(Ordering::Relaxed) {
             stop_process_group(&mut child)?;
@@ -384,10 +421,94 @@ fn run_entrypoint(
             .try_wait()
             .map_err(|error| format!("cannot inspect assignment entrypoint: {error}"))?
         {
-            Some(status) if status.success() => return Ok(()),
-            Some(status) => return Err(format!("assignment entrypoint exited with {status}")),
+            Some(status) if status.success() => {
+                let _ = captured_output(output, redactions);
+                return Ok(());
+            }
+            Some(status) => {
+                let tail = captured_output(output, redactions);
+                if !tail.is_empty() {
+                    tracing::error!(
+                        %status,
+                        output = %output_excerpt(&tail, ENTRYPOINT_JOURNAL_LINES, false),
+                        "assignment entrypoint failed"
+                    );
+                }
+                return Err(entrypoint_failure_message(status, &tail));
+            }
             None => thread::sleep(Duration::from_millis(100)),
         }
+    }
+}
+
+/// Reads the captured tail and replaces every derived flag before the output can
+/// reach the journal or the database.
+fn captured_output(reader: Option<thread::JoinHandle<Vec<u8>>>, redactions: &[String]) -> String {
+    let Some(handle) = reader else {
+        return String::new();
+    };
+    let Ok(captured) = handle.join() else {
+        return String::new();
+    };
+    if captured.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from_utf8_lossy(&captured).into_owned();
+    for flag in redactions {
+        if !flag.is_empty() {
+            text = text.replace(flag.as_str(), "flag{redacted}");
+        }
+    }
+    text
+}
+
+/// The recorded terminal reason is bounded and may be surfaced by the
+/// application, so it carries only the end of the output with buildah's
+/// per-instruction progress lines removed: they hide the error and name build
+/// internals such as the derived buffer size.
+fn entrypoint_failure_message(status: ExitStatus, output: &str) -> String {
+    let summary = format!("assignment entrypoint exited with {status}");
+    let excerpt = output_excerpt(output, ENTRYPOINT_REASON_LINES, true);
+    if excerpt.is_empty() {
+        return summary;
+    }
+    format!("{summary}: {excerpt}")
+}
+
+fn output_excerpt(output: &str, limit: usize, skip_progress: bool) -> String {
+    let mut selected: Vec<&str> = output
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter(|line| !skip_progress || !is_build_progress(line))
+        .collect();
+    if selected.len() > limit {
+        selected.drain(..selected.len() - limit);
+    }
+    selected
+        .into_iter()
+        .map(|line| head_chars(line.trim_end(), ENTRYPOINT_REASON_LINE_CHARS))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn is_build_progress(line: &str) -> bool {
+    [
+        "STEP ",
+        "--> ",
+        "COMMIT ",
+        "Using cache",
+        "Successfully tagged",
+    ]
+    .iter()
+    .any(|marker| line.starts_with(marker))
+}
+
+/// Keeps a line's beginning, where build tools put the error's own words, and
+/// marks that the rest was dropped.
+fn head_chars(text: &str, limit: usize) -> String {
+    match text.char_indices().nth(limit) {
+        Some((index, _)) => format!("{}…", &text[..index]),
+        None => text.to_owned(),
     }
 }
 
@@ -780,5 +901,37 @@ ln -s /etc/hosts "$AINIGMA_OUTPUT_DIR/first.txt"
         handle.join().unwrap();
         assert!(result.err().unwrap().contains("aborted"));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn failed_entrypoint_output_is_captured_and_flags_are_redacted() {
+        let (_root, builder, cfg, job) =
+            fixture(ARTIFACT, "cat \"$AINIGMA_FLAGS_DIR/first\" >&2\nexit 3\n");
+        let error = builder
+            .build(&cfg, &job, &AtomicBool::new(false))
+            .err()
+            .unwrap();
+        assert!(error.contains("assignment entrypoint exited with"));
+        assert!(error.contains("flag{redacted}"), "{error}");
+        assert_eq!(
+            error.matches("flag{").count(),
+            error.matches("flag{redacted}").count(),
+            "a captured flag reached the terminal reason: {error}"
+        );
+        assert!(error.len() <= ENTRYPOINT_REASON_LINES * ENTRYPOINT_REASON_LINE_CHARS + 64);
+    }
+
+    #[test]
+    fn failure_excerpt_keeps_the_error_and_drops_build_progress() {
+        let output = "\nSTEP 1/2: RUN nix build .#task1-b94-rootfs\n--> Using cache abc\n\nreal error\nError: cannot build\n";
+        assert_eq!(
+            output_excerpt(output, 3, true),
+            "real error\nError: cannot build"
+        );
+        assert_eq!(output_excerpt(output, 1, false), "Error: cannot build");
+        assert_eq!(
+            output_excerpt(output, 4, false),
+            "STEP 1/2: RUN nix build .#task1-b94-rootfs\n--> Using cache abc\nreal error\nError: cannot build"
+        );
     }
 }

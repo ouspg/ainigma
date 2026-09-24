@@ -87,6 +87,15 @@ small allowlist of host settings and these task inputs:
 | `AINIGMA_ASSIGNMENT_KEY` | Published assignment key                                        |
 | `AINIGMA_PARAM_<NAME>`   | Non-secret values from TOML `parameters`                        |
 
+`TMPDIR` is the shared temporary area and is the only place Podman may be told
+to write. Rootless Podman re-executes into a per-user namespace created once by
+whichever service calls it first, so it never sees this unit's mounts, private
+`/tmp`, or the read-only source bind. In the deployed topology only the sandbox
+worker's state and runtime directories, the shared image store, and the Nix
+store are visible to it, and its `--iidfile` and `podman cp` destinations must
+live under `$TMPDIR` with the declared outputs copied into
+`AINIGMA_OUTPUT_DIR` afterwards.
+
 Flags and the build seed are derived with domain-separated HMAC-SHA256 from a
 persistent `FLAG_SALT`, generation ID and assignment or stage ID. A queue retry
 gets the same values. `pure_random` currently emits `flag{<32 hex>}` and its

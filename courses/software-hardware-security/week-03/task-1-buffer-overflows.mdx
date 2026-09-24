@@ -194,7 +194,6 @@ Find where the function places its buffer relative to `ebp`; the saved return ad
 On connection, the target prints `[*] base @ <address>`. This is the executable's load base; use it with offsets from the downloaded binary when reasoning about code addresses. The Task 1 binary is non-PIE, so symbol addresses reported by tools such as `nm -n ./overflow` are already absolute and can be checked against the leak. Unlike the local command-line example, this target reads your payload from standard input over the connection. Adapt your exploit to reach `secret` function, print the flag, and submit it in the workspace. The local exercises do not require a separate submission.
 
 <AssignmentWorkspace
-  id="assignment-workspace"
   assignmentKey="shellcoding-lab3-task-1"
   answerKind="flag"
 />

@@ -1,7 +1,9 @@
-//! Worker-side assignment contract, modelled after `course.toml`.
+//! Worker-side view of the shared assignment publication contract.
 //!
-//! PostgreSQL owns published points, subparts and submission policy. This
-//! contract selects build entrypoints, generated flags and outputs.
+//! The publisher treats this TOML as the source of truth for points, categories
+//! and submission policy and stores the published version in PostgreSQL. This
+//! worker consumes build entrypoints, generated flags and outputs, while
+//! explicitly accepting the publisher-owned metadata it does not use.
 
 use crate::MAX_DOWNLOAD_OUTPUTS;
 use crate::download::{valid_download_name, valid_media_type, valid_output_key};
@@ -166,6 +168,10 @@ struct ContractInput {
 struct CategoryInput {
     number: u32,
     name: String,
+    // Used by the publisher to group assignments; optional for older worker
+    // contracts that predate publication grouping.
+    #[serde(rename = "group_key")]
+    _group_key: Option<String>,
     assignments: Vec<AssignmentInput>,
 }
 
@@ -176,6 +182,16 @@ struct AssignmentInput {
     name: String,
     version: Option<String>,
     backend: AssignmentBackend,
+    // Publication metadata is validated by the publisher. Keep these fields
+    // explicit so genuinely unknown contract keys still fail closed here.
+    #[serde(rename = "points")]
+    _points: Option<toml::Value>,
+    #[serde(default)]
+    #[serde(rename = "required_capabilities")]
+    _required_capabilities: Vec<String>,
+    #[serde(default)]
+    #[serde(rename = "required_labels")]
+    _required_labels: BTreeMap<String, String>,
     #[serde(default)]
     stages: Vec<StageInput>,
     build: Option<BuildInput>,
@@ -185,7 +201,21 @@ struct AssignmentInput {
 #[serde(deny_unknown_fields)]
 struct StageInput {
     id: String,
+    #[serde(default = "default_stage_weight")]
+    #[serde(rename = "weight")]
+    _weight: u32,
+    #[serde(default = "default_stage_required")]
+    #[serde(rename = "required")]
+    _required: bool,
     flag: FlagContract,
+}
+
+fn default_stage_weight() -> u32 {
+    1
+}
+
+fn default_stage_required() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -667,6 +697,14 @@ builder = { shell = {} }
 key = "binary"
 kind = { resource = "task.bin" }
 "#;
+
+    #[test]
+    fn bundled_contract_accepts_publisher_metadata() {
+        let source = include_str!("../contract/software_hardware_security.toml");
+        let contract = AssignmentBuildContract::parse(source).unwrap();
+        assert_eq!(contract.assignments().len(), 5);
+        assert!(contract.assignment("shellcoding-lab3-task-3b").is_some());
+    }
 
     #[test]
     fn course_shape_accepts_artifact_instance_and_static() {

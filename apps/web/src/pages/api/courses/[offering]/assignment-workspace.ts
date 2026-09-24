@@ -3,6 +3,7 @@ import {
   loadAssignmentDownloads,
   loadAssignmentWorkspaceStatus,
   loadChallengeConnectionStatus,
+  requestAssignmentInstanceControl,
   requestAssignmentWorkspace,
   revealChallengeTicket,
   rotateChallengeTicket,
@@ -123,6 +124,30 @@ export const POST: APIRoute = async (context) => {
         authorized.supabase,
         progress.assignmentId,
         progress.assignmentVersion,
+        mutation.data.idempotencyKey,
+      );
+      return markPrivateNoStore(
+        jsonResponse(await loadWorkspaceResponse(authorized.supabase, courseRouteKey, progress)),
+      );
+    }
+
+    if (mutation.data.action === "stop" || mutation.data.action === "restart") {
+      const workspace = await loadAssignmentWorkspaceStatus(
+        authorized.supabase,
+        progress.assignmentId,
+      );
+      if (
+        workspace.assignmentId !== progress.assignmentId ||
+        workspace.assignmentKey !== progress.assignmentKey ||
+        !workspace.hasInstance ||
+        workspace.instanceId !== mutation.data.instanceId
+      ) {
+        return jsonResponse({ error: "instance_changed" }, 409);
+      }
+      await requestAssignmentInstanceControl(
+        authorized.supabase,
+        mutation.data.action,
+        mutation.data.instanceId,
         mutation.data.idempotencyKey,
       );
       return markPrivateNoStore(

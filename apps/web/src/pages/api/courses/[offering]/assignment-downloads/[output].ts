@@ -10,6 +10,10 @@ import {
 } from "../../../../../lib/http/endpoint";
 import { markPrivateNoStore } from "../../../../../lib/http/response-cache";
 import { loadAssignmentProgress } from "../../../../../lib/progress/assignment-progress";
+import {
+  getSupabasePublicConfig,
+  getSupabaseServerConfig,
+} from "../../../../../lib/supabase/config";
 
 export const prerender = false;
 
@@ -51,11 +55,18 @@ export const GET: APIRoute = async (context) => {
         cause: error,
       });
     }
+    const signedUrl = new URL(data.signedUrl);
+    if (signedUrl.origin !== new URL(getSupabaseServerConfig().url).origin) {
+      throw new Error("Supabase Storage returned a download URL from an unexpected origin.");
+    }
+    const publicUrl = new URL(getSupabasePublicConfig().url);
+    signedUrl.protocol = publicUrl.protocol;
+    signedUrl.host = publicUrl.host;
 
     return markPrivateNoStore(
       new Response(null, {
         status: 303,
-        headers: { Location: data.signedUrl },
+        headers: { Location: signedUrl.href },
       }),
     );
   } catch (error) {

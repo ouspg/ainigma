@@ -363,6 +363,7 @@ export type Database = {
         Returns: {
           assignment_id: string
           assignment_key: string
+          bucket_capacity: number
           challenge_enabled: boolean
           connection_host: string
           connection_port: number
@@ -377,8 +378,11 @@ export type Database = {
           max_concurrent_sessions: number
           max_input_bytes: number
           max_output_bytes: number
+          refill_period_seconds: number
+          refill_tokens: number
           remaining_admissions: number
           retry_at: string
+          rolling_hour_limit: number
           session_duration_seconds: number
         }[]
       }
@@ -553,6 +557,7 @@ export type Database = {
             | "instance_ready"
             | "repository_ready"
             | "course_access_granted"
+            | "assignment_completed"
           assignment_id: string
           assignment_key: string
           course_definition_key: string

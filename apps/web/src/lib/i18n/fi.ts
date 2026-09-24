@@ -123,7 +123,7 @@ export const fi = {
     trigger: "Tapahtumat",
     triggerUnread: "Tapahtumat, {count} lukematonta kohdetta",
     recent: "Viimeisimmät tapahtumat",
-    recentDescription: "Myönnetyt kurssipääsyt ja käyttövalmiit resurssit.",
+    recentDescription: "Edistymisesi ja käyttövalmiit resurssit.",
     clear: "Tyhjennä viimeisimmät",
     clearError: "Viimeisimpiä tapahtumia ei voitu tyhjentää. Yritä uudelleen.",
     syncError: "Uusia tapahtumia ei voitu tarkistaa. Päivitä sivu ja yritä uudelleen.",
@@ -133,9 +133,10 @@ export const fi = {
     emptyDescription: "Tapahtumat säilyvät tapahtumahistoriassasi.",
     historyTitle: "Tapahtumahistoria",
     historyDescription:
-      "Pysyvä luettelo myönnetyistä kurssipääsyistä ja käyttövalmiista resursseista.",
+      "Pysyvä luettelo kurssipääsyistä, suoritetuista tehtävistä ja käyttövalmiista resursseista.",
     historyEmptyTitle: "Ei vielä tapahtumia",
-    historyEmptyDescription: "Kurssipääsyt ja käyttövalmiit resurssit tulevat näkyviin tähän.",
+    historyEmptyDescription:
+      "Kurssipääsyt, suoritetut tehtävät ja käyttövalmiit resurssit tulevat näkyviin tähän.",
     older: "Vanhemmat tapahtumat",
     eventList: "Opiskelijan tapahtumat",
     kind: {
@@ -143,12 +144,14 @@ export const fi = {
       instance: "Laboratorioympäristö valmis",
       repository: "Kurssirepositorio valmis",
       "course-access": "Kurssipääsy myönnetty",
+      completed: "Tehtävä suoritettu",
     },
     description: {
       artifact: "Tehtävän {assignment} luodut tiedostot ovat ladattavissa.",
       instance: "Tehtävän {assignment} laboratorioympäristö on käyttövalmis.",
       repository: "Yksityinen kurssirepositoriosi on käyttövalmis.",
       "course-access": "Sinulla on nyt pääsy kurssille {offering}.",
+      completed: "Suoritit tehtävän {assignment}.",
     },
   },
   course: {
@@ -206,7 +209,8 @@ export const fi = {
       anonymous: {
         eyebrow: "Interaktiivinen tehtävä",
         title: "Kirjautuminen vaaditaan",
-        description: "Kirjaudu yliopistotunnuksellasi käyttääksesi tätä interaktiivista tehtävää.",
+        description:
+          "Kirjaudu GitHub-tunnuksella, johon yliopiston sähköpostiosoitteesi on liitetty.",
         action: "Kirjaudu jatkaaksesi",
       },
       empty: {
@@ -238,6 +242,11 @@ export const fi = {
     labDescription: "Luo tehtävän tiedostot ja muodosta yhteys etätehtäväympäristöön.",
     filesDescription: "Luo ja lataa tätä tehtävää varten luodut tiedostot.",
     completedDescription: "Tehtävä on valmis. Tuloksesi on tallennettu.",
+    completionDialog: {
+      title: "Tehtävä suoritettu",
+      description: "Vastauksesi on tarkistettu ja edistymisesi tallennettu.",
+      close: "Jatka opiskelua",
+    },
     state: {
       unavailable: "Ei saatavilla",
       loading: "Ladataan",
@@ -275,17 +284,30 @@ export const fi = {
     stoppedLocked: "Työtila on pysäytetty. Tehtävälle ei voi luoda uutta toteutusta.",
     destination: "Kohde",
     destinationWhenReady: "Saatavilla, kun ympäristö on valmis",
-    sessionLimits: "Istunnon rajoitukset",
-    sessionLimitsValue: "{concurrent} yhtä aikaa · enintään {duration} s · joutoaika {idle} s",
+    sessionLimits: "TCP-yhteydet",
+    sessionLimitsValue: "{concurrent} kerrallaan · enintään {duration} s · joutoaika {idle} s",
     byteLimits: "Datamäärän rajat",
     byteLimitsValue: "sisään {input} · ulos {output}",
-    admissions: "Yhteydet",
-    admissionsValue: "{remaining} jäljellä nykyisessä jaksossa",
-    admissionsRetry: "{remaining} jäljellä · uusi yritys {time}",
+    admissions: "Uudet tunnistetut TCP-yhteydet",
+    admissionsValue: "{remaining} käytettävissä nyt · enintään {hour} tunnissa",
+    admissionsRetry: "Yritä uudelleen {time} · enintään {hour} tunnissa",
+    refillRate: "Aloitusnopeus",
+    refillRateValue: "Purske {burst} · palautuu {tokens} / {seconds} s",
     lastConnection: "Viimeisin yhteys",
     connectionDetailsUnavailable:
       "Laboratorio on valmis, mutta yhteystiedot eivät ole juuri nyt saatavilla.",
-    startNewLab: "Käynnistä uusi laboratorio",
+    restartLab: "Käynnistä laboratorio uudelleen",
+    stopLab: "Pysäytä laboratorio",
+    confirmStop: "Vahvista pysäytys",
+    confirmRestart: "Vahvista uudelleenkäynnistys",
+    cancelControl: "Peruuta",
+    confirmStopMessage: "Pysäytys sulkee avoimet yhteydet ja poistaa tämän laboratorioinstanssin.",
+    confirmRestartMessage:
+      "Uudelleenkäynnistys sulkee avoimet yhteydet ja luo uuden laboratorioinstanssin ja ohjelmatiedoston.",
+    stopUnconfirmed:
+      "Pysäytyspyyntöä ei voitu vahvistaa. Tarkistetaan laboratorion tila uudelleen.",
+    restartUnconfirmed:
+      "Uudelleenkäynnistyspyyntöä ei voitu vahvistaa. Tarkistetaan laboratorion tila uudelleen.",
     prepareNewFiles: "Valmistele uudet tiedostot",
     retry: "Yritä uudelleen",
     startLab: "Käynnistä laboratorio",
@@ -334,7 +356,7 @@ export const fi = {
       "Versio {generation}. Yhteyslippu säilyy vain tämän sivun muistissa. Piilota se, kun et enää tarvitse sitä.",
     connectionExamples: "Yhteysesimerkit",
     connectionExamplesIntro:
-      "Aseta ensin AINIGMA_TICKET komentotulkissasi. Esimerkeissä salaisuutta ei sijoiteta URL-osoitteisiin tai komentotekstiin.",
+      "Aseta AINIGMA_TICKET ympäristömuuttujaksi ennen yhteyden avaamista. Esimerkeissä lippu ei näy komennoissa tai URL-osoitteissa. Jos saat ERR unauthorized -virheen, näytä nykyinen lippu. ERR restricted kertoo, milloin voit yrittää uudelleen. Jos saat ERR busy -virheen, sulje toinen yhteys tai yritä myöhemmin. Jos saat ERR unavailable -virheen, tarkista tila yllä.",
     connectionExampleNotes: {
       netcat:
         "OpenBSD netcatin -N-valitsin sulkee kirjoituspuolen Ctrl-D:n jälkeen ja jättää tulosteen luettavaksi. Ensimmäinen vastausrivi on sisääntulon OK-kuittaus.",

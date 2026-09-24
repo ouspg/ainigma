@@ -18,6 +18,7 @@ const { courseRouteKey } = Astro.props;
 ) : (
   <CourseAccessGate
     {accessState}
+    compact
     {locale}
     nextPath={`${Astro.url.pathname}${Astro.url.search}`}
     {courseRouteKey}

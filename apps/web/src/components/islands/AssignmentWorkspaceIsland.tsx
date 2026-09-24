@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SubmitEvent } from "react";
 import { Button } from "@astryxdesign/core/Button";
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { TextInput, type TextInputStatus } from "@astryxdesign/core/TextInput";
 import {
+  controlAssignmentInstance,
   createWorkspaceAnswerIdempotencyKey,
   createWorkspaceIdempotencyKey,
   loadAssignmentWorkspace,
@@ -128,6 +131,20 @@ function formatCopy(template: string, values: Readonly<Record<string, string | n
   return template.replace(/\{([^}]+)\}/g, (_, key: string) => String(values[key] ?? ""));
 }
 
+function formatRefillRate(
+  burst: number,
+  tokens: number,
+  seconds: number,
+  template: string,
+): string {
+  let divisor = tokens;
+  let remainder = seconds;
+  while (remainder !== 0) {
+    [divisor, remainder] = [remainder, divisor % remainder];
+  }
+  return formatCopy(template, { burst, tokens: tokens / divisor, seconds: seconds / divisor });
+}
+
 function formatTimestamp(value: string, locale: Locale): string {
   return new Intl.DateTimeFormat(locale === "fi" ? "fi-FI" : "en", {
     dateStyle: "medium",
@@ -170,7 +187,7 @@ interface AnswerFormProps {
   buttonLabel: string;
   completed: boolean;
   copy: ReturnType<typeof getMessages>["assignmentWorkspace"]["answer"];
-  onSubmitted: () => void;
+  onSubmitted: (couldComplete: boolean) => void;
 }
 
 function AnswerForm({
@@ -221,7 +238,7 @@ function AnswerForm({
     idempotencyKey.current = null;
     if (result.subpartKey !== subpartKey || result.generationId !== generationId) {
       setStatus({ type: "warning", message: copy.changed });
-      onSubmitted();
+      onSubmitted(false);
       return;
     }
     switch (result.verdict) {
@@ -242,7 +259,7 @@ function AnswerForm({
         setStatus({ type: "success", message: copy.submittedForReview });
         break;
     }
-    onSubmitted();
+    onSubmitted(result.verdict === "correct");
   };
 
   return (
@@ -283,13 +300,24 @@ export default function AssignmentWorkspaceIsland({
   const [hasError, setHasError] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isStarting, setIsStarting] = useState(false);
+  const [isControlling, setIsControlling] = useState(false);
+  const [confirmControl, setConfirmControl] = useState<{
+    action: "stop" | "restart";
+    instanceId: string;
+  } | null>(null);
   const [isTicketLoading, setIsTicketLoading] = useState(false);
   const [rotationPending, setRotationPending] = useState(false);
   const [notice, setNotice] = useState("");
+  const [completionDialogOpen, setCompletionDialogOpen] = useState(false);
   const [pollRevision, setPollRevision] = useState(0);
   const pollAttempt = useRef(0);
   const polledState = useRef<AssignmentWorkspaceStatus["state"] | null>(null);
   const startIdempotencyKey = useRef<string | null>(null);
+  const controlRequest = useRef<{
+    action: "stop" | "restart";
+    instanceId: string;
+    idempotencyKey: string;
+  } | null>(null);
 
   const workspace = response?.workspace ?? null;
   const currentGenerationId = workspace?.generationId;
@@ -310,6 +338,12 @@ export default function AssignmentWorkspaceIsland({
       ) {
         startIdempotencyKey.current = null;
       }
+      if (controlRequest.current?.instanceId !== result.workspace.instanceId) {
+        controlRequest.current = null;
+      }
+      setConfirmControl((current) =>
+        current && current.instanceId === result.workspace.instanceId ? current : null,
+      );
     }
   }, []);
 
@@ -369,6 +403,9 @@ export default function AssignmentWorkspaceIsland({
       setTicket(null);
       setRotationPending(false);
     }
+    if (workspace?.state !== "ready" && workspace?.state !== "provisioning") {
+      setConfirmControl(null);
+    }
   }, [workspace?.hasInstance, workspace?.state]);
 
   const isConnectionReady =
@@ -387,6 +424,36 @@ export default function AssignmentWorkspaceIsland({
         : [],
     [isConnectionReady, status],
   );
+
+  const control = async (action: "stop" | "restart") => {
+    const instanceId = workspace?.instanceId;
+    if (!instanceId || isControlling) return;
+    const request = controlRequest.current;
+    const idempotencyKey =
+      request?.action === action && request.instanceId === instanceId
+        ? request.idempotencyKey
+        : createWorkspaceIdempotencyKey();
+    controlRequest.current = { action, instanceId, idempotencyKey };
+    setIsControlling(true);
+    setNotice("");
+    const result = await controlAssignmentInstance(
+      courseRouteKey,
+      assignmentKey,
+      action,
+      instanceId,
+      idempotencyKey,
+    );
+    if (result) {
+      applyWorkspace(result);
+      setTicket(null);
+      announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
+    } else {
+      setNotice(action === "stop" ? copy.stopUnconfirmed : copy.restartUnconfirmed);
+      await refresh(false);
+    }
+    setConfirmControl(null);
+    setIsControlling(false);
+  };
 
   const start = async () => {
     startIdempotencyKey.current ??= createWorkspaceIdempotencyKey();
@@ -448,7 +515,7 @@ export default function AssignmentWorkspaceIsland({
   const startLabel =
     workspace?.state === "stopped"
       ? workspace.hasInstance
-        ? copy.startNewLab
+        ? copy.restartLab
         : copy.prepareNewFiles
       : workspace?.state === "failed"
         ? copy.retry
@@ -546,13 +613,23 @@ export default function AssignmentWorkspaceIsland({
                 value={
                   status.retryAt
                     ? formatCopy(copy.admissionsRetry, {
-                        remaining: status.remainingAdmissions,
                         time: formatTimestamp(status.retryAt, locale),
+                        hour: status.rollingHourLimit,
                       })
                     : formatCopy(copy.admissionsValue, {
                         remaining: status.remainingAdmissions,
+                        hour: status.rollingHourLimit,
                       })
                 }
+              />
+              <Detail
+                label={copy.refillRate}
+                value={formatRefillRate(
+                  status.bucketCapacity,
+                  status.refillTokens,
+                  status.refillPeriodSeconds,
+                  copy.refillRateValue,
+                )}
               />
               {status.lastOutcome && (
                 <Detail
@@ -575,13 +652,81 @@ export default function AssignmentWorkspaceIsland({
           <HStack gap={3} wrap="wrap">
             {canStart && (
               <Button
-                isLoading={isStarting}
+                isDisabled={isControlling}
+                isLoading={isStarting || isControlling}
                 label={startLabel}
                 onClick={() => void start()}
                 size="sm"
               />
             )}
+            {!hasError &&
+              (workspace?.state === "ready" || workspace?.state === "provisioning") &&
+              workspace.instanceId && (
+                <>
+                  {!isCompleted &&
+                    workspace.state === "ready" &&
+                    response?.progress.generationLocked !== true && (
+                      <Button
+                        isDisabled={isControlling}
+                        isLoading={isControlling && confirmControl?.action === "restart"}
+                        label={
+                          confirmControl?.action === "restart" &&
+                          confirmControl.instanceId === workspace.instanceId
+                            ? copy.confirmRestart
+                            : copy.restartLab
+                        }
+                        onClick={() => {
+                          if (
+                            confirmControl?.action === "restart" &&
+                            confirmControl.instanceId === workspace.instanceId
+                          ) {
+                            void control("restart");
+                          } else {
+                            setConfirmControl({
+                              action: "restart",
+                              instanceId: workspace.instanceId!,
+                            });
+                          }
+                        }}
+                        size="sm"
+                        variant="secondary"
+                      />
+                    )}
+                  <Button
+                    isDisabled={isControlling}
+                    isLoading={isControlling && confirmControl?.action === "stop"}
+                    label={
+                      confirmControl?.action === "stop" &&
+                      confirmControl.instanceId === workspace.instanceId
+                        ? copy.confirmStop
+                        : copy.stopLab
+                    }
+                    onClick={() => {
+                      if (
+                        confirmControl?.action === "stop" &&
+                        confirmControl.instanceId === workspace.instanceId
+                      ) {
+                        void control("stop");
+                      } else {
+                        setConfirmControl({ action: "stop", instanceId: workspace.instanceId! });
+                      }
+                    }}
+                    size="sm"
+                    variant={confirmControl?.action === "stop" ? "destructive" : "secondary"}
+                  />
+                  {confirmControl && (
+                    <Button
+                      isDisabled={isControlling}
+                      label={copy.cancelControl}
+                      onClick={() => setConfirmControl(null)}
+                      size="sm"
+                      variant="ghost"
+                    />
+                  )}
+                </>
+              )}
             <Button
+              isDisabled={isControlling}
               isLoading={isLoading}
               label={copy.refreshStatus}
               onClick={() => void refresh()}
@@ -598,6 +743,13 @@ export default function AssignmentWorkspaceIsland({
               />
             )}
           </HStack>
+          {confirmControl && (
+            <Text type="supporting" color="secondary">
+              {confirmControl.action === "stop"
+                ? copy.confirmStopMessage
+                : copy.confirmRestartMessage}
+            </Text>
+          )}
         </VStack>
 
         {isWorkspaceReady && downloads.length > 0 && (
@@ -654,9 +806,18 @@ export default function AssignmentWorkspaceIsland({
                   }
                   completed={answer.completed}
                   copy={copy.answer}
-                  onSubmitted={() => {
+                  onSubmitted={(couldComplete) => {
                     announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
-                    void refresh(false);
+                    const wasCompleted = response?.progress.status === "completed";
+                    void refresh(false).then((updated) => {
+                      if (
+                        couldComplete &&
+                        !wasCompleted &&
+                        updated?.progress.status === "completed"
+                      ) {
+                        setCompletionDialogOpen(true);
+                      }
+                    });
                   }}
                 />
               );
@@ -736,6 +897,35 @@ export default function AssignmentWorkspaceIsland({
             {copy.instanceLifetime}
           </Text>
         )}
+        <Dialog isOpen={completionDialogOpen} onOpenChange={setCompletionDialogOpen} purpose="info">
+          <Layout
+            height="auto"
+            header={
+              <DialogHeader
+                title={copy.completionDialog.title}
+                onOpenChange={setCompletionDialogOpen}
+              />
+            }
+            content={
+              <LayoutContent>
+                <Text type="body" color="secondary">
+                  {copy.completionDialog.description}
+                </Text>
+              </LayoutContent>
+            }
+            footer={
+              <LayoutFooter>
+                <HStack hAlign="end">
+                  <Button
+                    label={copy.completionDialog.close}
+                    onClick={() => setCompletionDialogOpen(false)}
+                    variant="primary"
+                  />
+                </HStack>
+              </LayoutFooter>
+            }
+          />
+        </Dialog>
       </VStack>
     </AssignmentIsland>
   );

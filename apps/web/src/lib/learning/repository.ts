@@ -32,6 +32,7 @@ const databaseActivityKindSchema = exhaustiveStringEnumSchema<DatabaseActivityKi
   "instance_ready",
   "repository_ready",
   "course_access_granted",
+  "assignment_completed",
 ]);
 const fractionPartSchema = z.string().regex(/^(0|[1-9]\d*)$/);
 const positiveFractionPartSchema = z.string().regex(/^[1-9]\d*$/);

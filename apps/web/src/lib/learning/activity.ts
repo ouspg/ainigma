@@ -11,6 +11,8 @@ function assignmentActivityKind(
       return "artifact";
     case "instance_ready":
       return "instance";
+    case "assignment_completed":
+      return "completed";
   }
 }
 
@@ -98,6 +100,7 @@ export function formatActivityDescription(
       return description.replace("{offering}", activity.offeringKey);
     case "artifact":
     case "instance":
+    case "completed":
       return description.replace("{assignment}", activity.assignmentKey);
   }
 }

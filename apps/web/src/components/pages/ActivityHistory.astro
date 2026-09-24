@@ -6,7 +6,7 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { createElement } from "react";
-import { Bell, BookOpenCheck, ChevronRight, Download, GitFork, Server } from "lucide-react";
+import { Bell, BookOpenCheck, CheckCircle2, ChevronRight, Download, GitFork, Server } from "lucide-react";
 import { getMessages, type Locale } from "../../lib/i18n";
 import {
   formatActivityDescription,
@@ -28,6 +28,7 @@ const activityIcons = {
   instance: Server,
   repository: GitFork,
   "course-access": BookOpenCheck,
+  completed: CheckCircle2,
 } as const;
 
 const { activities, courses, locale, olderHref } = Astro.props;

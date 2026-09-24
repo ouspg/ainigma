@@ -53,6 +53,16 @@ describe("learner activity browser API", () => {
               occurredAt: "2026-09-18T11:57:00+00:00",
               isCleared: false,
             },
+            {
+              eventId: 45,
+              offeringKey: "test-course-a-local",
+              courseDefinitionKey: "test-course-a",
+              assignmentId: "90000000-0000-4000-8000-000000000001",
+              assignmentKey: "investigation-flag",
+              kind: "assignment_completed",
+              occurredAt: "2026-09-18T11:58:00+00:00",
+              isCleared: false,
+            },
           ],
         }),
       ),
@@ -62,6 +72,7 @@ describe("learner activity browser API", () => {
       { eventId: 42, kind: "artifact_ready", isCleared: false },
       { eventId: 43, kind: "repository_ready", isCleared: false },
       { eventId: 44, kind: "course_access_granted", isCleared: false },
+      { eventId: 45, kind: "assignment_completed", isCleared: false },
     ]);
   });
 

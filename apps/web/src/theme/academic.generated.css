@@ -257,10 +257,6 @@
     --astryx-theme-neutral-color-destructive-overlay-pressed: light-dark(#ff7f771A, #ee736c1A);
   }
 
-  :scope {
-    font-family: var(--font-family-body);
-  }
-
   .astryx-heading[data-level="1"] {
     font-family: var(--font-family-heading);
     font-size: var(--text-heading-1-size);

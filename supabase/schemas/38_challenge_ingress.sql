@@ -986,7 +986,11 @@ returns table (
   max_input_bytes bigint,
   max_output_bytes bigint,
   last_outcome text,
-  last_outcome_at timestamptz
+  last_outcome_at timestamptz,
+  bucket_capacity integer,
+  refill_tokens integer,
+  refill_period_seconds integer,
+  rolling_hour_limit integer
 )
 language sql
 stable
@@ -1022,7 +1026,11 @@ as $function$
     policy.max_input_bytes,
     policy.max_output_bytes,
     latest.outcome,
-    latest.updated_at
+    latest.updated_at,
+    policy.bucket_capacity::integer,
+    policy.refill_tokens::integer,
+    policy.refill_period_seconds::integer,
+    policy.rolling_hour_limit::integer
   from private.assignment_instances as instance
   join private.assignments as assignment
     on assignment.id = instance.assignment_id

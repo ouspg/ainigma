@@ -101,6 +101,15 @@ const generationRowsSchema: z.ZodType<GenerationResultRow[]> = z.array(
   }),
 );
 
+const instanceControlRowsSchema = z.array(
+  z.object({
+    instance_id: z.uuid(),
+    control_kind: z.enum(["stop", "restart"]),
+    control_status: z.enum(["queued", "claimed", "completed", "cancelled"]),
+    successor_generation_id: z.uuid().nullable(),
+  }),
+);
+
 const downloadRowsSchema: z.ZodType<LearnerOutputRow[]> = z.array(
   z.object({
     generation_id: z.uuid(),
@@ -137,6 +146,10 @@ const statusRowsSchema: z.ZodType<LearnerStatusRow[]> = z.array(
     max_concurrent_sessions: z.number().int().positive(),
     remaining_admissions: z.number().int().nonnegative(),
     retry_at: z.string().nullable(),
+    bucket_capacity: z.number().int().positive(),
+    refill_tokens: z.number().int().positive(),
+    refill_period_seconds: z.number().int().positive(),
+    rolling_hour_limit: z.number().int().positive(),
     session_duration_seconds: z.number().int().positive(),
     idle_timeout_seconds: z.number().int().positive(),
     max_input_bytes: z.number().int().nonnegative(),
@@ -223,6 +236,34 @@ export async function requestAssignmentWorkspace(
   }
 }
 
+export async function requestAssignmentInstanceControl(
+  supabase: SupabaseClient<Database>,
+  action: "stop" | "restart",
+  instanceId: string,
+  idempotencyKey: string,
+): Promise<void> {
+  const { data, error } = await supabase.rpc(
+    action === "stop" ? "request_assignment_instance_stop" : "request_assignment_instance_restart",
+    { p_instance_id: instanceId, p_idempotency_key: idempotencyKey },
+  );
+  if (error) throwRpcError(error);
+  const rows = instanceControlRowsSchema.parse(data);
+  const row = rows[0];
+  if (
+    !row ||
+    rows.length !== 1 ||
+    row.instance_id !== instanceId ||
+    row.control_kind !== action ||
+    (action === "restart" && row.successor_generation_id === null) ||
+    (action === "stop" && row.successor_generation_id !== null)
+  ) {
+    throw new Error("The assignment service returned an invalid instance control result.");
+  }
+  if (row.control_status === "cancelled") {
+    throw new AssignmentRpcError("PT409", "instance_control_cancelled", row);
+  }
+}
+
 export async function loadAssignmentDownloads(
   supabase: SupabaseClient<Database>,
   assignmentId: string,
@@ -305,6 +346,10 @@ export async function loadChallengeConnectionStatus(
         maxConcurrentSessions: row.max_concurrent_sessions,
         remainingAdmissions: row.remaining_admissions,
         retryAt: row.retry_at,
+        bucketCapacity: row.bucket_capacity,
+        refillTokens: row.refill_tokens,
+        refillPeriodSeconds: row.refill_period_seconds,
+        rollingHourLimit: row.rolling_hour_limit,
         sessionDurationSeconds: row.session_duration_seconds,
         idleTimeoutSeconds: row.idle_timeout_seconds,
         maxInputBytes: row.max_input_bytes,

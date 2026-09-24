@@ -5,7 +5,8 @@ create type private.learner_activity_kind as enum (
   'artifact_ready',
   'instance_ready',
   'repository_ready',
-  'course_access_granted'
+  'course_access_granted',
+  'assignment_completed'
 );
 
 create table private.learner_activity_events (
@@ -52,6 +53,8 @@ create table private.learner_activity_events (
     profile_id,
     course_id
   ) on delete restrict,
+  constraint learner_activity_events_assignment_fkey foreign key (assignment_id, course_id)
+    references private.assignments (id, course_id) on delete restrict,
   constraint learner_activity_events_target_check check (
     (
       event_kind in ('artifact_ready', 'instance_ready')
@@ -75,6 +78,13 @@ create table private.learner_activity_events (
       and repository_profile_id is null
       and course_membership_event_id is not null
     )
+    or (
+      event_kind = 'assignment_completed'
+      and assignment_id is not null
+      and generation_id is null
+      and repository_profile_id is null
+      and course_membership_event_id is null
+    )
   ),
   constraint learner_activity_events_time_check check (created_at >= occurred_at)
 );
@@ -82,6 +92,10 @@ create table private.learner_activity_events (
 create unique index learner_activity_events_repository_key
 on private.learner_activity_events (course_id, repository_profile_id)
 where repository_profile_id is not null;
+
+create unique index learner_activity_events_assignment_completion_key
+on private.learner_activity_events (profile_id, assignment_id)
+where event_kind = 'assignment_completed';
 
 create trigger learner_activity_events_immutable
 before update or delete on private.learner_activity_events
@@ -193,6 +207,54 @@ when (
   and new.backend in ('artifact', 'instance')
 )
 execute function private.record_ready_assignment_activity();
+
+-- Record the first completed state after verified, reviewed, or bookmarked progress.
+-- The unique index makes retries and later reviews idempotent.
+create function private.record_completed_assignment_activity()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_event_id bigint;
+  v_required_total integer;
+  v_required_completed integer;
+begin
+  select count(*) filter (where score.is_required),
+         count(*) filter (where score.is_required and score.completed)
+  into v_required_total, v_required_completed
+  from private.assignment_subpart_scores(new.profile_id, new.course_id, new.assignment_id) as score;
+
+  if v_required_total = 0 or v_required_completed <> v_required_total then
+    return new;
+  end if;
+
+  insert into private.learner_activity_events (
+    profile_id, assignment_id, course_id, event_kind, occurred_at
+  ) values (
+    new.profile_id, new.assignment_id, new.course_id,
+    'assignment_completed', clock_timestamp()
+  )
+  on conflict (profile_id, assignment_id)
+    where event_kind = 'assignment_completed' do nothing
+  returning event_id into v_event_id;
+
+  if v_event_id is not null then
+    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+  end if;
+
+  return new;
+end
+$function$;
+
+create trigger assignment_subpart_progress_record_completed_activity
+after insert or update on private.assignment_subpart_progress
+for each row execute function private.record_completed_assignment_activity();
+
+create trigger assignment_bookmarks_record_completed_activity
+after insert or update on private.assignment_bookmarks
+for each row execute function private.record_completed_assignment_activity();
 
 create function private.record_ready_repository_activity()
 returns trigger
@@ -316,7 +378,7 @@ begin
     course.offering_key,
     course.course_definition_key,
     activity.assignment_id,
-    generation.assignment_key::text,
+    coalesce(generation.assignment_key, assignment.assignment_key)::text,
     activity.event_kind,
     activity.occurred_at,
     activity.event_id <= coalesce(inbox.cleared_through_event_id, 0)
@@ -326,6 +388,9 @@ begin
    and generation.profile_id = activity.profile_id
    and generation.assignment_id = activity.assignment_id
    and generation.course_id = activity.course_id
+  left join private.assignments as assignment
+    on assignment.id = activity.assignment_id
+   and assignment.course_id = activity.course_id
   join public.courses as course
     on course.id = activity.course_id
   join public.course_memberships as membership

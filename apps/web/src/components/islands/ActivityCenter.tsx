@@ -10,7 +10,15 @@ import { Popover } from "@astryxdesign/core/Popover";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { RealtimeClient, type RealtimeChannel } from "@supabase/realtime-js";
-import { Bell, BookOpenCheck, ChevronRight, Download, GitFork, Server } from "lucide-react";
+import {
+  Bell,
+  BookOpenCheck,
+  CheckCircle2,
+  ChevronRight,
+  Download,
+  GitFork,
+  Server,
+} from "lucide-react";
 import { getMessages, type Locale } from "../../lib/i18n";
 import {
   buildLearnerActivity,
@@ -37,6 +45,7 @@ const activityIcons = {
   instance: Server,
   repository: GitFork,
   "course-access": BookOpenCheck,
+  completed: CheckCircle2,
 } as const;
 
 function ActivityCenterContent({ activities, courses, locale }: Props) {

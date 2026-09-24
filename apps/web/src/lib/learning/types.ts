@@ -12,7 +12,7 @@ export type { CourseStatus, CourseTone } from "./course-grammar";
 
 export type AgendaItemType = "lab" | "reading" | "setup";
 export type AgendaStatus = "todo" | "in-progress" | "completed";
-export type ActivityKind = "artifact" | "instance" | "repository" | "course-access";
+export type ActivityKind = "artifact" | "instance" | "repository" | "course-access" | "completed";
 
 interface CourseOverviewFields {
   code: string;
@@ -181,7 +181,7 @@ export type LearnerActivity = LearnerActivityBase &
     | {
         assignmentId: string;
         assignmentKey: string;
-        kind: "artifact" | "instance";
+        kind: "artifact" | "instance" | "completed";
       }
     | {
         assignmentId: null;

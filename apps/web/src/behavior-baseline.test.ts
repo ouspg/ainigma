@@ -336,6 +336,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("page behavior baseline", () => {
@@ -750,6 +751,16 @@ describe("endpoint behavior baseline", () => {
   });
 
   it("binds a private assignment download to the authorized route before signing it", async () => {
+    vi.stubEnv("PUBLIC_SUPABASE_URL", "http://127.0.0.1:8000");
+    vi.stubEnv("PUBLIC_SUPABASE_PUBLISHABLE_KEY", "publishable-test-key");
+    vi.stubEnv("SUPABASE_INTERNAL_URL", "http://127.0.0.1:54321");
+    dependencies.createSignedUrl.mockResolvedValue({
+      data: {
+        signedUrl:
+          "http://127.0.0.1:54321/storage/v1/object/sign/assignment-downloads/signed?token=signed-token&download=starter-files.zip",
+      },
+      error: null,
+    });
     authenticate();
     const outputId = "90000000-0000-4000-8000-000000000002";
     const response = await runEndpoint(
@@ -764,7 +775,7 @@ describe("endpoint behavior baseline", () => {
 
     expect(response.status).toBe(303);
     expect(response.headers.get("Location")).toBe(
-      `${origin}/storage/v1/object/sign/assignment-downloads/signed`,
+      "http://127.0.0.1:8000/storage/v1/object/sign/assignment-downloads/signed?token=signed-token&download=starter-files.zip",
     );
     expectPrivate(response);
     expect(dependencies.loadAssignmentProgress).toHaveBeenCalledWith(
@@ -783,6 +794,31 @@ describe("endpoint behavior baseline", () => {
       60,
       { download: "starter-files.zip" },
     );
+  });
+
+  it("rejects a signed assignment download URL from another origin", async () => {
+    vi.stubEnv("PUBLIC_SUPABASE_URL", "http://127.0.0.1:8000");
+    vi.stubEnv("PUBLIC_SUPABASE_PUBLISHABLE_KEY", "publishable-test-key");
+    vi.stubEnv("SUPABASE_INTERNAL_URL", "http://127.0.0.1:54321");
+    dependencies.createSignedUrl.mockResolvedValue({
+      data: { signedUrl: "https://unexpected.example/storage/v1/object/sign/signed" },
+      error: null,
+    });
+    authenticate();
+    const outputId = "90000000-0000-4000-8000-000000000002";
+    const response = await runEndpoint(
+      getAssignmentDownload,
+      routes.courseAssignmentDownload.pattern,
+      endpointContext(
+        `/api/courses/${courseRouteKey}/assignment-downloads/${outputId}?assignmentKey=investigation-flag`,
+        { method: "GET" },
+        { offering: courseRouteKey, output: outputId },
+      ),
+    );
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Location")).toBeNull();
+    expectPrivate(response);
   });
 
   it("submits a challenge answer and returns refreshed progress", async () => {

@@ -438,6 +438,7 @@ alter function public.list_my_courses() owner to ainigma_function_owner;
 -- Supabase-managed Realtime schema. It exposes no data and remains private.
 alter function private.send_learner_activity_broadcast(uuid, bigint) owner to postgres;
 alter function private.record_ready_assignment_activity() owner to ainigma_function_owner;
+alter function private.record_completed_assignment_activity() owner to ainigma_function_owner;
 alter function private.record_ready_repository_activity() owner to ainigma_function_owner;
 alter function private.record_course_access_granted_activity() owner to ainigma_function_owner;
 alter function public.list_my_activity(bigint, integer) owner to ainigma_function_owner;
@@ -797,6 +798,7 @@ revoke all on function
   public.list_my_courses(),
   private.send_learner_activity_broadcast(uuid, bigint),
   private.record_ready_assignment_activity(),
+  private.record_completed_assignment_activity(),
   private.record_ready_repository_activity(),
   private.record_course_access_granted_activity(),
   public.list_my_activity(bigint, integer),

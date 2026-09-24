@@ -101,6 +101,30 @@ export async function startAssignmentWorkspace(
   }
 }
 
+export async function controlAssignmentInstance(
+  courseRouteKey: CourseRouteKey,
+  assignmentKey: string,
+  action: "stop" | "restart",
+  instanceId: string,
+  idempotencyKey: string,
+  fetcher: ConnectionFetcher = globalThis.fetch,
+): Promise<AssignmentWorkspaceResponse | null> {
+  try {
+    const response = await withFetchTimeout(fetcher, 15_000)(
+      routes.courseAssignmentWorkspace.path({ courseRouteKey }),
+      {
+        body: JSON.stringify({ action, assignmentKey, instanceId, idempotencyKey }),
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      },
+    );
+    return parseResponse(response, assignmentWorkspaceResponseSchema);
+  } catch {
+    return null;
+  }
+}
+
 async function ticketMutation(
   courseRouteKey: CourseRouteKey,
   body: Readonly<Record<string, unknown>>,

@@ -2846,6 +2846,13 @@ export type Database = {
         }
         Relationships: [
           {
+            foreignKeyName: "learner_activity_events_assignment_fkey"
+            columns: ["assignment_id", "course_id"]
+            isOneToOne: false
+            referencedRelation: "assignments"
+            referencedColumns: ["id", "course_id"]
+          },
+          {
             foreignKeyName: "learner_activity_events_course_membership_event_fkey"
             columns: ["course_membership_event_id", "profile_id", "course_id"]
             isOneToOne: false
@@ -3798,6 +3805,7 @@ export type Database = {
           assignment_key: string
           assignment_version: string
           backend: string
+          course_definition_key: string
           generation_id: string
           image_digest: string
           image_ref: string
@@ -4404,6 +4412,7 @@ export type Database = {
         | "instance_ready"
         | "repository_ready"
         | "course_access_granted"
+        | "assignment_completed"
       profile_identifier_kind:
         | "email"
         | "external_user_id"
@@ -4665,6 +4674,7 @@ export const Constants = {
         "instance_ready",
         "repository_ready",
         "course_access_granted",
+        "assignment_completed",
       ],
       profile_identifier_kind: [
         "email",

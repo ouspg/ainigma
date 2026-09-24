@@ -61,6 +61,16 @@ const response = {
       occurred_at: "2026-09-18T11:57:00+00:00",
       is_cleared: false,
     },
+    {
+      event_id: 45,
+      offering_key: "test-course-a-local",
+      course_definition_key: "test-course-a",
+      assignment_id: "90000000-0000-4000-8000-000000000001",
+      assignment_key: "investigation-flag",
+      activity_kind: "assignment_completed",
+      occurred_at: "2026-09-18T11:58:00+00:00",
+      is_cleared: false,
+    },
   ],
 };
 
@@ -104,6 +114,11 @@ describe("learning workspace repository", () => {
       kind: "course_access_granted",
       occurredAt: "2026-09-18T11:57:00+00:00",
       isCleared: false,
+    });
+    expect(snapshot.activity[3]).toMatchObject({
+      eventId: 45,
+      assignmentKey: "investigation-flag",
+      kind: "assignment_completed",
     });
   });
 

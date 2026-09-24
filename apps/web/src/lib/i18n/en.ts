@@ -123,7 +123,7 @@ export const en = {
     trigger: "Activity",
     triggerUnread: "Activity, {count} unread items",
     recent: "Recent activity",
-    recentDescription: "Course access and resources that are ready for you.",
+    recentDescription: "Your course progress and ready resources.",
     clear: "Clear recent",
     clearError: "Recent activity could not be cleared. Try again.",
     syncError: "New activity could not be checked. Refresh the page to try again.",
@@ -132,9 +132,11 @@ export const en = {
     emptyTitle: "Recent activity cleared",
     emptyDescription: "These events remain available in your activity history.",
     historyTitle: "Activity history",
-    historyDescription: "A lasting record of course access and resources becoming ready.",
+    historyDescription:
+      "A lasting record of course access, completed assignments, and ready resources.",
     historyEmptyTitle: "No activity yet",
-    historyEmptyDescription: "Course access and ready resources will appear here.",
+    historyEmptyDescription:
+      "Course access, completed assignments, and ready resources will appear here.",
     older: "Older activity",
     eventList: "Learner activity",
     kind: {
@@ -142,12 +144,14 @@ export const en = {
       instance: "Lab instance ready",
       repository: "Course repository ready",
       "course-access": "Course access granted",
+      completed: "Assignment completed",
     },
     description: {
       artifact: "Generated files for {assignment} are ready to download.",
       instance: "The lab instance for {assignment} is ready to use.",
       repository: "Your private course repository is ready to use.",
       "course-access": "You now have access to {offering}.",
+      completed: "You completed {assignment}.",
     },
   },
   course: {
@@ -204,7 +208,7 @@ export const en = {
       anonymous: {
         eyebrow: "Interactive activity",
         title: "Sign in required",
-        description: "Sign in with your university account to use this interactive activity.",
+        description: "Sign in with the GitHub account linked to your university email.",
         action: "Sign in to continue",
       },
       empty: {
@@ -232,11 +236,16 @@ export const en = {
     eyebrow: "Assignment workspace",
     completionLabel: "Assignment completion",
     statusLabel: "Assignment status",
-    labTitle: "Lab workspace",
+    labTitle: "Details",
     filesTitle: "Generated files",
     labDescription: "Prepare generated files and connect to the remote assignment environment.",
     filesDescription: "Prepare and download the files generated for this assignment.",
     completedDescription: "Assignment complete. Your result has been saved.",
+    completionDialog: {
+      title: "Assignment complete",
+      description: "Your answer was verified and your progress has been saved!",
+      close: "Continue learning",
+    },
     state: {
       unavailable: "Unavailable",
       loading: "Loading",
@@ -259,7 +268,7 @@ export const en = {
       lab: "The lab could not be started.",
     },
     sharedEnvironmentWarning:
-      "This disposable challenge environment runs on shared teaching infrastructure. Do not enter personal credentials, secrets, or sensitive data.",
+      "This challenge environment runs on shared teaching infrastructure. Do not enter personal credentials, secrets, or sensitive data.",
     statusUnavailable:
       "Workspace status is temporarily unavailable. Refreshing does not start work or consume capacity.",
     supportReference: "Support reference: {reference}",
@@ -272,17 +281,29 @@ export const en = {
     stoppedLocked: "The workspace has stopped. New generations are locked for this assignment.",
     destination: "Destination",
     destinationWhenReady: "Available when the environment is ready",
-    sessionLimits: "Session limits",
-    sessionLimitsValue: "{concurrent} concurrent · {duration}s maximum · {idle}s idle",
+    sessionLimits: "TCP connections",
+    sessionLimitsValue: "{concurrent} at a time · {duration}s max · {idle}s idle",
     byteLimits: "Byte limits",
     byteLimitsValue: "{input} in · {output} out",
-    admissions: "Admissions",
-    admissionsValue: "{remaining} remaining in the active window",
-    admissionsRetry: "{remaining} remaining · retry after {time}",
+    admissions: "Authenticated TCP starts",
+    admissionsValue: "{remaining} available now · max {hour} in any hour",
+    admissionsRetry: "Retry after {time} · max {hour} in any hour",
+    refillRate: "Start rate",
+    refillRateValue: "Burst {burst} · refills {tokens} per {seconds}s",
     lastConnection: "Last connection",
     connectionDetailsUnavailable:
       "The lab is ready, but connection details are temporarily unavailable.",
-    startNewLab: "Start new lab",
+    restartLab: "Restart lab",
+    stopLab: "Stop lab",
+    confirmStop: "Confirm stop",
+    confirmRestart: "Confirm restart",
+    cancelControl: "Cancel",
+    confirmStopMessage: "Stopping closes active connections and removes this lab instance.",
+    confirmRestartMessage:
+      "Restarting closes active connections and creates a new lab instance and binary.",
+    stopUnconfirmed: "The stop request could not be confirmed. Checking the lab status again.",
+    restartUnconfirmed:
+      "The restart request could not be confirmed. Checking the lab status again.",
     prepareNewFiles: "Prepare new files",
     retry: "Retry",
     startLab: "Start lab",
@@ -332,7 +353,7 @@ export const en = {
       "Generation {generation}. The ticket is held only in this page's memory; hide it when finished.",
     connectionExamples: "Connection examples",
     connectionExamplesIntro:
-      "First set AINIGMA_TICKET in your shell. The examples keep the secret out of URLs and command text.",
+      "Set AINIGMA_TICKET in your shell before connecting. The examples keep your ticket out of commands and URLs. For ERR unauthorized, reveal your current ticket. ERR restricted shows when to retry. For ERR busy, close another connection or try later. For ERR unavailable, check the status above.",
     connectionExampleNotes: {
       netcat:
         "OpenBSD netcat's -N half-closes writes after Ctrl-D while output remains readable. The first returned line is the ingress OK response.",

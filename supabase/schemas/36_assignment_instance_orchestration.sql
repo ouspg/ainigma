@@ -278,6 +278,7 @@ declare
   v_reserved_units bigint;
   v_provisioning_count bigint;
   v_deadline timestamptz;
+  v_terminal_reason text;
   v_now timestamptz;
   v_expires_at timestamptz;
   v_lease_token uuid;
@@ -414,8 +415,26 @@ begin
     raise sqlstate 'PT409' using message = 'instance_provisioning_capacity_unavailable';
   end if;
   v_deadline := private.effective_assignment_deadline(v_generation.assignment_id, v_generation.course_id, v_generation.profile_id);
+  -- A sandbox lifetime is bounded by the assignment deadline, so a pending
+  -- generation whose deadline is missing or already closed can never be
+  -- provisioned.  Fail it terminally; a rejection here would only be skipped
+  -- by the delivery loop and leave the learner waiting indefinitely.
   if v_deadline is null or v_deadline <= clock_timestamp() then
-    raise sqlstate 'PT409' using message = 'instance_execution_deadline_required';
+    v_terminal_reason := case when v_deadline is null
+      then 'instance_execution_deadline_required'
+      else 'assignment_deadline_closed'
+    end;
+    update private.assignment_generations as generation
+    set slot = null, status = 'failed', failed_at = clock_timestamp(),
+        terminal_reason = v_terminal_reason
+    where generation.generation_id = v_operation.generation_id
+      and generation.status = 'pending';
+    update private.assignment_generation_operations as operation
+    set status = 'failed', failed_at = clock_timestamp(),
+        terminal_reason = v_terminal_reason
+    where operation.operation_id = v_operation.operation_id
+      and operation.status in ('queued', 'claimed');
+    return;
   end if;
   v_now := clock_timestamp();
   v_expires_at := least(v_now + pg_catalog.make_interval(secs => v_capacity.max_lifetime_seconds),

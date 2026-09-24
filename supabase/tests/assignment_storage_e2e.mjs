@@ -11,7 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
-const databaseContainer = process.env.SUPABASE_DB_CONTAINER || "supabase_db_supabase";
+const databaseContainer =
+  process.env.SUPABASE_DB_CONTAINER || "supabase_db_supabase";
 const sourceStorageContainer =
   process.env.SUPABASE_STORAGE_CONTAINER || "supabase_storage_supabase";
 const suffix = `${process.pid}_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
@@ -83,12 +84,18 @@ function base64url(value) {
 function signJwt(secret, claims) {
   const header = base64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
   const payload = base64url(JSON.stringify(claims));
-  const signature = createHmac("sha256", secret).update(`${header}.${payload}`).digest("base64url");
+  const signature = createHmac("sha256", secret)
+    .update(`${header}.${payload}`)
+    .digest("base64url");
   return `${header}.${payload}.${signature}`;
 }
 
 function learnerSql(authUserId, query) {
-  assert.match(authUserId, /^[0-9a-f-]{36}$/i, "learner Auth ID must be a UUID");
+  assert.match(
+    authUserId,
+    /^[0-9a-f-]{36}$/i,
+    "learner Auth ID must be a UUID",
+  );
   return `begin;
     set local role authenticated;
     set local request.jwt.claim.sub = '${authUserId}';
@@ -102,15 +109,21 @@ function solveWeek4(binary, ciphertext) {
     const candidate = binary.subarray(offset, offset + 32).toString("ascii");
     if (!/^[0-9a-f]{32}$/i.test(candidate)) continue;
     const key = Buffer.from([...candidate].reverse().join(""), "hex");
-    const answer = Buffer.from(ciphertext, "binary").map((byte, index) => byte ^ key[index % key.length]);
+    const answer = Buffer.from(ciphertext, "binary").map(
+      (byte, index) => byte ^ key[index % key.length],
+    );
     const flag = answer.toString("utf8");
     if (/^flag\{[0-9a-f]{32}\}$/.test(flag)) return flag;
   }
-  throw new Error("could not recover the generated flag from the downloaded ELF and ciphertext");
+  throw new Error(
+    "could not recover the generated flag from the downloaded ELF and ciphertext",
+  );
 }
 
 function decodeClaims(token) {
-  return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+  return JSON.parse(
+    Buffer.from(token.split(".")[1], "base64url").toString("utf8"),
+  );
 }
 
 async function waitForStorage(origin) {
@@ -174,19 +187,37 @@ try {
     "postgres",
     "supabase_admin",
   );
-  psql(readFileSync(new URL("../roles.sql", import.meta.url), "utf8"), database, "supabase_admin");
+  psql(
+    readFileSync(new URL("../roles.sql", import.meta.url), "utf8"),
+    database,
+    "supabase_admin",
+  );
+  // The clone installs the Vault extension fresh, which re-creates the platform's
+  // grants to service_role. Vault is owned by supabase_admin, so only that owner
+  // can narrow them; mirror the owner-applied step a deployment runs.
+  psql(
+    readFileSync(new URL("../vault_access.sql", import.meta.url), "utf8"),
+    database,
+    "supabase_admin",
+  );
 
   const storageSchemaPresent =
     psql(
       "select to_regprocedure('private.can_upload_assignment_download_object(text,text)') is not null;",
     ).trim() === "t";
-  assert(storageSchemaPresent, "current schema must contain the private Storage upload contract");
+  assert(
+    storageSchemaPresent,
+    "current schema must contain the private Storage upload contract",
+  );
 
   const lookupIndexPresent =
     psql(
       "select to_regclass('private.assignment_generation_outputs_download_object_ref_key') is not null;",
     ).trim() === "t";
-  assert(lookupIndexPresent, "current schema must contain the download object lookup index");
+  assert(
+    lookupIndexPresent,
+    "current schema must contain the download object lookup index",
+  );
   psql(`
     insert into storage.buckets (id, name, public, file_size_limit)
     values ('assignment-downloads', 'assignment-downloads', false, 52428800)
@@ -209,7 +240,10 @@ try {
   const boundary = delivery.indexOf(marker);
   assert(boundary > 0, "Storage setup boundary must exist");
   const setupOutput = psql(`${delivery.slice(0, boundary)}\ncommit;`);
-  assert(!setupOutput.includes("not ok"), `Storage setup failed:\n${setupOutput}`);
+  assert(
+    !setupOutput.includes("not ok"),
+    `Storage setup failed:\n${setupOutput}`,
+  );
 
   const context = JSON.parse(
     psql(`
@@ -245,7 +279,9 @@ try {
   `).trim();
   assert(otherAuthId, "another Auth identity is required");
 
-  const sourceStorage = JSON.parse(docker(["inspect", sourceStorageContainer]))[0];
+  const sourceStorage = JSON.parse(
+    docker(["inspect", sourceStorageContainer]),
+  )[0];
   const environment = new Map(
     sourceStorage.Config.Env.map((entry) => {
       const split = entry.indexOf("=");
@@ -255,7 +291,10 @@ try {
   const jwtSecret = environment.get("AUTH_JWT_SECRET");
   const apiKey = environment.get("ANON_KEY");
   const sourceDatabaseUrl = environment.get("DATABASE_URL");
-  assert(jwtSecret && apiKey && sourceDatabaseUrl, "Storage container credentials are incomplete");
+  assert(
+    jwtSecret && apiKey && sourceDatabaseUrl,
+    "Storage container credentials are incomplete",
+  );
   const disposableDatabaseUrl = new URL(sourceDatabaseUrl);
   disposableDatabaseUrl.pathname = `/${database}`;
   environment.set("DATABASE_URL", disposableDatabaseUrl.toString());
@@ -276,7 +315,8 @@ try {
     "-v",
     `${storageVolume}:/mnt`,
   ];
-  for (const [name, value] of environment) runArgs.push("-e", `${name}=${value}`);
+  for (const [name, value] of environment)
+    runArgs.push("-e", `${name}=${value}`);
   runArgs.push(sourceStorage.Config.Image);
   docker(runArgs);
   containerCreated = true;
@@ -342,7 +382,9 @@ try {
   const signObject = (token) =>
     fetch(signObjectUrl, {
       method: "POST",
-      headers: authHeaders(apiKey, token, { "content-type": "application/json" }),
+      headers: authHeaders(apiKey, token, {
+        "content-type": "application/json",
+      }),
       body: JSON.stringify({ expiresIn: 60 }),
     });
 
@@ -360,11 +402,15 @@ try {
   assert(!response.ok, "a different worker identity must not upload");
 
   response = await upload();
-  assert(response.ok, `scoped upload failed: ${response.status} ${await response.text()}`);
+  assert(
+    response.ok,
+    `scoped upload failed: ${response.status} ${await response.text()}`,
+  );
   response = await upload();
   const duplicateBody = await response.text();
   assert(
-    [400, 409].includes(response.status) && /duplicate|exists/i.test(duplicateBody),
+    [400, 409].includes(response.status) &&
+      /duplicate|exists/i.test(duplicateBody),
     `immutable retry must report a duplicate, got ${response.status} ${duplicateBody}`,
   );
   response = await fetch(unregisteredObjectUrl, {
@@ -375,11 +421,18 @@ try {
     }),
     body,
   });
-  assert(response.ok, "the lease holder must be able to stage another generation object");
+  assert(
+    response.ok,
+    "the lease holder must be able to stage another generation object",
+  );
 
-  response = await fetch(objectUrl, { headers: authHeaders(apiKey, ownerToken) });
+  response = await fetch(objectUrl, {
+    headers: authHeaders(apiKey, ownerToken),
+  });
   assert(!response.ok, "learner must not download before generation readiness");
-  response = await fetch(objectUrl, { headers: authHeaders(apiKey, workerToken) });
+  response = await fetch(objectUrl, {
+    headers: authHeaders(apiKey, workerToken),
+  });
   assert(!response.ok, "upload-only worker must not read objects");
 
   psql(`
@@ -412,11 +465,22 @@ try {
       body,
     },
   );
-  assert(!response.ok, "worker upload authority must end with build completion");
-  response = await fetch(objectUrl, { headers: authHeaders(apiKey, ownerToken) });
-  assert(!response.ok, "combined download must remain hidden until its instance is ready");
+  assert(
+    !response.ok,
+    "worker upload authority must end with build completion",
+  );
+  response = await fetch(objectUrl, {
+    headers: authHeaders(apiKey, ownerToken),
+  });
+  assert(
+    !response.ok,
+    "combined download must remain hidden until its instance is ready",
+  );
   response = await signObject(ownerToken);
-  assert(!response.ok, "learner must not sign a combined download before instance readiness");
+  assert(
+    !response.ok,
+    "learner must not sign a combined download before instance readiness",
+  );
 
   psql(`
     update private.worker_hosts
@@ -459,34 +523,55 @@ try {
     commit;
   `);
 
-  response = await fetch(objectUrl, { headers: authHeaders(apiKey, ownerToken) });
+  response = await fetch(objectUrl, {
+    headers: authHeaders(apiKey, ownerToken),
+  });
   assert(response.ok, `intended learner download failed: ${response.status}`);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), body);
   response = await signObject(ownerToken);
   if (!response.ok) {
-    throw new Error(`intended learner signing failed: ${response.status} ${await response.text()}`);
+    throw new Error(
+      `intended learner signing failed: ${response.status} ${await response.text()}`,
+    );
   }
   const signed = await response.json();
-  assert.equal(typeof signed.signedURL, "string", "Storage must return a signed object URL");
+  assert.equal(
+    typeof signed.signedURL,
+    "string",
+    "Storage must return a signed object URL",
+  );
   response = await fetch(new URL(signed.signedURL, origin));
   assert(response.ok, `signed learner download failed: ${response.status}`);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), body);
   response = await signObject(otherToken);
   assert(!response.ok, "another learner must not sign the object");
-  response = await fetch(unregisteredObjectUrl, { headers: authHeaders(apiKey, ownerToken) });
-  assert(!response.ok, "an unregistered object must remain private after generation readiness");
-  response = await fetch(objectUrl, { headers: authHeaders(apiKey, otherToken) });
+  response = await fetch(unregisteredObjectUrl, {
+    headers: authHeaders(apiKey, ownerToken),
+  });
+  assert(
+    !response.ok,
+    "an unregistered object must remain private after generation readiness",
+  );
+  response = await fetch(objectUrl, {
+    headers: authHeaders(apiKey, otherToken),
+  });
   assert(!response.ok, "another learner must not download the object");
   response = await fetch(objectUrl, { headers: { apikey: apiKey } });
   assert(!response.ok, "anonymous caller must not download the object");
 
   response = await fetch(`${origin}/object/list/assignment-downloads`, {
     method: "POST",
-    headers: authHeaders(apiKey, ownerToken, { "content-type": "application/json" }),
+    headers: authHeaders(apiKey, ownerToken, {
+      "content-type": "application/json",
+    }),
     body: JSON.stringify({ prefix: "", limit: 100, offset: 0 }),
   });
   assert(response.ok, `list endpoint failed unexpectedly: ${response.status}`);
-  assert.deepEqual(await response.json(), [], "learner must not list bucket contents");
+  assert.deepEqual(
+    await response.json(),
+    [],
+    "learner must not list bucket contents",
+  );
   response = await fetch(
     `${origin}/object/assignment-downloads/${context.generation_id}/learner-write/${digest}`,
     {
@@ -502,14 +587,17 @@ try {
   console.log("PASS: disposable Storage API upload/download authorization");
 
   const e2ePassword = randomBytes(24).toString("hex");
-  psql(`create role ${e2eLogin} login password '${e2ePassword}';
+  psql(
+    `create role ${e2eLogin} login password '${e2ePassword}';
     grant ainigma_artifact_builder to ${e2eLogin};
-    grant connect on database ${database} to ${e2eLogin};`, "postgres", "supabase_admin");
-  e2eLoginCreated = true;
-  const fixture = testFixture("./fixtures/week4_artifact_builder_e2e.sql").replaceAll(
-    "ainigma_week4_e2e",
-    e2eLogin,
+    grant connect on database ${database} to ${e2eLogin};`,
+    "postgres",
+    "supabase_admin",
   );
+  e2eLoginCreated = true;
+  const fixture = testFixture(
+    "./fixtures/week4_artifact_builder_e2e.sql",
+  ).replaceAll("ainigma_week4_e2e", e2eLogin);
   const fixtureOutput = psql(fixture).trim().split(/\r?\n/).at(-1);
   const week4 = JSON.parse(fixtureOutput);
   assert.match(week4.assignment_id, /^[0-9a-f-]{36}$/i);
@@ -532,16 +620,25 @@ try {
     "building",
     "authenticated learner RPC must show the queued artifact generation",
   );
-  console.log("PASS: Week 4 assignment fixture publishes and queues one artifact build");
+  console.log(
+    "PASS: Week 4 assignment fixture publishes and queues one artifact build",
+  );
 
   if (process.platform !== "linux" || process.arch !== "x64") {
     console.log(
       `SKIP: native malware artifact E2E requires an x86_64 Linux host; current host is ${process.platform}/${process.arch}`,
     );
   } else {
-    const databasePortMapping = docker(["port", databaseContainer, "5432/tcp"]).trim();
+    const databasePortMapping = docker([
+      "port",
+      databaseContainer,
+      "5432/tcp",
+    ]).trim();
     const databasePort = databasePortMapping.match(/:(\d+)$/)?.[1];
-    assert(databasePort, `cannot determine host port for ${databaseContainer}: ${databasePortMapping}`);
+    assert(
+      databasePort,
+      `cannot determine host port for ${databaseContainer}: ${databasePortMapping}`,
+    );
     const workerDatabaseUrl = new URL(sourceDatabaseUrl);
     workerDatabaseUrl.hostname = "127.0.0.1";
     workerDatabaseUrl.port = databasePort;
@@ -563,7 +660,16 @@ try {
     try {
       const workerResult = run(
         "nix",
-        ["develop", "-c", "cargo", "run", "-p", "ainigma-artifact-builder", "--example", "software_hardware_security"],
+        [
+          "develop",
+          "-c",
+          "cargo",
+          "run",
+          "-p",
+          "ainigma-artifact-builder",
+          "--example",
+          "software_hardware_security",
+        ],
         "",
         {
           cwd: new URL("../../", import.meta.url).pathname,
@@ -581,7 +687,11 @@ try {
           },
         },
       );
-      assert.equal(workerResult.status, 0, `artifact worker failed:\n${workerResult.stderr}\n${workerResult.stdout}`);
+      assert.equal(
+        workerResult.status,
+        0,
+        `artifact worker failed:\n${workerResult.stderr}\n${workerResult.stdout}`,
+      );
 
       const assignmentId = week4.assignment_id;
       const authId = week4.owner_auth_id;
@@ -629,17 +739,33 @@ try {
           `${origin}/object/assignment-downloads/${output.object_ref}`,
           { headers: authHeaders(apiKey, week4LearnerToken) },
         );
-        assert(downloadResponse.ok, `learner download failed for ${output.download_name}: ${downloadResponse.status}`);
+        assert(
+          downloadResponse.ok,
+          `learner download failed for ${output.download_name}: ${downloadResponse.status}`,
+        );
         const contents = Buffer.from(await downloadResponse.arrayBuffer());
-        assert.equal(createHash("sha256").update(contents).digest("hex"), output.object_digest);
+        assert.equal(
+          createHash("sha256").update(contents).digest("hex"),
+          output.object_digest,
+        );
         assert.equal(contents.length, Number(output.size_bytes));
         downloaded.set(output.download_name, contents);
       }
       const binary = downloaded.get("reversable.bin");
-      assert(binary.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])));
+      assert(
+        binary.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])),
+      );
       assert.equal(binary[4], 2, "generated challenge must be ELF64");
-      assert.equal(binary[5], 1, "generated challenge must be little-endian ELF");
-      assert.equal(binary.readUInt16LE(18), 62, "generated challenge must target x86_64");
+      assert.equal(
+        binary[5],
+        1,
+        "generated challenge must be little-endian ELF",
+      );
+      assert.equal(
+        binary.readUInt16LE(18),
+        62,
+        "generated challenge must target x86_64",
+      );
       const flag = solveWeek4(binary, downloaded.get("encrypted_output.txt"));
       const submission = JSON.parse(
         psql(
@@ -652,9 +778,15 @@ try {
           ),
         ),
       );
-      assert.equal(submission.verdict, "correct", "answer recovered from learner downloads must grade correct");
+      assert.equal(
+        submission.verdict,
+        "correct",
+        "answer recovered from learner downloads must grade correct",
+      );
       assert.equal(Number(submission.points_awarded_numerator), 1);
-      console.log("PASS: queued Week 4 generation → native ELF + ciphertext → Storage upload → learner download → solve → correct grade");
+      console.log(
+        "PASS: queued Week 4 generation → native ELF + ciphertext → Storage upload → learner download → solve → correct grade",
+      );
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }
@@ -668,7 +800,11 @@ try {
   }
   if (databaseCreated) {
     try {
-      psql(`drop database ${database} with (force);`, "postgres", "supabase_admin");
+      psql(
+        `drop database ${database} with (force);`,
+        "postgres",
+        "supabase_admin",
+      );
     } catch {
       // Preserve the original failure; the unique disposable DB is safe to
       // remove manually if Docker/Postgres itself became unavailable.
@@ -688,7 +824,11 @@ try {
   }
   if (!uploaderRoleExisted) {
     try {
-      psql(`drop role if exists ${uploaderRole};`, "postgres", "supabase_admin");
+      psql(
+        `drop role if exists ${uploaderRole};`,
+        "postgres",
+        "supabase_admin",
+      );
     } catch {
       // Same cleanup rule as the disposable database above.
     }

@@ -173,7 +173,7 @@ vp exec supabase db push --linked --include-roles
 4. Verify the complete chain and regenerate the web client's database types:
 
 ```sh
-vp exec supabase db reset --local --yes
+vp run supabase:reset
 vp exec supabase test db --local
 vp run supabase:test:storage
 vp exec supabase db lint --local --fail-on error
@@ -182,6 +182,11 @@ vp exec supabase db schema declarative sync \
   --no-apply --no-cache --strict-coverage
 vp run supabase:types
 ```
+
+`vp run supabase:reset` also reapplies the Vault narrowing, because rebuilding the database restores
+the platform's grants to the Data API roles. The security advisors report one accepted false
+positive: `private.rational_sum` is an aggregate, which cannot carry `search_path`, while its
+transition function `private.add_rational` is hardened.
 
 The final sync should report `No schema changes found`. Keep migrations that have been deployed;
 future production changes must be forward migrations. Only squash/delete migration history before
@@ -318,3 +323,24 @@ The current API exposure is configured in `config.toml`: `public` and `graphql_p
 exposed; `private` is not. Public functions with effective `EXECUTE` access are candidates for
 PostgREST `/rest/v1/rpc/<function>` routes. The built-in `graphql_public.graphql` function belongs
 to the separate GraphQL endpoint, not PostgREST.
+
+## Vault access
+
+Vault is provisioned and owned by Supabase, so its grants to `service_role` cannot be narrowed by
+the migration role: PostgreSQL removes only entries granted by the revoking role (or by the object
+owner), which makes the same statements in `roles.sql` silent no-ops. `vault_access.sql` performs
+the narrowing as the Vault owner and fails closed when it did not take effect:
+
+```sh
+# Local database, applied through the database container
+vp run supabase:vault
+
+# Self-hosted database, after `db push --include-roles`
+psql -U supabase_admin -f supabase/vault_access.sql
+```
+
+`vp run supabase:reset` applies it after every reset. `roles.sql` keeps the function-owner read path
+and warns when `service_role` still holds Vault access, because a hosted project cannot remove a
+platform-owned grant and must treat Vault secrets as readable with the service credential.
+`tests/21_database_security_invariants.test.sql` fails the suite while any Data API role holds
+schema, relation, column, or function access in `vault`.

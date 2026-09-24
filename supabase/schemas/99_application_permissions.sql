@@ -372,10 +372,11 @@ grant select, insert, update, delete on private.assignment_subpart_progress to a
 grant usage, select on sequence private.assignment_group_deadline_events_id_seq to ainigma_function_owner;
 grant usage, select on sequence private.assignment_grading_events_grading_event_id_seq to ainigma_function_owner;
 grant usage, select on sequence private.learner_activity_events_event_id_seq to ainigma_function_owner;
-grant usage on schema vault to ainigma_function_owner;
-grant select (id, decrypted_secret) on vault.decrypted_secrets to ainigma_function_owner;
-grant execute on function vault._crypto_aead_det_decrypt(bytea, bytea, bigint, bytea, bytea)
-  to ainigma_function_owner;
+
+-- Vault ACLs are applied outside the declarative schema, which pg-delta does not
+-- diff for Supabase-managed objects: `roles.sql` grants the function-owner read
+-- path, and `vault_access.sql` narrows the platform's API-role grants as the
+-- Vault owner.
 
 -- ============================================================================
 -- SECURITY DEFINER FUNCTION OWNERSHIP
@@ -494,6 +495,7 @@ alter function private.complete_assignment_instance_provision(uuid, uuid, uuid, 
 alter function private.fail_assignment_instance_provision(uuid, uuid, uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.lock_assignment_execution(uuid, uuid, boolean) owner to ainigma_function_owner;
 alter function private.sync_assignment_queue_delivery() owner to ainigma_function_owner;
+alter function private.assert_instance_assignment_deadline() owner to ainigma_function_owner;
 alter function private.worker_supports_assignment_version(uuid, uuid) owner to ainigma_function_owner;
 alter function private.claim_next_assignment_work(uuid, text, integer) owner to ainigma_function_owner;
 alter function private.get_assignment_work_input(uuid, uuid) owner to ainigma_function_owner;
@@ -625,7 +627,8 @@ alter function private.validate_assignment_subpart_publication() owner to ainigm
 alter function private.validate_assignment_release_publication() owner to ainigma_function_owner;
 revoke all on function private.advance_offering_assignment_contracts(),
   private.refresh_assignment_generation_locks(), private.validate_assignment_subpart_publication(),
-  private.validate_assignment_release_publication() from public;
+  private.validate_assignment_release_publication(),
+  private.assert_instance_assignment_deadline() from public;
 revoke all on function private.lock_assignment_execution(uuid, uuid, boolean) from public;
 alter function private.revoke_assignment_execution() owner to ainigma_function_owner;
 revoke all on function private.revoke_assignment_execution() from public;
@@ -1203,11 +1206,7 @@ revoke all on sequence private.assignment_grading_events_grading_event_id_seq
 revoke all on sequence private.learner_activity_events_event_id_seq
   from public, anon, authenticated, service_role;
 
--- Vault is provisioned by an operator, while application roles can use only
--- the two columns required by the function-owner HMAC helper.
-revoke all on vault.secrets, vault.decrypted_secrets
-  from public, anon, authenticated, service_role;
-revoke all on function vault._crypto_aead_det_decrypt(bytea, bytea, bigint, bytea, bytea),
-  vault.create_secret(text, text, text, uuid),
-  vault.update_secret(uuid, text, text, text, uuid)
-  from public, anon, authenticated, service_role;
+-- Vault is provisioned and owned by Supabase, so its ACLs are not diffed by the
+-- declarative schema and a revoke from this file would be a silent no-op: only
+-- the grantor or the object owner can remove a grant, and Vault's grants belong
+-- to `supabase_admin`. `vault_access.sql` performs the narrowing as that owner.

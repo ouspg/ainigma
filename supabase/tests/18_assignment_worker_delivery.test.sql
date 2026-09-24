@@ -49,6 +49,40 @@ select private.publish_course_offering_assignments('test-course-a-test-course-a-
     {"assignment_key":"delivery-other-instance","group_key":"delivery"},
     {"assignment_key":"delivery-download","group_key":"delivery"}]');
 select pg_temp.test_reset_authentication();
+
+-- An instance assignment must never sit in a group without a deadline: instance
+-- provisioning and challenge connections are both refused without one. The rule
+-- is database state, so it holds for publication, release advancement and
+-- direct SQL rather than only for the caller that remembers to pass a deadline.
+savepoint instance_deadline_invariant;
+insert into private.assignment_groups (course_id, group_key)
+values ((select id from public.courses where offering_key = 'test-course-a-local'), 'delivery-no-deadline');
+select extensions.throws_ok(
+  $$update private.assignments
+    set assignment_group_id = (select id from private.assignment_groups where group_key = 'delivery-no-deadline')
+    where assignment_key = 'delivery-instance'$$,
+  'PT400', 'instance_assignment_deadline_required',
+  'an instance assignment cannot move into a group without a deadline'
+);
+select extensions.lives_ok(
+  $$update private.assignments
+    set assignment_group_id = (select id from private.assignment_groups where group_key = 'delivery-no-deadline')
+    where assignment_key = 'delivery-static'$$,
+  'a non-instance assignment may live in a group without a deadline'
+);
+select extensions.throws_ok(
+  $$update private.assignment_groups set submission_deadline = null where group_key = 'delivery'$$,
+  'PT400', 'instance_assignment_deadline_required',
+  'the deadline instance assignments depend on cannot be removed'
+);
+select extensions.lives_ok(
+  $$update private.assignment_groups set submission_deadline = submission_deadline + interval '1 day'
+    where group_key = 'delivery'$$,
+  'an instance assignment deadline stays extendable while it exists'
+);
+rollback to savepoint instance_deadline_invariant;
+release savepoint instance_deadline_invariant;
+
 select set_config('delivery.assignment', (select id::text from private.assignments where assignment_key = 'delivery-instance'), true);
 select set_config('delivery.static', (select id::text from private.assignments where assignment_key = 'delivery-static'), true);
 select set_config('delivery.other', (select id::text from private.assignments where assignment_key = 'delivery-other'), true);

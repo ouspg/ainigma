@@ -256,6 +256,49 @@ comment on table private.assignments is
 comment on function private.publish_course_offering_assignments(text, jsonb) is
   'Publisher-only idempotent publication of release assignments into one offering.';
 
+-- Instance sandboxes expire with their assignment deadline and both provisioning
+-- and challenge connections are refused without one, so an instance assignment
+-- must never sit in a deadline-less group. The rule validates committed rows, so
+-- it also covers release advancement, later assignment moves and direct SQL
+-- instead of every caller having to remember it.
+create function private.assert_instance_assignment_deadline()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_group_id uuid;
+begin
+  if tg_table_name = 'assignment_groups' then
+    v_group_id := new.id;
+  else
+    v_group_id := new.assignment_group_id;
+  end if;
+  if exists (
+    select 1
+    from private.assignment_groups as group_row
+    join private.assignments as assignment
+      on assignment.assignment_group_id = group_row.id
+    join private.assignment_versions as version
+      on version.id = assignment.assignment_version_id
+    where group_row.id = v_group_id
+      and group_row.submission_deadline is null
+      and version.backend = 'instance'
+  ) then
+    raise sqlstate 'PT400' using message = 'instance_assignment_deadline_required';
+  end if;
+  return null;
+end
+$function$;
+
+create trigger assignments_require_instance_deadline
+after insert or update on private.assignments
+for each row execute function private.assert_instance_assignment_deadline();
+create trigger assignment_groups_require_instance_deadline
+after insert or update on private.assignment_groups
+for each row execute function private.assert_instance_assignment_deadline();
+
 -- Ordinary release advancement updates only mapped contracts. An omitted
 -- assignment remains available in this offering until explicitly disabled.
 create function private.advance_offering_assignment_contracts()

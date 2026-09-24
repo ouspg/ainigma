@@ -2,7 +2,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(23);
+select extensions.plan(24);
 
 select extensions.is_empty(
   $$
@@ -406,6 +406,37 @@ select extensions.is_empty(
       )
   $$,
   'application object owners do not auto-grant access to Data API roles'
+);
+
+select extensions.is_empty(
+  $$
+    select role_row.rolname, 'schema vault USAGE'::text as finding
+    from pg_catalog.pg_roles as role_row
+    where role_row.rolname in ('anon', 'authenticated', 'service_role')
+      and pg_catalog.has_schema_privilege(role_row.oid, 'vault', 'USAGE')
+    union all
+    select role_row.rolname, relation.relname || ' ' || privilege.privilege_type
+    from pg_catalog.pg_roles as role_row
+    cross join pg_catalog.pg_class as relation
+    join pg_catalog.pg_namespace as namespace on namespace.oid = relation.relnamespace
+    cross join lateral (values
+      ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'),
+      ('TRUNCATE'), ('REFERENCES'), ('TRIGGER'), ('MAINTAIN')
+    ) as privilege(privilege_type)
+    where role_row.rolname in ('anon', 'authenticated', 'service_role')
+      and namespace.nspname = 'vault'
+      and relation.relkind in ('r', 'p', 'v', 'm', 'f')
+      and pg_catalog.has_table_privilege(role_row.oid, relation.oid, privilege.privilege_type)
+    union all
+    select role_row.rolname, procedure.oid::regprocedure::text || ' EXECUTE'
+    from pg_catalog.pg_roles as role_row
+    cross join pg_catalog.pg_proc as procedure
+    join pg_catalog.pg_namespace as namespace on namespace.oid = procedure.pronamespace
+    where role_row.rolname in ('anon', 'authenticated', 'service_role')
+      and namespace.nspname = 'vault'
+      and pg_catalog.has_function_privilege(role_row.oid, procedure.oid, 'EXECUTE')
+  $$,
+  'Data API roles hold no Vault access'
 );
 
 select extensions.ok(

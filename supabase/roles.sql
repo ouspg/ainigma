@@ -80,17 +80,27 @@ create schema if not exists private;
 grant usage, create on schema public, private to ainigma_function_owner;
 
 -- Vault is a Supabase-managed schema and is intentionally outside the
--- declarative application schema list. Keep its application access narrow and
--- idempotent here so the HMAC helper can read only an opaque secret ID and its
--- decrypted value; browser, service, and worker roles receive no Vault access.
+-- declarative application schema list. This block grants the HMAC helper its
+-- read path only: it cannot narrow the platform's own grants, because PostgreSQL
+-- removes only entries granted by the revoking role (or by the object owner), and
+-- Vault's grants belong to `supabase_admin`. `vault_access.sql` performs that
+-- narrowing as the owner; report the residual grant here rather than assuming a
+-- revoke from this file removed it.
 do $vault_permissions$
 begin
   if to_regnamespace('vault') is not null then
     execute 'grant usage on schema vault to ainigma_function_owner';
     execute 'grant select (id, decrypted_secret) on vault.decrypted_secrets to ainigma_function_owner';
     execute 'grant execute on function vault._crypto_aead_det_decrypt(bytea, bytea, bigint, bytea, bytea) to ainigma_function_owner';
-    execute 'revoke all on vault.secrets, vault.decrypted_secrets from public, anon, authenticated, service_role';
-    execute 'revoke all on function vault._crypto_aead_det_decrypt(bytea, bytea, bigint, bytea, bytea), vault.create_secret(text, text, text, uuid), vault.update_secret(uuid, text, text, text, uuid) from public, anon, authenticated, service_role';
+
+    if has_schema_privilege('service_role', 'vault', 'USAGE')
+      or has_table_privilege('service_role', 'vault.secrets', 'SELECT')
+    then
+      raise warning using
+        message = 'vault_api_role_access_retained',
+        detail = 'service_role can still read Vault secrets; the Vault owner must narrow this schema',
+        hint = 'apply supabase/vault_access.sql as supabase_admin';
+    end if;
   end if;
 end
 $vault_permissions$;

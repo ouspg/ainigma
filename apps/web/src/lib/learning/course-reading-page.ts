@@ -47,7 +47,7 @@ export interface CourseReadingPageViewProps {
   previous: ReadingPageLink;
   summary: string;
   title: string;
-  workspace?: AssignmentWorkspaceDefinition;
+  workspaces?: readonly AssignmentWorkspaceDefinition[];
 }
 
 export function courseReadingPageProps<Kind extends CourseEntryKind>(
@@ -201,7 +201,7 @@ async function loadAssignmentContent(
       currentPath: week.assignments[assignmentIndex]?.href ?? week.href,
       eyebrow: activityEyebrow(course, week, assignmentIndex, locale),
       meta: assignmentMeta(content.entry.data.estimatedMinutes, content.entry.data.points, locale),
-      ...(content.entry.data.workspace ? { workspace: content.entry.data.workspace } : {}),
+      ...(content.entry.data.workspaces ? { workspaces: content.entry.data.workspaces } : {}),
       previous: previousAssignment
         ? { href: previousAssignment.href, label: previousAssignment.title }
         : { href: week.href, label: weekOverviewLabel(week, locale) },

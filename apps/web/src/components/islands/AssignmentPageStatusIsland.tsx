@@ -4,6 +4,7 @@ import { HStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
 import { CircleCheck } from "lucide-react";
+import { assignmentPageStatusNavId } from "../../lib/assignment-workspace/anchors";
 import { loadAssignmentWorkspace } from "../../lib/assignment-workspace/client";
 import {
   ASSIGNMENT_WORKSPACE_CHANGED_EVENT,
@@ -17,6 +18,7 @@ interface Props {
   assignmentKey: string;
   courseRouteKey: CourseRouteKey;
   locale: Locale;
+  titleLabel: string;
 }
 
 type PageStatus = CourseStatus | "loading" | "unavailable";
@@ -40,20 +42,20 @@ export function assignmentPageStatusPresentation(status: PageStatus, copy: Statu
 function StatusLine({
   status,
   copy,
-  withTitle,
+  titleLabel,
   inCard = false,
 }: {
   status: PageStatus;
   copy: StatusCopy;
-  withTitle: boolean;
+  titleLabel?: string;
   inCard?: boolean;
 }) {
   const { label, variant } = assignmentPageStatusPresentation(status, copy);
   return (
     <HStack gap={2} vAlign="center" wrap="wrap">
-      {withTitle && (
+      {titleLabel && (
         <Text type="supporting" color="secondary">
-          {copy.assignmentWorkspace.statusLabel}
+          {titleLabel}
         </Text>
       )}
       {inCard && status === "completed" ? (
@@ -72,6 +74,7 @@ export default function AssignmentPageStatusIsland({
   assignmentKey,
   courseRouteKey,
   locale,
+  titleLabel,
 }: Props) {
   const copy = getMessages(locale);
   const [status, setStatus] = useState<PageStatus>("loading");
@@ -89,7 +92,7 @@ export default function AssignmentPageStatusIsland({
   }, [assignmentKey, courseRouteKey]);
 
   useEffect(() => {
-    setNavTarget(document.getElementById("assignment-page-status-nav"));
+    setNavTarget(document.getElementById(assignmentPageStatusNavId(assignmentKey)));
     refresh();
     const onChanged = (event: Event) => {
       const detail = (event as CustomEvent<AssignmentWorkspaceChangedDetail>).detail;
@@ -118,12 +121,8 @@ export default function AssignmentPageStatusIsland({
 
   return (
     <>
-      <StatusLine status={status} copy={copy} withTitle />
-      {navTarget &&
-        createPortal(
-          <StatusLine status={status} copy={copy} withTitle={false} inCard />,
-          navTarget,
-        )}
+      <StatusLine status={status} copy={copy} titleLabel={titleLabel} />
+      {navTarget && createPortal(<StatusLine status={status} copy={copy} inCard />, navTarget)}
     </>
   );
 }

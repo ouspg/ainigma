@@ -236,16 +236,12 @@ export const en = {
     eyebrow: "Assignment workspace",
     completionLabel: "Assignment completion",
     statusLabel: "Assignment status",
-    labTitle: "Details",
-    filesTitle: "Generated files",
-    labDescription: "Prepare generated files and connect to the remote assignment environment.",
-    filesDescription: "Prepare and download the files generated for this assignment.",
-    completedDescription: "Assignment complete. Your result has been saved.",
-    completionDialog: {
-      title: "Assignment complete",
-      description: "Your answer was verified and your progress has been saved!",
-      close: "Continue learning",
-    },
+    labTitle: "Lab and submission",
+    filesTitle: "Files and submission",
+    labDescription:
+      "Start the lab to get your files and connection details, then submit the result you find.",
+    filesDescription: "Prepare your files, complete the task, then submit your result.",
+    completedDescription: "Your result has been saved.",
     state: {
       unavailable: "Unavailable",
       loading: "Loading",
@@ -272,11 +268,9 @@ export const en = {
     statusUnavailable:
       "Workspace status is temporarily unavailable. Refreshing does not start work or consume capacity.",
     supportReference: "Support reference: {reference}",
-    notStartedLab:
-      "Start the lab when you are ready. Preparing its files and environment can take a few minutes.",
-    notStartedFiles:
-      "Prepare the assignment files when you are ready. Generation can take a few minutes.",
-    stoppedLab: "This lab has stopped or expired. Start a new lab to continue.",
+    notStartedLab: "Preparing your files and lab can take a few minutes.",
+    notStartedFiles: "Generating your files can take a few minutes.",
+    stoppedLab: "This lab has stopped or expired. Start it again to continue.",
     stoppedFiles: "These generated files are no longer active. Prepare new files to continue.",
     stoppedLocked: "The workspace has stopped. New generations are locked for this assignment.",
     destination: "Destination",
@@ -327,39 +321,47 @@ export const en = {
     downloadsUnavailable:
       "The files are ready, but their download links are temporarily unavailable.",
     answer: {
-      answerHeading: "Submit an answer",
-      flagHeading: "Submit a flag",
       answerLabel: "Answer",
       flagLabel: "Flag",
       stageLabel: "{label} · {stage}",
-      checkAnswer: "Check answer",
-      checkFlag: "Check flag",
+      submitAnswer: "Submit answer",
+      submitFlag: "Submit flag",
       complete: "Accepted",
-      empty: "Enter an answer before submitting.",
-      unavailable: "The answer could not be checked. You can retry safely.",
-      changed: "The active assignment generation changed. Refresh before trying again.",
-      correct: "Correct for this assignment generation.",
-      incorrect: "That answer does not match the current assignment generation.",
-      invalidFormat: "The answer format is invalid.",
-      verifierError: "The verifier is temporarily unavailable.",
+      empty: "Enter your response before submitting.",
+      unavailable: "We couldn't confirm your submission. You can safely retry.",
+      changed: "The lab or generated files have changed. Refresh the page before submitting again.",
+      correct: "Accepted.",
+      incorrect: "That submission isn't correct. Check the value and try again.",
+      invalidFormat: "This submission has an invalid format. Check the task instructions.",
+      verifierError: "We couldn't check this submission right now. Try again shortly.",
       submittedForReview: "Submitted for review.",
     },
-    accountTicket: "Reusable account ticket",
+    accountTicket: "Lab access ticket",
     copyTicket: "Copy ticket",
     confirmRotationButton: "Confirm rotation",
     rotateTicket: "Rotate ticket",
     cancelRotation: "Cancel rotation",
     ticketGeneration:
-      "Generation {generation}. The ticket is held only in this page's memory; hide it when finished.",
-    connectionExamples: "Connection examples",
+      "Ticket version {generation}. This page keeps the revealed ticket in memory only. Hide it when finished.",
+    connectionExamples: "Connect to the lab",
     connectionExamplesIntro:
-      "Set AINIGMA_TICKET in your shell before connecting. The examples keep your ticket out of commands and URLs. For ERR unauthorized, reveal your current ticket. ERR restricted shows when to retry. For ERR busy, close another connection or try later. For ERR unavailable, check the status above.",
+      "Reveal the ticket above and export it as AINIGMA_TICKET in your shell. Then run an example below. The examples read the ticket from that variable, so it stays out of the shown commands and URLs.",
+    connectionErrorsHeading: "If a connection fails",
+    connectionErrors: {
+      unauthorized:
+        "ERR unauthorized: The ticket is invalid or expired. Reveal your current ticket, update AINIGMA_TICKET, and reconnect.",
+      restricted:
+        "ERR restricted: Too many connection starts. Wait for the retry time shown in the error or the limits above.",
+      busy: "ERR busy: The connection limit is full. Close another connection or try again later.",
+      unavailable:
+        "ERR unavailable: The lab is unavailable. Check its status above and try again when it is ready.",
+    },
     connectionExampleNotes: {
       netcat:
-        "OpenBSD netcat's -N half-closes writes after Ctrl-D while output remains readable. The first returned line is the ingress OK response.",
-      ncat: "Use the same raw handshake with Ncat instead of traditional nc.",
+        "The first response line should be OK. With OpenBSD netcat, Ctrl-D stops sending input while output remains readable.",
+      ncat: "Use Ncat if your netcat does not support -N.",
       pwntools:
-        "Read the success line before sending challenge traffic so it cannot be mistaken for backend output.",
+        "The script reads the OK response before passing control to you, so you can distinguish it from lab output.",
     },
     instanceLifetime:
       "The deadline or completing the assignment stops the instance and its connections. Inactivity may also stop it.",

@@ -237,16 +237,12 @@ export const fi = {
     eyebrow: "Tehtävän työtila",
     completionLabel: "Tehtävän suoritus",
     statusLabel: "Tehtävän tila",
-    labTitle: "Laboratorion työtila",
-    filesTitle: "Luodut tiedostot",
-    labDescription: "Luo tehtävän tiedostot ja muodosta yhteys etätehtäväympäristöön.",
-    filesDescription: "Luo ja lataa tätä tehtävää varten luodut tiedostot.",
-    completedDescription: "Tehtävä on valmis. Tuloksesi on tallennettu.",
-    completionDialog: {
-      title: "Tehtävä suoritettu",
-      description: "Vastauksesi on tarkistettu ja edistymisesi tallennettu.",
-      close: "Jatka opiskelua",
-    },
+    labTitle: "Laboratorio ja palautus",
+    filesTitle: "Tiedostot ja palautus",
+    labDescription:
+      "Käynnistä laboratorio saadaksesi tiedostot ja yhteystiedot. Palauta löytämäsi tulos.",
+    filesDescription: "Luo tiedostot, ratkaise tehtävä ja palauta tuloksesi.",
+    completedDescription: "Tuloksesi on tallennettu.",
     state: {
       unavailable: "Ei saatavilla",
       loading: "Ladataan",
@@ -273,12 +269,9 @@ export const fi = {
     statusUnavailable:
       "Työtilan tila ei ole juuri nyt saatavilla. Päivittäminen ei käynnistä työtä eikä kuluta kapasiteettia.",
     supportReference: "Tukitunniste: {reference}",
-    notStartedLab:
-      "Käynnistä laboratorio, kun olet valmis. Sen tiedostojen ja ympäristön valmistelu voi kestää muutaman minuutin.",
-    notStartedFiles:
-      "Valmistele tehtävän tiedostot, kun olet valmis. Luonti voi kestää muutaman minuutin.",
-    stoppedLab:
-      "Tämä laboratorio on pysäytetty tai sen käyttöaika on päättynyt. Jatka käynnistämällä uusi laboratorio.",
+    notStartedLab: "Tiedostojen ja laboratorion valmistelu voi kestää muutaman minuutin.",
+    notStartedFiles: "Tiedostojen luonti voi kestää muutaman minuutin.",
+    stoppedLab: "Laboratorio on pysäytetty tai vanhentunut. Käynnistä se uudelleen jatkaaksesi.",
     stoppedFiles:
       "Nämä luodut tiedostot eivät ole enää käytössä. Jatka valmistelemalla uudet tiedostot.",
     stoppedLocked: "Työtila on pysäytetty. Tehtävälle ei voi luoda uutta toteutusta.",
@@ -330,39 +323,49 @@ export const fi = {
     downloadsUnavailable:
       "Tiedostot ovat valmiit, mutta niiden latauslinkit eivät ole juuri nyt saatavilla.",
     answer: {
-      answerHeading: "Lähetä vastaus",
-      flagHeading: "Lähetä lippu",
       answerLabel: "Vastaus",
       flagLabel: "Lippu",
       stageLabel: "{label} · {stage}",
-      checkAnswer: "Tarkista vastaus",
-      checkFlag: "Tarkista lippu",
+      submitAnswer: "Palauta vastaus",
+      submitFlag: "Palauta lippu",
       complete: "Hyväksytty",
-      empty: "Kirjoita vastaus ennen lähettämistä.",
-      unavailable: "Vastausta ei voitu tarkistaa. Voit yrittää turvallisesti uudelleen.",
-      changed: "Tehtävän aktiivinen toteutus vaihtui. Päivitä sivu ennen uutta yritystä.",
-      correct: "Oikein tälle tehtävän toteutukselle.",
-      incorrect: "Vastaus ei vastaa tehtävän nykyistä toteutusta.",
-      invalidFormat: "Vastauksen muoto on virheellinen.",
-      verifierError: "Tarkistuspalvelu ei ole juuri nyt saatavilla.",
+      empty: "Kirjoita palautuksesi ennen lähettämistä.",
+      unavailable: "Palautustasi ei voitu vahvistaa. Voit yrittää turvallisesti uudelleen.",
+      changed:
+        "Laboratorio tai luodut tiedostot ovat vaihtuneet. Päivitä sivu ennen uutta yritystä.",
+      correct: "Hyväksytty.",
+      incorrect: "Palautus ei ole oikein. Tarkista arvo ja yritä uudelleen.",
+      invalidFormat: "Palautuksen muoto on virheellinen. Tarkista tehtävän ohjeet.",
+      verifierError:
+        "Tätä palautusta ei voitu tarkistaa juuri nyt. Yritä hetken kuluttua uudelleen.",
       submittedForReview: "Lähetetty tarkistettavaksi.",
     },
-    accountTicket: "Uudelleenkäytettävä yhteyslippu",
+    accountTicket: "Laboratorion yhteyslippu",
     copyTicket: "Kopioi yhteyslippu",
     confirmRotationButton: "Vahvista vaihto",
     rotateTicket: "Vaihda yhteyslippu",
     cancelRotation: "Peru vaihto",
     ticketGeneration:
-      "Versio {generation}. Yhteyslippu säilyy vain tämän sivun muistissa. Piilota se, kun et enää tarvitse sitä.",
-    connectionExamples: "Yhteysesimerkit",
+      "Yhteyslipun versio {generation}. Sivu säilyttää näytetyn yhteyslipun vain muistissa. Piilota se käytön jälkeen.",
+    connectionExamples: "Yhdistä laboratorioon",
     connectionExamplesIntro:
-      "Aseta AINIGMA_TICKET ympäristömuuttujaksi ennen yhteyden avaamista. Esimerkeissä lippu ei näy komennoissa tai URL-osoitteissa. Jos saat ERR unauthorized -virheen, näytä nykyinen lippu. ERR restricted kertoo, milloin voit yrittää uudelleen. Jos saat ERR busy -virheen, sulje toinen yhteys tai yritä myöhemmin. Jos saat ERR unavailable -virheen, tarkista tila yllä.",
+      "Näytä yllä oleva yhteyslippu ja vie se AINIGMA_TICKET-ympäristömuuttujaan komentotulkissasi. Suorita sitten jokin alla olevista esimerkeistä. Esimerkit lukevat lipun muuttujasta, joten se ei näy komennoissa tai URL-osoitteissa.",
+    connectionErrorsHeading: "Jos yhteys epäonnistuu",
+    connectionErrors: {
+      unauthorized:
+        "ERR unauthorized: Yhteyslippu on virheellinen tai vanhentunut. Näytä nykyinen lippu, päivitä AINIGMA_TICKET ja yhdistä uudelleen.",
+      restricted:
+        "ERR restricted: Yhteyksiä on aloitettu liian usein. Odota virheen tai yllä olevien rajojen ilmoittamaan uuteen yritysaikaan.",
+      busy: "ERR busy: Yhteyksiä on jo enimmäismäärä. Sulje toinen yhteys tai yritä myöhemmin uudelleen.",
+      unavailable:
+        "ERR unavailable: Laboratorio ei ole saatavilla. Tarkista sen tila yllä ja yritä uudelleen, kun se on valmis.",
+    },
     connectionExampleNotes: {
       netcat:
-        "OpenBSD netcatin -N-valitsin sulkee kirjoituspuolen Ctrl-D:n jälkeen ja jättää tulosteen luettavaksi. Ensimmäinen vastausrivi on sisääntulon OK-kuittaus.",
-      ncat: "Ncatilla käytetään samaa raakaa kättelyä kuin perinteisellä nc:llä.",
+        "Ensimmäisen vastausrivin pitäisi olla OK. OpenBSD netcatissa Ctrl-D lopettaa syötteen lähettämisen, mutta tuloste pysyy luettavana.",
+      ncat: "Käytä Ncatia, jos netcat ei tue -N-valitsinta.",
       pwntools:
-        "Lue ensin onnistumisrivi ennen harjoitusliikenteen lähettämistä, jotta sitä ei tulkita taustapalvelun tulosteeksi.",
+        "Skripti lukee OK-vastauksen ennen ohjauksen siirtoa sinulle, joten erotat sen laboratorion tulosteesta.",
     },
     instanceLifetime:
       "Määräaika tai tehtävän suorittaminen pysäyttää instanssin ja sen yhteydet. Myös toimettomuus voi pysäyttää sen.",

@@ -24,7 +24,7 @@ interface Props {
   previous?: ReadingPageLink;
   summary: string;
   title: string;
-  workspace?: AssignmentWorkspaceDefinition;
+  workspaces?: readonly AssignmentWorkspaceDefinition[];
 }
 
 const {
@@ -39,7 +39,7 @@ const {
   previous,
   summary,
   title,
-  workspace,
+  workspaces,
 } = Astro.props;
 const courseRouteKey = buildCourseRouteKey(page.course.courseDefinitionKey, page.course.offeringKey);
 ---
@@ -59,7 +59,7 @@ const courseRouteKey = buildCourseRouteKey(page.course.courseDefinitionKey, page
     {locale}
     {courseRouteKey}
     isMember={page.accessState === "accepted"}
-    {...(workspace ? { workspace } : {})}
+    {...(workspaces ? { workspaces } : {})}
     {...(meta ? { meta } : {})}
     {...(outline ? { outline } : {})}
     {...(previous ? { previous } : {})}

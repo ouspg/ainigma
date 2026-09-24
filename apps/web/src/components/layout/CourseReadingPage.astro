@@ -8,36 +8,9 @@ interface Props extends CourseReadingPageViewProps {
   Content: RenderResult["Content"];
 }
 
-const {
-  Content,
-  currentPath,
-  eyebrow,
-  files,
-  locale,
-  meta,
-  next,
-  outline,
-  page,
-  previous,
-  summary,
-  title,
-  workspace,
-} = Astro.props;
+const { Content, ...readingProps } = Astro.props;
 ---
 
-<CourseReadingLayout
-  {currentPath}
-  {eyebrow}
-  {files}
-  {locale}
-  {...(meta ? { meta } : {})}
-  {...(next ? { next } : {})}
-  {outline}
-  {page}
-  {previous}
-  {summary}
-  {title}
-  {...(workspace ? { workspace } : {})}
->
+<CourseReadingLayout {...readingProps}>
   <Content components={{ CourseMap }} />
 </CourseReadingLayout>

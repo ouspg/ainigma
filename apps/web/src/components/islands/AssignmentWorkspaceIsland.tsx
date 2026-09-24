@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SubmitEvent } from "react";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
-import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Heading, Text } from "@astryxdesign/core/Text";
@@ -187,7 +185,7 @@ interface AnswerFormProps {
   buttonLabel: string;
   completed: boolean;
   copy: ReturnType<typeof getMessages>["assignmentWorkspace"]["answer"];
-  onSubmitted: (couldComplete: boolean) => void;
+  onSubmitted: () => void;
 }
 
 function AnswerForm({
@@ -238,7 +236,7 @@ function AnswerForm({
     idempotencyKey.current = null;
     if (result.subpartKey !== subpartKey || result.generationId !== generationId) {
       setStatus({ type: "warning", message: copy.changed });
-      onSubmitted(false);
+      onSubmitted();
       return;
     }
     switch (result.verdict) {
@@ -259,7 +257,7 @@ function AnswerForm({
         setStatus({ type: "success", message: copy.submittedForReview });
         break;
     }
-    onSubmitted(result.verdict === "correct");
+    onSubmitted();
   };
 
   return (
@@ -308,7 +306,6 @@ export default function AssignmentWorkspaceIsland({
   const [isTicketLoading, setIsTicketLoading] = useState(false);
   const [rotationPending, setRotationPending] = useState(false);
   const [notice, setNotice] = useState("");
-  const [completionDialogOpen, setCompletionDialogOpen] = useState(false);
   const [pollRevision, setPollRevision] = useState(0);
   const pollAttempt = useRef(0);
   const polledState = useRef<AssignmentWorkspaceStatus["state"] | null>(null);
@@ -784,9 +781,6 @@ export default function AssignmentWorkspaceIsland({
 
         {showAnswerForms && currentGenerationId && (
           <VStack gap={3}>
-            <Heading level={4}>
-              {answerKind === "flag" ? copy.answer.flagHeading : copy.answer.answerHeading}
-            </Heading>
             {answers.map((answer) => {
               const label = answerKind === "flag" ? copy.answer.flagLabel : copy.answer.answerLabel;
               return (
@@ -802,22 +796,13 @@ export default function AssignmentWorkspaceIsland({
                       : formatCopy(copy.answer.stageLabel, { label, stage: answer.subpartKey })
                   }
                   buttonLabel={
-                    answerKind === "flag" ? copy.answer.checkFlag : copy.answer.checkAnswer
+                    answerKind === "flag" ? copy.answer.submitFlag : copy.answer.submitAnswer
                   }
                   completed={answer.completed}
                   copy={copy.answer}
-                  onSubmitted={(couldComplete) => {
+                  onSubmitted={() => {
                     announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
-                    const wasCompleted = response?.progress.status === "completed";
-                    void refresh(false).then((updated) => {
-                      if (
-                        couldComplete &&
-                        !wasCompleted &&
-                        updated?.progress.status === "completed"
-                      ) {
-                        setCompletionDialogOpen(true);
-                      }
-                    });
+                    void refresh(false);
                   }}
                 />
               );
@@ -889,6 +874,21 @@ export default function AssignmentWorkspaceIsland({
                 </Text>
               </VStack>
             ))}
+            <VStack gap={2}>
+              <Heading level={5}>{copy.connectionErrorsHeading}</Heading>
+              <Text as="p" type="supporting" color="secondary">
+                {copy.connectionErrors.unauthorized}
+              </Text>
+              <Text as="p" type="supporting" color="secondary">
+                {copy.connectionErrors.restricted}
+              </Text>
+              <Text as="p" type="supporting" color="secondary">
+                {copy.connectionErrors.busy}
+              </Text>
+              <Text as="p" type="supporting" color="secondary">
+                {copy.connectionErrors.unavailable}
+              </Text>
+            </VStack>
           </VStack>
         )}
 
@@ -897,35 +897,6 @@ export default function AssignmentWorkspaceIsland({
             {copy.instanceLifetime}
           </Text>
         )}
-        <Dialog isOpen={completionDialogOpen} onOpenChange={setCompletionDialogOpen} purpose="info">
-          <Layout
-            height="auto"
-            header={
-              <DialogHeader
-                title={copy.completionDialog.title}
-                onOpenChange={setCompletionDialogOpen}
-              />
-            }
-            content={
-              <LayoutContent>
-                <Text type="body" color="secondary">
-                  {copy.completionDialog.description}
-                </Text>
-              </LayoutContent>
-            }
-            footer={
-              <LayoutFooter>
-                <HStack hAlign="end">
-                  <Button
-                    label={copy.completionDialog.close}
-                    onClick={() => setCompletionDialogOpen(false)}
-                    variant="primary"
-                  />
-                </HStack>
-              </LayoutFooter>
-            }
-          />
-        </Dialog>
       </VStack>
     </AssignmentIsland>
   );

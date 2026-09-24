@@ -1327,12 +1327,12 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
   text-decoration: none;
 }
 
-.assignment-nav-card #assignment-page-status-nav {
+.assignment-nav-card .assignment-page-status-nav {
   margin-block-start: var(--spacing-2);
   color: var(--color-text-secondary);
 }
 
-.assignment-nav-card[data-status="completed"] #assignment-page-status-nav {
+.assignment-nav-card[data-status="completed"] .assignment-page-status-nav {
   color: var(--color-success);
 }
 

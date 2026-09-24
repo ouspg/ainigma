@@ -14,42 +14,44 @@ describe("assignment workspace frontmatter", () => {
   it("accepts a declarative workspace and defaults its answer kind", () => {
     const result = courseEntrySchema.parse({
       ...assignment,
-      workspace: { assignmentKey: "shellcoding-lab3-task-1" },
+      workspaces: [{ assignmentKey: "shellcoding-lab3-task-1" }],
     });
     expect(result.kind).toBe("assignment");
     if (result.kind === "assignment") {
-      expect(result.workspace).toEqual({
-        assignmentKey: "shellcoding-lab3-task-1",
-        answerKind: "answer",
-        placement: "after-content",
-      });
+      expect(result.workspaces).toEqual([
+        {
+          assignmentKey: "shellcoding-lab3-task-1",
+          answerKind: "answer",
+          placement: "after-content",
+        },
+      ]);
     }
   });
 
   it("allows footnoted pages to place the workspace inside authored content", () => {
     const result = courseEntrySchema.parse({
       ...assignment,
-      workspace: { assignmentKey: "shellcoding-lab3-task-1", placement: "inline" },
+      workspaces: [{ assignmentKey: "shellcoding-lab3-task-1", placement: "inline" }],
     });
     expect(result.kind).toBe("assignment");
-    if (result.kind === "assignment") expect(result.workspace?.placement).toBe("inline");
+    if (result.kind === "assignment") expect(result.workspaces?.[0]?.placement).toBe("inline");
   });
 
   it("rejects invalid workspace identities and unsupported options", () => {
     expect(
-      courseEntrySchema.safeParse({ ...assignment, workspace: { assignmentKey: "../other" } })
+      courseEntrySchema.safeParse({ ...assignment, workspaces: [{ assignmentKey: "../other" }] })
         .success,
     ).toBe(false);
     expect(
       courseEntrySchema.safeParse({
         ...assignment,
-        workspace: { assignmentKey: "shellcoding-lab3-task-1", answerKind: "essay" },
+        workspaces: [{ assignmentKey: "shellcoding-lab3-task-1", answerKind: "essay" }],
       }).success,
     ).toBe(false);
     expect(
       courseEntrySchema.safeParse({
         ...assignment,
-        workspace: { assignmentKey: "shellcoding-lab3-task-1", backend: "instance" },
+        workspaces: [{ assignmentKey: "shellcoding-lab3-task-1", backend: "instance" }],
       }).success,
     ).toBe(false);
   });

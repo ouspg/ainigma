@@ -37,7 +37,39 @@ const assignmentWorkspaceSchema = z.strictObject({
   assignmentKey: assignmentKeySchema,
   answerKind: z.enum(["answer", "flag"]).default("answer"),
   placement: z.enum(["after-content", "inline"]).default("after-content"),
+  navLabel: z.string().trim().min(1).optional(),
 });
+
+const assignmentWorkspacesSchema = z
+  .array(assignmentWorkspaceSchema)
+  .min(1)
+  .superRefine((workspaces, context) => {
+    const keys = new Set<string>();
+    workspaces.forEach((workspace, index) => {
+      if (keys.has(workspace.assignmentKey)) {
+        context.addIssue({
+          code: "custom",
+          path: [index, "assignmentKey"],
+          message: "Assignment workspaces must have distinct keys",
+        });
+      }
+      keys.add(workspace.assignmentKey);
+      if (workspaces.length > 1 && !workspace.navLabel) {
+        context.addIssue({
+          code: "custom",
+          path: [index, "navLabel"],
+          message: "Each part of a multi-workspace assignment needs a navigation label",
+        });
+      }
+      if (workspaces.length > 1 && workspace.placement !== "inline") {
+        context.addIssue({
+          code: "custom",
+          path: [index, "placement"],
+          message: "Multi-workspace assignments must place each workspace inline",
+        });
+      }
+    });
+  });
 
 export type AssignmentWorkspaceDefinition = z.output<typeof assignmentWorkspaceSchema>;
 
@@ -74,7 +106,7 @@ export const courseEntrySchema = z.discriminatedUnion("kind", [
     ...orderedWeekContentFields,
     points: z.number().int().nonnegative(),
     files: z.array(assignmentFileSchema).default([]),
-    workspace: assignmentWorkspaceSchema.optional(),
+    workspaces: assignmentWorkspacesSchema.optional(),
   }),
   z.strictObject({
     kind: z.literal("reading"),

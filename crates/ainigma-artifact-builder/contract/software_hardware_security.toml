@@ -15,7 +15,7 @@ name = "Shellcoding lab 3 task 1"
 backend = "instance"
 stages = [{ id = "answer", flag = { kind = "pure_random" } }]
 [categories.assignments.build]
-directory = "shellcoding_tmp/docker"
+directory = "crates/ainigma-artifact-builder/assignments/week-03-shellcoding"
 builder = { shell = { entrypoint = "build.sh" } }
 parameters = { TASK = "1", PART = "A" }
 [[categories.assignments.build.output]]
@@ -31,7 +31,7 @@ name = "Shellcoding lab 3 task 2"
 backend = "instance"
 stages = [{ id = "answer", flag = { kind = "pure_random" } }]
 [categories.assignments.build]
-directory = "shellcoding_tmp/docker"
+directory = "crates/ainigma-artifact-builder/assignments/week-03-shellcoding"
 builder = { shell = { entrypoint = "build.sh" } }
 parameters = { TASK = "2", PART = "A" }
 [[categories.assignments.build.output]]
@@ -47,7 +47,7 @@ name = "Shellcoding lab 3 task 3A"
 backend = "instance"
 stages = [{ id = "answer", flag = { kind = "pure_random" } }]
 [categories.assignments.build]
-directory = "shellcoding_tmp/docker"
+directory = "crates/ainigma-artifact-builder/assignments/week-03-shellcoding"
 builder = { shell = { entrypoint = "build.sh" } }
 parameters = { TASK = "3", PART = "A" }
 [[categories.assignments.build.output]]
@@ -63,7 +63,7 @@ name = "Shellcoding lab 3 task 3B"
 backend = "instance"
 stages = [{ id = "answer", flag = { kind = "pure_random" } }]
 [categories.assignments.build]
-directory = "shellcoding_tmp/docker"
+directory = "crates/ainigma-artifact-builder/assignments/week-03-shellcoding"
 builder = { shell = { entrypoint = "build.sh" } }
 parameters = { TASK = "3", PART = "B" }
 [[categories.assignments.build.output]]
@@ -83,7 +83,7 @@ name = "Malware reverse engineering"
 backend = "artifact"
 stages = [{ id = "answer", flag = { kind = "pure_random" } }]
 [categories.assignments.build]
-directory = "crates/ainigma-artifact-builder/examples/assets"
+directory = "crates/ainigma-artifact-builder/assignments/week-04-reverse-engineering"
 builder = { shell = { entrypoint = "build_week4.sh" } }
 [[categories.assignments.build.output]]
 key = "binary"

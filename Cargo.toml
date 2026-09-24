@@ -3,9 +3,8 @@ members = [
   "crates/ainigma-external-access-worker",
   "crates/ainigma-ingress-worker",
   "crates/ainigma-sandbox-worker",
-  # "crates/ainigma-artifact-builder",
+  "crates/ainigma-artifact-builder",
 ]
-# This prototype needs redesign and must not inflate worker dependency builds.
 exclude = ["crates/ainigma"]
 resolver = "3"
 

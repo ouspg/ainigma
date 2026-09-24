@@ -42,11 +42,11 @@ impl ClientProtocol {
 
     pub fn error_response(self, status: ErrorStatus) -> &'static [u8] {
         match (self, status) {
-            (Self::Raw, ErrorStatus::BadRequest) => b"ERR bad_request\n",
-            (Self::Raw, ErrorStatus::Unauthorized) => b"ERR unauthorized\n",
-            (Self::Raw, ErrorStatus::Busy) => b"ERR busy\n",
-            (Self::Raw, ErrorStatus::Unavailable) => b"ERR unavailable\n",
-            (Self::Raw, ErrorStatus::Restricted) => b"ERR restricted\n",
+            (Self::Raw, ErrorStatus::BadRequest) => b"ERR bad_request - Malformed challenge request\n",
+            (Self::Raw, ErrorStatus::Unauthorized) => b"ERR unauthorized - Ticket invalid or expired; reveal your current ticket\n",
+            (Self::Raw, ErrorStatus::Busy) => b"ERR busy - Connection limit reached; close another connection or retry\n",
+            (Self::Raw, ErrorStatus::Unavailable) => b"ERR unavailable - Lab unavailable; check workspace status\n",
+            (Self::Raw, ErrorStatus::Restricted) => b"ERR restricted - Too many connections; check workspace for retry time\n",
             (Self::HttpConnect, ErrorStatus::BadRequest) => {
                 b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
             }
@@ -62,6 +62,21 @@ impl ClientProtocol {
             (Self::HttpConnect, ErrorStatus::Restricted) => {
                 b"HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
             }
+        }
+    }
+
+    pub fn restricted_response(self, retry_after: Duration) -> Vec<u8> {
+        let seconds = retry_after
+            .as_secs()
+            .saturating_add(u64::from(retry_after.subsec_nanos() != 0))
+            .max(1);
+        match self {
+            Self::Raw => format!("ERR restricted - Too many connections; retry in {seconds}s\n")
+                .into_bytes(),
+            Self::HttpConnect => format!(
+                "HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nRetry-After: {seconds}\r\nContent-Length: 0\r\n\r\n"
+            )
+            .into_bytes(),
         }
     }
 }

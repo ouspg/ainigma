@@ -79,7 +79,9 @@ async fn main() -> Result<(), IngressError> {
             accepted = listener.accept() => {
                 let (mut stream, peer) = accepted?;
                 let Ok(handshake_permit) = Arc::clone(&runtime.limits.handshakes).try_acquire_owned() else {
-                    let _ = stream.write_all(b"ERR busy\n").await;
+                    let _ = stream
+                        .write_all(ClientProtocol::Raw.error_response(ErrorStatus::Busy))
+                        .await;
                     continue;
                 };
                 let runtime = Arc::clone(&runtime);
@@ -167,7 +169,11 @@ async fn handle_connection(
                     "challenge admission denied"
                 );
             }
-            write_error(stream, protocol, status).await;
+            if status == ErrorStatus::Restricted {
+                write_restricted_error(stream, protocol, denied.retry_after).await;
+            } else {
+                write_error(stream, protocol, status).await;
+            }
             return Ok(());
         }
     };
@@ -329,5 +335,22 @@ async fn close_failed_open(database: &IngressDatabase, session_id: Uuid, reason:
 
 async fn write_error(stream: &mut TcpStream, protocol: ClientProtocol, status: ErrorStatus) {
     let _ = stream.write_all(protocol.error_response(status)).await;
+    let _ = stream.shutdown().await;
+}
+
+async fn write_restricted_error(
+    stream: &mut TcpStream,
+    protocol: ClientProtocol,
+    retry_after: Option<Duration>,
+) {
+    if let Some(retry_after) = retry_after {
+        let _ = stream
+            .write_all(&protocol.restricted_response(retry_after))
+            .await;
+    } else {
+        let _ = stream
+            .write_all(protocol.error_response(ErrorStatus::Restricted))
+            .await;
+    }
     let _ = stream.shutdown().await;
 }

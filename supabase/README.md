@@ -154,9 +154,8 @@ not represented by declarative schema diffs. This initial baseline intentionally
 reconciliation because the database is new; add an explicit migration for any future deployment
 that must reconcile pre-existing Auth rows.
 
-Review generated ACLs carefully. The initial baseline includes a small manual ACL guard around
-function ownership because pg-delta cannot represent the temporary schema `CREATE` privilege
-needed during that transfer, and schema privileges are not fully diffed.
+Review generated ACLs carefully. Schema privileges are not fully diffed by pg-delta, so check them
+against the declarations before deploying a migration.
 
 The custom database roles are managed in `roles.sql`. Include them when pushing to a remote
 project:

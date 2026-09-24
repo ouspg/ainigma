@@ -1,4 +1,4 @@
-{ ... }:
+{ deploymentEnvironment ? "staging", ... }:
 {
   imports = [
     ../modules/base.nix
@@ -14,7 +14,13 @@
   ainigma.challengeWorkers = {
     enable = true;
     admissionEnabled = false;
-    ingressSopsFile = ../secrets/workers/staging/worker/ainigma_ingress_staging_host01.yaml;
-    sandboxWorkerSopsFile = ../secrets/workers/staging/worker/ainigma_instance_worker_staging_host01.yaml;
+    ingressSopsFile =
+      if deploymentEnvironment == "staging"
+      then ../secrets/workers/staging/worker/ainigma_ingress_staging_host01.yaml
+      else ../secrets/workers/production/worker/ainigma_ingress_production_host01.yaml;
+    sandboxWorkerSopsFile =
+      if deploymentEnvironment == "staging"
+      then ../secrets/workers/staging/worker/ainigma_instance_worker_staging_host01.yaml
+      else ../secrets/workers/production/worker/ainigma_instance_worker_production_host01.yaml;
   };
 }

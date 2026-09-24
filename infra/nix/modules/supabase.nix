@@ -86,6 +86,12 @@
   '';
 in {
   options.ainigma.supabase = {
+    enable = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Whether to run the Supabase service.";
+    };
+
     publicUrl = lib.mkOption {
       type = lib.types.str;
       default = "api.staging.ouspg.org";
@@ -136,7 +142,7 @@ in {
       "d ${stateDirectory}/volumes/snippets 0750 root root -"
     ];
 
-    systemd.services.supabase = {
+    systemd.services.supabase = lib.mkIf cfg.enable {
       description = "Self-hosted Supabase";
       wantedBy = ["multi-user.target"];
       after = [

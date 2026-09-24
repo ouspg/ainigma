@@ -94,21 +94,21 @@ inventory fails evaluation instead of falling back to an old address.
 
 Only the front configuration requires this inventory. The base OpenStack image
 can be built before addresses exist, avoiding a provisioning/build dependency
-cycle. The current `ainigma-front` host explicitly loads staging with
-`import ../deployment.nix "staging"`. The reader rejects a mismatched environment
-or missing inventory; it never falls back to another environment. A future
-production host uses `import ../deployment.nix "production"` and must also supply
-its own domains, public Supabase key, secret references and upgrade target.
-This inventory split does not create production NixOS host configurations or
-change the existing staging host names. NixOS continues to own service ports.
+cycle. Unqualified NixOS host targets (`ainigma-front`, `ainigma-data`, and
+`ainigma-worker`) now select production; `ainigma-staging-*` targets select
+staging. Both use the matching deployment inventory, public settings, and
+environment-specific secret paths. The normal production data and front
+configurations require `supabase.production.env`; the one-time
+`ainigma-data-bootstrap` target is for initial host setup before that file
+exists. NixOS continues to own service ports.
 
 After reviewing the inventory, deploy the host configuration separately:
 
 ```sh
 nix run nixpkgs#nixos-rebuild -- switch \
   --flake .#ainigma-front \
-  --build-host ainigma-front \
-  --target-host ainigma-front \
+  --build-host ainigma-prod-front \
+  --target-host ainigma-prod-front \
   --elevate=sudo
 ```
 
@@ -154,30 +154,61 @@ workers use session features such as `LISTEN/NOTIFY`.
 
 Pulumi must attach the protected Cinder data volume first and reports its ID and device. A small fail-closed NixOS service accepts only a Cinder-style `/dev/vdb`: it formats a blank disk or relabels the initial ext4 label `vdb` to `ainigma-data`, but refuses every other existing filesystem or label. NixOS then mounts only `LABEL=ainigma-data` at `/var/lib/ainigma`, so later remounts do not depend on the Linux device name. Supabase refuses to initialize or start unless that path is a mount point.
 
-Configure SSH aliases for the public front host and the private data host using
-Pulumi's `frontServerOutput` and `dataServer` outputs. Reach the data host
+Configure production SSH aliases for the public front host and private data host
+using Pulumi's `frontServerOutput` and `dataServer` outputs. Reach the data host
 through the front host with an SSH jump:
 
 ```sshconfig
-Host ainigma-front
+Host ainigma-prod-front
   HostName <FRONT_FLOATING_IP>
   User cloud-user
-  IdentityFile ~/.ssh/ainigma-main.pem
+  IdentityFile ~/.ssh/id_ainigma_prod
 
-Host ainigma-data
+Host ainigma-prod-data
   HostName <DATA_FIXED_IPV4>
   User cloud-user
-  IdentityFile ~/.ssh/ainigma-main.pem
-  ProxyJump ainigma-front
+  IdentityFile ~/.ssh/id_ainigma_prod
+  ProxyJump ainigma-prod-front
 ```
 
-The data host builds and activates its own configuration:
+For a new production data host, first deploy the bootstrap configuration. It
+mounts the Cinder volume and installs `ainigma-supabase-init`, but does not
+configure SOPS for the not-yet-created environment or start Supabase and its
+worker:
+
+```sh
+nix run nixpkgs#nixos-rebuild -- switch \
+  --flake path:.#ainigma-data-bootstrap \
+  --build-host ainigma-prod-data \
+  --target-host ainigma-prod-data \
+  --elevate=sudo
+ssh ainigma-prod-data sudo ainigma-supabase-init
+```
+
+The initializer creates the persistent Supabase environment on the mounted
+volume. Before importing, replace the generated `CERTBOT_EMAIL` placeholder
+with the real ACME contact address; the init command generates the
+`SUPABASE_PUBLISHABLE_KEY` along with the auth keys. Then import that
+environment into the operator's SOPS-protected
+production file (the recovery key stays local), add the resulting inputs to
+Git, and deploy the regular production target:
+
+```sh
+. "${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/ainigma/production/environment.sh"
+./infra/nix/scripts/import-supabase-env.sh production
+sops -d infra/nix/supabase.production.env >/dev/null
+git add infra/.sops.production.yaml infra/nix/supabase.production.env \
+  infra/nix/secrets/workers/production/data/ainigma_external_access_worker_production.yaml
+```
+
+The data host builds and activates its regular configuration only after that
+step:
 
 ```sh
 nix run nixpkgs#nixos-rebuild -- switch \
   --flake path:.#ainigma-data \
-  --build-host ainigma-data \
-  --target-host ainigma-data \
+  --build-host ainigma-prod-data \
+  --target-host ainigma-prod-data \
   --elevate=sudo
 ```
 
@@ -203,9 +234,12 @@ selection policy. Policy changes require a verified decrypt/re-encrypt operation
 Never write a fully decrypted dotenv into the repository or the Nix store.
 
 A production host must explicitly select `supabase.production.env`, with its
-own reviewed SOPS recipient rule. Neither that file nor a production rule is
-created here, and the reader never falls back to staging. The current import
-and recovery helper workflow targets the staging hosts.
+own SOPS recipients. `infra/.sops.production.yaml` defines production
+recipients and rules for Supabase, worker, and optional front secrets. The
+environment-aware import helper writes the production file using this policy;
+the production worker secret files are created by `worker-secrets:sync`. NixOS
+never falls back to staging. The age-key bootstrap collects production host
+keys through the `ainigma-prod-*` SSH aliases.
 
 Generate or rotate the recovery identity locally:
 
@@ -217,7 +251,9 @@ chmod 600 ~/.config/sops/age/ainigma-recover-new.txt
 grep '^# public key:' ~/.config/sops/age/ainigma-recover-new.txt
 ```
 
-Replace the `&ainigma-recover` public key in `infra/.sops.yaml`, optionally append
+Replace the appropriate recovery recipient in the environment's SOPS file
+(`&ainigma-recover` in `.sops.yaml`, `&ainigma-prod-recover` in
+`.sops.production.yaml`), optionally append
 the new private key to `~/.config/sops/age/keys.txt`, then re-encrypt and verify:
 
 ```sh
@@ -225,26 +261,32 @@ cat ~/.config/sops/age/ainigma-recover-new.txt >> ~/.config/sops/age/keys.txt
 chmod 600 ~/.config/sops/age/keys.txt
 
 export SOPS_AGE_KEY_FILE=~/.config/sops/age/ainigma-recover-new.txt
-./infra/nix/scripts/import-supabase-env.sh ainigma-data
+./infra/nix/scripts/import-supabase-env.sh staging ainigma-staging-data
 sops -d infra/nix/supabase.staging.env >/dev/null
 ```
 
 The import script retains the recovery recipient and derives the new host
-recipient from SSH. Review and commit `infra/.sops.yaml`,
-`infra/nix/supabase.staging.env`, and the test-worker secret when changed; use
-`sops updatekeys infra/nix/supabase.staging.env` for later recipient changes. NixOS
+recipient from SSH. For production, source its operator environment and import
+from the production data host:
+
+```sh
+. "${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/ainigma/production/environment.sh"
+./infra/nix/scripts/import-supabase-env.sh production
+sops -d infra/nix/supabase.production.env >/dev/null
+```
+
+Review and commit the matching environment's SOPS config, environment file, and
+worker secret files when changed. After recipient changes, source the matching
+operator environment and run `sops updatekeys infra/nix/supabase.<environment>.env`.
+NixOS
 decrypts the result to `/run/secrets/supabase.env` and starts Supabase only
 when that file and the mounted Cinder volume are available. Database state,
 storage, and caches live under `/var/lib/ainigma/supabase` on that volume.
 On a fresh host, after the volume is mounted, initialize the persistent
-Supabase environment with:
-
-```sh
-sudo ainigma-supabase-init
-```
-
-The initializer creates `/var/lib/ainigma/supabase` itself if tmpfiles has not
-run yet. It refuses to write unless `/var/lib/ainigma` is actually mounted.
+environment using the one-time bootstrap sequence above. The initializer
+creates `/var/lib/ainigma/supabase` itself if tmpfiles has not run yet, refuses
+to write unless `/var/lib/ainigma` is actually mounted, and refuses to replace
+an existing `.env`.
 
 Remote `nixos-rebuild --target-host` transfers only the encrypted SOPS files.
 sops-nix decrypts the Supabase environment during activation on `ainigma-data`
@@ -440,7 +482,7 @@ The staging Basic Auth password is generated by the main Pulumi stack. After
 vp -C infra/pulumi run front-secrets:sync staging
 ```
 
-The committed encrypted file is readable only by the front host and recovery
+The committed staging encrypted file is readable only by the front host and recovery
 recipients. `sops-nix` installs it as a root-owned runtime secret readable by
 Nginx; neither the plaintext password nor hash enters the Nix store. The
 checked-in fail-closed placeholder rejects every login until the first sync.
@@ -452,6 +494,8 @@ definitions remain under `infra/nix`. Build the front image from the root:
 
 ```sh
 nix build .#packages.x86_64-linux.front-image
+# Explicit staging image:
+nix build .#packages.x86_64-linux.front-staging-image
 ```
 
 Pulumi creates the front and worker instances alongside `ainigma-data`, keeps
@@ -486,12 +530,12 @@ coordinated Compose bundle.
 ## SSH
 
 ```bash
-ssh cloud-user@86.50.253.185 -i ~/.ssh/ainigma-main.pem
+ssh ainigma-prod-front
 ```
 
 ## SSH to private hosts through the front VM
 
-Pulumi installs the same `ainigma-main` public key for `cloud-user` on each
+Pulumi installs the environment-specific public key for `cloud-user` on each
 host. SSH agent forwarding is disabled in the NixOS base configuration. Use
 `ProxyJump` instead; the local SSH client authenticates to both hosts with the
 same private key, while the front VM only provides the TCP jump.
@@ -499,26 +543,28 @@ same private key, while the front VM only provides the TCP jump.
 Replace the placeholder addresses with the Pulumi outputs:
 
 ```sshconfig
-Host ainigma-front
+Host ainigma-prod-front
   HostName <FRONT_FLOATING_IP>
   User cloud-user
-  IdentityFile ~/.ssh/ainigma-main.pem
+  IdentityFile ~/.ssh/id_ainigma_prod
   IdentitiesOnly yes
 
-Host ainigma-data
+Host ainigma-prod-data
   HostName <DATA_PRIVATE_IP>
   User cloud-user
-  IdentityFile ~/.ssh/ainigma-main.pem
+  IdentityFile ~/.ssh/id_ainigma_prod
   IdentitiesOnly yes
-  ProxyJump ainigma-front
+  ProxyJump ainigma-prod-front
 
-Host ainigma-worker
+Host ainigma-prod-worker
   HostName <WORKER_PRIVATE_IP>
   User cloud-user
-  IdentityFile ~/.ssh/ainigma-main.pem
+  IdentityFile ~/.ssh/id_ainigma_prod
   IdentitiesOnly yes
-  ProxyJump ainigma-front
+  ProxyJump ainigma-prod-front
 ```
+
+For staging, use the corresponding `ainigma-staging-*` aliases and staging key.
 
 After `pulumi up`, the private addresses are available in the `dataServer` and
 `workerServerOutput` outputs. The front address is in `frontServerOutput`.
@@ -527,16 +573,16 @@ The corresponding hosts can then be rebuilt remotely:
 ```sh
 nix run nixpkgs#nixos-rebuild -- switch \
   --flake path:.#ainigma-front \
-  --build-host ainigma-front \
-  --target-host ainigma-front \
+  --build-host ainigma-prod-front \
+  --target-host ainigma-prod-front \
   --elevate=sudo
 
 nix run nixpkgs#nixos-rebuild -- switch \
   --flake path:.#ainigma-data \
-  --build-host ainigma-data \
-  --target-host ainigma-data \
+  --build-host ainigma-prod-data \
+  --target-host ainigma-prod-data \
   --elevate=sudo
 ```
 
-Use the same command with `ainigma-worker` after a worker-specific NixOS
+Use the same command with `ainigma-prod-worker` after a worker-specific NixOS
 configuration is added.

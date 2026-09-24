@@ -80,16 +80,16 @@
     "supabase": {
       "flake": false,
       "locked": {
-        "lastModified": 1788961554,
-        "narHash": "sha256-iqh5G1xaLwYx2/5Fmy9L9yj27HYIq9MuE4+IWFFESLM=",
+        "lastModified": 1790169377,
+        "narHash": "sha256-UDwHzNQt3IZNL2+S07C27GDv9tL87YSGcGeyGL3Ux/4=",
         "owner": "supabase",
         "repo": "supabase",
-        "rev": "8c7a4d9dbbaf8b552893822e89d7bf06f33f9220",
+        "rev": "564eab8ad7840b13324f68b1bfac074ef8d51c21",
         "type": "github"
       },
       "original": {
         "owner": "supabase",
-        "ref": "self-hosted/v0.8.1",
+        "ref": "self-hosted/v0.8.2",
         "repo": "supabase",
         "type": "github"
       }

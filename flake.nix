@@ -7,7 +7,7 @@
     # Change this release tag explicitly; the flake lock keeps it immutable.
     crane.url = "github:ipetkov/crane/v0.24.0";
     supabase = {
-      url = "github:supabase/supabase?ref=self-hosted%2Fv0.8.1";
+      url = "github:supabase/supabase?ref=self-hosted%2Fv0.8.2";
       flake = false;
     };
     sops-nix = {
@@ -34,6 +34,7 @@
       ];
       developmentSystems = linuxSystems ++ [ "aarch64-darwin" ];
       stagingPublicSettings = import ./infra/nix/supabase-public.nix "staging";
+      productionPublicSettings = import ./infra/nix/supabase-public.nix "production";
       pins = {
         # Registry tags are mutable. Digest pins prevent silent image replacement
         # and make host recovery and rollback reproduce the reviewed image bytes.
@@ -125,16 +126,28 @@
           }
           // settings
         );
-      webPackages = nixpkgs.lib.genAttrs linuxSystems (
-        webSystem:
-        mkWebPackage webSystem {
-          publicAuthMode = "github";
-          publicFeatureFinnish = "false";
-          publicFeatureNextActivity = "false";
-          publicSupabaseUrl = "https://api.staging.ainigma.ouspg.org";
-          publicSupabasePublishableKey = stagingPublicSettings.publicSupabasePublishableKey;
-        }
-      );
+      webPackages = {
+        staging = nixpkgs.lib.genAttrs linuxSystems (
+          webSystem:
+          mkWebPackage webSystem {
+            publicAuthMode = "github";
+            publicFeatureFinnish = "false";
+            publicFeatureNextActivity = "false";
+            publicSupabaseUrl = "https://api.staging.ainigma.ouspg.org";
+            publicSupabasePublishableKey = stagingPublicSettings.publicSupabasePublishableKey;
+          }
+        );
+        production = nixpkgs.lib.genAttrs linuxSystems (
+          webSystem:
+          mkWebPackage webSystem {
+            publicAuthMode = "github";
+            publicFeatureFinnish = "false";
+            publicFeatureNextActivity = "false";
+            publicSupabaseUrl = "https://api.ainigma.ouspg.org";
+            publicSupabasePublishableKey = productionPublicSettings.publicSupabasePublishableKey;
+          }
+        );
+      };
       rustWorkspaces = nixpkgs.lib.genAttrs developmentSystems (
         workerSystem:
         import ./infra/nix/lib/rust-workspace.nix {
@@ -205,7 +218,12 @@
         workerSystem:
         rustWorkspaces.${workerSystem}.checks
         // {
-          inherit (crateWorkerOutputs.${workerSystem}) artifact-builder ingress-worker sandbox-worker external-access-worker;
+          inherit (crateWorkerOutputs.${workerSystem})
+            artifact-builder
+            ingress-worker
+            sandbox-worker
+            external-access-worker
+            ;
         }
       );
       rustDevShells = nixpkgs.lib.genAttrs developmentSystems (workerSystem: {
@@ -235,15 +253,13 @@
         })
         ./infra/nix/images/csc-pouta.nix
       ];
-      nixosConfigurations = {
-        csc-pouta-image = nixpkgs.lib.nixosSystem {
-          inherit system;
-          modules = cscPoutaModules;
-        };
-
-        ainigma-data = nixpkgs.lib.nixosSystem {
+      mkDataConfiguration =
+        deploymentEnvironment:
+        supabaseEnvironmentReady:
+        nixpkgs.lib.nixosSystem {
           inherit system;
           specialArgs = crateWorkerSpecialArgs // {
+            inherit deploymentEnvironment supabaseEnvironmentReady;
             podmanComposePackage = podmanComposePackages.${system};
             podmanComposeMinimumVersion = pins.podmanCompose.minimumVersion;
             supabaseDockerPackage = supabaseDockerPackages.${system};
@@ -253,24 +269,48 @@
             ./infra/nix/hosts/ainigma-data.nix
           ];
         };
-
-        ainigma-front = nixpkgs.lib.nixosSystem {
+      mkFrontConfiguration =
+        deploymentEnvironment:
+        nixpkgs.lib.nixosSystem {
           inherit system;
-          specialArgs.webPackage = webPackages.${system};
+          specialArgs = {
+            inherit deploymentEnvironment;
+            webPackage = webPackages.${deploymentEnvironment}.${system};
+          };
           modules = cscPoutaModules ++ [
             sops-nix.nixosModules.sops
             ./infra/nix/hosts/ainigma-front.nix
           ];
         };
-
-        ainigma-worker = nixpkgs.lib.nixosSystem {
+      mkWorkerConfiguration =
+        deploymentEnvironment:
+        nixpkgs.lib.nixosSystem {
           inherit system;
-          specialArgs = crateWorkerSpecialArgs;
+          specialArgs = crateWorkerSpecialArgs // {
+            inherit deploymentEnvironment;
+          };
           modules = cscPoutaModules ++ [
             sops-nix.nixosModules.sops
             ./infra/nix/hosts/ainigma-worker.nix
           ];
         };
+      nixosConfigurations = {
+        csc-pouta-image = nixpkgs.lib.nixosSystem {
+          inherit system;
+          modules = cscPoutaModules;
+        };
+
+        # Unqualified host targets are the current production deployment.
+        ainigma-data = mkDataConfiguration "production" true;
+        # First-time production provisioning before the persistent Supabase
+        # environment exists. The regular target is used after initialization.
+        ainigma-data-bootstrap = mkDataConfiguration "production" false;
+        ainigma-front = mkFrontConfiguration "production";
+        ainigma-worker = mkWorkerConfiguration "production";
+
+        ainigma-staging-data = mkDataConfiguration "staging" true;
+        ainigma-staging-front = mkFrontConfiguration "staging";
+        ainigma-staging-worker = mkWorkerConfiguration "staging";
       };
       localFrontNginxPackageSets = nixpkgs.lib.genAttrs linuxSystems (
         localSystem:
@@ -363,7 +403,8 @@
         targetSystem:
         crateWorkerOutputs.${targetSystem}
         // {
-          web = webPackages.${targetSystem};
+          web = webPackages.production.${targetSystem};
+          web-staging = webPackages.staging.${targetSystem};
           front-nginx-local = localFrontNginxPackageSets.${targetSystem}.package;
           front-nginx-local-image = localFrontNginxPackageSets.${targetSystem}.image;
           supabase-docker = supabaseDockerPackages.${targetSystem};
@@ -373,7 +414,10 @@
             nixosConfigurations.ainigma-front.config.environment.etc."nginx/nginx.conf".source;
           openstack-image = nixosConfigurations.csc-pouta-image.config.system.build.openstackImage;
           front-image = nixosConfigurations.ainigma-front.config.system.build.openstackImage;
+          front-staging-image = nixosConfigurations.ainigma-staging-front.config.system.build.openstackImage;
           ainigma-worker-image = nixosConfigurations.ainigma-worker.config.system.build.openstackImage;
+          ainigma-staging-worker-image =
+            nixosConfigurations.ainigma-staging-worker.config.system.build.openstackImage;
         }
       );
 

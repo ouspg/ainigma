@@ -1,4 +1,13 @@
-{ pkgs, ... }:
+{
+  lib,
+  pkgs,
+  deploymentEnvironment ? "staging",
+  supabaseEnvironmentReady ? true,
+  ...
+}:
+let
+  environment = deploymentEnvironment;
+in
 {
   imports = [
     ../modules/base.nix
@@ -9,24 +18,39 @@
 
   networking.hostName = "ainigma-data";
 
-  sops.defaultSopsFile = ../supabase.staging.env;
-  sops.secrets.supabase-env = {
-    format = "dotenv";
-    path = "/run/secrets/supabase.env";
-    owner = "root";
-    group = "root";
-    mode = "0600";
-    restartUnits = [ "supabase.service" ];
+  sops = lib.mkIf supabaseEnvironmentReady {
+    defaultSopsFile =
+      if environment == "staging"
+      then ../supabase.staging.env
+      else ../supabase.production.env;
+    secrets.supabase-env = {
+      format = "dotenv";
+      path = "/run/secrets/supabase.env";
+      owner = "root";
+      group = "root";
+      mode = "0600";
+      restartUnits = [ "supabase.service" ];
+    };
   };
 
   ainigma.supabase = {
-    publicUrl = "https://api.staging.ainigma.ouspg.org";
-    siteUrl = "https://staging.ainigma.ouspg.org";
+    enable = supabaseEnvironmentReady;
+    publicUrl =
+      if environment == "staging"
+      then "https://api.staging.ainigma.ouspg.org"
+      else "https://api.ainigma.ouspg.org";
+    siteUrl =
+      if environment == "staging"
+      then "https://staging.ainigma.ouspg.org"
+      else "https://ainigma.ouspg.org";
   };
 
   ainigma.externalAccessWorker = {
-    enable = true;
-    sopsFile = ../secrets/workers/staging/data/ainigma_external_access_worker_staging.yaml;
+    enable = supabaseEnvironmentReady;
+    sopsFile =
+      if environment == "staging"
+      then ../secrets/workers/staging/data/ainigma_external_access_worker_staging.yaml
+      else ../secrets/workers/production/data/ainigma_external_access_worker_production.yaml;
   };
 
   systemd.services.ainigma-data-volume-prepare = {

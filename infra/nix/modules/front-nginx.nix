@@ -56,7 +56,7 @@ in {
         "local"
       ];
       default = "production";
-      description = "Deployment topology; production enables ACME, TLS, HSTS, and Basic Auth.";
+      description = "Deployment topology; production enables ACME, TLS, and HSTS.";
     };
     siteDomain = lib.mkOption {
       type = lib.types.str;
@@ -81,10 +81,10 @@ in {
       type = lib.types.port;
       default = 8000;
     };
-    stagingBasicAuthFile = lib.mkOption {
+    basicAuthFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "Runtime htpasswd path required by the production topology.";
+      description = "Optional runtime htpasswd path for the public site vhost.";
     };
     webPort = lib.mkOption {
       type = lib.types.port;
@@ -112,10 +112,6 @@ in {
 
   config = lib.mkIf cfg.enable {
     assertions = [
-      {
-        assertion = !tls || cfg.stagingBasicAuthFile != null;
-        message = "ainigma.front.stagingBasicAuthFile is required in production mode";
-      }
       {
         assertion = !cfg.challengeIngressEnabled || cfg.challengeIngressUpstreams != [];
         message = "ainigma.front.challengeIngressUpstreams must not be empty when ingress is enabled";
@@ -195,9 +191,9 @@ in {
           enableACME = tls;
           forceSSL = tls;
           extraConfig = ''
-            ${lib.optionalString tls ''
-              auth_basic "Ainigma staging";
-              auth_basic_user_file ${cfg.stagingBasicAuthFile};
+            ${lib.optionalString (tls && cfg.basicAuthFile != null) ''
+              auth_basic "Ainigma";
+              auth_basic_user_file ${cfg.basicAuthFile};
             ''}
             # Astro's development server fans out many module and asset
             # requests during one page load. Rate limiting that fan-out makes
@@ -282,10 +278,10 @@ in {
       };
     };
 
-    # Basic Auth is restricted to the staging web vhost. The API and Realtime
-    # endpoints use Supabase authentication and must remain usable by the app.
-    systemd.services.nginx.unitConfig = lib.optionalAttrs tls {
-      ConditionPathExists = cfg.stagingBasicAuthFile;
+    # Basic Auth is limited to the site vhost; API and Realtime endpoints use
+    # Supabase authentication and must remain usable by the app.
+    systemd.services.nginx.unitConfig = lib.optionalAttrs (cfg.basicAuthFile != null) {
+      ConditionPathExists = cfg.basicAuthFile;
     };
 
     networking.firewall.allowedTCPPorts =

@@ -5,7 +5,24 @@
 set -euo pipefail
 umask 077
 
-host="${1:-ainigma-data}"
+environment="${AINIGMA_DEPLOYMENT:-staging}"
+if [[ "${1:-}" == "staging" || "${1:-}" == "production" ]]; then
+  environment="$1"
+  shift
+fi
+if [[ "$environment" != "staging" && "$environment" != "production" ]]; then
+  echo "Deployment must be staging or production" >&2
+  exit 2
+fi
+case "$environment" in
+  staging) ssh_alias="ainigma-staging-data" ;;
+  production) ssh_alias="ainigma-prod-data" ;;
+esac
+host="${1:-$ssh_alias}"
+if (( $# > 1 )); then
+  echo "Usage: $0 [staging|production] [ssh-alias]" >&2
+  exit 2
+fi
 remote_user="${REMOTE_USER:-cloud-user}"
 case "$host" in
   *@*) ssh_target="$host" ;;
@@ -16,16 +33,24 @@ remote_env="/var/lib/ainigma/supabase/.env"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 nix_dir="$(cd -- "$script_dir/.." && pwd)"
 infra_dir="$(cd -- "$nix_dir/.." && pwd)"
-sops_config="$infra_dir/.sops.yaml"
-encrypted_env="$nix_dir/supabase.staging.env"
+if [[ "$environment" == "staging" ]]; then
+  sops_config="$infra_dir/.sops.yaml"
+  data_anchor="ainigma-data"
+  recovery_anchor="ainigma-recover"
+else
+  sops_config="$infra_dir/.sops.production.yaml"
+  data_anchor="ainigma-prod-data"
+  recovery_anchor="ainigma-prod-recover"
+fi
+encrypted_env="$nix_dir/supabase.$environment.env"
 
 temporary_directory="$(mktemp -d)"
 trap 'rm -rf "$temporary_directory"' EXIT
 
 ssh_public_key="$temporary_directory/ssh_host_ed25519_key.pub"
-plain_env="$temporary_directory/supabase.staging.env.plain"
-new_sops_config="$temporary_directory/.sops.yaml"
-new_encrypted_env="$temporary_directory/supabase.staging.env"
+plain_env="$temporary_directory/supabase.$environment.env.plain"
+new_sops_config="$temporary_directory/$(basename -- "$sops_config")"
+new_encrypted_env="$temporary_directory/supabase.$environment.env"
 
 echo "Reading the SSH host public key from $ssh_target..."
 ssh "$ssh_target" 'cat /etc/ssh/ssh_host_ed25519_key.pub' > "$ssh_public_key"
@@ -41,24 +66,24 @@ esac
 
 echo "Using age recipient: $age_recipient"
 
-awk -v recipient="$age_recipient" '
+awk -v recipient="$age_recipient" -v data_anchor="$data_anchor" '
   BEGIN { replaced = 0 }
-  /^[[:space:]]*-[[:space:]]*&ainigma-data[[:space:]]+age1[[:alnum:]]+[[:space:]]*$/ {
-    print "  - &ainigma-data " recipient
+  $0 ~ ("^[[:space:]]*-[[:space:]]*&" data_anchor "[[:space:]]+age1[[:alnum:]]+[[:space:]]*$") {
+    print "  - &" data_anchor " " recipient
     replaced = 1
     next
   }
   { print }
   END {
     if (!replaced) {
-      print "Could not find the &ainigma-data age recipient in .sops.yaml" > "/dev/stderr"
+      print "Could not find the &" data_anchor " age recipient in the SOPS config" > "/dev/stderr"
       exit 1
     }
   }
 ' "$sops_config" > "$new_sops_config"
 
-if ! grep -Eq '^[[:space:]]*-[[:space:]]*&ainigma-recover[[:space:]]+age1[[:alnum:]]+[[:space:]]*$' "$new_sops_config"; then
-  echo "The SOPS config is missing the ainigma-recover recipient; refusing to re-encrypt without a recovery key" >&2
+if ! grep -Eq "^[[:space:]]*-[[:space:]]*&${recovery_anchor}[[:space:]]+age1[[:alnum:]]+[[:space:]]*$" "$new_sops_config"; then
+  echo "The SOPS config is missing the ${recovery_anchor} recipient; refusing to re-encrypt without a recovery key" >&2
   exit 1
 fi
 
@@ -78,7 +103,7 @@ done
 echo "Encrypting configured secret fields..."
 SOPS_CONFIG="$new_sops_config" sops \
   --encrypt \
-  --filename-override nix/supabase.staging.env \
+  --filename-override "nix/supabase.$environment.env" \
   --output "$new_encrypted_env" \
   "$plain_env"
 

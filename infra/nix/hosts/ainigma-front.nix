@@ -1,5 +1,12 @@
-{config, ...}: let
-  environment = "staging";
+{
+  config,
+  lib,
+  deploymentEnvironment ? "staging",
+  ...
+}:
+let
+  environment = deploymentEnvironment;
+  isStaging = environment == "staging";
   deployment = import ../deployment.nix environment;
   publicSettings = import ../supabase-public.nix environment;
 in {
@@ -11,13 +18,15 @@ in {
 
   networking.hostName = "ainigma-front";
 
-  sops.defaultSopsFile = ../secrets/front/staging.yaml;
-  sops.secrets.front-basic-auth = {
-    key = "BASIC_AUTH_HTPASSWD";
-    owner = "root";
-    group = "nginx";
-    mode = "0440";
-    reloadUnits = ["nginx.service"];
+  sops = lib.optionalAttrs isStaging {
+    defaultSopsFile = ../secrets/front/staging.yaml;
+    secrets.front-basic-auth = {
+      key = "BASIC_AUTH_HTPASSWD";
+      owner = "root";
+      group = "nginx";
+      mode = "0440";
+      reloadUnits = ["nginx.service"];
+    };
   };
 
   ainigma.front = {
@@ -25,7 +34,18 @@ in {
 
     inherit (publicSettings) acmeEmail;
 
-    stagingBasicAuthFile = config.sops.secrets.front-basic-auth.path;
+    siteDomain =
+      if isStaging
+      then "staging.ainigma.ouspg.org"
+      else "ainigma.ouspg.org";
+    apiDomain =
+      if isStaging
+      then "api.staging.ainigma.ouspg.org"
+      else "api.ainigma.ouspg.org";
+    basicAuthFile =
+      if isStaging
+      then config.sops.secrets.front-basic-auth.path
+      else null;
     supabaseHost = deployment.dataPrivateIpv4;
     # Enable only after schema/backfills, worker registrations, protected
     # sockets, and one offering have passed the rollout checks.

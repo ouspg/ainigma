@@ -357,13 +357,26 @@ export const fi = {
       "Näytä yllä oleva yhteyslippu ja vie se AINIGMA_TICKET-ympäristömuuttujaan komentotulkissasi. Suorita sitten jokin alla olevista esimerkeistä. Esimerkit lukevat lipun muuttujasta, joten se ei näy komennoissa tai URL-osoitteissa.",
     connectionErrorsHeading: "Jos yhteys epäonnistuu",
     connectionErrors: {
-      unauthorized:
-        "ERR unauthorized: Yhteyslippu on virheellinen tai vanhentunut. Näytä nykyinen lippu, päivitä AINIGMA_TICKET ja yhdistä uudelleen.",
-      restricted:
-        "ERR restricted: Yhteyksiä on aloitettu liian usein. Odota virheen tai yllä olevien rajojen ilmoittamaan uuteen yritysaikaan.",
-      busy: "ERR busy: Yhteyksiä on jo enimmäismäärä. Sulje toinen yhteys tai yritä myöhemmin uudelleen.",
-      unavailable:
-        "ERR unavailable: Laboratorio ei ole saatavilla. Tarkista sen tila yllä ja yritä uudelleen, kun se on valmis.",
+      unauthorized: {
+        code: "ERR unauthorized",
+        description:
+          "Yhteyslippu on virheellinen tai vanhentunut. Näytä nykyinen lippu, päivitä AINIGMA_TICKET ja yhdistä uudelleen.",
+      },
+      restricted: {
+        code: "ERR restricted",
+        description:
+          "Yhteyksiä on aloitettu liian usein. Odota virheen tai yllä olevien rajojen ilmoittamaan uuteen yritysaikaan.",
+      },
+      busy: {
+        code: "ERR busy",
+        description:
+          "Yhteyksiä on jo enimmäismäärä. Sulje toinen yhteys tai yritä myöhemmin uudelleen.",
+      },
+      unavailable: {
+        code: "ERR unavailable",
+        description:
+          "Laboratorio ei ole saatavilla. Tarkista sen tila yllä ja yritä uudelleen, kun se on valmis.",
+      },
     },
     connectionExampleNotes: {
       netcat:

@@ -1358,6 +1358,13 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
   margin: 0;
 }
 
+/* Design-system tables bleed to the container padding box and add the same
+   padding back on the first cell, so the token lands flush on the content
+   edge. Force that inset explicitly and add a hair of optical room. */
+.challenge-connection-errors .astryx-table-cell:first-child {
+  padding-inline-start: calc(var(--container-padding-inline-start, 0px) + var(--spacing-1));
+}
+
 .course-access-gate {
   margin-block: var(--spacing-6);
   border-color: var(--color-border);

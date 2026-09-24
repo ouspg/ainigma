@@ -6,7 +6,10 @@ import {
   type AppPath,
   type CoursePageName,
 } from "../routes";
-import { loadCourseContentPageData, type CourseContentPageData } from "./course-content";
+import {
+  loadCourseContentPageData,
+  type CourseContentPageData,
+} from "./course-content";
 import type { CourseFile } from "./course-files";
 import type { AssignmentWorkspaceDefinition } from "./course-frontmatter";
 import type { CourseEntryKind } from "./course-manifest";
@@ -37,6 +40,7 @@ export type ReadingHeaderMeta =
 
 export interface CourseReadingPageViewProps {
   currentPath: AppPath;
+  deadline?: AssignmentPageDeadline;
   files: readonly CourseFile[];
   eyebrow: string;
   locale: Locale;

@@ -354,13 +354,25 @@ export const en = {
       "Reveal the ticket above and export it as AINIGMA_TICKET in your shell. Then run an example below. The examples read the ticket from that variable, so it stays out of the shown commands and URLs.",
     connectionErrorsHeading: "If a connection fails",
     connectionErrors: {
-      unauthorized:
-        "ERR unauthorized: The ticket is invalid or expired. Reveal your current ticket, update AINIGMA_TICKET, and reconnect.",
-      restricted:
-        "ERR restricted: Too many connection starts. Wait for the retry time shown in the error or the limits above.",
-      busy: "ERR busy: The connection limit is full. Close another connection or try again later.",
-      unavailable:
-        "ERR unavailable: The lab is unavailable. Check its status above and try again when it is ready.",
+      unauthorized: {
+        code: "ERR unauthorized",
+        description:
+          "The ticket is invalid or expired. Reveal your current ticket, update AINIGMA_TICKET, and reconnect.",
+      },
+      restricted: {
+        code: "ERR restricted",
+        description:
+          "Too many connection starts. Wait for the retry time shown in the error or the limits above.",
+      },
+      busy: {
+        code: "ERR busy",
+        description: "The connection limit is full. Close another connection or try again later.",
+      },
+      unavailable: {
+        code: "ERR unavailable",
+        description:
+          "The lab is unavailable. Check its status above and try again when it is ready.",
+      },
     },
     connectionExampleNotes: {
       netcat:

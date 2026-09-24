@@ -3,7 +3,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import { ArrowLeft, ArrowRight, Clock3, Star } from "lucide-react";
+import { ArrowLeft, ArrowRight, CalendarClock, Clock3, Star } from "lucide-react";
 import AssignmentFiles from "./AssignmentFiles.astro";
 import AssignmentWorkspace from "../content/AssignmentWorkspace.astro";
 import AssignmentPageStatusIsland from "../islands/AssignmentPageStatusIsland";
@@ -12,21 +12,22 @@ import type { CourseFile } from "../../lib/learning/course-files";
 import type { AssignmentWorkspaceDefinition } from "../../lib/learning/course-frontmatter";
 import type { CourseRouteKey } from "../../lib/learning/identifiers";
 import {
-  assignmentPageDeadlineTargetId,
   assignmentPageStatusNavId,
-  assignmentWorkspaceNavigationAnchor,
+  assignmentWorkspaceAnchor,
 } from "../../lib/assignment-workspace/anchors";
 import type {
   ReadingHeaderMeta,
   ReadingPageLink,
 } from "../../lib/learning/course-reading-page";
 import { getMessages, type Locale } from "../../lib/i18n";
+import { formatAssignmentDeadline } from "../../lib/progress/format-assignment-deadline";
 import { localizedPath } from "../../lib/routes";
 
 interface Props {
   eyebrow: string;
   title: string;
   summary: string;
+  deadline?: AssignmentPageDeadline;
   files?: readonly CourseFile[];
   meta?: ReadingHeaderMeta;
   outline?: OutlineSection[];
@@ -42,6 +43,7 @@ const {
   eyebrow,
   title,
   summary,
+  deadline,
   files = [],
   meta,
   outline = [],
@@ -59,13 +61,7 @@ const footnotesIndex = outline.findIndex((section) => section.slug === "footnote
 const outlineBeforeWorkspace = footnotesIndex < 0 ? outline : outline.slice(0, footnotesIndex);
 const outlineAfterWorkspace = footnotesIndex < 0 ? [] : outline.slice(footnotesIndex);
 const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
-  assignmentWorkspaceNavigationAnchor(workspace.assignmentKey, workspace.placement, workspaces.length);
-// One task owns one deadline, so the first workspace of the page carries the single
-// deadline box for all of its parts.
-const deadlineWorkspace = isMember ? workspaces[0] : undefined;
-const deadlineTargetId = deadlineWorkspace
-  ? assignmentPageDeadlineTargetId(deadlineWorkspace.assignmentKey)
-  : undefined;
+  assignmentWorkspaceAnchor(workspace.assignmentKey);
 ---
 
 <VStack className="reading-workspace" gap={8} padding={8}>
@@ -94,7 +90,6 @@ const deadlineTargetId = deadlineWorkspace
     {meta?.variant === "stats" && (
       <HStack
         as="section"
-        id={deadlineTargetId}
         className="assignment-stats"
         gap={2}
         vAlign="stretch"
@@ -128,12 +123,11 @@ const deadlineTargetId = deadlineWorkspace
         {workspaceCopy.statusLabel}
       </Text>
     )}
-    {isMember && workspaces.map((workspace, index) => (
+    {isMember && workspaces.map((workspace) => (
       <AssignmentPageStatusIsland
         client:idle
         assignmentKey={workspace.assignmentKey}
         titleLabel={workspaces.length === 1 ? workspaceCopy.statusLabel : workspace.navLabel ?? workspaceCopy.completionLabel}
-        {...(index === 0 && deadlineTargetId ? { deadlineTargetId } : {})}
         {courseRouteKey}
         {locale}
       />
@@ -215,13 +209,14 @@ const deadlineTargetId = deadlineWorkspace
     <LayoutContent isScrollable={false} label={copy.material} padding={0}>
       <article class="reading-prose"><slot /></article>
 
-      {workspaces.filter((workspace) => workspace.placement === "after-content").map((workspace) => (
-        <AssignmentWorkspace
-          id={workspaceAnchor(workspace)}
-          assignmentKey={workspace.assignmentKey}
-          answerKind={workspace.answerKind}
-        />
-      ))}
+      {workspaces
+        .filter((workspace) => workspace.placement === "after-content")
+        .map((workspace) => (
+          <AssignmentWorkspace
+            assignmentKey={workspace.assignmentKey}
+            answerKind={workspace.answerKind}
+          />
+        ))}
 
       {files.length > 0 ? (
         <AssignmentFiles

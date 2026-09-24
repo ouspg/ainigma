@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type SubmitEvent } f
 import { Button } from "@astryxdesign/core/Button";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
+import { Table, TableBody, TableCell, TableRow } from "@astryxdesign/core/Table";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { TextInput, type TextInputStatus } from "@astryxdesign/core/TextInput";
 import {
@@ -43,6 +44,18 @@ function formatBytes(value: number): string {
   if (value < 1024) return `${value} B`;
   if (value < 1024 * 1024) return `${Math.floor(value / 1024)} KiB`;
   return `${Math.floor(value / (1024 * 1024))} MiB`;
+}
+
+function connectionErrorRows(
+  copy: ReturnType<typeof getMessages>["assignmentWorkspace"],
+): readonly { code: string; description: string }[] {
+  const { connectionErrors } = copy;
+  return [
+    connectionErrors.unauthorized,
+    connectionErrors.restricted,
+    connectionErrors.busy,
+    connectionErrors.unavailable,
+  ];
 }
 
 function workspaceLabel(
@@ -883,18 +896,24 @@ export default function AssignmentWorkspaceIsland({
             ))}
             <VStack gap={2}>
               <Heading level={5}>{copy.connectionErrorsHeading}</Heading>
-              <Text as="p" type="supporting" color="secondary">
-                {copy.connectionErrors.unauthorized}
-              </Text>
-              <Text as="p" type="supporting" color="secondary">
-                {copy.connectionErrors.restricted}
-              </Text>
-              <Text as="p" type="supporting" color="secondary">
-                {copy.connectionErrors.busy}
-              </Text>
-              <Text as="p" type="supporting" color="secondary">
-                {copy.connectionErrors.unavailable}
-              </Text>
+              <Table className="challenge-connection-errors" density="compact" dividers="rows">
+                <TableBody>
+                  {connectionErrorRows(copy).map((error) => (
+                    <TableRow key={error.code}>
+                      <TableCell>
+                        <Text size="xsm" type="code">
+                          {error.code}
+                        </Text>
+                      </TableCell>
+                      <TableCell>
+                        <Text color="secondary" size="xsm">
+                          {error.description}
+                        </Text>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             </VStack>
           </VStack>
         )}

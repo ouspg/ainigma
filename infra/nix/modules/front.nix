@@ -47,6 +47,7 @@ in {
         HOST = "127.0.0.1";
         NODE_ENV = "production";
         PORT = toString cfg.webPort;
+        SUPABASE_INTERNAL_URL = "http://${cfg.supabaseHost}:${toString cfg.supabasePort}";
       };
       serviceConfig = {
         ExecStart = "${cfg.webPackage}/bin/ainigma-web";

@@ -65,12 +65,16 @@ pulumi config set --path 'workers.ainigma_instance_worker_staging_host01.profile
 pulumi config set --path 'workers.ainigma_instance_worker_staging_host01.passwordVersion' 1
 pulumi config set --path 'workers.ainigma_ingress_staging_host01.profile' ingress
 pulumi config set --path 'workers.ainigma_ingress_staging_host01.passwordVersion' 1
+pulumi config set --path 'workers.ainigma_artifact_builder_staging_host01.profile' artifact_builder
+pulumi config set --path 'workers.ainigma_artifact_builder_staging_host01.passwordVersion' 1
 pulumi config set --path 'workers.ainigma_publisher_staging.profile' publisher
 pulumi config set --path 'workers.ainigma_publisher_staging.passwordVersion' 1
 pulumi preview --refresh
 pulumi up --refresh
 . "${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/ainigma/staging/environment.sh"
+export AINIGMA_VERIFIER_PEPPER_KEY_ID='<ACTIVE_PEPPER_UUID>'
 vp -C .. run worker-secrets:sync staging
+unset AINIGMA_VERIFIER_PEPPER_KEY_ID
 ```
 
 For staging, take the database password from `POSTGRES_PASSWORD` in the
@@ -133,6 +137,18 @@ pulumi config set --path 'challengeRouting.workers[0].endpointGeneration' '<ENDP
 pulumi config set --path 'challengeRouting.workers[0].enabled' false
 pulumi config set --path 'challengeRouting.workers[0].socketPath' /run/ainigma-challenge/worker.sock
 pulumi config set --path 'challengeRouting.workers[0].uid' 621
+```
+
+Add the worker's supported version to `Pulumi.staging.yaml` under that worker
+entry. Pulumi's `config set --path` treats `'[]'` and `'{}'` as strings, so use
+YAML for these structured values:
+
+```yaml
+support:
+  - backend: instance
+    versionRange: 1.0.1
+    capabilities: []
+    labels: {}
 ```
 
 Registration runs only after the login resources and permission audits. The

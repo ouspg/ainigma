@@ -36,17 +36,22 @@ interface HostInstanceArgs {
   readonly keyPair: pulumi.Input<string>;
   readonly portId: pulumi.Input<string>;
   readonly tags: string[];
+  readonly deleteBeforeReplace?: true;
 }
 
 export function createHostInstance(args: HostInstanceArgs) {
-  return new openstack.compute.Instance(args.name, {
-    name: args.name,
-    flavorName: args.flavorName,
-    imageId: args.imageId,
-    keyPair: args.keyPair,
-    configDrive: true,
-    networks: [{ port: args.portId }],
-    stopBeforeDestroy: true,
-    tags: args.tags,
-  });
+  return new openstack.compute.Instance(
+    args.name,
+    {
+      name: args.name,
+      flavorName: args.flavorName,
+      imageId: args.imageId,
+      keyPair: args.keyPair,
+      configDrive: true,
+      networks: [{ port: args.portId }],
+      stopBeforeDestroy: true,
+      tags: args.tags,
+    },
+    args.deleteBeforeReplace ? { deleteBeforeReplace: true } : {},
+  );
 }

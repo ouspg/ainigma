@@ -2,7 +2,7 @@ keys:
   # Production host recipients and the production recovery identity.
   - &ainigma-prod-data age12sl0x5m2jex86eq43vqpcag5tr5x2d7mfvk765h7ayfg54yx5ees2309kq
   - &ainigma-prod-front age1ekuqjzjjzfshnlw7qff96qmz7nkn786jxfv7y3wq279z9g7lye3q804kds
-  - &ainigma-prod-worker age19u6fkaujr0qev4ypny367qu9ymh507yvjgrj3g4xf0x94c8tpdlq8n6yf0
+  - &ainigma-prod-worker age1gywrpneqlvqrle9f9e0z0fes4w4pxpj0jdzpkgmn6su9wskvps4s9tppkz
   - &ainigma-prod-recover age162dy7l576t5jdn3rnw9pnst5lalu7hc7a9qnt9e003u2zg5esf2sdankjw
 
 creation_rules:
@@ -30,7 +30,7 @@ creation_rules:
           - *ainigma-prod-recover
 
   - path_regex: (^|/)nix/secrets/workers/production/worker/[^/]+\.ya?ml$
-    encrypted_regex: "^(DATABASE_URL|AINIGMA_SANDBOX_WORKER_DATABASE_URL|AINIGMA_INGRESS_DATABASE_URL|AINIGMA_ARTIFACT_STORAGE_TOKEN)$"
+    encrypted_regex: "^(DATABASE_URL|AINIGMA_SANDBOX_WORKER_DATABASE_URL|AINIGMA_INGRESS_DATABASE_URL|AINIGMA_ARTIFACT_STORAGE_TOKEN|FLAG_SALT)$"
     key_groups:
       - age:
           - *ainigma-prod-worker

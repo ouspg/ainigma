@@ -8,7 +8,11 @@ import type { WorkerDefinition } from "../src/worker-secrets.ts";
 
 const definitions: WorkerDefinition[] = [
   { name: "ainigma_ingress_staging_host01", profile: "ingress", passwordVersion: 1 },
-  { name: "ainigma_instance_worker_staging_host01", profile: "instance_worker", passwordVersion: 1 },
+  {
+    name: "ainigma_instance_worker_staging_host01",
+    profile: "instance_worker",
+    passwordVersion: 1,
+  },
 ];
 const value = {
   ingress: {
@@ -28,6 +32,7 @@ const value = {
       enabled: false,
       socketPath: "/run/ainigma-challenge/worker.sock",
       uid: 621,
+      support: [{ backend: "instance", versionRange: "1.0.1", capabilities: [], labels: {} }],
     },
   ],
 };
@@ -38,6 +43,7 @@ void test("challenge registrations validate stable identities before SQL generat
   const sql = challengeRegistrationSql(registration);
   assert.match(sql, /register_ingress_host/);
   assert.match(sql, /register_worker_host/);
+  assert.match(sql, /register_worker_assignment_support/);
   assert.match(sql, /register_worker_ingress_endpoint/);
   assert.match(sql, /set_worker_ingress_endpoint_enabled/);
   assert.match(sql, /bind_ingress_worker_endpoint/);

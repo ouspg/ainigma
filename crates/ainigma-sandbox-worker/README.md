@@ -169,9 +169,10 @@ Host capacity is independently bounded by `AINIGMA_SANDBOX_MAX_SANDBOXES`, the p
 ceilings `AINIGMA_SANDBOX_MAX_CPUS`, `AINIGMA_SANDBOX_MAX_MEMORY_MIB`, and
 `AINIGMA_SANDBOX_MAX_STORAGE_GIB`, and the aggregate ceilings
 `AINIGMA_SANDBOX_TOTAL_CPUS`, `AINIGMA_SANDBOX_TOTAL_MEMORY_MIB`, and
-`AINIGMA_SANDBOX_TOTAL_STORAGE_GIB`. Deployment configuration must derive these
-from capacity left after host headroom; the built-in library defaults are not a
-claim about any particular host.
+`AINIGMA_SANDBOX_TOTAL_STORAGE_GIB`. For guaranteed capacity, derive these
+from resources left after host headroom. An intentionally overcommitted
+deployment is best effort and can throttle or OOM under simultaneous peak load;
+the built-in library defaults are not a claim about any particular host.
 
 `AINIGMA_SANDBOX_ARTIFACT_ROOT` is optional: setting it enables the legacy,
 digest-checked `file:///absolute/path.tar` channel below that directory.

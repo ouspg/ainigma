@@ -142,7 +142,15 @@ in {
       '';
 
       appendHttpConfig = ''
-        limit_req_zone $binary_remote_addr zone=ainigma_web_requests:10m rate=10r/s;
+        # One page load can request many fingerprinted client assets at once.
+        # Empty keys are not counted by limit_req, while pages and dynamic
+        # endpoints retain the per-IP request limit.
+        map $uri $ainigma_web_rate_key {
+          default $binary_remote_addr;
+          ~^/_astro/ "";
+          /favicon.svg "";
+        }
+        limit_req_zone $ainigma_web_rate_key zone=ainigma_web_requests:10m rate=30r/s;
         limit_conn_zone $binary_remote_addr zone=ainigma_web_connections:10m;
         limit_req_zone $binary_remote_addr zone=ainigma_api_requests:10m rate=20r/s;
         limit_conn_zone $binary_remote_addr zone=ainigma_api_connections:10m;
@@ -195,11 +203,10 @@ in {
               auth_basic "Ainigma";
               auth_basic_user_file ${cfg.basicAuthFile};
             ''}
-            # Astro's development server fans out many module and asset
-            # requests during one page load. Rate limiting that fan-out makes
-            # the page's client scripts fail with 429 before they run.
+            # Limit page and dynamic requests without counting the public
+            # assets excluded by ainigma_web_rate_key above.
             ${lib.optionalString (!local) ''
-              limit_req zone=ainigma_web_requests burst=20 nodelay;
+              limit_req zone=ainigma_web_requests burst=60 nodelay;
               limit_conn ainigma_web_connections 256;
               limit_req_status 429;
               limit_conn_status 429;

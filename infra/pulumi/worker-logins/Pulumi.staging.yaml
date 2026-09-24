@@ -12,6 +12,23 @@ config:
     ainigma_ingress_staging_host01:
       profile: ingress
       passwordVersion: 1
+    ainigma_artifact_builder_staging_host01:
+      profile: artifact_builder
+      passwordVersion: 1
+  ainigma-worker-logins:artifactBuilder:
+    hostId: 62a90f4c-2d0a-43a6-b10a-acb6640addd1
+    login: ainigma_artifact_builder_staging_host01
+    label: staging artifact builder host 01
+    support:
+      - backend: instance
+        versionRange: 1.0.1
+        capabilities: []
+        labels:
+          isolation.profile: setuid-exercise
+      - backend: artifact
+        versionRange: 1.0.1
+        capabilities: []
+        labels: {}
   postgresql:host: 127.0.0.1
   postgresql:port: "15432"
   postgresql:username: postgres.ainigma-v1

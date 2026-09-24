@@ -16,8 +16,10 @@ See requirements in here: https://docs.csc.fi/cloud/pouta/adding-images/
 
 The Rust workspace is built with [crane]: one dependency derivation per system, keyed by
 the workspace manifests, `Cargo.lock` and the nixpkgs toolchain. Source edits do not
-rebuild dependencies; final worker derivations and checks share those artifacts and a
-complete Cargo source set, including examples, integration tests and fixtures.
+rebuild dependencies. Final worker derivations share those artifacts but filter sources
+to their own package, local path dependencies, and the target roots Cargo needs to
+recognize other workspace members. Workspace-wide checks retain the full Cargo source
+set, including examples, integration tests and fixtures.
 
 ```sh
 nix build .#packages.x86_64-linux.ingress-worker

@@ -47,9 +47,7 @@ in {
       then config.sops.secrets.front-basic-auth.path
       else null;
     supabaseHost = deployment.dataPrivateIpv4;
-    # Enable only after schema/backfills, worker registrations, protected
-    # sockets, and one offering have passed the rollout checks.
-    challengeIngressEnabled = false;
+    challengeIngressEnabled = !isStaging;
     challengeIngressUpstreams = [
       {
         host = deployment.workerPrivateIpv4;

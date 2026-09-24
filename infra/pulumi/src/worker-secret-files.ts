@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { createHash, createHmac } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { setEncryptedValue } from "./sops-files.ts";
 import {
   validateCredentials,
@@ -92,10 +92,41 @@ export function syncWorkerSecretFiles(value: unknown, root: string) {
         jwtSecret: decryptedSetting(settings, "JWT_SECRET"),
       }
     : undefined;
+  const builderPepperIds = new Map<string, string>();
+  for (const worker of bundle.credentials.filter((item) => item.profile === "artifact_builder")) {
+    const path = workerSecretPath(root, bundle.environment, worker);
+    const pepperId =
+      process.env["AINIGMA_VERIFIER_PEPPER_KEY_ID"] ??
+      (existsSync(path) ? decryptedSetting(path, "PEPPER_KEY_ID") : undefined);
+    if (
+      pepperId === undefined ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pepperId)
+    ) {
+      throw new Error(
+        "Set AINIGMA_VERIFIER_PEPPER_KEY_ID to an active registered verifier pepper UUID",
+      );
+    }
+    builderPepperIds.set(worker.name, pepperId);
+  }
   return bundle.credentials
     .filter((worker) => workerProfiles[worker.profile].delivery === "host")
     .map((worker) => {
       const path = workerSecretPath(root, bundle.environment, worker);
+      if (worker.profile === "artifact_builder") {
+        if (existsSync(path)) {
+          const salt = decryptedSetting(path, "FLAG_SALT");
+          if (!/^[0-9a-f]{64}$/.test(salt))
+            throw new Error("Invalid persisted artifact-builder FLAG_SALT");
+        } else {
+          setEncryptedValue(
+            root,
+            path,
+            "FLAG_SALT",
+            randomBytes(32).toString("hex"),
+            bundle.environment,
+          );
+        }
+      }
       setEncryptedValue(
         root,
         path,
@@ -118,6 +149,13 @@ export function syncWorkerSecretFiles(value: unknown, root: string) {
           path,
           "AINIGMA_ARTIFACT_STORAGE_TOKEN",
           artifactStorageToken(storage.jwtSecret, worker.name),
+          bundle.environment,
+        );
+        setEncryptedValue(
+          root,
+          path,
+          "PEPPER_KEY_ID",
+          builderPepperIds.get(worker.name)!,
           bundle.environment,
         );
       }

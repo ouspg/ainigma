@@ -159,6 +159,8 @@ const workerServer = createHostInstance({
   keyPair: verifiedKeyPairName,
   portId: workerPort.id,
   tags: ["ainigma", "worker"],
+  // The replacement must release this pre-created Neutron port first.
+  deleteBeforeReplace: true,
 });
 
 // Keep the existing data-server Pulumi identity so the boot VM and its

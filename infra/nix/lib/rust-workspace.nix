@@ -10,9 +10,8 @@
   crateVersion = crate:
     (builtins.fromTOML (builtins.readFile (root + "/crates/${crate}/Cargo.toml"))).package.version;
 
-  # Everything a worker build may read: workspace manifests, the lock file, the
-  # offline sqlx data, test fixtures and crate sources. Changes outside this set cannot
-  # invalidate a Rust derivation.
+  # Workspace-wide source for the shared dependency build and checks: manifests,
+  # lock file, offline sqlx data, test fixtures and crate sources.
   rustSource = lib.fileset.toSource {
     root = root;
     fileset = lib.fileset.unions [
@@ -22,6 +21,42 @@
       (root + "/.sqlx")
       (root + "/crates/ainigma-external-access-worker/src/tests/fixtures/platform.json")
     ];
+  };
+
+  # Cargo loads every explicitly listed workspace member's manifest even when
+  # building one package. Keep those manifests, but only the selected package's
+  # sources (and its local path dependencies) in each final worker build.
+  workspaceManifests = lib.fileset.difference
+    (craneLib.fileset.cargoTomlAndLock root)
+    (root + "/crates/ainigma");
+  # Cargo also needs each member's default target roots to recognize it as a
+  # package, even when that member is not selected by --package.
+  workspaceTargetRoots = lib.fileset.unions [
+    (root + "/crates/ainigma-ingress-worker/src/lib.rs")
+    (root + "/crates/ainigma-ingress-worker/src/main.rs")
+    (root + "/crates/ainigma-sandbox-worker/src/lib.rs")
+    (root + "/crates/ainigma-artifact-builder/src/lib.rs")
+  ];
+  crateSources = crate:
+    let
+      crateRoot = root + "/crates/${crate}";
+      sources = craneLib.fileset.commonCargoSources crateRoot;
+    in
+      if crate == "ainigma-artifact-builder" then
+        lib.fileset.difference sources (crateRoot + "/assignments")
+      else
+        sources;
+  workerSource = crate: lib.fileset.toSource {
+    inherit root;
+    fileset = lib.fileset.unions (
+      [ workspaceManifests workspaceTargetRoots (crateSources crate) ]
+      ++ lib.optional (crate == "ainigma-sandbox-worker")
+        (crateSources "ainigma-ingress-worker")
+      ++ lib.optional (crate == "ainigma-external-access-worker")
+        (root + "/.sqlx")
+      ++ lib.optional (crate == "ainigma-external-access-worker")
+        (root + "/crates/ainigma-external-access-worker/src/tests/fixtures/platform.json")
+    );
   };
 
   lock = builtins.fromTOML (builtins.readFile (root + "/Cargo.lock"));
@@ -78,6 +113,7 @@ in {
     craneLib.buildPackage (
       commonArgs
       // {
+        src = workerSource crate;
         cargoArtifacts = dependencies;
         cargoExtraArgs = "--locked --package ${crate}";
         pname = crate;

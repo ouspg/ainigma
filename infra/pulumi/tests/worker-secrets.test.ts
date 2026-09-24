@@ -144,7 +144,7 @@ void test(
     const { key, recipient } = createSopsTestKey(directory);
     writeFileSync(
       join(infra, ".sops.yaml"),
-      `creation_rules:\n  - path_regex: supabase\\.staging\\.env$\n    encrypted_regex: ^JWT_SECRET$\n    age: ${recipient}\n  - path_regex: workers/.+\\.yaml$\n    encrypted_regex: ^(DATABASE_URL|AINIGMA_SANDBOX_WORKER_DATABASE_URL|AINIGMA_INGRESS_DATABASE_URL|AINIGMA_ARTIFACT_STORAGE_TOKEN)$\n    age: ${recipient}\n`,
+      `creation_rules:\n  - path_regex: supabase\\.staging\\.env$\n    encrypted_regex: ^JWT_SECRET$\n    age: ${recipient}\n  - path_regex: workers/.+\\.yaml$\n    encrypted_regex: ^(DATABASE_URL|AINIGMA_SANDBOX_WORKER_DATABASE_URL|AINIGMA_INGRESS_DATABASE_URL|AINIGMA_ARTIFACT_STORAGE_TOKEN|FLAG_SALT)$\n    age: ${recipient}\n`,
     );
     const settingsPath = join(infra, "nix/supabase.staging.env");
     writeFileSync(
@@ -152,10 +152,14 @@ void test(
       "POSTGRES_DB=postgres\nPOOLER_TENANT_ID=test-tenant\nSUPABASE_PUBLIC_URL=https://supabase.test.invalid\nSUPABASE_PUBLISHABLE_KEY=sb_publishable_test\nJWT_SECRET=test-jwt-secret-that-is-at-least-32-bytes\n",
     );
     const previousKey = process.env["SOPS_AGE_KEY_FILE"];
+    const previousPepper = process.env["AINIGMA_VERIFIER_PEPPER_KEY_ID"];
     process.env["SOPS_AGE_KEY_FILE"] = key;
+    process.env["AINIGMA_VERIFIER_PEPPER_KEY_ID"] = "f00ba4a5-26d4-47b2-8f60-13a374e2c10f";
     t.after(() => {
       if (previousKey === undefined) delete process.env["SOPS_AGE_KEY_FILE"];
       else process.env["SOPS_AGE_KEY_FILE"] = previousKey;
+      if (previousPepper === undefined) delete process.env["AINIGMA_VERIFIER_PEPPER_KEY_ID"];
+      else process.env["AINIGMA_VERIFIER_PEPPER_KEY_ID"] = previousPepper;
     });
     execFileSync("sops", ["encrypt", "--in-place", settingsPath], {
       cwd: directory,
@@ -211,6 +215,10 @@ void test(
         assert.equal(plaintext.match(/SUPABASE_URL/g)?.length, 1);
         assert.equal(plaintext.match(/SUPABASE_PUBLISHABLE_KEY/g)?.length, 1);
         assert.equal(plaintext.match(/AINIGMA_ARTIFACT_STORAGE_TOKEN/g)?.length, 1);
+        const salt = plaintext.match(/FLAG_SALT: ([0-9a-f]{64})/)?.[1];
+        assert.ok(salt);
+        assert.ok(!readFileSync(path, "utf8").includes(salt));
+        assert.match(plaintext, /PEPPER_KEY_ID: f00ba4a5-26d4-47b2-8f60-13a374e2c10f/);
         assert.ok(!plaintext.includes("test-jwt-secret-that-is-at-least-32-bytes"));
       }
     }

@@ -1,4 +1,5 @@
-# Worker build contract. Assignment points and submission policy live in PostgreSQL.
+# Worker build contract. Points are published from here into PostgreSQL;
+# submission policy is managed there.
 # A new assignment needs a published DB definition, this TOML entry and task files.
 schema_version = 2
 course_definition_key = "software-hardware-security"
@@ -8,11 +9,13 @@ version = "1.0.1"
 [[categories]]
 number = 3
 name = "Shellcoding"
+group_key = "week-03"
 
 [[categories.assignments]]
 id = "shellcoding-lab3-task-1"
 name = "Shellcoding lab 3 task 1"
 backend = "instance"
+points = 1
 stages = [{ id = "answer", flag = { kind = "pure_random" } }]
 [categories.assignments.build]
 directory = "crates/ainigma-artifact-builder/assignments/week-03-shellcoding"
@@ -29,6 +32,7 @@ name = "overflow"
 id = "shellcoding-lab3-task-2"
 name = "Shellcoding lab 3 task 2"
 backend = "instance"
+points = 2
 stages = [{ id = "answer", flag = { kind = "pure_random" } }]
 [categories.assignments.build]
 directory = "crates/ainigma-artifact-builder/assignments/week-03-shellcoding"
@@ -45,6 +49,7 @@ name = "overflow"
 id = "shellcoding-lab3-task-3a"
 name = "Shellcoding lab 3 task 3A"
 backend = "instance"
+points = "1/2"
 stages = [{ id = "answer", flag = { kind = "pure_random" } }]
 [categories.assignments.build]
 directory = "crates/ainigma-artifact-builder/assignments/week-03-shellcoding"
@@ -61,6 +66,8 @@ name = "overflow"
 id = "shellcoding-lab3-task-3b"
 name = "Shellcoding lab 3 task 3B"
 backend = "instance"
+points = "1/2"
+required_labels = { "isolation.profile" = "setuid-exercise" }
 stages = [{ id = "answer", flag = { kind = "pure_random" } }]
 [categories.assignments.build]
 directory = "crates/ainigma-artifact-builder/assignments/week-03-shellcoding"
@@ -76,11 +83,13 @@ name = "overflow"
 [[categories]]
 number = 4
 name = "Reverse engineering"
+group_key = "week-04"
 
 [[categories.assignments]]
 id = "week4-malware-task-1"
 name = "Malware reverse engineering"
 backend = "artifact"
+points = 1
 stages = [{ id = "answer", flag = { kind = "pure_random" } }]
 [categories.assignments.build]
 directory = "crates/ainigma-artifact-builder/assignments/week-04-reverse-engineering"

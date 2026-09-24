@@ -1,5 +1,7 @@
 encryptionsalt: v1:sBVzBMEQ3tg=:v1:XoiPxbTORJcaJZCv:eDEMz4luRISLEeRBjaS18ioXNG2LlQ==
 config:
+  ainigma-infrastructure:challengeIngressEnabled: "true"
+  ainigma-infrastructure:challengeWorkerIngressEnabled: "true"
   ainigma-infrastructure:dataVolumeSizeGb: "40"
   ainigma-infrastructure:supabaseFlavor: standard.large
   ainigma-infrastructure:frontFlavor: standard.small

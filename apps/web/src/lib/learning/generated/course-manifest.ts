@@ -132,10 +132,82 @@ export const COURSE_DEFINITIONS = [
             "title": "Task 4 · Advanced ROP"
           }
         ]
+      },
+      {
+        "slug": "week-04",
+        "number": 4,
+        "title": "Reverse engineering and malware analysis",
+        "summary": "Analyze native binaries, malicious documents, trojans, and malware behavior through static and dynamic techniques.",
+        "assignments": [
+          {
+            "slug": "task-1-reverse-engineering",
+            "title": "Task 1 · Reverse engineering",
+            "summary": "Reverse-engineer a small native executable and recover its original input.",
+            "estimatedMinutes": 120,
+            "points": 1
+          },
+          {
+            "slug": "task-2-malicious-documents",
+            "title": "Task 2 · Malicious documents",
+            "summary": "Use static-analysis tools to distinguish suspicious PDF and Office documents.",
+            "estimatedMinutes": 120,
+            "points": 1
+          },
+          {
+            "slug": "task-3-office-document-analysis",
+            "title": "Task 3 · Office document analysis",
+            "summary": "Extract and analyze an obfuscated macro and the executable it drops.",
+            "estimatedMinutes": 180,
+            "points": 1
+          },
+          {
+            "slug": "task-4-trojan-analysis",
+            "title": "Task 4 · Trojan analysis",
+            "summary": "Decompile an encrypted .NET sample and explain its persistence and DDoS behavior.",
+            "estimatedMinutes": 180,
+            "points": 1
+          },
+          {
+            "slug": "task-5-wannacry-analysis",
+            "title": "Task 5 · WannaCry analysis",
+            "summary": "Analyze a WannaCry dropper in an isolated environment using dynamic and static techniques.",
+            "estimatedMinutes": 240,
+            "points": 1
+          }
+        ],
+        "readings": [],
+        "pages": [],
+        "navigation": [
+          {
+            "kind": "assignment",
+            "slug": "task-1-reverse-engineering",
+            "title": "Task 1 · Reverse engineering"
+          },
+          {
+            "kind": "assignment",
+            "slug": "task-2-malicious-documents",
+            "title": "Task 2 · Malicious documents"
+          },
+          {
+            "kind": "assignment",
+            "slug": "task-3-office-document-analysis",
+            "title": "Task 3 · Office document analysis"
+          },
+          {
+            "kind": "assignment",
+            "slug": "task-4-trojan-analysis",
+            "title": "Task 4 · Trojan analysis"
+          },
+          {
+            "kind": "assignment",
+            "slug": "task-5-wannacry-analysis",
+            "title": "Task 5 · WannaCry analysis"
+          }
+        ]
       }
     ],
     "pages": [],
-    "assignmentCount": 4
+    "assignmentCount": 9
   },
   {
     "courseDefinitionSlug": "test-course-a",

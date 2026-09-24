@@ -73,8 +73,8 @@ pub struct CapacityBudget {
     pub max_memory_mib: u32,
     pub max_cpus: u8,
     pub max_storage_gib: u64,
-    /// Aggregate host capacity available for sandboxes (host headroom already
-    /// subtracted).
+    /// Aggregate admission limits. Deployments can intentionally overcommit
+    /// physical resources, so these are not a guarantee of host headroom.
     pub total_memory_mib: u32,
     pub total_cpus: u8,
     pub total_storage_gib: u64,

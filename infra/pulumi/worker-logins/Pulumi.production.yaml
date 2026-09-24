@@ -16,3 +16,42 @@ config:
     ainigma_ingress_production_host01:
       profile: ingress
       passwordVersion: 1
+    ainigma_artifact_builder_production_host01:
+      profile: artifact_builder
+      passwordVersion: 1
+  ainigma-worker-logins:artifactBuilder:
+    hostId: 49ed29e4-b275-412a-a554-bb5b18a14eeb
+    login: ainigma_artifact_builder_production_host01
+    label: production artifact builder host 01
+    support:
+      - backend: instance
+        versionRange: 1.0.1
+        capabilities: []
+        labels:
+          isolation.profile: setuid-exercise
+      - backend: artifact
+        versionRange: 1.0.1
+        capabilities: []
+        labels: {}
+  ainigma-worker-logins:challengeRouting:
+    ingress:
+      hostId: a34d1762-f32e-4961-ba5d-8ec54321a287
+      login: ainigma_ingress_production_host01
+      label: production ingress host 01
+      uid: 620
+    workers:
+      - hostId: a046adac-d3e4-48b7-843e-425e1b04a411
+        login: ainigma_instance_worker_production_host01
+        label: production sandbox worker host 01
+        courseId: 6a057489-dc6c-4102-b238-04e8de1d3037
+        endpointId: 3ac23a0e-6479-40b6-a2ee-d1f4f170e2d4
+        endpointGeneration: 36a1725f-5ab6-43d5-b8b5-f2fa65306784
+        enabled: true
+        socketPath: /run/ainigma-challenge/worker.sock
+        uid: 621
+        support:
+          - backend: instance
+            versionRange: 1.0.1
+            capabilities: []
+            labels:
+              isolation.profile: setuid-exercise

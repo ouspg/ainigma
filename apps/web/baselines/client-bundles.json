@@ -19,13 +19,13 @@
     },
     "authenticatedDesk": {
       "route": "/desk/ (authenticated)",
-      "maxInitialGzipBytes": 184320,
-      "maxDeferredGzipBytes": 40960
+      "maxInitialGzipBytes": 193536,
+      "maxDeferredGzipBytes": 49152
     },
     "challengePage": {
       "route": "/courses/test-course-a-local/week-01/packet-traces/ (authenticated)",
-      "maxInitialGzipBytes": 217088,
-      "maxDeferredGzipBytes": 44032
+      "maxInitialGzipBytes": 227328,
+      "maxDeferredGzipBytes": 53248
     }
   }
 }

@@ -186,6 +186,11 @@ in
       default = 2;
       description = "Maximum concurrently reserved sandboxes on this host.";
     };
+    maxInflightProvisions = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = cfg.maxSandboxes;
+      description = "Maximum concurrent sandbox starts on this host.";
+    };
     sandboxCpus = lib.mkOption {
       type = lib.types.ints.between 1 16;
       default = 1;
@@ -209,12 +214,12 @@ in
     totalSandboxCpus = lib.mkOption {
       type = lib.types.ints.between 1 255;
       default = 2;
-      description = "Host CPU budget available to all managed sandboxes.";
+      description = "Aggregate CPU quota budget for sandbox admission; intentional overcommit may exceed physical cores.";
     };
     totalSandboxMemoryMiB = lib.mkOption {
       type = lib.types.ints.positive;
       default = 1024;
-      description = "Host memory budget available to all managed sandboxes, after host headroom.";
+      description = "Aggregate sandbox memory-limit budget; overcommitting physical RAM risks host OOM.";
     };
     totalSandboxStorageGiB = lib.mkOption {
       type = lib.types.ints.positive;
@@ -251,6 +256,10 @@ in
       {
         assertion = cfg.portRangeSize >= cfg.maxSandboxes;
         message = "ainigma.challengeWorkers.portRangeSize must cover maxSandboxes";
+      }
+      {
+        assertion = cfg.maxInflightProvisions <= cfg.maxSandboxes;
+        message = "ainigma.challengeWorkers.maxInflightProvisions must not exceed maxSandboxes";
       }
       {
         assertion = cfg.sandboxCpus * cfg.maxSandboxes <= cfg.totalSandboxCpus;
@@ -355,7 +364,7 @@ in
         AINIGMA_SANDBOX_CHALLENGE_SOCKET = cfg.workerSocketPath;
         AINIGMA_SANDBOX_EXPECTED_INGRESS_UID = toString cfg.ingressUid;
         AINIGMA_SANDBOX_MAX_INGRESS_SESSIONS = toString cfg.maxSessions;
-        AINIGMA_SANDBOX_MAX_INFLIGHT_PROVISIONS = toString cfg.maxSandboxes;
+        AINIGMA_SANDBOX_MAX_INFLIGHT_PROVISIONS = toString cfg.maxInflightProvisions;
         AINIGMA_SANDBOX_MAX_SANDBOXES = toString cfg.maxSandboxes;
         AINIGMA_SANDBOX_MAX_CPUS = toString cfg.sandboxCpus;
         AINIGMA_SANDBOX_MAX_MEMORY_MIB = toString cfg.sandboxMemoryMiB;

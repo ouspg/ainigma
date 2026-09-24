@@ -1013,6 +1013,15 @@ describe("endpoint behavior baseline", () => {
   });
 
   it("starts OAuth with a same-origin callback and a safe next path", async () => {
+    vi.stubEnv("PUBLIC_SUPABASE_URL", "https://api.example.test");
+    vi.stubEnv("PUBLIC_SUPABASE_PUBLISHABLE_KEY", "publishable-test-key");
+    supabase.auth.signInWithOAuth.mockResolvedValue({
+      data: {
+        url: "http://192.168.1.144:8000/auth/v1/authorize?provider=github&code_challenge=test",
+      },
+      error: null,
+    });
+
     const response = await runEndpoint(
       startAuthentication,
       routes.authStart.pattern,
@@ -1024,7 +1033,9 @@ describe("endpoint behavior baseline", () => {
     );
 
     expect(response.status).toBe(303);
-    expect(response.headers.get("Location")).toBe("https://github.com/login/oauth/authorize");
+    expect(response.headers.get("Location")).toBe(
+      "https://api.example.test/auth/v1/authorize?provider=github&code_challenge=test",
+    );
     expectPrivate(response);
     expect(supabase.auth.signInWithOAuth).toHaveBeenCalledWith({
       provider: "github",

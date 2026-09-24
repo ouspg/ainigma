@@ -13,6 +13,10 @@ import {
   configuredChallengeRegistration,
   createChallengeRegistration,
 } from "../src/challenge-registration.ts";
+import {
+  configuredArtifactBuilderRegistration,
+  createArtifactBuilderRegistration,
+} from "../src/artifact-builder-registration.ts";
 
 const config = new pulumi.Config();
 const database = new pulumi.Config("postgresql");
@@ -75,20 +79,30 @@ const challengeRegistration = configuredChallengeRegistration(
   config.getObject<unknown>("challengeRouting"),
   definitions,
 );
+const artifactBuilderRegistration = configuredArtifactBuilderRegistration(
+  config.getObject<unknown>("artifactBuilder"),
+  definitions,
+);
+const registrationEnvironment = {
+  PGHOST: db.host,
+  PGPORT: String(db.port),
+  PGDATABASE: db.database,
+  PGUSER: db.username,
+  PGPASSWORD: pulumi.secret(db.password),
+  PGSSLMODE: db.sslmode,
+  ...(db.sslrootcert === undefined ? {} : { PGSSLROOTCERT: db.sslrootcert }),
+  PGCONNECT_TIMEOUT: "10",
+  PGAPPNAME: "ainigma-worker-registration",
+  PGOPTIONS: "-c search_path=pg_catalog -c statement_timeout=30000 -c lock_timeout=10000",
+};
 export const challengeRegistrationId = createChallengeRegistration(
   challengeRegistration,
-  {
-    PGHOST: db.host,
-    PGPORT: String(db.port),
-    PGDATABASE: db.database,
-    PGUSER: db.username,
-    PGPASSWORD: pulumi.secret(db.password),
-    PGSSLMODE: db.sslmode,
-    ...(db.sslrootcert === undefined ? {} : { PGSSLROOTCERT: db.sslrootcert }),
-    PGCONNECT_TIMEOUT: "10",
-    PGAPPNAME: "ainigma-challenge-registration",
-    PGOPTIONS: "-c search_path=pg_catalog -c statement_timeout=30000 -c lock_timeout=10000",
-  },
+  registrationEnvironment,
+  loginNames,
+)?.id;
+export const artifactBuilderRegistrationId = createArtifactBuilderRegistration(
+  artifactBuilderRegistration,
+  registrationEnvironment,
   loginNames,
 )?.id;
 

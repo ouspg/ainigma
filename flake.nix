@@ -173,6 +173,16 @@
           pkgs = stablePackages.${workerSystem};
         }
       );
+      artifactBuilderSources = nixpkgs.lib.genAttrs linuxSystems (
+        workerSystem:
+        stablePackages.${workerSystem}.runCommand "ainigma-assignment-source" {
+          src = ./crates/ainigma-artifact-builder;
+        } ''
+          mkdir -p $out/crates/ainigma-artifact-builder
+          cp -r $src/assignments $out/crates/ainigma-artifact-builder/
+          cp -r $src/contract $out/crates/ainigma-artifact-builder/
+        ''
+      );
       supabaseStateDirectory = "/var/lib/ainigma/supabase";
       supabaseDockerPackages = nixpkgs.lib.genAttrs linuxSystems (
         targetSystem:
@@ -187,6 +197,8 @@
         externalAccessWorkerPackageSet = externalAccessWorkerPackageSets.${system};
         ingressWorkerPackage = crateWorkerOutputs.${system}.ingress-worker;
         sandboxWorkerPackage = crateWorkerOutputs.${system}.sandbox-worker;
+        artifactBuilderPackage = crateWorkerOutputs.${system}.artifact-builder;
+        artifactBuilderSource = artifactBuilderSources.${system};
       };
       challengeWorkerModule =
         { pkgs, ... }:

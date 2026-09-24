@@ -29,14 +29,29 @@
   workspaceManifests = lib.fileset.difference
     (craneLib.fileset.cargoTomlAndLock root)
     (root + "/crates/ainigma");
-  # Cargo also needs each member's default target roots to recognize it as a
-  # package, even when that member is not selected by --package.
-  workspaceTargetRoots = lib.fileset.unions [
-    (root + "/crates/ainigma-ingress-worker/src/lib.rs")
-    (root + "/crates/ainigma-ingress-worker/src/main.rs")
-    (root + "/crates/ainigma-sandbox-worker/src/lib.rs")
-    (root + "/crates/ainigma-artifact-builder/src/lib.rs")
-  ];
+  # Cargo validates every member's declared targets, including examples, even
+  # when that member is not selected by --package. Derive their entrypoints from
+  # the manifests so adding a target cannot silently break another worker.
+  workspaceMembers =
+    (builtins.fromTOML (builtins.readFile (root + "/Cargo.toml"))).workspace.members;
+  workspaceTargetRoots = lib.fileset.unions (lib.concatMap (member:
+    let
+      memberRoot = root + "/${member}";
+      manifest = builtins.fromTOML (builtins.readFile (memberRoot + "/Cargo.toml"));
+      declaredTargets = directory: targets:
+        map (target: memberRoot + "/${target.path or "${directory}/${target.name}.rs"}") targets;
+    in
+      lib.filter builtins.pathExists [
+        (memberRoot + "/src/lib.rs")
+        (memberRoot + "/src/main.rs")
+      ]
+      ++ lib.optional (manifest ? lib && manifest.lib ? path)
+        (memberRoot + "/${manifest.lib.path}")
+      ++ declaredTargets "src/bin" (manifest.bin or [])
+      ++ declaredTargets "examples" (manifest.example or [])
+      ++ declaredTargets "tests" (manifest.test or [])
+      ++ declaredTargets "benches" (manifest.bench or [])
+  ) workspaceMembers);
   crateSources = crate:
     let
       crateRoot = root + "/crates/${crate}";

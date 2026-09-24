@@ -37,10 +37,10 @@ pub(crate) fn run_podman(args: &[&str], timeout: Duration) -> Result<CommandOutp
     // Never allow CONTAINER_HOST to redirect worker-owned lifecycle state to
     // another machine.
     command.arg("--remote=false").args(args);
-    run_command(command, timeout)
+    run_command(command, timeout, &args.join(" "))
 }
 
-fn run_command(mut command: Command, timeout: Duration) -> Result<CommandOutput> {
+fn run_command(mut command: Command, timeout: Duration, operation: &str) -> Result<CommandOutput> {
     use std::os::unix::process::CommandExt;
     command
         .stdin(Stdio::null())
@@ -85,7 +85,7 @@ fn run_command(mut command: Command, timeout: Duration) -> Result<CommandOutput>
                 terminate(&mut child);
                 break Err(match result {
                     Err(error) => format!("process wait failed: {error}"),
-                    _ => format!("command exceeded {}s", timeout.as_secs()),
+                    _ => format!("podman {operation} exceeded {}s", timeout.as_secs()),
                 });
             }
         }
@@ -158,7 +158,7 @@ mod tests {
         let mut command = Command::new("/bin/sleep");
         command.arg("10");
         let start = Instant::now();
-        assert!(run_command(command, Duration::from_millis(50)).is_err());
+        assert!(run_command(command, Duration::from_millis(50), "sleep 10").is_err());
         assert!(start.elapsed() < Duration::from_secs(2));
     }
 
@@ -167,7 +167,7 @@ mod tests {
         let command = Command::new("yes");
         let start = Instant::now();
         let error =
-            run_command(command, Duration::from_secs(2)).expect_err("output must be capped");
+            run_command(command, Duration::from_secs(2), "yes").expect_err("output must be capped");
         assert!(error.to_string().contains("output exceeded 1 MiB"));
         assert!(start.elapsed() < Duration::from_secs(2));
     }

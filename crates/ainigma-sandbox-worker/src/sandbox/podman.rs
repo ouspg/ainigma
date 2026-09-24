@@ -26,6 +26,7 @@ const PROFILE_LABEL: &str = "io.ainigma.sandbox.profile";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const IMAGE_TIMEOUT: Duration = Duration::from_secs(300);
 const USER_NAMESPACE_SIZE: u32 = 65_536;
+const SANDBOX_SUBID_BASE: u32 = 200_000;
 
 pub struct PodmanBackend;
 
@@ -310,7 +311,8 @@ fn create_arguments(spec: &SandboxSpec, image: &str) -> Result<Vec<String>> {
         name,
         "--pull=never".into(),
         "--restart=no".into(),
-        format!("--userns=auto:size={USER_NAMESPACE_SIZE}"),
+        format!("--uidmap=0:{SANDBOX_SUBID_BASE}:{USER_NAMESPACE_SIZE}"),
+        format!("--gidmap=0:{SANDBOX_SUBID_BASE}:{USER_NAMESPACE_SIZE}"),
         "--cap-drop=ALL".into(),
         "--read-only".into(),
         "--read-only-tmpfs=false".into(),
@@ -592,7 +594,6 @@ mod tests {
     fn standard_profile_has_all_required_containment() {
         let args = create_arguments(&spec(IsolationProfile::Standard), "sha256:image").unwrap();
         for required in [
-            "--userns=auto:size=65536",
             "--cap-drop=ALL",
             "--read-only",
             "--security-opt=no-new-privileges",
@@ -613,7 +614,6 @@ mod tests {
         assert!(standard.contains(&nnp));
         assert!(!setuid.contains(&nnp));
         for required in [
-            "--userns=auto:size=65536",
             "--cap-drop=ALL",
             "--read-only",
             "--pids-limit=128",

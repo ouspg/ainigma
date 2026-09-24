@@ -17,7 +17,7 @@ const response = {
     failureCode: null,
     supportReference: null,
   },
-  progress: { status: "in-progress", generationLocked: false },
+  progress: { status: "in-progress", effectiveDeadline: null, generationLocked: false },
   downloads: [],
   answers: [{ subpartKey: "answer", completed: false }],
   connection: null,
@@ -40,7 +40,7 @@ describe("assignment workspace presentation", () => {
       const completed = {
         ...response,
         workspace: { ...response.workspace, state },
-        progress: { status: "completed" as const, generationLocked: true },
+        progress: { status: "completed" as const, effectiveDeadline: null, generationLocked: true },
         answers: [{ subpartKey: "answer", completed: true }],
       } satisfies AssignmentWorkspaceResponse;
       expect(assignmentWorkspaceDisplayState(completed, false, false, copy)).toMatchObject({
@@ -57,7 +57,7 @@ describe("assignment workspace presentation", () => {
     const partial = {
       ...response,
       workspace: { ...response.workspace, state: "stopped" as const },
-      progress: { status: "in-progress" as const, generationLocked: true },
+      progress: { status: "in-progress" as const, effectiveDeadline: null, generationLocked: true },
       answers: [{ subpartKey: "answer", completed: true }],
     } satisfies AssignmentWorkspaceResponse;
     expect(assignmentWorkspaceDisplayState(partial, false, false, copy)).toMatchObject({
@@ -70,7 +70,7 @@ describe("assignment workspace presentation", () => {
   it("keeps optional unanswered subparts available after required work is complete", () => {
     const completed = {
       ...response,
-      progress: { status: "completed" as const, generationLocked: true },
+      progress: { status: "completed" as const, effectiveDeadline: null, generationLocked: true },
       answers: [
         { subpartKey: "answer", completed: true },
         { subpartKey: "optional", completed: false },

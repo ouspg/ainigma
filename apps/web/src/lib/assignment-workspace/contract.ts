@@ -116,7 +116,11 @@ export const assignmentDownloadSchema = z.object({
 
 export const assignmentWorkspaceResponseSchema = z.object({
   workspace: assignmentWorkspaceStatusSchema,
-  progress: assignmentProgressSchema.pick({ status: true, generationLocked: true }),
+  progress: assignmentProgressSchema.pick({
+    status: true,
+    effectiveDeadline: true,
+    generationLocked: true,
+  }),
   downloads: z.array(assignmentDownloadSchema),
   answers: z.array(z.object({ subpartKey: subpartKeySchema, completed: z.boolean() })),
   connection: challengeConnectionStatusSchema.nullable(),

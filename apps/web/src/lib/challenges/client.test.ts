@@ -10,6 +10,7 @@ const progress = {
   assignmentVersion: "1.0.0",
   completedSteps: ["unusual-exchange"],
   answerSubparts: ["application-protocol"],
+  effectiveDeadline: null,
   generationLocked: false,
   status: "in-progress" as const,
 };

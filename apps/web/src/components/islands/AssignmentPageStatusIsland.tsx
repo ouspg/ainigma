@@ -13,6 +13,7 @@ import {
 import { getMessages, type Locale } from "../../lib/i18n";
 import type { CourseStatus } from "../../lib/learning/course-grammar";
 import type { CourseRouteKey } from "../../lib/learning/identifiers";
+import { formatAssignmentDeadline } from "../../lib/progress/format-assignment-deadline";
 
 interface Props {
   assignmentKey: string;
@@ -22,6 +23,9 @@ interface Props {
 }
 
 type PageStatus = CourseStatus | "loading" | "unavailable";
+type PageState =
+  | { status: "loading" | "unavailable"; effectiveDeadline: undefined }
+  | { status: CourseStatus; effectiveDeadline: string | null };
 type StatusCopy = ReturnType<typeof getMessages>;
 
 export function assignmentPageStatusPresentation(status: PageStatus, copy: StatusCopy) {
@@ -42,11 +46,15 @@ export function assignmentPageStatusPresentation(status: PageStatus, copy: Statu
 function StatusLine({
   status,
   copy,
+  effectiveDeadline,
+  locale,
   titleLabel,
   inCard = false,
 }: {
   status: PageStatus;
   copy: StatusCopy;
+  effectiveDeadline: string | null | undefined;
+  locale: Locale;
   titleLabel?: string;
   inCard?: boolean;
 }) {
@@ -66,6 +74,18 @@ function StatusLine({
       <Text type="supporting" weight="medium" aria-live="polite">
         {label}
       </Text>
+      {!inCard && effectiveDeadline !== undefined && (
+        <Text type="supporting" color="secondary">
+          {copy.assignmentWorkspace.deadlineLabel}:{" "}
+          {effectiveDeadline === null ? (
+            copy.assignmentWorkspace.deadlineUnset
+          ) : (
+            <time dateTime={effectiveDeadline}>
+              {formatAssignmentDeadline(effectiveDeadline, locale)}
+            </time>
+          )}
+        </Text>
+      )}
     </HStack>
   );
 }
@@ -77,7 +97,10 @@ export default function AssignmentPageStatusIsland({
   titleLabel,
 }: Props) {
   const copy = getMessages(locale);
-  const [status, setStatus] = useState<PageStatus>("loading");
+  const [pageState, setPageState] = useState<PageState>({
+    status: "loading",
+    effectiveDeadline: undefined,
+  });
   const [navTarget, setNavTarget] = useState<HTMLElement | null>(null);
   const requestSequence = useRef(0);
 
@@ -85,8 +108,13 @@ export default function AssignmentPageStatusIsland({
     const sequence = ++requestSequence.current;
     void loadAssignmentWorkspace(courseRouteKey, assignmentKey).then((result) => {
       if (sequence !== requestSequence.current) return;
-      setStatus(
-        result?.workspace.assignmentKey === assignmentKey ? result.progress.status : "unavailable",
+      setPageState(
+        result?.workspace.assignmentKey === assignmentKey
+          ? {
+              status: result.progress.status,
+              effectiveDeadline: result.progress.effectiveDeadline,
+            }
+          : { status: "unavailable", effectiveDeadline: undefined },
       );
     });
   }, [assignmentKey, courseRouteKey]);
@@ -116,13 +144,29 @@ export default function AssignmentPageStatusIsland({
 
   useEffect(() => {
     const card = navTarget?.closest(".assignment-nav-card");
-    if (card instanceof HTMLElement) card.dataset.status = status;
-  }, [navTarget, status]);
+    if (card instanceof HTMLElement) card.dataset.status = pageState.status;
+  }, [navTarget, pageState.status]);
 
   return (
     <>
-      <StatusLine status={status} copy={copy} titleLabel={titleLabel} />
-      {navTarget && createPortal(<StatusLine status={status} copy={copy} inCard />, navTarget)}
+      <StatusLine
+        status={pageState.status}
+        effectiveDeadline={pageState.effectiveDeadline}
+        copy={copy}
+        locale={locale}
+        titleLabel={titleLabel}
+      />
+      {navTarget &&
+        createPortal(
+          <StatusLine
+            status={pageState.status}
+            effectiveDeadline={pageState.effectiveDeadline}
+            copy={copy}
+            locale={locale}
+            inCard
+          />,
+          navTarget,
+        )}
     </>
   );
 }

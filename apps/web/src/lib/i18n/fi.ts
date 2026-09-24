@@ -237,6 +237,8 @@ export const fi = {
     eyebrow: "Tehtävän työtila",
     completionLabel: "Tehtävän suoritus",
     statusLabel: "Tehtävän tila",
+    deadlineLabel: "Tehtävän määräaika",
+    deadlineUnset: "Määräaikaa ei ole asetettu",
     labTitle: "Laboratorio ja palautus",
     filesTitle: "Tiedostot ja palautus",
     labDescription:

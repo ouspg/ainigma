@@ -23,6 +23,7 @@ import type {
 } from "../../lib/assignment-workspace/contract";
 import { getMessages, type Locale } from "../../lib/i18n";
 import type { CourseRouteKey } from "../../lib/learning/identifiers";
+import { formatAssignmentDeadline } from "../../lib/progress/format-assignment-deadline";
 import AssignmentIsland from "./AssignmentIsland";
 
 interface Props {
@@ -540,6 +541,18 @@ export default function AssignmentWorkspaceIsland({
       }
     >
       <VStack gap={5}>
+        {!hasError && response && (
+          <Text type="supporting" color="secondary">
+            {copy.deadlineLabel}:{" "}
+            {response.progress.effectiveDeadline === null ? (
+              copy.deadlineUnset
+            ) : (
+              <time dateTime={response.progress.effectiveDeadline}>
+                {formatAssignmentDeadline(response.progress.effectiveDeadline, locale)}
+              </time>
+            )}
+          </Text>
+        )}
         {workspace?.hasInstance && !isCompleted && (
           <Text type="supporting" color="secondary">
             {copy.sharedEnvironmentWarning}

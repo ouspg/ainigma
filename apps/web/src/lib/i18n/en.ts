@@ -236,6 +236,8 @@ export const en = {
     eyebrow: "Assignment workspace",
     completionLabel: "Assignment completion",
     statusLabel: "Assignment status",
+    deadlineLabel: "Assignment deadline",
+    deadlineUnset: "No deadline set",
     labTitle: "Lab and submission",
     filesTitle: "Files and submission",
     labDescription:

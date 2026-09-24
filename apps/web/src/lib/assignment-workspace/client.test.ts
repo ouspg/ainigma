@@ -66,7 +66,7 @@ describe("assignment workspace client", () => {
         typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       return jsonResponse({
         workspace,
-        progress: { status: "in-progress", generationLocked: false },
+        progress: { status: "in-progress", effectiveDeadline: null, generationLocked: false },
         downloads: [],
         answers: [{ subpartKey: "answer", completed: false }],
         connection: status,
@@ -77,7 +77,7 @@ describe("assignment workspace client", () => {
     );
     expect(result).toEqual({
       workspace,
-      progress: { status: "in-progress", generationLocked: false },
+      progress: { status: "in-progress", effectiveDeadline: null, generationLocked: false },
       downloads: [],
       answers: [{ subpartKey: "answer", completed: false }],
       connection: status,
@@ -95,7 +95,7 @@ describe("assignment workspace client", () => {
         body = JSON.parse(init.body);
         return jsonResponse({
           workspace: { ...workspace, state: "building" },
-          progress: { status: "in-progress", generationLocked: false },
+          progress: { status: "in-progress", effectiveDeadline: null, generationLocked: false },
           downloads: [],
           answers: [{ subpartKey: "answer", completed: false }],
           connection: null,
@@ -114,13 +114,17 @@ describe("assignment workspace client", () => {
     const result = await loadAssignmentWorkspace(courseRouteKey, assignmentKey, async () =>
       jsonResponse({
         workspace: { ...workspace, state: "stopped" },
-        progress: { status: "completed", generationLocked: true },
+        progress: { status: "completed", effectiveDeadline: null, generationLocked: true },
         downloads: [],
         answers: [{ subpartKey: "answer", completed: true }],
         connection: null,
       }),
     );
-    expect(result?.progress).toEqual({ status: "completed", generationLocked: true });
+    expect(result?.progress).toEqual({
+      status: "completed",
+      effectiveDeadline: null,
+      generationLocked: true,
+    });
     expect(result?.workspace.state).toBe("stopped");
   });
 

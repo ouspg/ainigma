@@ -96,7 +96,7 @@ const assignmentProgressRowsSchema = z.array(
     completed: z.boolean(),
     completion_source: assignmentCompletionSourceSchema.nullable(),
     bookmarked: z.boolean(),
-    effective_deadline: z.string().nullable(),
+    effective_deadline: z.iso.datetime({ offset: true }).nullable(),
     generation_locked: z.boolean(),
     progress_status: databaseProgressStatusSchema,
     required_subparts_completed: z.number().int().nonnegative(),
@@ -182,6 +182,7 @@ export async function loadAssignmentProgress(
         row.assignment_id === first.assignment_id &&
         row.assignment_key === first.assignment_key &&
         row.assignment_version === first.assignment_version &&
+        row.effective_deadline === first.effective_deadline &&
         row.progress_status === first.progress_status &&
         row.generation_locked === first.generation_locked,
     )
@@ -199,6 +200,7 @@ export async function loadAssignmentProgress(
         (row) => row.subpart_type === "learner_answer" || row.subpart_type === "shared_answer",
       )
       .map((row) => row.subpart_key),
+    effectiveDeadline: first.effective_deadline,
     generationLocked: first.generation_locked,
     status: progressStatus(first.progress_status),
   };

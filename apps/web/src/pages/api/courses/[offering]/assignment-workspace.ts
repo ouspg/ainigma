@@ -66,7 +66,11 @@ async function loadWorkspaceResponse(
   }));
   return {
     workspace,
-    progress: { status: progress.status, generationLocked: progress.generationLocked },
+    progress: {
+      status: progress.status,
+      effectiveDeadline: progress.effectiveDeadline,
+      generationLocked: progress.generationLocked,
+    },
     downloads,
     answers,
     connection,

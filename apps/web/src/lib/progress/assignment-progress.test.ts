@@ -88,6 +88,7 @@ describe("assignment progress RPC adapter", () => {
       assignmentVersion: "1.0.0",
       completedSteps: ["unusual-exchange"],
       answerSubparts: ["application-protocol"],
+      effectiveDeadline: null,
       generationLocked: false,
       status: "in-progress",
     });

@@ -7,6 +7,7 @@ export const assignmentProgressSchema = z.object({
   assignmentVersion: z.string().min(1),
   completedSteps: z.array(z.string().min(1)),
   answerSubparts: z.array(z.string().min(1)),
+  effectiveDeadline: z.iso.datetime({ offset: true }).nullable(),
   generationLocked: z.boolean(),
   status: courseStatusSchema,
 });

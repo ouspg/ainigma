@@ -144,6 +144,7 @@ const assignmentProgress = {
   assignmentVersion: "v1",
   completedSteps: [],
   answerSubparts: ["answer"],
+  effectiveDeadline: null,
   generationLocked: false,
   status: "in-progress" as const,
 };

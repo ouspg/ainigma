@@ -23,7 +23,6 @@ import type {
 } from "../../lib/assignment-workspace/contract";
 import { getMessages, type Locale } from "../../lib/i18n";
 import type { CourseRouteKey } from "../../lib/learning/identifiers";
-import { formatAssignmentDeadline } from "../../lib/progress/format-assignment-deadline";
 import AssignmentIsland from "./AssignmentIsland";
 
 interface Props {
@@ -222,7 +221,7 @@ function AnswerForm({
     }
     idempotencyKey.current ??= createWorkspaceAnswerIdempotencyKey();
     setIsSubmitting(true);
-    const result = await submitAssignmentWorkspaceAnswer(
+    const outcome = await submitAssignmentWorkspaceAnswer(
       courseRouteKey,
       assignmentKey,
       subpartKey,
@@ -230,10 +229,15 @@ function AnswerForm({
       idempotencyKey.current,
     );
     setIsSubmitting(false);
-    if (!result) {
+    if (outcome.status === "unavailable") {
       setStatus({ type: "warning", message: copy.unavailable });
       return;
     }
+    if (outcome.status === "rate_limited") {
+      setStatus({ type: "warning", message: copy.rateLimited });
+      return;
+    }
+    const result = outcome.value;
     idempotencyKey.current = null;
     if (result.subpartKey !== subpartKey || result.generationId !== generationId) {
       setStatus({ type: "warning", message: copy.changed });
@@ -457,15 +461,17 @@ export default function AssignmentWorkspaceIsland({
     startIdempotencyKey.current ??= createWorkspaceIdempotencyKey();
     setIsStarting(true);
     setNotice("");
-    const result = await startAssignmentWorkspace(
+    const outcome = await startAssignmentWorkspace(
       courseRouteKey,
       assignmentKey,
       startIdempotencyKey.current,
     );
-    applyWorkspace(result);
-    if (result) announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
-    if (!result) {
-      setNotice(copy.startUnconfirmed);
+    if (outcome.status === "ok") {
+      applyWorkspace(outcome.value);
+      announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
+    } else {
+      if (outcome.status === "unavailable") applyWorkspace(null);
+      setNotice(outcome.status === "rate_limited" ? copy.startRateLimited : copy.startUnconfirmed);
       await refresh(false);
     }
     setIsStarting(false);
@@ -541,18 +547,6 @@ export default function AssignmentWorkspaceIsland({
       }
     >
       <VStack gap={5}>
-        {!hasError && response && (
-          <Text type="supporting" color="secondary">
-            {copy.deadlineLabel}:{" "}
-            {response.progress.effectiveDeadline === null ? (
-              copy.deadlineUnset
-            ) : (
-              <time dateTime={response.progress.effectiveDeadline}>
-                {formatAssignmentDeadline(response.progress.effectiveDeadline, locale)}
-              </time>
-            )}
-          </Text>
-        )}
         {workspace?.hasInstance && !isCompleted && (
           <Text type="supporting" color="secondary">
             {copy.sharedEnvironmentWarning}

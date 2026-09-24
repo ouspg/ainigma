@@ -62,6 +62,7 @@ export const GET: APIRoute = async (context) => {
     const publicUrl = new URL(getSupabasePublicConfig().url);
     signedUrl.protocol = publicUrl.protocol;
     signedUrl.host = publicUrl.host;
+    signedUrl.port = "";
 
     return markPrivateNoStore(
       new Response(null, {

@@ -66,7 +66,11 @@ describe("assignment workspace client", () => {
         typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       return jsonResponse({
         workspace,
-        progress: { status: "in-progress", effectiveDeadline: null, generationLocked: false },
+        progress: {
+          status: "in-progress",
+          effectiveDeadline: null,
+          generationLocked: false,
+        },
         downloads: [],
         answers: [{ subpartKey: "answer", completed: false }],
         connection: status,
@@ -77,7 +81,11 @@ describe("assignment workspace client", () => {
     );
     expect(result).toEqual({
       workspace,
-      progress: { status: "in-progress", effectiveDeadline: null, generationLocked: false },
+      progress: {
+        status: "in-progress",
+        effectiveDeadline: null,
+        generationLocked: false,
+      },
       downloads: [],
       answers: [{ subpartKey: "answer", completed: false }],
       connection: status,
@@ -95,7 +103,11 @@ describe("assignment workspace client", () => {
         body = JSON.parse(init.body);
         return jsonResponse({
           workspace: { ...workspace, state: "building" },
-          progress: { status: "in-progress", effectiveDeadline: null, generationLocked: false },
+          progress: {
+            status: "in-progress",
+            effectiveDeadline: null,
+            generationLocked: false,
+          },
           downloads: [],
           answers: [{ subpartKey: "answer", completed: false }],
           connection: null,
@@ -107,14 +119,43 @@ describe("assignment workspace client", () => {
       assignmentKey,
       idempotencyKey: "lab-request-0001",
     });
-    expect(result?.workspace.state).toBe("building");
+    expect(result).toMatchObject({
+      status: "ok",
+      value: { workspace: { state: "building" } },
+    });
+  });
+
+  it("reports a throttled start as rate limited instead of unavailable", async () => {
+    const result = await startAssignmentWorkspace(
+      courseRouteKey,
+      assignmentKey,
+      "lab-request-0002",
+      async () => jsonResponse({ error: "assignment_request_rate_limited" }, 429),
+    );
+
+    expect(result).toEqual({ status: "rate_limited" });
+  });
+
+  it("reports an unreachable workspace service as unavailable", async () => {
+    const result = await startAssignmentWorkspace(
+      courseRouteKey,
+      assignmentKey,
+      "lab-request-0003",
+      async () => jsonResponse({ error: "activity_unavailable" }, 503),
+    );
+
+    expect(result).toEqual({ status: "unavailable" });
   });
 
   it("accepts completed progress even when the instance is stopped", async () => {
     const result = await loadAssignmentWorkspace(courseRouteKey, assignmentKey, async () =>
       jsonResponse({
         workspace: { ...workspace, state: "stopped" },
-        progress: { status: "completed", effectiveDeadline: null, generationLocked: true },
+        progress: {
+          status: "completed",
+          effectiveDeadline: null,
+          generationLocked: true,
+        },
         downloads: [],
         answers: [{ subpartKey: "answer", completed: true }],
         connection: null,
@@ -154,10 +195,26 @@ describe("assignment workspace client", () => {
       idempotencyKey: "answer-request-0001",
     });
     expect(result).toEqual({
-      subpartKey: "answer",
-      generationId: workspace.generationId,
-      verdict: "incorrect",
+      status: "ok",
+      value: {
+        subpartKey: "answer",
+        generationId: workspace.generationId,
+        verdict: "incorrect",
+      },
     });
+  });
+
+  it("reports a throttled answer submission as rate limited instead of unavailable", async () => {
+    const result = await submitAssignmentWorkspaceAnswer(
+      courseRouteKey,
+      assignmentKey,
+      "answer",
+      "flag{candidate}",
+      "answer-request-0002",
+      async () => jsonResponse({ error: "assignment_request_rate_limited" }, 429),
+    );
+
+    expect(result).toEqual({ status: "rate_limited" });
   });
 
   it("reveals and rotates only through explicit same-origin JSON mutations", async () => {

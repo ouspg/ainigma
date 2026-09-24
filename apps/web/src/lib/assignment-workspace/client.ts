@@ -13,6 +13,30 @@ import {
 
 type ConnectionFetcher = Fetcher;
 
+/**
+ * Outcome of a workspace mutation. Requests that the database throttles through
+ * `private.consume_assignment_request_limit` answer 429, which is a wait rather than a
+ * broken workspace, so callers can say what happened instead of failing silently.
+ */
+export type WorkspaceMutationOutcome<T> =
+  | { readonly status: "ok"; readonly value: T }
+  | { readonly status: "rate_limited" }
+  | { readonly status: "unavailable" };
+
+async function parseMutation<T>(
+  response: Response,
+  schema: z.ZodType<T>,
+): Promise<WorkspaceMutationOutcome<T>> {
+  if (response.status === 429) return { status: "rate_limited" };
+  if (!response.ok) return { status: "unavailable" };
+  try {
+    const parsed = schema.safeParse(await response.json());
+    return parsed.success ? { status: "ok", value: parsed.data } : { status: "unavailable" };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
 async function parseResponse<T>(response: Response, schema: z.ZodType<T>): Promise<T | null> {
   if (!response.ok) return null;
   try {
@@ -32,7 +56,11 @@ export async function loadAssignmentWorkspace(
     const endpoint = routes.courseAssignmentWorkspace.path({ courseRouteKey });
     const response = await withFetchTimeout(fetcher, 15_000)(
       `${endpoint}?assignmentKey=${encodeURIComponent(assignmentKey)}`,
-      { credentials: "same-origin", headers: { Accept: "application/json" }, method: "GET" },
+      {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+        method: "GET",
+      },
     );
     const result = await parseResponse(response, assignmentWorkspaceResponseSchema);
     return result ?? null;
@@ -56,7 +84,7 @@ export async function submitAssignmentWorkspaceAnswer(
   value: string,
   idempotencyKey: string,
   fetcher: ConnectionFetcher = globalThis.fetch,
-): Promise<AssignmentWorkspaceAnswerResponse | null> {
+): Promise<WorkspaceMutationOutcome<AssignmentWorkspaceAnswerResponse>> {
   try {
     const response = await withFetchTimeout(fetcher, 15_000)(
       routes.courseAssignmentWorkspace.path({ courseRouteKey }),
@@ -73,9 +101,9 @@ export async function submitAssignmentWorkspaceAnswer(
         method: "POST",
       },
     );
-    return parseResponse(response, assignmentWorkspaceAnswerResponseSchema);
+    return parseMutation(response, assignmentWorkspaceAnswerResponseSchema);
   } catch {
-    return null;
+    return { status: "unavailable" };
   }
 }
 
@@ -84,20 +112,24 @@ export async function startAssignmentWorkspace(
   assignmentKey: string,
   idempotencyKey: string,
   fetcher: ConnectionFetcher = globalThis.fetch,
-): Promise<AssignmentWorkspaceResponse | null> {
+): Promise<WorkspaceMutationOutcome<AssignmentWorkspaceResponse>> {
   try {
     const response = await withFetchTimeout(fetcher, 15_000)(
       routes.courseAssignmentWorkspace.path({ courseRouteKey }),
       {
-        body: JSON.stringify({ action: "start", assignmentKey, idempotencyKey }),
+        body: JSON.stringify({
+          action: "start",
+          assignmentKey,
+          idempotencyKey,
+        }),
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         method: "POST",
       },
     );
-    return parseResponse(response, assignmentWorkspaceResponseSchema);
+    return parseMutation(response, assignmentWorkspaceResponseSchema);
   } catch {
-    return null;
+    return { status: "unavailable" };
   }
 }
 
@@ -113,7 +145,12 @@ export async function controlAssignmentInstance(
     const response = await withFetchTimeout(fetcher, 15_000)(
       routes.courseAssignmentWorkspace.path({ courseRouteKey }),
       {
-        body: JSON.stringify({ action, assignmentKey, instanceId, idempotencyKey }),
+        body: JSON.stringify({
+          action,
+          assignmentKey,
+          instanceId,
+          idempotencyKey,
+        }),
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         method: "POST",

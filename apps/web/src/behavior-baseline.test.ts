@@ -12,6 +12,7 @@ const dependencies = vi.hoisted(() => ({
   loadCourseCatalogForRequest: vi.fn(),
   loadLearningSnapshot: vi.fn(),
   loadStudentProfile: vi.fn(),
+  requestAssignmentWorkspace: vi.fn(),
   resolveAssignmentDownload: vi.fn(),
   submitAssignmentAnswer: vi.fn(),
 }));
@@ -42,6 +43,7 @@ vi.mock("./lib/assignment-workspace/repository", async (importOriginal) => {
     ...original,
     loadAssignmentWorkspaceStatus: dependencies.loadAssignmentWorkspaceStatus,
     loadChallengeConnectionStatus: dependencies.loadChallengeConnectionStatus,
+    requestAssignmentWorkspace: dependencies.requestAssignmentWorkspace,
     resolveAssignmentDownload: dependencies.resolveAssignmentDownload,
   };
 });
@@ -56,7 +58,10 @@ vi.mock("./lib/auth/public-course-catalog-cache", async (importOriginal) => {
 
 vi.mock("./lib/learning/repository", async (importOriginal) => {
   const original = await importOriginal<typeof import("./lib/learning/repository")>();
-  return { ...original, loadLearningSnapshot: dependencies.loadLearningSnapshot };
+  return {
+    ...original,
+    loadLearningSnapshot: dependencies.loadLearningSnapshot,
+  };
 });
 
 vi.mock("./lib/progress/assignment-progress", async (importOriginal) => {
@@ -69,6 +74,7 @@ vi.mock("./lib/progress/assignment-progress", async (importOriginal) => {
 });
 
 import { PRIVATE_NO_STORE_CACHE_CONTROL } from "./lib/http/response-cache";
+import { AssignmentRpcError } from "./lib/progress/assignment-progress";
 import { requestPipelineState } from "./lib/middleware/request-state";
 import {
   buildCourseRouteKey,
@@ -117,7 +123,11 @@ const offering = {
   endsAt: null,
   externalUrl: null,
 };
-const membership = { offeringKey, courseDefinitionKey, courseDefinitionReleaseId };
+const membership = {
+  offeringKey,
+  courseDefinitionKey,
+  courseDefinitionReleaseId,
+};
 const learning = {
   asOf: "2026-09-18T12:00:00+00:00",
   courseOfferings: [
@@ -283,7 +293,10 @@ beforeEach(() => {
   vi.spyOn(console, "info").mockImplementation(() => undefined);
   supabaseContext = undefined;
   supabase = createSupabaseDouble();
-  supabase.auth.getClaims.mockResolvedValue({ data: { claims: null }, error: null });
+  supabase.auth.getClaims.mockResolvedValue({
+    data: { claims: null },
+    error: null,
+  });
   supabase.auth.exchangeCodeForSession.mockResolvedValue({ error: null });
   supabase.auth.signInWithOAuth.mockResolvedValue({
     data: { url: "https://github.com/login/oauth/authorize" },
@@ -325,7 +338,9 @@ beforeEach(() => {
     sizeBytes: 4096,
   });
   dependencies.createSignedUrl.mockResolvedValue({
-    data: { signedUrl: `${origin}/storage/v1/object/sign/assignment-downloads/signed` },
+    data: {
+      signedUrl: `${origin}/storage/v1/object/sign/assignment-downloads/signed`,
+    },
     error: null,
   });
   dependencies.submitAssignmentAnswer.mockResolvedValue({
@@ -607,7 +622,9 @@ describe("endpoint behavior baseline", () => {
     expect(response.status).toBe(415);
     expectPrivate(response);
     expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
-    await expect(response.json()).resolves.toEqual({ error: "json_content_type_required" });
+    await expect(response.json()).resolves.toEqual({
+      error: "json_content_type_required",
+    });
     expect(dependencies.createServerSupabaseClient).not.toHaveBeenCalled();
   });
 
@@ -724,7 +741,9 @@ describe("endpoint behavior baseline", () => {
 
     expect(response.status).toBe(200);
     expectPrivate(response);
-    await expect(response.json()).resolves.toEqual({ progress: assignmentProgress });
+    await expect(response.json()).resolves.toEqual({
+      progress: assignmentProgress,
+    });
     expect(dependencies.listCourseMemberships).toHaveBeenCalledOnce();
     expect(dependencies.loadAssignmentProgress).toHaveBeenCalledWith(
       supabase,
@@ -777,7 +796,7 @@ describe("endpoint behavior baseline", () => {
 
     expect(response.status).toBe(303);
     expect(response.headers.get("Location")).toBe(
-      "http://127.0.0.1:8000/storage/v1/object/sign/assignment-downloads/signed?token=signed-token&download=starter-files.zip",
+      "http://127.0.0.1/storage/v1/object/sign/assignment-downloads/signed?token=signed-token&download=starter-files.zip",
     );
     expectPrivate(response);
     expect(dependencies.loadAssignmentProgress).toHaveBeenCalledWith(
@@ -803,7 +822,9 @@ describe("endpoint behavior baseline", () => {
     vi.stubEnv("PUBLIC_SUPABASE_PUBLISHABLE_KEY", "publishable-test-key");
     vi.stubEnv("SUPABASE_INTERNAL_URL", "http://127.0.0.1:54321");
     dependencies.createSignedUrl.mockResolvedValue({
-      data: { signedUrl: "https://unexpected.example/storage/v1/object/sign/signed" },
+      data: {
+        signedUrl: "https://unexpected.example/storage/v1/object/sign/signed",
+      },
       error: null,
     });
     authenticate();
@@ -1008,8 +1029,50 @@ describe("endpoint behavior baseline", () => {
     );
 
     expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toEqual({ error: "activity_unavailable" });
+    await expect(response.json()).resolves.toEqual({
+      error: "activity_unavailable",
+    });
     expect(logged).toHaveBeenCalledOnce();
+  });
+
+  it("reports a database rate limit as a wait instead of an unavailable workspace", async () => {
+    authenticate();
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    dependencies.requestAssignmentWorkspace.mockRejectedValueOnce(
+      new AssignmentRpcError("PT429", "assignment_request_rate_limited", {
+        code: "PT429",
+        message: "assignment_request_rate_limited",
+      }),
+    );
+    const response = await runEndpoint(
+      mutateAssignmentWorkspace,
+      routes.courseAssignmentWorkspace.pattern,
+      endpointContext(
+        `/api/courses/${courseRouteKey}/assignment-workspace`,
+        {
+          method: "POST",
+          headers: { Origin: origin, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "start",
+            assignmentKey: "investigation-flag",
+            idempotencyKey: "lab-request-0001",
+          }),
+        },
+        { offering: courseRouteKey },
+      ),
+    );
+
+    expect(response.status).toBe(429);
+    await expect(response.json()).resolves.toEqual({
+      error: "assignment_request_rate_limited",
+    });
+    expect(warned).toHaveBeenCalledWith(
+      "[ainigma assignment]",
+      expect.objectContaining({
+        event: "assignment.rate_limited",
+        rpc_code: "PT429",
+      }),
+    );
   });
 
   it("starts OAuth with a same-origin callback and a safe next path", async () => {
@@ -1053,7 +1116,9 @@ describe("endpoint behavior baseline", () => {
     const response = await runEndpoint(
       finishAuthentication,
       routes.authCallback.pattern,
-      endpointContext("/auth/callback?code=oauth-code&next=%2Fdesk%2F", { method: "GET" }),
+      endpointContext("/auth/callback?code=oauth-code&next=%2Fdesk%2F", {
+        method: "GET",
+      }),
     );
 
     expect(response.status).toBe(302);

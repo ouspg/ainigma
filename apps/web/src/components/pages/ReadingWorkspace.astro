@@ -12,6 +12,7 @@ import type { CourseFile } from "../../lib/learning/course-files";
 import type { AssignmentWorkspaceDefinition } from "../../lib/learning/course-frontmatter";
 import type { CourseRouteKey } from "../../lib/learning/identifiers";
 import {
+  assignmentPageDeadlineTargetId,
   assignmentPageStatusNavId,
   assignmentWorkspaceNavigationAnchor,
 } from "../../lib/assignment-workspace/anchors";
@@ -59,6 +60,12 @@ const outlineBeforeWorkspace = footnotesIndex < 0 ? outline : outline.slice(0, f
 const outlineAfterWorkspace = footnotesIndex < 0 ? [] : outline.slice(footnotesIndex);
 const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
   assignmentWorkspaceNavigationAnchor(workspace.assignmentKey, workspace.placement, workspaces.length);
+// One task owns one deadline, so the first workspace of the page carries the single
+// deadline box for all of its parts.
+const deadlineWorkspace = isMember ? workspaces[0] : undefined;
+const deadlineTargetId = deadlineWorkspace
+  ? assignmentPageDeadlineTargetId(deadlineWorkspace.assignmentKey)
+  : undefined;
 ---
 
 <VStack className="reading-workspace" gap={8} padding={8}>
@@ -87,6 +94,7 @@ const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
     {meta?.variant === "stats" && (
       <HStack
         as="section"
+        id={deadlineTargetId}
         className="assignment-stats"
         gap={2}
         vAlign="stretch"
@@ -120,11 +128,12 @@ const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
         {workspaceCopy.statusLabel}
       </Text>
     )}
-    {isMember && workspaces.map((workspace) => (
+    {isMember && workspaces.map((workspace, index) => (
       <AssignmentPageStatusIsland
         client:idle
         assignmentKey={workspace.assignmentKey}
         titleLabel={workspaces.length === 1 ? workspaceCopy.statusLabel : workspace.navLabel ?? workspaceCopy.completionLabel}
+        {...(index === 0 && deadlineTargetId ? { deadlineTargetId } : {})}
         {courseRouteKey}
         {locale}
       />

@@ -237,7 +237,7 @@ export const en = {
     eyebrow: "Assignment workspace",
     completionLabel: "Assignment completion",
     statusLabel: "Assignment status",
-    deadlineLabel: "Assignment deadline",
+    deadlineShort: "Deadline",
     deadlineUnset: "No deadline set",
     labTitle: "Lab and submission",
     filesTitle: "Files and submission",
@@ -267,7 +267,7 @@ export const en = {
       lab: "The lab could not be started.",
     },
     sharedEnvironmentWarning:
-      "This challenge environment runs on shared teaching infrastructure. Do not enter personal credentials, secrets, or sensitive data.",
+      "This challenge environment runs on shared teaching infrastructure. Do not enter personal credentials, secrets, or sensitive data. It also uses aggressive rate limits.",
     statusUnavailable:
       "Workspace status is temporarily unavailable. Refreshing does not start work or consume capacity.",
     supportReference: "Support reference: {reference}",
@@ -310,6 +310,8 @@ export const en = {
     revealTicket: "Reveal ticket",
     startUnconfirmed:
       "The start request could not be confirmed. Checking the workspace status again.",
+    startRateLimited:
+      "Too many start attempts for this assignment in a short time. Wait a moment before trying again.",
     ticketRevealed: "Ticket revealed only in this page session.",
     ticketUnavailable: "Ticket unavailable.",
     ticketCopied: "Ticket copied. It was not added to the command examples.",
@@ -332,6 +334,7 @@ export const en = {
       complete: "Accepted",
       empty: "Enter your response before submitting.",
       unavailable: "We couldn't confirm your submission. You can safely retry.",
+      rateLimited: "Too many submissions in a short time. Wait a moment and try again.",
       changed: "The lab or generated files have changed. Refresh the page before submitting again.",
       correct: "Accepted.",
       incorrect: "That submission isn't correct. Check the value and try again.",

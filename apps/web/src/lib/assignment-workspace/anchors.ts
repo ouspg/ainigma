@@ -15,3 +15,8 @@ export function assignmentWorkspaceNavigationAnchor(
 export function assignmentPageStatusNavId(assignmentKey: string): string {
   return `assignment-page-status-nav-${assignmentKey}`;
 }
+
+/** The assignment-page stats row that receives the page's single deadline box. */
+export function assignmentPageDeadlineTargetId(assignmentKey: string): string {
+  return `assignment-page-deadline-${assignmentKey}`;
+}

@@ -106,7 +106,7 @@ export async function requireCourseMembership(
   }
 }
 
-type AssignmentErrorStatus = 400 | 401 | 403 | 404 | 409 | 503;
+type AssignmentErrorStatus = 400 | 401 | 403 | 404 | 409 | 429 | 503;
 
 function assignmentErrorStatus(code: string): AssignmentErrorStatus {
   switch (code) {
@@ -120,6 +120,8 @@ function assignmentErrorStatus(code: string): AssignmentErrorStatus {
       return 404;
     case "PT409":
       return 409;
+    case "PT429":
+      return 429;
     default:
       return 503;
   }
@@ -128,6 +130,13 @@ function assignmentErrorStatus(code: string): AssignmentErrorStatus {
 export function mapAssignmentError(error: unknown): Response {
   if (error instanceof AssignmentRpcError) {
     const status = assignmentErrorStatus(error.rpcCode);
+    if (status === 429) {
+      console.warn("[ainigma assignment]", {
+        event: "assignment.rate_limited",
+        rpc_code: error.rpcCode,
+        rpc_message: error.rpcMessage,
+      });
+    }
     return jsonResponse(
       { error: status === 503 ? "activity_unavailable" : error.rpcMessage },
       status,

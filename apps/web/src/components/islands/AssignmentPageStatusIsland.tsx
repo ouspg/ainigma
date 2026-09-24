@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { HStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
-import { CircleCheck } from "lucide-react";
+import { CalendarClock, CircleCheck } from "lucide-react";
 import { assignmentPageStatusNavId } from "../../lib/assignment-workspace/anchors";
 import { loadAssignmentWorkspace } from "../../lib/assignment-workspace/client";
 import {
@@ -20,6 +20,8 @@ interface Props {
   courseRouteKey: CourseRouteKey;
   locale: Locale;
   titleLabel: string;
+  /** The assignment-page stats row that carries the page's single deadline box. */
+  deadlineTargetId?: string;
 }
 
 type PageStatus = CourseStatus | "loading" | "unavailable";
@@ -46,15 +48,11 @@ export function assignmentPageStatusPresentation(status: PageStatus, copy: Statu
 function StatusLine({
   status,
   copy,
-  effectiveDeadline,
-  locale,
   titleLabel,
   inCard = false,
 }: {
   status: PageStatus;
   copy: StatusCopy;
-  effectiveDeadline: string | null | undefined;
-  locale: Locale;
   titleLabel?: string;
   inCard?: boolean;
 }) {
@@ -74,17 +72,38 @@ function StatusLine({
       <Text type="supporting" weight="medium" aria-live="polite">
         {label}
       </Text>
-      {!inCard && effectiveDeadline !== undefined && (
-        <Text type="supporting" color="secondary">
-          {copy.assignmentWorkspace.deadlineLabel}:{" "}
-          {effectiveDeadline === null ? (
-            copy.assignmentWorkspace.deadlineUnset
-          ) : (
+    </HStack>
+  );
+}
+
+/** The one deadline of an assignment page, rendered at the level of its points and duration. */
+function DeadlineBox({
+  effectiveDeadline,
+  copy,
+  locale,
+}: {
+  effectiveDeadline: string | null;
+  copy: StatusCopy;
+  locale: Locale;
+}) {
+  return (
+    <HStack className="assignment-stat" gap={1} padding={1} hAlign="center" vAlign="center">
+      <CalendarClock className="assignment-stat-icon" size={14} aria-hidden="true" />
+      {effectiveDeadline === null ? (
+        <Text type="supporting" weight="semibold">
+          {copy.assignmentWorkspace.deadlineUnset}
+        </Text>
+      ) : (
+        <>
+          <Text type="supporting" color="secondary">
+            {copy.assignmentWorkspace.deadlineShort}
+          </Text>
+          <Text type="supporting" weight="semibold">
             <time dateTime={effectiveDeadline}>
               {formatAssignmentDeadline(effectiveDeadline, locale)}
             </time>
-          )}
-        </Text>
+          </Text>
+        </>
       )}
     </HStack>
   );
@@ -95,6 +114,7 @@ export default function AssignmentPageStatusIsland({
   courseRouteKey,
   locale,
   titleLabel,
+  deadlineTargetId,
 }: Props) {
   const copy = getMessages(locale);
   const [pageState, setPageState] = useState<PageState>({
@@ -102,6 +122,7 @@ export default function AssignmentPageStatusIsland({
     effectiveDeadline: undefined,
   });
   const [navTarget, setNavTarget] = useState<HTMLElement | null>(null);
+  const [deadlineTarget, setDeadlineTarget] = useState<HTMLElement | null>(null);
   const requestSequence = useRef(0);
 
   const refresh = useCallback(() => {
@@ -121,6 +142,7 @@ export default function AssignmentPageStatusIsland({
 
   useEffect(() => {
     setNavTarget(document.getElementById(assignmentPageStatusNavId(assignmentKey)));
+    setDeadlineTarget(deadlineTargetId ? document.getElementById(deadlineTargetId) : null);
     refresh();
     const onChanged = (event: Event) => {
       const detail = (event as CustomEvent<AssignmentWorkspaceChangedDetail>).detail;
@@ -140,7 +162,7 @@ export default function AssignmentPageStatusIsland({
       window.removeEventListener("pageshow", refresh);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [assignmentKey, courseRouteKey, refresh]);
+  }, [assignmentKey, courseRouteKey, deadlineTargetId, refresh]);
 
   useEffect(() => {
     const card = navTarget?.closest(".assignment-nav-card");
@@ -149,23 +171,18 @@ export default function AssignmentPageStatusIsland({
 
   return (
     <>
-      <StatusLine
-        status={pageState.status}
-        effectiveDeadline={pageState.effectiveDeadline}
-        copy={copy}
-        locale={locale}
-        titleLabel={titleLabel}
-      />
+      <StatusLine status={pageState.status} copy={copy} titleLabel={titleLabel} />
       {navTarget &&
+        createPortal(<StatusLine status={pageState.status} copy={copy} inCard />, navTarget)}
+      {deadlineTarget &&
+        pageState.effectiveDeadline !== undefined &&
         createPortal(
-          <StatusLine
-            status={pageState.status}
+          <DeadlineBox
             effectiveDeadline={pageState.effectiveDeadline}
             copy={copy}
             locale={locale}
-            inCard
           />,
-          navTarget,
+          deadlineTarget,
         )}
     </>
   );

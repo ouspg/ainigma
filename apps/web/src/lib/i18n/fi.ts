@@ -237,7 +237,7 @@ export const fi = {
     eyebrow: "Tehtävän työtila",
     completionLabel: "Tehtävän suoritus",
     statusLabel: "Tehtävän tila",
-    deadlineLabel: "Tehtävän määräaika",
+    deadlineShort: "Määräaika",
     deadlineUnset: "Määräaikaa ei ole asetettu",
     labTitle: "Laboratorio ja palautus",
     filesTitle: "Tiedostot ja palautus",
@@ -311,6 +311,8 @@ export const fi = {
     hideTicket: "Piilota yhteyslippu",
     revealTicket: "Näytä yhteyslippu",
     startUnconfirmed: "Käynnistyspyyntöä ei voitu vahvistaa. Tarkistetaan työtilan tila uudelleen.",
+    startRateLimited:
+      "Liian monta käynnistysyritystä tälle tehtävälle lyhyessä ajassa. Odota hetki ennen uutta yritystä.",
     ticketRevealed: "Yhteyslippu näytetään vain tämän sivun istunnon ajan.",
     ticketUnavailable: "Yhteyslippu ei ole saatavilla.",
     ticketCopied: "Yhteyslippu kopioitu. Sitä ei lisätty komentoesimerkkeihin.",
@@ -333,6 +335,7 @@ export const fi = {
       complete: "Hyväksytty",
       empty: "Kirjoita palautuksesi ennen lähettämistä.",
       unavailable: "Palautustasi ei voitu vahvistaa. Voit yrittää turvallisesti uudelleen.",
+      rateLimited: "Liian monta palautusta lyhyessä ajassa. Odota hetki ja yritä uudelleen.",
       changed:
         "Laboratorio tai luodut tiedostot ovat vaihtuneet. Päivitä sivu ennen uutta yritystä.",
       correct: "Hyväksytty.",

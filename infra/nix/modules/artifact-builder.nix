@@ -9,7 +9,16 @@
 let
   cfg = config.ainigma.artifactBuilder;
   sandbox = config.systemd.services.ainigma-sandbox-worker;
-  podmanPath = lib.makeBinPath [
+  # Rootless Podman re-executes every invocation for this user into the
+  # per-user pause-process namespaces, which are created once by whichever unit
+  # calls podman first. In this deployment that is the sandbox worker, so this
+  # unit's own mount namespace (PrivateTmp, ReadWritePaths, BindReadOnlyPaths)
+  # is invisible to podman and its children. Every path podman reads or writes
+  # must exist in the sandbox worker's namespace: the shared state directory
+  # below, its runtime directory, the shared image store, or the read-only Nix
+  # store.
+  podmanTmpDirectory = "/var/lib/ainigma-sandbox-worker/podman-tmp";
+  builderPath = lib.makeBinPath [
     pkgs.podman
     pkgs.crun
     pkgs.coreutils
@@ -17,6 +26,7 @@ let
     pkgs.gnugrep
     pkgs.gnused
     pkgs.clang
+    pkgs.nix
     pkgs.systemd
   ];
 in
@@ -41,10 +51,12 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    nix.settings.extra-platforms = [ "i686-linux" ];
+
     assertions = [
       {
-        assertion = config.ainigma.challengeWorkers.enable
-          && config.ainigma.challengeWorkers.runtime == "podman";
+        assertion =
+          config.ainigma.challengeWorkers.enable && config.ainigma.challengeWorkers.runtime == "podman";
         message = "ainigma.artifactBuilder requires the colocated Podman sandbox worker";
       }
       {
@@ -53,20 +65,30 @@ in
       }
     ];
 
-    sops.secrets = lib.mapAttrs' (name: key: lib.nameValuePair "ainigma-artifact-builder-${name}" {
-      sopsFile = cfg.sopsFile;
-      inherit key;
-      owner = "ainigma-sandbox-worker";
-      group = "ainigma-challenge";
-      mode = "0400";
-    }) {
-      database-url = "DATABASE_URL";
-      supabase-url = "SUPABASE_URL";
-      publishable-key = "SUPABASE_PUBLISHABLE_KEY";
-      storage-token = "AINIGMA_ARTIFACT_STORAGE_TOKEN";
-      flag-salt = "FLAG_SALT";
-      pepper-key-id = "PEPPER_KEY_ID";
-    };
+    systemd.tmpfiles.rules = [
+      "d ${podmanTmpDirectory} 0700 ainigma-sandbox-worker ainigma-challenge -"
+    ];
+
+    sops.secrets =
+      lib.mapAttrs'
+        (
+          name: key:
+          lib.nameValuePair "ainigma-artifact-builder-${name}" {
+            sopsFile = cfg.sopsFile;
+            inherit key;
+            owner = "ainigma-sandbox-worker";
+            group = "ainigma-challenge";
+            mode = "0400";
+          }
+        )
+        {
+          database-url = "DATABASE_URL";
+          supabase-url = "SUPABASE_URL";
+          publishable-key = "SUPABASE_PUBLISHABLE_KEY";
+          storage-token = "AINIGMA_ARTIFACT_STORAGE_TOKEN";
+          flag-salt = "FLAG_SALT";
+          pepper-key-id = "PEPPER_KEY_ID";
+        };
 
     sops.templates."ainigma-artifact-builder.env" = {
       owner = "ainigma-sandbox-worker";
@@ -97,12 +119,18 @@ in
       ];
       wants = [ "network-online.target" ];
       environment = {
-        AINIGMA_PROJECT_ROOT = "/srv/ainigma-source";
+        # The immutable assignment source stays where Nix put it: podman can
+        # read that store path, while a bind mount under /var/lib would exist
+        # only in this unit's namespace and look like an empty directory to it.
+        AINIGMA_PROJECT_ROOT = "${cfg.source}";
+        # Podman's own temporary area. Its default /var/tmp is this unit's
+        # private tmpfs, which podman cannot see.
+        TMPDIR = podmanTmpDirectory;
         WORKDIR = "/var/lib/ainigma-artifact-builder";
         HOME = sandbox.environment.HOME;
         XDG_RUNTIME_DIR = sandbox.environment.XDG_RUNTIME_DIR;
         CONTAINERS_CONF = sandbox.environment.CONTAINERS_CONF;
-        PATH = lib.mkForce "/run/wrappers/bin:${podmanPath}";
+        PATH = lib.mkForce "/run/wrappers/bin:${builderPath}";
         SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
         RUST_LOG = "info";
       };
@@ -113,7 +141,6 @@ in
         Group = "ainigma-challenge";
         StateDirectory = "ainigma-artifact-builder";
         StateDirectoryMode = "0700";
-        BindReadOnlyPaths = [ "${cfg.source}:/srv/ainigma-source" ];
         ReadWritePaths = [
           "/var/lib/ainigma-artifact-builder"
           "/var/lib/ainigma-sandbox-worker"
@@ -130,7 +157,9 @@ in
         ProtectSystem = "strict";
         RestrictRealtime = true;
         ProtectKernelModules = true;
-        ProtectKernelTunables = true;
+        # Podman runs in the sandbox worker's namespace; see the note on
+        # ProtectKernelTunables in challenge-workers.nix.
+        ProtectKernelTunables = false;
         UMask = "0077";
       };
     };

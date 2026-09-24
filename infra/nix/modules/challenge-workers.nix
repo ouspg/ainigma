@@ -120,7 +120,7 @@ in
     };
     publicHost = lib.mkOption {
       type = lib.types.str;
-      default = "challenge.staging.ainigma.ouspg.org";
+      default = "challenge.ainigma.ouspg.org";
       description = "Public challenge host stored in sandbox connection descriptors.";
     };
     ingressListenPort = lib.mkOption {
@@ -143,7 +143,7 @@ in
     };
     ingressFirewallInterfaces = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [];
+      default = [ ];
       description = "Open the ingress listener only on these network interfaces; an empty list uses the host-wide firewall rule.";
     };
     guestPort = lib.mkOption {
@@ -425,21 +425,113 @@ in
         # helpers to install subordinate-ID mappings. Containers still get
         # their own no-new-privileges policy from the selected profile.
         NoNewPrivileges = cfg.runtime != "podman";
-        PrivateTmp = true;
+        # Not PrivateTmp for podman: systemd removes the private tmp trees when
+        # this unit stops, but the rootless Podman session (its pause process)
+        # survives it and keeps their mounts, so container networking then fails
+        # with "Failed to mount empty tmpfs for pivot_root()". The session needs
+        # /tmp and /var/tmp that stay valid, which ReadWritePaths keeps writable
+        # under ProtectSystem=strict.
+        PrivateTmp = cfg.runtime != "podman";
         ProtectHome = true;
         ProtectSystem = "strict";
         ReadWritePaths = [
           "/var/lib/ainigma-sandbox-worker"
           socketDirectory
+        ]
+        ++ lib.optionals (cfg.runtime == "podman") [
+          "/tmp"
+          "/var/tmp"
         ];
         RestrictRealtime = true;
         RestrictSUIDSGID = cfg.runtime != "podman";
         ProtectKernelModules = true;
-        ProtectKernelTunables = true;
+        # Not ProtectKernelTunables: it mounts read-only and masked submounts
+        # inside /proc, and this kernel then refuses the fresh procfs that every
+        # rootless container or build mounts in its own user namespace ("mount
+        # `proc` to `proc`: Operation not permitted"). The worker runs as an
+        # unprivileged user, so /proc/sys is root-only for it anyway.
+        ProtectKernelTunables = cfg.runtime != "podman";
         # VMM/conmon children deliberately survive an ordinary worker restart
         # and are re-adopted from the durable manifest.
         KillMode = "process";
         UMask = "0007";
+      };
+    };
+
+    # The shared rootless store grows without bound otherwise: every assignment
+    # build leaves its multi-stage intermediates behind as dangling images, and
+    # a sandbox that ends without a destroy keeps its per-instance network. The
+    # worker never prunes shared images, and a stopped container is deliberately
+    # retained for restart, so the timer reclaims only dangling images and
+    # worker-labelled networks that no container references. A generation build
+    # in flight is skipped: its temporary images look dangling to Podman.
+    systemd.services.ainigma-podman-prune = lib.mkIf (cfg.runtime == "podman") {
+      description = "Reclaim unused rootless Podman images and networks";
+      environment = {
+        HOME = "/var/lib/ainigma-sandbox-worker";
+        XDG_RUNTIME_DIR = "/run/ainigma-sandbox-worker";
+        CONTAINERS_CONF = podmanContainersConf;
+      };
+      serviceConfig = {
+        Type = "oneshot";
+        User = "ainigma-sandbox-worker";
+        Group = "ainigma-challenge";
+        # The worker's rootless capabilities are kept: tearing down a
+        # per-instance network enters the rootless network namespace, and the
+        # subordinate-ID helpers must stay usable.
+        NoNewPrivileges = false;
+        RestrictSUIDSGID = false;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        ReadWritePaths = [
+          "/var/lib/ainigma-sandbox-worker"
+          "/run/ainigma-sandbox-worker"
+          "/tmp"
+          "/var/tmp"
+        ];
+        UMask = "0007";
+      };
+      script = ''
+        # The artifact builder is a long-lived claim poller, so its active state
+        # alone says nothing about a build. A blocking build always adds a child
+        # process to the unit's cgroup, so the cgroup holds exactly one process
+        # (the poller) while the shared store is idle. Any state that cannot be
+        # established safely skips this prune instead of racing a build. A
+        # build started by hand, outside this unit, is not covered.
+        builder_state=$(${pkgs.systemd}/bin/systemctl is-active ainigma-artifact-builder.service 2>/dev/null || true)
+        case "$builder_state" in
+          # No artifact builder on this host, or it is stopped: nothing races.
+          inactive | unknown) ;;
+          active)
+            builder_procs=$(${pkgs.coreutils}/bin/wc -w < /sys/fs/cgroup/system.slice/ainigma-artifact-builder.service/cgroup.procs 2>/dev/null || true)
+            if [ "$builder_procs" != "1" ]; then
+              echo "an assignment build is in flight (builder cgroup processes: $builder_procs); skipping this prune"
+              exit 0
+            fi
+            ;;
+          *)
+            echo "artifact-builder state is $builder_state; skipping this prune"
+            exit 0
+            ;;
+        esac
+        ${pkgs.podman}/bin/podman --remote=false image prune --force --filter dangling=true
+        # Keep the label in sync with MANAGED_LABEL/MANAGED_VALUE in
+        # crates/ainigma-sandbox-worker/src/sandbox/podman.rs.
+        ${pkgs.podman}/bin/podman --remote=false network prune --force --filter label=io.ainigma.sandbox.managed=v1
+      '';
+    };
+
+    systemd.timers.ainigma-podman-prune = lib.mkIf (cfg.runtime == "podman") {
+      description = "Reclaim unused rootless Podman images and networks";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        # Every two days, in the same low-traffic window as the host's GC,
+        # optimise and upgrade timers, so the reclaim window stays bounded
+        # without competing with them. Day 31 is followed by day 1 in the next
+        # month, which shortens one interval per 31-day month.
+        OnCalendar = "*-*-01/2 05:30";
+        Persistent = true;
+        RandomizedDelaySec = "30min";
       };
     };
 
@@ -487,9 +579,13 @@ in
       };
     };
 
-    networking.firewall.allowedTCPPorts = lib.optional (cfg.admissionEnabled && cfg.ingressOpenFirewall && cfg.ingressFirewallInterfaces == []) cfg.ingressListenPort;
-    networking.firewall.interfaces = lib.genAttrs (lib.optionals cfg.ingressOpenFirewall cfg.ingressFirewallInterfaces) (_: {
-      allowedTCPPorts = lib.optional cfg.admissionEnabled cfg.ingressListenPort;
-    });
+    networking.firewall.allowedTCPPorts = lib.optional (
+      cfg.admissionEnabled && cfg.ingressOpenFirewall && cfg.ingressFirewallInterfaces == [ ]
+    ) cfg.ingressListenPort;
+    networking.firewall.interfaces =
+      lib.genAttrs (lib.optionals cfg.ingressOpenFirewall cfg.ingressFirewallInterfaces)
+        (_: {
+          allowedTCPPorts = lib.optional cfg.admissionEnabled cfg.ingressListenPort;
+        });
   };
 }

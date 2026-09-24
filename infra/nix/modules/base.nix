@@ -1,4 +1,8 @@
-{ config, ... }:
+{
+  config,
+  pkgs,
+  ...
+}:
 {
   nix = {
     settings.experimental-features = [
@@ -27,13 +31,13 @@
   };
 
   boot.tmp.cleanOnBoot = true;
+  boot.kernelPackages = pkgs.linuxPackages_latest;
 
   users.users."cloud-user" = {
     isNormalUser = true;
     extraGroups = [ "wheel" ];
   };
   security.sudo.wheelNeedsPassword = false;
-
 
   services.openssh = {
     enable = true;

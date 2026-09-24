@@ -397,6 +397,11 @@ migrations are not run automatically by `supabase.service`: apply the repository
 a trusted administration machine over a protected PostgreSQL connection, for example with
 `vp exec supabase db push --db-url ... --include-roles`. Do not expose the database ports publicly.
 
+`--include-roles` cannot narrow Vault: its objects and grants belong to `supabase_admin`, and
+PostgreSQL only lets the grantor or the object owner remove a grant. Apply
+`supabase/vault_access.sql` as that owner after the push; it fails closed when the narrowing did
+not take effect. See [`supabase/README.md` § Vault access](../../supabase/README.md#vault-access).
+
 Automatic host deployment reads the root `flake.nix` from the repository's default GitHub branch. Merge this configuration there before relying on `nixos-upgrade.service`.
 
 ## Configuring `ainigma-front`

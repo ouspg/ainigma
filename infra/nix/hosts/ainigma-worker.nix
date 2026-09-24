@@ -28,6 +28,9 @@ in
   ainigma.challengeWorkers = {
     enable = true;
     admissionEnabled = deploymentEnvironment == "production";
+    # Assignment images serve on 1337 (`socat
+    # TCP-LISTEN:1337` in
+    guestPort = 1337;
     ingressSopsFile =
       if deploymentEnvironment == "staging" then
         ../secrets/workers/staging/worker/ainigma_ingress_staging_host01.yaml
@@ -68,31 +71,6 @@ in
       {
         startGid = 100000;
         count = 65536;
-      }
-    ];
-  };
-
-  # Keep the module's 200000 range. The added 500000 range covers twenty
-  # 65536-ID Podman user namespaces.
-  users.users.ainigma-sandbox-worker = lib.mkIf (deploymentEnvironment == "production") {
-    subUidRanges = lib.mkForce [
-      {
-        startUid = 200000;
-        count = 131072;
-      }
-      {
-        startUid = 500000;
-        count = 1310720;
-      }
-    ];
-    subGidRanges = lib.mkForce [
-      {
-        startGid = 200000;
-        count = 131072;
-      }
-      {
-        startGid = 500000;
-        count = 1310720;
       }
     ];
   };

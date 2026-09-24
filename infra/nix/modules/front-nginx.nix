@@ -2,7 +2,8 @@
   config,
   lib,
   ...
-}: let
+}:
+let
   cfg = config.ainigma.front;
   local = cfg.mode == "local";
   tls = cfg.mode == "production";
@@ -14,7 +15,7 @@
         type = hostType;
         description = "DNS name or IPv4 address of a challenge ingress.";
       };
-      port = lib.mkOption {type = lib.types.port;};
+      port = lib.mkOption { type = lib.types.port; };
       backup = lib.mkOption {
         type = lib.types.bool;
         default = false;
@@ -47,7 +48,8 @@
     proxy_set_header X-Forwarded-Host $http_host;
     proxy_set_header X-Forwarded-Server $hostname;
   '';
-in {
+in
+{
   options.ainigma.front = {
     enable = lib.mkEnableOption "the Ainigma front edge";
     mode = lib.mkOption {
@@ -76,7 +78,7 @@ in {
       default = 8000;
       description = "Plain HTTP API port used only by the local topology.";
     };
-    supabaseHost = lib.mkOption {type = lib.types.str;};
+    supabaseHost = lib.mkOption { type = lib.types.str; };
     supabasePort = lib.mkOption {
       type = lib.types.port;
       default = 8000;
@@ -98,7 +100,7 @@ in {
     challengeIngressEnabled = lib.mkEnableOption "the public challenge TCP ingress";
     challengeIngressUpstreams = lib.mkOption {
       type = lib.types.listOf ingressUpstreamType;
-      default = [];
+      default = [ ];
     };
     challengePort = lib.mkOption {
       type = lib.types.port;
@@ -113,14 +115,18 @@ in {
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = !cfg.challengeIngressEnabled || cfg.challengeIngressUpstreams != [];
+        assertion = !cfg.challengeIngressEnabled || cfg.challengeIngressUpstreams != [ ];
         message = "ainigma.front.challengeIngressUpstreams must not be empty when ingress is enabled";
       }
     ];
 
     services.nginx = {
       enable = true;
-      enableReload = true;
+      # Restart on a configuration change instead of reloading. A reload keeps
+      # the running configuration when nginx rejects the new one (for example
+      # after a limit_req_zone key change), which silently leaves the edge
+      # without new listeners such as the challenge ingress.
+      enableReload = false;
       # Compose-only upstream names exist only on its runtime network. The
       # container healthcheck validates that topology after DNS is available.
       validateConfigFile = tls;
@@ -170,8 +176,7 @@ in {
         upstream ainigma_worker_ingress {
           ${lib.concatMapStrings (upstream: ''
             server ${upstream.host}:${toString upstream.port}${lib.optionalString upstream.backup " backup"};
-          '')
-          cfg.challengeIngressUpstreams}
+          '') cfg.challengeIngressUpstreams}
         }
 
         server {
@@ -291,19 +296,21 @@ in {
       ConditionPathExists = cfg.basicAuthFile;
     };
 
-    networking.firewall.allowedTCPPorts =
-      [22]
-      ++ (
-        if tls
-        then [
+    networking.firewall.allowedTCPPorts = [
+      22
+    ]
+    ++ (
+      if tls then
+        [
           80
           443
         ]
-        else [
+      else
+        [
           cfg.sitePort
           cfg.apiPort
         ]
-      )
-      ++ lib.optional cfg.challengeIngressEnabled cfg.challengePort;
+    )
+    ++ lib.optional cfg.challengeIngressEnabled cfg.challengePort;
   };
 }

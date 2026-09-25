@@ -7,6 +7,7 @@ import { ArrowLeft, ArrowRight, CalendarClock, Clock3, Star } from "lucide-react
 import AssignmentFiles from "./AssignmentFiles.astro";
 import AssignmentWorkspace from "../content/AssignmentWorkspace.astro";
 import AssignmentPageStatusIsland from "../islands/AssignmentPageStatusIsland";
+import type { AssignmentPageDeadline } from "../../lib/learning/assignment-page-deadline";
 import type { OutlineSection } from "../../lib/learning/catalog";
 import type { CourseFile } from "../../lib/learning/course-files";
 import type { AssignmentWorkspaceDefinition } from "../../lib/learning/course-frontmatter";
@@ -116,6 +117,27 @@ const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
             </Text>
           </HStack>
         ))}
+        {deadline && (
+          <HStack className="assignment-stat" gap={1} padding={1} hAlign="center" vAlign="center">
+            <CalendarClock className="assignment-stat-icon" size={14} aria-hidden="true" />
+            {deadline.effectiveDeadline === null ? (
+              <Text type="supporting" weight="semibold">
+                {workspaceCopy.deadlineUnset}
+              </Text>
+            ) : (
+              <>
+                <Text type="supporting" color="secondary">
+                  {workspaceCopy.deadlineShort}
+                </Text>
+                <Text type="supporting" weight="semibold">
+                  <time datetime={deadline.effectiveDeadline}>
+                    {formatAssignmentDeadline(deadline.effectiveDeadline, locale)}
+                  </time>
+                </Text>
+              </>
+            )}
+          </HStack>
+        )}
       </HStack>
     )}
     {workspaces.length > 1 && isMember && (

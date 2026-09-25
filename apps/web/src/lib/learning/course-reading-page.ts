@@ -6,10 +6,8 @@ import {
   type AppPath,
   type CoursePageName,
 } from "../routes";
-import {
-  loadCourseContentPageData,
-  type CourseContentPageData,
-} from "./course-content";
+import { assignmentPageDeadline, type AssignmentPageDeadline } from "./assignment-page-deadline";
+import { loadCourseContentPageData, type CourseContentPageData } from "./course-content";
 import type { CourseFile } from "./course-files";
 import type { AssignmentWorkspaceDefinition } from "./course-frontmatter";
 import type { CourseEntryKind } from "./course-manifest";
@@ -199,13 +197,21 @@ async function loadAssignmentContent(
     assignmentIndex > 0 ? week.assignments[assignmentIndex - 1] : undefined;
   const nextAssignment = assignmentIndex >= 0 ? week.assignments[assignmentIndex + 1] : undefined;
   const locale = getLocale(currentLocale);
+  const workspaces = content.entry.data.workspaces;
+  // The deadline of the page lives in the learner's own workspace projection, so a
+  // route without accepted membership resolves nothing to show.
+  const deadline =
+    workspaces && "learning" in context
+      ? assignmentPageDeadline(context.learning, context.offering, workspaces)
+      : undefined;
   return {
     Content: content.Content,
     ...courseReadingPageProps(content, locale, {
       currentPath: week.assignments[assignmentIndex]?.href ?? week.href,
       eyebrow: activityEyebrow(course, week, assignmentIndex, locale),
       meta: assignmentMeta(content.entry.data.estimatedMinutes, content.entry.data.points, locale),
-      ...(content.entry.data.workspaces ? { workspaces: content.entry.data.workspaces } : {}),
+      ...(workspaces ? { workspaces } : {}),
+      ...(deadline ? { deadline } : {}),
       previous: previousAssignment
         ? { href: previousAssignment.href, label: previousAssignment.title }
         : { href: week.href, label: weekOverviewLabel(week, locale) },

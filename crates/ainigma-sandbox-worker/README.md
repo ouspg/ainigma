@@ -193,7 +193,11 @@ the distinct-UID contract must be verified on Linux.
 `1024`). Challenge claim, renewal, and closure RPCs use a separate bounded
 SQLx pool so ordinary provisioning cannot starve their 30-second authorization
 leases. Cleanup first cancels and drains pinned relay sessions before the sandbox's
-loopback port can be released or reused.
+loopback port can be released or reused; a stop deferred behind that drain
+resumes once the last relay of the instance has dropped (a resume that cannot
+proceed is retried on a bounded interval), with the ordinary stop event or
+durable redelivery owning the rest, and a local sandbox that is already gone
+reports its terminal event without issuing a stop.
 
 Normal SIGINT/SIGTERM preserves detached sandboxes and bindings for a replacement
 worker to recover. Losing the database process-generation fence stops local

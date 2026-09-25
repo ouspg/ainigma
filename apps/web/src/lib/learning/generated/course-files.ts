@@ -162,32 +162,6 @@ export const COURSE_ASSIGNMENT_FILES: Readonly<Record<string, readonly CourseFil
       "sizeBytes": 3592160
     },
     {
-      "id": "task-5-sandbox-script",
-      "name": "sandbox.py",
-      "url": "/course-assets/software-hardware-security/week-04/misc/sandbox.py",
-      "sourcePath": "software-hardware-security/week-04/assets/misc/sandbox.py",
-      "language": "python",
-      "sizeBytes": 2936,
-      "previewUrl": "/course-file-previews/software-hardware-security/week-04/misc/sandbox.py"
-    },
-    {
-      "id": "task-5-see-notes",
-      "name": "SEE setup notes",
-      "url": "/course-assets/software-hardware-security/week-04/see/README.md",
-      "sourcePath": "software-hardware-security/week-04/assets/see/README.md",
-      "language": "text",
-      "sizeBytes": 3921,
-      "previewUrl": "/course-file-previews/software-hardware-security/week-04/see/README.md"
-    },
-    {
-      "id": "task-5-disk-log",
-      "name": "example disk changes",
-      "url": "/course-assets/software-hardware-security/week-04/see/disklogs/WannaCry_example_diskchanges.json",
-      "sourcePath": "software-hardware-security/week-04/assets/see/disklogs/WannaCry_example_diskchanges.json",
-      "language": "Binary",
-      "sizeBytes": 949237
-    },
-    {
       "id": "task-5-warning-image",
       "name": "WannaCry warning screenshot",
       "url": "/course-assets/software-hardware-security/week-04/img/oops.png",

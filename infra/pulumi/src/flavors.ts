@@ -25,9 +25,7 @@ function isFlavor(value: string): value is Flavor {
 
 export function configuredFlavor(value: string): Flavor {
   if (!isFlavor(value))
-    throw new Error(
-      `Cannot verify the CSC quota for flavor ${value}; add its capacity first`,
-    );
+    throw new Error(`Cannot verify the CSC quota for flavor ${value}; add its capacity first`);
   return value;
 }
 

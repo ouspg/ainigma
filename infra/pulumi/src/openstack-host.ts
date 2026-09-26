@@ -22,8 +22,7 @@ export function createHostPort(args: HostPortArgs) {
   });
   const privateIpv4 = port.allFixedIps.apply((addresses) => {
     const address = addresses.find(isIPv4);
-    if (address === undefined)
-      throw new Error(`Port ${args.name} has no IPv4 address`);
+    if (address === undefined) throw new Error(`Port ${args.name} has no IPv4 address`);
     return address;
   });
   return { port, privateIpv4 };

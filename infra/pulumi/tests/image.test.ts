@@ -4,11 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import * as pulumi from "@pulumi/pulumi";
-import {
-  createNixosImage,
-  hashImage,
-  validateImageDigests,
-} from "../src/image.ts";
+import { createNixosImage, hashImage, validateImageDigests } from "../src/image.ts";
 
 void pulumi.runtime.setMocks({
   newResource: ({ id, inputs, name }) => ({

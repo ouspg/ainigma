@@ -16,17 +16,10 @@ import {
 import { createNixosImage, validateImageDigests } from "./image.ts";
 import { createDeploymentInventory, deploymentStack } from "./deployment.ts";
 
-import {
-  configuredFlavor,
-  validateVmBudget,
-  type HostFlavors,
-} from "./flavors.ts";
+import { configuredFlavor, validateVmBudget, type HostFlavors } from "./flavors.ts";
 import { createFrontBasicAuth } from "./front-secrets.ts";
 import { createHostInstance, createHostPort } from "./openstack-host.ts";
-import {
-  infrastructureDirectory,
-  resolveBaseImagePath,
-} from "./project-paths.ts";
+import { infrastructureDirectory, resolveBaseImagePath } from "./project-paths.ts";
 
 const scope = openstack.identity.getAuthScopeOutput({
   name: "current",
@@ -53,10 +46,7 @@ const {
   glanceChecksum,
 } = createNixosImage(
   imagePath,
-  validateImageDigests(
-    config.require("baseImageSha256"),
-    config.require("baseImageMd5"),
-  ),
+  validateImageDigests(config.require("baseImageSha256"), config.require("baseImageMd5")),
 );
 
 const keyPairName = config.require("sshKeyPairName");
@@ -93,9 +83,7 @@ openstack.networking.getNetworkOutput({
 const keyPair = openstack.compute.getKeypairOutput({ name: keyPairName });
 const verifiedKeyPairName = keyPair.publicKey.apply((publicKey) => {
   if (sshKeyMaterial(publicKey) !== sshKeyMaterial(expectedSshPublicKey)) {
-    throw new Error(
-      `OpenStack key pair ${keyPairName} does not match the expected public key`,
-    );
+    throw new Error(`OpenStack key pair ${keyPairName} does not match the expected public key`);
   }
   return keyPairName;
 });
@@ -174,11 +162,10 @@ const dataServerInstance = createHostInstance({
   tags: ["ainigma", "data", "supabase"],
 });
 
-const { attachment: dataVolumeAttachment, volume: dataVolume } =
-  createDataVolume({
-    instanceId: dataServerInstance.id,
-    sizeGb: dataVolumeSizeGb,
-  });
+const { attachment: dataVolumeAttachment, volume: dataVolume } = createDataVolume({
+  instanceId: dataServerInstance.id,
+  sizeGb: dataVolumeSizeGb,
+});
 
 // Keep the existing Pulumi resource identity so the allocated address is
 // reassociated with the front port instead of being released and reallocated.
@@ -198,12 +185,7 @@ const inventory = createDeploymentInventory(
     workerPrivateIpv4,
   },
   {
-    dependsOn: [
-      frontServer,
-      workerServer,
-      dataServerInstance,
-      dataVolumeAttachment,
-    ],
+    dependsOn: [frontServer, workerServer, dataServerInstance, dataVolumeAttachment],
   },
 );
 export const deploymentInventoryPath = inventory.id.apply(

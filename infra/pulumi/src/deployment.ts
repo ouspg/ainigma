@@ -13,9 +13,7 @@ export function deploymentStack(stack: string): DeploymentStack {
     case "production":
       return stack;
     default:
-      throw new Error(
-        `Unsupported deployment stack '${stack}'; use staging or production`,
-      );
+      throw new Error(`Unsupported deployment stack '${stack}'; use staging or production`);
   }
 }
 
@@ -33,13 +31,11 @@ export type DeploymentInventoryInputs = {
 export function serializeInventory(inventory: DeploymentInventory): string {
   // Select fields explicitly: structural typing permits extra properties on
   // callers' objects, but unrelated outputs must never reach the Nix store.
-  const { stack, frontPublicIpv4, dataPrivateIpv4, workerPrivateIpv4 } =
-    inventory;
+  const { stack, frontPublicIpv4, dataPrivateIpv4, workerPrivateIpv4 } = inventory;
   const schemaVersion = 1;
   const environment = deploymentStack(stack);
   for (const address of [frontPublicIpv4, dataPrivateIpv4, workerPrivateIpv4]) {
-    if (!isIPv4(address))
-      throw new Error("Provider returned an invalid deployment IPv4 address");
+    if (!isIPv4(address)) throw new Error("Provider returned an invalid deployment IPv4 address");
   }
   return `${JSON.stringify({ schemaVersion, environment, stack, frontPublicIpv4, dataPrivateIpv4, workerPrivateIpv4 }, null, 2)}\n`;
 }
@@ -50,9 +46,7 @@ export function createDeploymentInventory(
   options: pulumi.CustomResourceOptions = {},
 ) {
   const resolvedInventory = pulumi.output(inventory);
-  const filename = resolvedInventory.apply(({ stack }) =>
-    join(directory, `${stack}.json`),
-  );
+  const filename = resolvedInventory.apply(({ stack }) => join(directory, `${stack}.json`));
   return new local.Command(
     "deployment-inventory",
     {

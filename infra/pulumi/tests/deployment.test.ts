@@ -1,12 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  chmodSync,
-  existsSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-} from "node:fs";
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
@@ -30,10 +23,7 @@ void test("reviewed stacks derive environment and version; serialization exclude
   for (const stack of ["staging", "production"] as const) {
     assert.equal(deploymentStack(stack), stack);
   }
-  assert.throws(
-    () => deploymentStack("prodution"),
-    /Unsupported deployment stack/,
-  );
+  assert.throws(() => deploymentStack("prodution"), /Unsupported deployment stack/);
   const extendedInventory = {
     ...inventory,
     password: "not-for-nix",
@@ -45,11 +35,7 @@ void test("reviewed stacks derive environment and version; serialization exclude
     schemaVersion: 1,
     environment: "staging",
   });
-  for (const key of [
-    "frontPublicIpv4",
-    "dataPrivateIpv4",
-    "workerPrivateIpv4",
-  ] as const)
+  for (const key of ["frontPublicIpv4", "dataPrivateIpv4", "workerPrivateIpv4"] as const)
     assert.throws(
       () => serializeInventory({ ...inventory, [key]: "invalid" }),
       /invalid deployment IPv4/,
@@ -66,10 +52,7 @@ void test("flavors are validated before calculating the host budget", () => {
     supabase: "standard.large",
   } as const;
   assert.equal(validateVmBudget(flavors).cores, 8);
-  assert.throws(
-    () => validateVmBudget({ ...flavors, worker: "standard.large" }),
-    /quota/,
-  );
+  assert.throws(() => validateVmBudget({ ...flavors, worker: "standard.large" }), /quota/);
 });
 
 void test("writer replaces, preserves unchanged files and repairs missing files", (t) => {
@@ -115,12 +98,9 @@ void test(
     const stack = await workspace.createStack("staging", async () => ({
       inventory: createDeploymentInventory(deployments, current).id,
     }));
-    const productionStack = await workspace.createStack(
-      "production",
-      async () => ({
-        inventory: createDeploymentInventory(deployments, production).id,
-      }),
-    );
+    const productionStack = await workspace.createStack("production", async () => ({
+      inventory: createDeploymentInventory(deployments, production).id,
+    }));
     await stack.preview();
     await productionStack.preview();
     assert.ok(
@@ -132,11 +112,7 @@ void test(
     assert.equal(readFileSync(filename, "utf8"), serializeInventory(current));
     const inode = statSync(filename).ino;
     await stack.up();
-    assert.equal(
-      statSync(filename).ino,
-      inode,
-      "unchanged inventory must not be rewritten",
-    );
+    assert.equal(statSync(filename).ino, inode, "unchanged inventory must not be rewritten");
     current = { ...inventory, workerPrivateIpv4: "10.0.0.5" };
     await stack.preview();
     assert.equal(statSync(filename).ino, inode);
@@ -145,10 +121,7 @@ void test(
     rmSync(filename);
     await stack.up();
     assert.equal(readFileSync(filename, "utf8"), serializeInventory(current));
-    assert.equal(
-      readFileSync(productionFilename, "utf8"),
-      serializeInventory(production),
-    );
+    assert.equal(readFileSync(productionFilename, "utf8"), serializeInventory(production));
     await stack.destroy();
     await productionStack.destroy();
     assert.ok(

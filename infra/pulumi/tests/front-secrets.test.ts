@@ -10,31 +10,21 @@ import {
 } from "../src/front-secrets.ts";
 import { createSopsTestKey, testWorkspace } from "./workspace.ts";
 
-const htpasswd =
-  "tester:$2y$05$wJYp/zxOPUpuG4RWvSph.eMT/VQVnVG81GaZMWgVk9EGRBnbqYqzO";
+const htpasswd = "tester:$2y$05$wJYp/zxOPUpuG4RWvSph.eMT/VQVnVG81GaZMWgVk9EGRBnbqYqzO";
 
 void test("front Basic Auth outputs reject unsafe values", () => {
-  assert.deepEqual(
-    validateFrontBasicAuthSecret({ environment: "staging", htpasswd }),
-    {
-      environment: "staging",
-      htpasswd,
-    },
-  );
+  assert.deepEqual(validateFrontBasicAuthSecret({ environment: "staging", htpasswd }), {
+    environment: "staging",
+    htpasswd,
+  });
   for (const value of [
     null,
     { environment: "dev", htpasswd },
     { environment: "staging", htpasswd: "tester:plaintext" },
   ])
     assert.throws(() => validateFrontBasicAuthSecret(value), /frontBasicAuth/);
-  assert.throws(
-    () => createFrontBasicAuth("staging", "bad user", 1),
-    /username/,
-  );
-  assert.throws(
-    () => createFrontBasicAuth("staging", "tester", 0),
-    /passwordVersion/,
-  );
+  assert.throws(() => createFrontBasicAuth("staging", "bad user", 1), /username/);
+  assert.throws(() => createFrontBasicAuth("staging", "tester", 0), /passwordVersion/);
 });
 
 void test(
@@ -92,23 +82,16 @@ void test(
       else process.env["SOPS_AGE_KEY_FILE"] = previousKey;
     });
 
-    const path = syncFrontBasicAuthSecret(
-      { environment: "staging", htpasswd },
-      directory,
-    );
+    const path = syncFrontBasicAuthSecret({ environment: "staging", htpasswd }, directory);
     const encrypted = readFileSync(path, "utf8");
     assert.ok(encrypted.includes("ENC[AES256_GCM"));
     assert.ok(!encrypted.includes(htpasswd));
     syncFrontBasicAuthSecret({ environment: "staging", htpasswd }, directory);
     assert.equal(readFileSync(path, "utf8"), encrypted);
     assert.equal(
-      execFileSync(
-        "sops",
-        ["decrypt", "--extract", '["BASIC_AUTH_HTPASSWD"]', path],
-        {
-          encoding: "utf8",
-        },
-      ).trim(),
+      execFileSync("sops", ["decrypt", "--extract", '["BASIC_AUTH_HTPASSWD"]', path], {
+        encoding: "utf8",
+      }).trim(),
       htpasswd,
     );
   },

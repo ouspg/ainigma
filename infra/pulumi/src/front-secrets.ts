@@ -59,13 +59,10 @@ export function createFrontBasicAuth(
   };
 }
 
-export function validateFrontBasicAuthSecret(
-  value: unknown,
-): FrontBasicAuthSecret {
+export function validateFrontBasicAuthSecret(value: unknown): FrontBasicAuthSecret {
   if (!isRecord(value)) throw new Error("Missing frontBasicAuthSecret output");
   if (
-    (value["environment"] !== "staging" &&
-      value["environment"] !== "production") ||
+    (value["environment"] !== "staging" && value["environment"] !== "production") ||
     typeof value["htpasswd"] !== "string" ||
     !isBcryptHtpasswd(value["htpasswd"])
   )
@@ -78,17 +75,7 @@ export function validateFrontBasicAuthSecret(
 
 export function syncFrontBasicAuthSecret(value: unknown, root: string) {
   const secret = validateFrontBasicAuthSecret(value);
-  const path = join(
-    root,
-    "infra/nix/secrets/front",
-    `${secret.environment}.yaml`,
-  );
-  setEncryptedValue(
-    root,
-    path,
-    "BASIC_AUTH_HTPASSWD",
-    secret.htpasswd,
-    secret.environment,
-  );
+  const path = join(root, "infra/nix/secrets/front", `${secret.environment}.yaml`);
+  setEncryptedValue(root, path, "BASIC_AUTH_HTPASSWD", secret.htpasswd, secret.environment);
   return path;
 }

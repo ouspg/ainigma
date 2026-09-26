@@ -4,10 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import {
-  LocalWorkspace,
-  type PulumiFn,
-} from "@pulumi/pulumi/automation/index.js";
+import { LocalWorkspace, type PulumiFn } from "@pulumi/pulumi/automation/index.js";
 
 // Only isolated local backends and never the operator's selected stack.
 export function testWorkspace(t: TestContext) {
@@ -35,11 +32,7 @@ export function testWorkspace(t: TestContext) {
       encoding: "utf8",
       stdio: "pipe",
     });
-  const createStack = async (
-    stackName: string,
-    program: PulumiFn,
-    beforeDestroy = () => {},
-  ) => {
+  const createStack = async (stackName: string, program: PulumiFn, beforeDestroy = () => {}) => {
     const stack = await LocalWorkspace.createStack(
       { stackName, projectName: "ainigma-test", program },
       { workDir: directory, envVars },
@@ -57,9 +50,7 @@ export function testWorkspace(t: TestContext) {
 export function createSopsTestKey(directory: string) {
   const key = join(directory, "age-key.txt");
   execFileSync("age-keygen", ["-o", key], { stdio: "pipe" });
-  const recipient = readFileSync(key, "utf8").match(
-    /# public key: (age\S+)/,
-  )?.[1];
+  const recipient = readFileSync(key, "utf8").match(/# public key: (age\S+)/)?.[1];
   if (!recipient) throw new Error("age-keygen did not emit a public key");
   return { key, recipient };
 }

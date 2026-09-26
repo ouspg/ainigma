@@ -1,12 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { DeploymentEnvironment } from "./deployment.ts";
 
@@ -15,12 +9,7 @@ function sopsConfigPath(root: string, environment: DeploymentEnvironment) {
   return join(root, "infra", configName);
 }
 
-function runSops(
-  root: string,
-  environment: DeploymentEnvironment,
-  args: string[],
-  stdin: string,
-) {
+function runSops(root: string, environment: DeploymentEnvironment, args: string[], stdin: string) {
   try {
     return execFileSync("sops", args, {
       cwd: root,
@@ -45,13 +34,7 @@ export function setEncryptedValue(
     runSops(
       root,
       environment,
-      [
-        "set",
-        "--idempotent",
-        "--value-stdin",
-        path,
-        `[${JSON.stringify(key)}]`,
-      ],
+      ["set", "--idempotent", "--value-stdin", path, `[${JSON.stringify(key)}]`],
       JSON.stringify(value),
     );
     return;

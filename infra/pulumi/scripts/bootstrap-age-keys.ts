@@ -53,12 +53,7 @@ function sshAlias(deployment: Deployment, host: Host): string {
   return host.replace("ainigma-", `ainigma-${environment}-`);
 }
 
-function hostKeys(
-  host: Host,
-  alias: string,
-  directory: string,
-  temporary: string,
-): Recipient {
+function hostKeys(host: Host, alias: string, directory: string, temporary: string): Recipient {
   const response = run("ssh", [
     "-o",
     "IgnoreUnknown=UseKeychain",
@@ -200,9 +195,7 @@ function main(): void {
       recovery,
     ).replaceAll("ainigma-test-worker", workerName);
     const nixUpdated = nixOriginal.replaceAll("ainigma-test-worker", workerName);
-    process.stdout.write(
-      `Review: recipients ${data} and ${recovery}; paths use ${workerName}.\n`,
-    );
+    process.stdout.write(`Review: recipients ${data} and ${recovery}; paths use ${workerName}.\n`);
     if (values["apply-paths"]) {
       saveWithBackup(sopsPath, sopsUpdated);
       saveWithBackup(nixPath, nixUpdated);

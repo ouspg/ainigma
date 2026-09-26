@@ -9,14 +9,10 @@ export interface ImageDigests {
   readonly sha256: string;
 }
 
-export function validateImageDigests(
-  sha256: string,
-  md5: string,
-): ImageDigests {
+export function validateImageDigests(sha256: string, md5: string): ImageDigests {
   if (!isSha256Digest(sha256))
     throw new Error("baseImageSha256 must be a lowercase SHA-256 digest");
-  if (!isMd5Digest(md5))
-    throw new Error("baseImageMd5 must be a lowercase MD5 digest");
+  if (!isMd5Digest(md5)) throw new Error("baseImageMd5 must be a lowercase MD5 digest");
   return { md5, sha256 };
 }
 

@@ -13,9 +13,7 @@ export function resolveChallengeIngressGates(
 ): ChallengeIngressGates {
   const resolvedWorkerEnabled = workerEnabled ?? publicEnabled;
   if (publicEnabled && !resolvedWorkerEnabled) {
-    throw new Error(
-      "challengeIngressEnabled requires challengeWorkerIngressEnabled",
-    );
+    throw new Error("challengeIngressEnabled requires challengeWorkerIngressEnabled");
   }
 
   return { publicEnabled, workerEnabled: resolvedWorkerEnabled };

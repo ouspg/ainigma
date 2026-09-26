@@ -404,7 +404,7 @@ export const en = {
     onThisPage: "On this page",
     material: "Learning material",
     navigation: "Previous and next learning material",
-    files: "Generic assignment files",
+    files: "Shared files",
     closeFile: "Close",
     copyFile: "Copy code",
     copiedFile: "Copied",

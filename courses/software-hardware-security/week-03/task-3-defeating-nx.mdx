@@ -23,6 +23,7 @@ files:
 ---
 
 import AssignmentWorkspace from "@course-components/AssignmentWorkspace.astro";
+import Callout from "@course-components/Callout.astro";
 
 This task has two parts, return-to-libc and ROP. For each part, work through a local example first, and finally complete the task against the remote target in the workspace for that part. The remote exercise has two separate targets, so start and submit each part in its own workspace.
 
@@ -83,13 +84,20 @@ objdump -d -M intel --disassemble=stackoverflow ./overflow
 ```
 
 On connection, the target prints `[*] system @ <address>`. This is the resolved address of `system()` in the target's glibc, so use it when you build your payload.
+
+<Callout status="info" title="Use the target's own libc">
+  Your local example uses your own system's `libc`, but the remote target runs a pinned 32-bit
+  `glibc`. ret2libc depends on that exact library, so the offset of the `/bin/sh` string (and of any
+  other argument you pass) has to come from the target's `libc.so.6`. The [Remote
+  targets](../readings/remote-targets/) reading explains how to build the same container locally and
+  how to extract its binary and `libc.so.6`; the `Dockerfile`, `flake.nix`, `flake.lock` and
+  `overflow.c` the container is built from are attached to that reading.
+</Callout>
+
 The part A flag is readable by the `player` user, so a shell from `system("/bin/sh")` is enough to reach it.
 Use that shell to list the directory and print the per-instance flag file, then submit the flag in the workspace.
 
-<AssignmentWorkspace
-  assignmentKey="shellcoding-lab3-task-3a"
-  answerKind="flag"
-/>
+<AssignmentWorkspace assignmentKey="shellcoding-lab3-task-3a" answerKind="flag" />
 
 ### B) Return-oriented programming (aka ROP)
 
@@ -157,16 +165,22 @@ objdump -d -M intel --disassemble=stackoverflow ./overflow
 
 On connection, the target prints `[*] system @ <address>`. This is the resolved address of `system()` in the target's glibc, so you can use it to derive the addresses of the functions and gadgets you need.
 
+<Callout status="info" title="Use the target's own libc">
+  Every function and gadget in your chain has to come from the target's pinned 32-bit `glibc`,
+  because both the offsets and the available code change between glibc builds. Take that `libc.so.6`
+  from the container described in [Remote targets](../readings/remote-targets/), and test your chain
+  locally before you point it at the workspace target. Subtracting the `system` offset in that file
+  from the leaked address gives the library base, and every function and gadget address is that base
+  plus its offset.
+</Callout>
+
 This part is the setuid variant.
 The flag is `0400 root` and the binary is setuid root, so only the process itself can read it.
 The target also prints `[*] flag @ <address> (<path>)`, the address and full path of the flag file.
 A shell will not help here, because the process gives up its root privileges when it starts one.
 Build a ROP chain that makes the process read and print the flag file itself, then submit the flag in the workspace.
 
-<AssignmentWorkspace
-  assignmentKey="shellcoding-lab3-task-3b"
-  answerKind="flag"
-/>
+<AssignmentWorkspace assignmentKey="shellcoding-lab3-task-3b" answerKind="flag" />
 
 [^16]: [NX bit](https://en.wikipedia.org/wiki/NX_bit)
 

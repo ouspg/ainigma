@@ -66,8 +66,7 @@ We want to understand the very basics of what happens to the stack and to the ma
 Try the local example if you are new to stack overflows; otherwise, move on to the generated target below.
 
 <Callout status="info" title="Note">
-  You will need Python and the `pwntools` [^14] dependency for the automated
-  parts of this task.
+  You will need Python and the `pwntools` [^14] dependency for the automated parts of this task.
 </Callout>
 
 ## Using a program with improper input validation and analyzing the overflow.
@@ -193,9 +192,6 @@ Find where the function places its buffer relative to `ebp`; the saved return ad
 
 On connection, the target prints `[*] base @ <address>`. This is the executable's load base; use it with offsets from the downloaded binary when reasoning about code addresses. The Task 1 binary is non-PIE, so symbol addresses reported by tools such as `nm -n ./overflow` are already absolute and can be checked against the leak. Unlike the local command-line example, this target reads your payload from standard input over the connection. Adapt your exploit to reach `secret` function, print the flag, and submit it in the workspace. The local exercises do not require a separate submission.
 
-<AssignmentWorkspace
-  assignmentKey="shellcoding-lab3-task-1"
-  answerKind="flag"
-/>
+<AssignmentWorkspace assignmentKey="shellcoding-lab3-task-1" answerKind="flag" />
 
 [^14]: [pwntools - CTF toolkit](https://github.com/Gallopsled/pwntools)

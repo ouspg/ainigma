@@ -2,6 +2,43 @@
 import type { CourseFile } from "../course-files";
 
 export const COURSE_ASSIGNMENT_FILES: Readonly<Record<string, readonly CourseFile[]>> = {
+  "software-hardware-security/week-03/readings/remote-targets": [
+    {
+      "id": "target-dockerfile",
+      "name": "Dockerfile",
+      "url": "/course-assets/software-hardware-security/week-03/docker/Dockerfile",
+      "sourcePath": "software-hardware-security/week-03/assets/docker/Dockerfile",
+      "language": "Dockerfile",
+      "sizeBytes": 2376,
+      "previewUrl": "/course-file-previews/software-hardware-security/week-03/docker/Dockerfile"
+    },
+    {
+      "id": "target-flake",
+      "name": "flake.nix",
+      "url": "/course-assets/software-hardware-security/week-03/docker/flake.nix",
+      "sourcePath": "software-hardware-security/week-03/assets/docker/flake.nix",
+      "language": "Nix",
+      "sizeBytes": 7000,
+      "previewUrl": "/course-file-previews/software-hardware-security/week-03/docker/flake.nix"
+    },
+    {
+      "id": "target-flake-lock",
+      "name": "flake.lock",
+      "url": "/course-assets/software-hardware-security/week-03/docker/flake.lock",
+      "sourcePath": "software-hardware-security/week-03/assets/docker/flake.lock",
+      "language": "JSON",
+      "sizeBytes": 593
+    },
+    {
+      "id": "target-overflow-source",
+      "name": "overflow.c",
+      "url": "/course-assets/software-hardware-security/week-03/docker/overflow.c",
+      "sourcePath": "software-hardware-security/week-03/assets/docker/overflow.c",
+      "language": "C",
+      "sizeBytes": 1725,
+      "previewUrl": "/course-file-previews/software-hardware-security/week-03/docker/overflow.c"
+    }
+  ],
   "software-hardware-security/week-03/task-1-buffer-overflows": [
     {
       "id": "overflow-source",

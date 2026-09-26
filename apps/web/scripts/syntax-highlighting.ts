@@ -1,11 +1,13 @@
 import asm from "shiki/langs/asm.mjs";
 import c from "shiki/langs/c.mjs";
+import dockerfile from "shiki/langs/dockerfile.mjs";
 import html from "shiki/langs/html.mjs";
 import ini from "shiki/langs/ini.mjs";
 import javascript from "shiki/langs/javascript.mjs";
 import json from "shiki/langs/json.mjs";
 import makefile from "shiki/langs/makefile.mjs";
 import mermaid from "shiki/langs/mermaid.mjs";
+import nix from "shiki/langs/nix.mjs";
 import python from "shiki/langs/python.mjs";
 import shellscript from "shiki/langs/shellscript.mjs";
 import shellsession from "shiki/langs/shellsession.mjs";
@@ -29,12 +31,14 @@ export const shikiLanguageAliases = {
 const shikiLanguageModules = {
   asm,
   c,
+  dockerfile,
   html,
   ini,
   javascript,
   json,
   makefile,
   mermaid,
+  nix,
   python,
   shellscript,
   shellsession,

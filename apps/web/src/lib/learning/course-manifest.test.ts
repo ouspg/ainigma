@@ -60,13 +60,20 @@ function assignmentWithFiles(
   });
 }
 
-function reading(courseSlug: string, weekSlug: string, slug: string, order = 0) {
+function reading(
+  courseSlug: string,
+  weekSlug: string,
+  slug: string,
+  order = 0,
+  files: readonly Record<string, unknown>[] = [],
+) {
   return record(`${courseSlug}/${weekSlug}/readings/${slug}.mdx`, {
     kind: "reading",
     order,
     title: `Reading ${slug}`,
     summary: "Reading summary",
     estimatedMinutes: 20,
+    files,
   });
 }
 
@@ -197,6 +204,25 @@ describe("course manifest", () => {
     );
     expect(files?.[1]?.language).toBe("Binary");
     expect(files?.[1]?.previewHtml).toBeUndefined();
+  });
+
+  it("attaches files declared by a reading", async () => {
+    const files = (
+      await buildCourseFileManifest([
+        reading("software-hardware-security", "week-03", "remote-targets", 0, [
+          {
+            id: "target-dockerfile",
+            path: "assets/docker/Dockerfile",
+            language: "Dockerfile",
+          },
+        ]),
+      ])
+    )["software-hardware-security/week-03/readings/remote-targets"];
+
+    expect(files?.[0]?.url).toBe(
+      "/course-assets/software-hardware-security/week-03/docker/Dockerfile",
+    );
+    expect(files?.[0]?.language).toBe("Dockerfile");
   });
 
   it.each([

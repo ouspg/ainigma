@@ -5,10 +5,26 @@ title: "Lab 3 remote targets & automatic grading"
 navLabel: "Remote targets"
 summary: "Build, run, and inspect the reproducible targets used for automatic grading."
 estimatedMinutes: 30
+files:
+  - id: target-dockerfile
+    path: assets/docker/Dockerfile
+    language: Dockerfile
+    preview: true
+  - id: target-flake
+    path: assets/docker/flake.nix
+    language: Nix
+    preview: true
+  - id: target-flake-lock
+    path: assets/docker/flake.lock
+    language: JSON
+  - id: target-overflow-source
+    path: assets/docker/overflow.c
+    language: C
+    preview: true
 ---
 
+To build and deploy reproducible, containerized target environments for Task 1, 2 and 3, download the files attached to this reading (`Dockerfile`, `flake.nix`, `flake.lock` and `overflow.c`) into one directory and treat that directory as the build context for the commands below.
 
-This directory contains the infrastructure required to build and deploy reproducible, containerized target environments for Task 1, 2 and 3. The upcoming experimental platform shares the logic in here for automatic grading.
 **Task 4 is excluded from the automatic grading and everyone must make a writeup if they want to complete it!**
 
 To ensure fair grading and consistent debugging across diverse host environments, we use a pinned Nix flake (`flake.nix`) packaged inside a lightweight Docker container. This setup produces (almost) byte-identical binaries and dynamic library closures for all students, with variations introduced only through personalized parameters (buffer sizes and flag strings).
@@ -114,7 +130,7 @@ To develop and test your exploit locally, you must inspect the exact binary and 
 
 ### Option A: Extracting from the Docker image
 
-You can copy the artifacts directly out of a built container:
+You can copy the artifacts directly out of a container built from the files in this reading:
 
 ```bash
 # 1. Create a dummy container instance

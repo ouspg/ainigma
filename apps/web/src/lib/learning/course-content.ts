@@ -43,7 +43,7 @@ export async function loadCourseContentPageData<Kind extends CourseEntryKind>(
     page,
     entry,
     Content,
-    files: entry.data.kind === "assignment" ? getCourseAssignmentFiles(entry.id) : [],
+    files: getCourseAssignmentFiles(entry.id),
     outline: buildOutlineSections(headings, remarkPluginFrontmatter.activityOutline),
   };
 }

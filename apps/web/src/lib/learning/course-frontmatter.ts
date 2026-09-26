@@ -122,6 +122,7 @@ export const courseEntrySchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("reading"),
     ...orderedWeekContentFields,
+    files: z.array(assignmentFileSchema).default([]),
   }),
 ]);
 

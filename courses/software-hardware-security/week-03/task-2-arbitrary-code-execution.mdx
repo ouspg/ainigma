@@ -213,9 +213,6 @@ objdump -d -M intel --disassemble=stackoverflow ./overflow
 
 Find the buffer's position relative to `ebp` as the saved return address is at `[ebp+4]`. On connection, the target prints `[*] stack @ <address>`. This is the address of the input buffer in `main`, which holds the bytes you send. Use that leak to aim the overwritten return address at your shellcode or its NOP sled. The target reads your payload from standard input over the connection, not from a command-line argument. A successful exploit opens a shell in the target; use it to find and print the per-instance flag under `/home/player`, then submit the flag in the workspace.
 
-<AssignmentWorkspace
-  assignmentKey="shellcoding-lab3-task-2"
-  answerKind="flag"
-/>
+<AssignmentWorkspace assignmentKey="shellcoding-lab3-task-2" answerKind="flag" />
 
 [^1]: [Smashing The Stack For Fun And Profit](http://phrack.org/issues/49/14.html)

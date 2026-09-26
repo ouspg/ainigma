@@ -408,7 +408,7 @@ export const fi = {
     onThisPage: "Tällä sivulla",
     material: "Oppimateriaali",
     navigation: "Edellinen ja seuraava oppimateriaali",
-    files: "Yleiset tehtävän tiedostot",
+    files: "Yhteiset tiedostot",
     closeFile: "Sulje",
     copyFile: "Kopioi koodi",
     copiedFile: "Kopioitu",

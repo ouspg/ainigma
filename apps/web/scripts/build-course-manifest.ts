@@ -298,7 +298,15 @@ function resolvedCourseAsset(relativePath: string, sourcePath: string): Resolved
   const sourceParts = sourcePath.split("/");
   const courseSlug = sourceParts[0];
   const weekSlug = sourceParts[1];
-  if (sourceParts.length !== 3 || !courseSlug || !weekSlug || !isCourseDefinitionSlug(courseSlug)) {
+  // Entries live directly in their week directory or under its readings/ folder.
+  const isWeekEntry = sourceParts.length === 3;
+  const isReadingEntry = sourceParts.length === 4 && sourceParts[2] === "readings";
+  if (
+    (!isWeekEntry && !isReadingEntry) ||
+    !courseSlug ||
+    !weekSlug ||
+    !isCourseDefinitionSlug(courseSlug)
+  ) {
     throw new Error(
       `Assignment file ${relativePath} has an invalid source location: ${sourcePath}`,
     );
@@ -412,7 +420,8 @@ export async function buildCourseFileManifest(
     compareText(canonicalCourseEntryId(left.sourcePath), canonicalCourseEntryId(right.sourcePath)),
   );
   for (const record of orderedRecords) {
-    if (record.data.kind !== "assignment" || record.data.files.length === 0) continue;
+    if (record.data.kind !== "assignment" && record.data.kind !== "reading") continue;
+    if (record.data.files.length === 0) continue;
 
     const ids = new Set<string>();
     const files: GeneratedCourseFile[] = [];

@@ -90,8 +90,7 @@ On connection, the target prints `[*] system @ <address>`. This is the resolved 
   `glibc`. ret2libc depends on that exact library, so the offset of the `/bin/sh` string (and of any
   other argument you pass) has to come from the target's `libc.so.6`. The [Remote
   targets](../readings/remote-targets/) reading explains how to build the same container locally and
-  how to extract its binary and `libc.so.6`; the `Dockerfile`, `flake.nix`, `flake.lock` and
-  `overflow.c` the container is built from are attached to that reading.
+  how to extract its binary and `libc.so.6`. The container is using the identical binary.
 </Callout>
 
 The part A flag is readable by the `player` user, so a shell from `system("/bin/sh")` is enough to reach it.

@@ -31,12 +31,12 @@ To ensure fair grading and consistent debugging across diverse host environments
 
 You should do the local process first, and then as a final step, you automate the flag extraction with `pwntools`.
 
-> [!NOTE]
+> **Note**
 > Before you begin, note a few practical differences between the introductory local examples in the lab and these containerized targets.
 
 While the standalone local programs generally accept payloads via command-line arguments (`argv`), the remote targets operate as network services over TCP that read from standard input (`stdin`) and print task-specific memory leaks upon connection. Additionally, these challenges are strictly compiled as 32-bit x86 binaries with individualized buffer sizes, running under an unprivileged `player` user where the objective is to capture the protected flag in `/home/player`.
 
-> [!Important]
+> **Important**
 > The buffer size is randomized in every task in every remote instances between `48-120` bytes.
 > **You need to note this in your padding size - also the binary is different from this part. You need to download the binary specific to your instance from the experimental system.**
 > Also, every student will have a different flag.
@@ -119,7 +119,7 @@ Upon connection, the service emits an information leak corresponding to the sele
 |  3   | `[*] system @ <addr>`        | Resolved address of `system()` in `glibc`        |
 |  3B  | `[*] flag @ <addr> (<path>)` | Address and full path of the root-only flag file |
 
-> [!NOTE]
+> **Note**
 > The helper function `secret()` is only compiled into Task 1. Tasks 2 and 3 require executing shellcode or chaining standard library calls.
 
 The flag file is named after the per-instance flag instead of `flag.txt`, and the same token names the store paths that hold it, so neither the file nor its location has a fixed name. Intention is to make printing the flag slightly more difficult e.g. you need to chain `ls` and then `cat` based on the correct path.

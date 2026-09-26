@@ -17,6 +17,7 @@ files:
   - id: target-flake-lock
     path: assets/docker/flake.lock
     language: JSON
+    preview: true
   - id: target-overflow-source
     path: assets/docker/overflow.c
     language: C

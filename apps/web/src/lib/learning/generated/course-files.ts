@@ -27,7 +27,8 @@ export const COURSE_ASSIGNMENT_FILES: Readonly<Record<string, readonly CourseFil
       "url": "/course-assets/software-hardware-security/week-03/docker/flake.lock",
       "sourcePath": "software-hardware-security/week-03/assets/docker/flake.lock",
       "language": "JSON",
-      "sizeBytes": 593
+      "sizeBytes": 593,
+      "previewUrl": "/course-file-previews/software-hardware-security/week-03/docker/flake.lock"
     },
     {
       "id": "target-overflow-source",

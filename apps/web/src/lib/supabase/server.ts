@@ -1,4 +1,4 @@
-import { createServerClient, parseCookieHeader } from "@supabase/ssr";
+import { createServerClient, parseCookieHeader, type CookieOptions } from "@supabase/ssr";
 import type { APIContext } from "astro";
 import { withFetchTimeout } from "../http/fetch-timeout";
 import { requestPipelineState } from "../middleware/request-state";
@@ -9,6 +9,27 @@ import { recordSupabaseResponseHeaders } from "./response-headers";
 type ServerClientContext = Pick<APIContext, "cookies" | "locals" | "request">;
 const fetchSupabase = withFetchTimeout(globalThis.fetch, 10_000);
 
+/**
+ * Auth cookies are only ever read on the server: the browser has no Supabase
+ * client and receives its Realtime token from an authenticated endpoint, so the
+ * session cookie can be httpOnly (the library default is not).
+ *
+ * `secure` follows the request protocol, which Astro derives from
+ * `x-forwarded-proto` behind the edge proxy. Production HTTPS therefore gets
+ * Secure cookies, while local HTTP development keeps working.
+ *
+ * SameSite stays Lax because the OAuth callback arrives as a cross-site
+ * top-level navigation that has to carry the PKCE verifier cookie.
+ */
+export function authCookieOptions(request: Request): CookieOptions {
+  return {
+    httpOnly: true,
+    secure: new URL(request.url).protocol === "https:",
+    sameSite: "lax",
+    path: "/",
+  };
+}
+
 export function createServerSupabaseClient(context: ServerClientContext) {
   const { cookies, request } = context;
   const pendingHeaders = requestPipelineState(context).supabaseResponseHeaders;
@@ -16,6 +37,7 @@ export function createServerSupabaseClient(context: ServerClientContext) {
 
   return createServerClient<Database>(url, publishableKey, {
     global: { fetch: fetchSupabase },
+    cookieOptions: authCookieOptions(request),
     cookies: {
       getAll() {
         return parseCookieHeader(request.headers.get("Cookie") ?? "");

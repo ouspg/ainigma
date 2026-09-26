@@ -41,6 +41,22 @@ assert pkgs.lib.all (digest: builtins.match "sha256:[0-9a-f]{64}" digest != null
       -e '/^[[:space:]]*#[[:space:]]*GOTRUE_EXTERNAL_GITHUB_REDIRECT_URI:/ s/#[[:space:]]*//' \
       "$out/docker-compose.yml"
 
+    # GoTrue has no per-refresh-token TTL, so session length is bounded by two
+    # policies: GOTRUE_SESSIONS_TIMEBOX is the absolute lifetime from sign-in,
+    # and GOTRUE_SESSIONS_INACTIVITY_TIMEOUT ends a session that goes unused.
+    # 720h = 30 days and 336h = 14 days. Rotation is pinned on so refresh-token
+    # reuse detection is guaranteed, with the 10 second reuse interval that
+    # absorbs concurrent refreshes from multiple tabs or SSR requests.
+    # Each inserted line carries ten leading spaces here so that the common
+    # four-space dedent leaves the auth service's six-space YAML nesting. An
+    # environment may override any default from its Supabase env file.
+    substituteInPlace "$out/docker-compose.yml" \
+      --replace-fail '      GOTRUE_JWT_EXP: ''${JWT_EXPIRY}' '      GOTRUE_JWT_EXP: ''${JWT_EXPIRY}
+          GOTRUE_SESSIONS_TIMEBOX: ''${SESSIONS_TIMEBOX:-720h}
+          GOTRUE_SESSIONS_INACTIVITY_TIMEOUT: ''${SESSIONS_INACTIVITY_TIMEOUT:-336h}
+          GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED: ''${REFRESH_TOKEN_ROTATION_ENABLED:-true}
+          GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL: ''${REFRESH_TOKEN_REUSE_INTERVAL:-10}'
+
     for setting in \
       GOTRUE_JWT_KEYS \
       API_JWT_JWKS \
@@ -49,7 +65,11 @@ assert pkgs.lib.all (digest: builtins.match "sha256:[0-9a-f]{64}" digest != null
       GOTRUE_EXTERNAL_GITHUB_ENABLED \
       GOTRUE_EXTERNAL_GITHUB_CLIENT_ID \
       GOTRUE_EXTERNAL_GITHUB_SECRET \
-      GOTRUE_EXTERNAL_GITHUB_REDIRECT_URI; do
+      GOTRUE_EXTERNAL_GITHUB_REDIRECT_URI \
+      GOTRUE_SESSIONS_TIMEBOX \
+      GOTRUE_SESSIONS_INACTIVITY_TIMEOUT \
+      GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED \
+      GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL; do
       if ! grep -q "^[[:space:]]*$setting:" "$out/docker-compose.yml"; then
         echo "Failed to enable $setting in docker-compose.yml" >&2
         exit 1

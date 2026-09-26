@@ -79,6 +79,29 @@ describe("Supabase SSR response state", () => {
     expect(pending.get("X-Unrelated")).toBeNull();
   });
 
+  it("hardens auth cookies and binds Secure to the request protocol", () => {
+    const requestContext = (url: string) => {
+      const context = {
+        cookies: { set: vi.fn() } as unknown as AstroCookies,
+        locals: {},
+        request: new Request(url),
+      } as APIContext;
+      initializeRequestPipeline(context, resolveAppRoute(routes.home.pattern, {}, "GET"));
+      return context;
+    };
+
+    createServerSupabaseClient(requestContext("https://ainigma.test/"));
+    createServerSupabaseClient(requestContext("http://localhost:4323/"));
+
+    const cookieOptions = dependencies.createServerClient.mock.calls.map(
+      (call) => (call[2] as { cookieOptions: unknown }).cookieOptions,
+    );
+    expect(cookieOptions).toEqual([
+      { httpOnly: true, secure: true, sameSite: "lax", path: "/" },
+      { httpOnly: true, secure: false, sameSite: "lax", path: "/" },
+    ]);
+  });
+
   it("adds refresh headers without weakening an existing no-store policy", () => {
     const pending = new Headers({
       "Cache-Control": "private, no-cache, no-store, must-revalidate, max-age=0",

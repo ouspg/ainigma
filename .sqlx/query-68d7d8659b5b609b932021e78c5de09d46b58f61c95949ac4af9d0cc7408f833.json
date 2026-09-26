@@ -77,27 +77,9 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Int4",
-        "Uuid",
-        "Uuid",
-        "Text"
-      ]
+      "Left": ["Int4", "Uuid", "Uuid", "Text"]
     },
-    "nullable": [
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null
-    ]
+    "nullable": [null, null, null, null, null, null, null, null, null, null, null, null]
   },
   "hash": "68d7d8659b5b609b932021e78c5de09d46b58f61c95949ac4af9d0cc7408f833"
 }

@@ -11,14 +11,9 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Uuid",
-        "Uuid"
-      ]
+      "Left": ["Uuid", "Uuid"]
     },
-    "nullable": [
-      null
-    ]
+    "nullable": [null]
   },
   "hash": "060a0e80405f806fb64378989abb4fcb23718428d099c0ace37dca45ceb47161"
 }

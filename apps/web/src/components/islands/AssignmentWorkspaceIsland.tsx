@@ -153,7 +153,11 @@ function formatRefillRate(
   while (remainder !== 0) {
     [divisor, remainder] = [remainder, divisor % remainder];
   }
-  return formatCopy(template, { burst, tokens: tokens / divisor, seconds: seconds / divisor });
+  return formatCopy(template, {
+    burst,
+    tokens: tokens / divisor,
+    seconds: seconds / divisor,
+  });
 }
 
 function formatTimestamp(value: string, locale: Locale): string {
@@ -578,7 +582,9 @@ export default function AssignmentWorkspaceIsland({
               </Text>
               {workspace.supportReference && (
                 <Text type="supporting" color="secondary">
-                  {formatCopy(copy.supportReference, { reference: workspace.supportReference })}
+                  {formatCopy(copy.supportReference, {
+                    reference: workspace.supportReference,
+                  })}
                 </Text>
               )}
             </VStack>
@@ -725,7 +731,10 @@ export default function AssignmentWorkspaceIsland({
                       ) {
                         void control("stop");
                       } else {
-                        setConfirmControl({ action: "stop", instanceId: workspace.instanceId! });
+                        setConfirmControl({
+                          action: "stop",
+                          instanceId: workspace.instanceId!,
+                        });
                       }
                     }}
                     size="sm"
@@ -767,6 +776,11 @@ export default function AssignmentWorkspaceIsland({
                 : copy.confirmRestartMessage}
             </Text>
           )}
+          {workspace?.hasInstance && (
+            <Text type="supporting" color="secondary">
+              {copy.instanceLifetime}
+            </Text>
+          )}
         </VStack>
 
         {isWorkspaceReady && downloads.length > 0 && (
@@ -787,7 +801,9 @@ export default function AssignmentWorkspaceIsland({
                 <StackItem size="static">
                   <Button
                     href={download.href}
-                    label={formatCopy(copy.downloadFile, { filename: download.downloadName })}
+                    label={formatCopy(copy.downloadFile, {
+                      filename: download.downloadName,
+                    })}
                     size="sm"
                     variant="secondary"
                   >
@@ -813,7 +829,10 @@ export default function AssignmentWorkspaceIsland({
                   label={
                     answers.length === 1
                       ? label
-                      : formatCopy(copy.answer.stageLabel, { label, stage: answer.subpartKey })
+                      : formatCopy(copy.answer.stageLabel, {
+                          label,
+                          stage: answer.subpartKey,
+                        })
                   }
                   buttonLabel={
                     answerKind === "flag" ? copy.answer.submitFlag : copy.answer.submitAnswer
@@ -864,7 +883,9 @@ export default function AssignmentWorkspaceIsland({
               )}
             </HStack>
             <Text type="supporting" color="secondary">
-              {formatCopy(copy.ticketGeneration, { generation: ticket.generation })}
+              {formatCopy(copy.ticketGeneration, {
+                generation: ticket.generation,
+              })}
             </Text>
           </VStack>
         )}
@@ -916,12 +937,6 @@ export default function AssignmentWorkspaceIsland({
               </Table>
             </VStack>
           </VStack>
-        )}
-
-        {workspace?.hasInstance && (
-          <Text type="supporting" color="secondary">
-            {copy.instanceLifetime}
-          </Text>
         )}
       </VStack>
     </AssignmentIsland>

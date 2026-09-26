@@ -8,15 +8,10 @@ import react from "@astrojs/react";
 import { loadEnv } from "vite";
 import { resolveFeatureFlags } from "./src/lib/features.ts";
 import { satteriActivityOutline } from "./src/lib/markdown/satteri-activity-outline.ts";
-import {
-  shikiGrammars,
-  shikiLanguageAliases,
-  shikiThemes,
-} from "./scripts/syntax-highlighting.ts";
+import { shikiGrammars, shikiLanguageAliases, shikiThemes } from "./scripts/syntax-highlighting.ts";
 
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
-const mode =
-  process.env.NODE_ENV === "production" ? "production" : "development";
+const mode = process.env.NODE_ENV === "production" ? "production" : "development";
 /** @type {import("shiki").ShikiTransformer} */
 const shikiLineNumbersTransformer = {
   name: "ainigma-line-numbers",
@@ -27,9 +22,7 @@ const shikiLineNumbersTransformer = {
       typeof rawMeta === "string" &&
       rawMeta
         .split(/\s+/)
-        .some(
-          (token) => token === "line-numbers" || token === "line-numbers=true",
-        );
+        .some((token) => token === "line-numbers" || token === "line-numbers=true");
     if (hasLineNumbers) node.properties.dataLineNumbers = "on";
   },
 };
@@ -48,9 +41,7 @@ function localAuthDevRoute() {
 
         injectRoute({
           pattern: "/auth/local",
-          entrypoint: fileURLToPath(
-            new URL("./src/dev/dev-local-auth-route.ts", import.meta.url),
-          ),
+          entrypoint: fileURLToPath(new URL("./src/dev/dev-local-auth-route.ts", import.meta.url)),
           prerender: false,
         });
       },
@@ -72,10 +63,11 @@ export default defineConfig({
     },
   },
   security: {
+    // Astro default; JSON requests are covered by the endpoint guard instead.
     checkOrigin: true,
     allowedDomains: [
-      { hostname: "ainigma.ouspg.org" },
-      { hostname: "staging.ainigma.ouspg.org" },
+      { hostname: "ainigma.ouspg.org", protocol: "https" },
+      { hostname: "staging.ainigma.ouspg.org", protocol: "https" },
     ],
   },
   vite: {
@@ -99,9 +91,7 @@ export default defineConfig({
     },
     resolve: {
       alias: {
-        "@course-components": fileURLToPath(
-          new URL("./src/components/content", import.meta.url),
-        ),
+        "@course-components": fileURLToPath(new URL("./src/components/content", import.meta.url)),
       },
       // Keep React and ReactDOM as singletons in dev as well as production.
       // Source-package imports can otherwise produce a second module identity,

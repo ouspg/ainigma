@@ -26,9 +26,7 @@ export const POST: APIRoute = async (context) => {
 
   const formData = await request.formData();
   const submittedNext = formData.get("next");
-  const next = safeNextPath(
-    typeof submittedNext === "string" ? submittedNext : null,
-  );
+  const next = safeNextPath(typeof submittedNext === "string" ? submittedNext : null);
   const callbackUrl = new URL(routes.authCallback.path(), requestUrl.origin);
   callbackUrl.searchParams.set("next", next);
 

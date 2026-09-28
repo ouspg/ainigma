@@ -99,7 +99,7 @@ begin
       raise warning using
         message = 'vault_api_role_access_retained',
         detail = 'service_role can still read Vault secrets; the Vault owner must narrow this schema',
-        hint = 'apply supabase/vault_access.sql as supabase_admin';
+        hint = 'apply supabase/vault_access.sql as the Vault owner';
     end if;
   end if;
 end

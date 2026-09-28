@@ -41,10 +41,13 @@
     "local:worker:stop": "./infra/local/orbstack-worker.sh stop",
     "supabase:start": "vp exec supabase start",
     "supabase:status": "vp exec supabase status",
-    "supabase:reset": "npm run supabase:fixtures && vp exec supabase db reset --local --yes",
+    "supabase:reset_db": "npm run supabase:fixtures && vp exec supabase db reset --local --yes && npm run supabase:vault:local",
+    "supabase:seed:software-hardware-security": "psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/course-seeds/software-hardware-security.sql",
     "supabase:assignment-fixtures": "psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/assignment-seed.sql",
-    "supabase:reset:assignments": "npm run supabase:reset && npm run supabase:assignment-fixtures",
+    "supabase:reset_db:assignments": "npm run supabase:reset_db && npm run supabase:assignment-fixtures",
     "supabase:test:db": "vp exec supabase test db --local",
+    "supabase:vault": "vp exec supabase db query --db-url \"$SUPABASE_VAULT_DATABASE_URL\" --file supabase/vault_access.sql",
+    "supabase:vault:local": "PGPASSWORD=postgres vp exec supabase db query --db-url 'postgresql://supabase_admin@127.0.0.1:54322/postgres?sslmode=disable' --file supabase/vault_access.sql",
     "supabase:test:storage": "node supabase/tests/assignment_storage_e2e.mjs",
     "supabase:migrations:list": "vp exec supabase migration list --local",
     "supabase:schema:sync": "vp exec supabase db schema declarative sync --no-apply --strict-coverage",
@@ -60,10 +63,10 @@
     "@supabase/supabase-js": "^2.117.0"
   },
   "devDependencies": {
+    "@astryxdesign/cli": "^0.6.2",
     "@types/node": "^26.6.2",
     "supabase": "^2.117.0",
-    "vite-plus": "^0.3.3",
-    "@astryxdesign/cli": "^0.6.2"
+    "vite-plus": "^0.3.3"
   },
   "devEngines": {
     "packageManager": {

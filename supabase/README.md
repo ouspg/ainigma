@@ -13,7 +13,10 @@ From the repository root:
 ```sh
 vp exec supabase --version
 vp exec supabase start
-vp exec supabase db reset --local --yes
+```
+
+```sh
+vp run supabase:reset_db
 vp exec supabase test db --local
 vp exec supabase migration list --local
 vp run supabase:types
@@ -95,17 +98,17 @@ personas:
 - `pendingLearner` — a pending request for `test-course-a-local`
 - `memberCourseA` — active learner membership for `test-course-a-local` only
 - `memberCourseB` — active learner membership for `test-course-b-local` only
-- `multiCourseLearner` — active learner membership for both test courses and the hardware security course
-- `instructor` — instructor membership for `test-course-a-local`
-- `owner` — owner of all three seeded courses
+- `multiCourseLearner` — active learner membership for both test courses; the course-specific seed adds hardware security access
+- `instructor` — instructor membership for `test-course-a-local`; the course-specific seed adds the hardware security offering
+- `owner` — owner of the two base test courses and, after its course seed, the hardware security offering
 
 The picker does not accept arbitrary user IDs or email addresses. The server maps the fixed persona
 key to a seeded user, asks Supabase Auth Admin for a one-time magic-link token, and immediately
 redeems it through `/auth/callback`. The Admin key stays server-side. Resetting the local database
-recreates all seven personas and their course states:
+recreates all seven personas and the two base test courses:
 
 ```sh
-vp exec supabase db reset --local --yes
+vp run supabase:reset_db
 ```
 
 Set `PUBLIC_AUTH_MODE=github` or remove it when you want the normal GitHub button again. Local mode
@@ -121,14 +124,24 @@ membership without the full workspace. The returned `course_definition_key` sele
 definition and `course_definition_release_id` identifies its exact compiler release for accepted
 members. Login by itself intentionally grants no course access.
 
-`db reset` recreates the local database, applies every migration in order, runs `seed.sql`, and
-loads the custom roles from `roles.sql`. The generated seed is produced from the schema-aware
+`vp run supabase:reset_db` regenerates the development fixtures, recreates the local database, applies
+every migration in order, runs `seed.sql`, loads the custom roles from `roles.sql`, and reapplies
+the owner-only Vault policy. Course specific local data lives in `course-seeds/` and can be applied
+independently after a reset. Seed the hardware security course and grant the multi-course learner
+access with:
+
+```sh
+vp run supabase:seed:software-hardware-security
+```
+
+The course seed creates the local offering, owner, standalone instructor, multi-course learner, and
+the five runnable assignments from the worker contract. Its fake release provenance is for local
+sample data only. The generated base seed is produced from the schema-aware
 `seed.template.sql` and the fixture data in `supabase/dev-personas.json`; regenerate it after
 changing either file:
 
 ```sh
-vp run supabase:fixtures
-vp exec supabase db reset --local --yes
+vp run supabase:reset_db
 ```
 
 Use `migration up --local` when you only want to apply pending migrations without resetting local
@@ -173,7 +186,7 @@ vp exec supabase db push --linked --include-roles
 4. Verify the complete chain and regenerate the web client's database types:
 
 ```sh
-vp run supabase:reset
+vp run supabase:reset_db
 vp exec supabase test db --local
 vp run supabase:test:storage
 vp exec supabase db lint --local --fail-on error
@@ -183,7 +196,7 @@ vp exec supabase db schema declarative sync \
 vp run supabase:types
 ```
 
-`vp run supabase:reset` also reapplies the Vault narrowing, because rebuilding the database restores
+`vp run supabase:reset_db` also reapplies the Vault narrowing, because rebuilding the database restores
 the platform's grants to the Data API roles. The security advisors report one accepted false
 positive: `private.rational_sum` is an aggregate, which cannot carry `search_path`, while its
 transition function `private.add_rational` is hardened.
@@ -326,21 +339,35 @@ to the separate GraphQL endpoint, not PostgREST.
 
 ## Vault access
 
-Vault is provisioned and owned by Supabase, so its grants to `service_role` cannot be narrowed by
-the migration role: PostgreSQL removes only entries granted by the revoking role (or by the object
-owner), which makes the same statements in `roles.sql` silent no-ops. `vault_access.sql` performs
-the narrowing as the Vault owner and fails closed when it did not take effect:
+Vault is provisioned and owned by Supabase. Its default ACL intentionally lets `service_role` read
+and delete Vault rows and execute its management helpers. Ainigma does not use that path, so
+self-hosted deployments narrow it: PostgreSQL removes only entries granted by the revoking role
+and the platform grants were issued by the Vault owner, which makes the same statements from the
+migration role silent no-ops. `vault_access.sql` runs atomically as that owner and aborts the reset
+or deployment unless the complete least-privilege policy is present. Both package scripts are thin
+aliases for `supabase db query --db-url ... --file supabase/vault_access.sql`:
 
 ```sh
-# Local database, applied through the database container
-vp run supabase:vault
+# Local database; `vp run supabase:reset_db` invokes this loopback-only form
+vp run supabase:vault:local
 
-# Self-hosted database, after `db push --include-roles`
-psql -U supabase_admin -f supabase/vault_access.sql
+# Remote self-hosted database, after `db push --include-roles`
+SUPABASE_VAULT_DATABASE_URL='postgresql://supabase_admin@db.example:5432/postgres?sslmode=verify-full' \
+PGPASSFILE='<owner-pgpass-file>' \
+vp run supabase:vault
 ```
 
-`vp run supabase:reset` applies it after every reset. `roles.sql` keeps the function-owner read path
-and warns when `service_role` still holds Vault access, because a hosted project cannot remove a
-platform-owned grant and must treat Vault secrets as readable with the service credential.
-`tests/21_database_security_invariants.test.sql` fails the suite while any Data API role holds
-schema, relation, column, or function access in `vault`.
+Keep passwords out of `SUPABASE_VAULT_DATABASE_URL`; use `PGPASSFILE` or `PGPASSWORD`. The remote
+URL must identify the database and its Vault-owner login. The local alias uses the standard local
+Supabase owner URL and development password. `--local` cannot be used for this operation because
+it connects as `postgres`, which cannot assume the `supabase_admin` Vault-owner role. A project ref
+is neither needed nor portable to arbitrary self-hosted installations.
+
+`roles.sql` remains the authority for the function owner's two-column read path and decrypt-helper
+execution grant. The owner policy discovers all Vault relations, columns, sequences, routines, and
+`ainigma_*` capability roles from the catalogs, while keeping that positive application contract
+explicit so extension drift needs review. `tests/21_database_security_invariants.test.sql`
+independently enforces the same effective access boundary.
+
+These commands target local development and self-hosted Supabase, where the operator controls the
+Vault-owner credential. They do not use the hosted-project Management API path.

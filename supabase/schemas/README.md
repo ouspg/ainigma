@@ -213,7 +213,7 @@ test logins in the local database container, without resetting development data.
 
 The Rust worker uses SQLx query macros. The SQLx metadata in the repository's `.sqlx/` directory is
 generated from the local database after the declarative schemas have been applied; it is generated
-output, not a second schema. Use `vp run supabase:reset` first, then set
+output, not a second schema. Use `vp run supabase:reset_db` first, then set
 `DATABASE_URL=postgres://postgres:postgres@127.0.0.1:54322/postgres` and run
 `vp run sqlx:prepare`. Do not edit `.sqlx/` by hand. `vp run sqlx:check` verifies that the checked
 queries and metadata still agree.

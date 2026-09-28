@@ -283,11 +283,16 @@ max_frequency = "5s"
 # 4152127777 = "123456"
 
 # Configure logged in session timeouts.
-# [auth.sessions]
+# GoTrue has no per-refresh-token TTL; the timebox is the absolute session
+# lifetime after which the refresh token is rejected, and the inactivity
+# timeout ends a session that is left unused. Keep both in step with the
+# production defaults in infra/nix/packages/supabase-docker.nix
+# (720h = 30 days absolute, 336h = 14 days idle).
+[auth.sessions]
 # Force log out after the specified duration.
-# timebox = "24h"
+timebox = "720h"
 # Force log out if the user has been inactive longer than the specified duration.
-# inactivity_timeout = "8h"
+inactivity_timeout = "336h"
 
 # This hook runs before a new user is created and allows developers to reject the request based on the incoming user object.
 # [auth.hook.before_user_created]

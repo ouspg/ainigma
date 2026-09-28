@@ -82,8 +82,8 @@ grant usage, create on schema public, private to ainigma_function_owner;
 -- Vault is a Supabase-managed schema and is intentionally outside the
 -- declarative application schema list. This block grants the HMAC helper its
 -- read path only: it cannot narrow the platform's own grants, because PostgreSQL
--- removes only entries granted by the revoking role (or by the object owner), and
--- Vault's grants belong to `supabase_admin`. `vault_access.sql` performs that
+-- removes only entries granted by the revoking role, and Vault's platform grants
+-- were issued by `supabase_admin`. `vault_access.sql` performs that
 -- narrowing as the owner; report the residual grant here rather than assuming a
 -- revoke from this file removed it.
 do $vault_permissions$

@@ -2,7 +2,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(24);
+select extensions.plan(25);
 
 select extensions.is_empty(
   $$
@@ -410,33 +410,197 @@ select extensions.is_empty(
 
 select extensions.is_empty(
   $$
-    select role_row.rolname, 'schema vault USAGE'::text as finding
-    from pg_catalog.pg_roles as role_row
-    where role_row.rolname in ('anon', 'authenticated', 'service_role')
-      and pg_catalog.has_schema_privilege(role_row.oid, 'vault', 'USAGE')
+    with denied_role as (
+      select role_row.oid, role_row.rolname
+      from pg_catalog.pg_roles as role_row
+      where role_row.rolname in ('anon', 'authenticated', 'service_role')
+        or (
+          role_row.rolname like 'ainigma\_%' escape '\'
+          and role_row.rolname <> 'ainigma_function_owner'
+        )
+    )
+    select
+      denied_role.rolname::text,
+      'schema vault ' || privilege.privilege_type as finding
+    from denied_role
+    cross join lateral (values ('USAGE'), ('CREATE')) as privilege(privilege_type)
+    where pg_catalog.has_schema_privilege(
+      denied_role.oid,
+      'vault',
+      privilege.privilege_type
+    )
     union all
-    select role_row.rolname, relation.relname || ' ' || privilege.privilege_type
-    from pg_catalog.pg_roles as role_row
+    select
+      denied_role.rolname::text,
+      relation.oid::regclass::text || ' ' || privilege.privilege_type
+    from denied_role
     cross join pg_catalog.pg_class as relation
     join pg_catalog.pg_namespace as namespace on namespace.oid = relation.relnamespace
     cross join lateral (values
       ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'),
       ('TRUNCATE'), ('REFERENCES'), ('TRIGGER'), ('MAINTAIN')
     ) as privilege(privilege_type)
-    where role_row.rolname in ('anon', 'authenticated', 'service_role')
-      and namespace.nspname = 'vault'
+    where namespace.nspname = 'vault'
       and relation.relkind in ('r', 'p', 'v', 'm', 'f')
-      and pg_catalog.has_table_privilege(role_row.oid, relation.oid, privilege.privilege_type)
+      and pg_catalog.has_table_privilege(
+        denied_role.oid,
+        relation.oid,
+        privilege.privilege_type
+      )
     union all
-    select role_row.rolname, procedure.oid::regprocedure::text || ' EXECUTE'
-    from pg_catalog.pg_roles as role_row
+    select
+      denied_role.rolname::text,
+      relation.oid::regclass::text || '.' || attribute.attname || ' ' ||
+        privilege.privilege_type
+    from denied_role
+    cross join pg_catalog.pg_class as relation
+    join pg_catalog.pg_namespace as namespace on namespace.oid = relation.relnamespace
+    join pg_catalog.pg_attribute as attribute on attribute.attrelid = relation.oid
+    cross join lateral (values
+      ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')
+    ) as privilege(privilege_type)
+    where namespace.nspname = 'vault'
+      and relation.relkind in ('r', 'p', 'v', 'm', 'f')
+      and attribute.attnum > 0
+      and not attribute.attisdropped
+      and pg_catalog.has_column_privilege(
+        denied_role.oid,
+        relation.oid,
+        attribute.attnum,
+        privilege.privilege_type
+      )
+    union all
+    select
+      denied_role.rolname::text,
+      relation.oid::regclass::text || ' ' || privilege.privilege_type
+    from denied_role
+    cross join pg_catalog.pg_class as relation
+    join pg_catalog.pg_namespace as namespace on namespace.oid = relation.relnamespace
+    cross join lateral (values ('USAGE'), ('SELECT'), ('UPDATE')) as privilege(privilege_type)
+    where namespace.nspname = 'vault'
+      and relation.relkind = 'S'
+      and pg_catalog.has_sequence_privilege(
+        denied_role.oid,
+        relation.oid,
+        privilege.privilege_type
+      )
+    union all
+    select
+      denied_role.rolname::text,
+      procedure.oid::regprocedure::text || ' EXECUTE'
+    from denied_role
     cross join pg_catalog.pg_proc as procedure
     join pg_catalog.pg_namespace as namespace on namespace.oid = procedure.pronamespace
-    where role_row.rolname in ('anon', 'authenticated', 'service_role')
-      and namespace.nspname = 'vault'
-      and pg_catalog.has_function_privilege(role_row.oid, procedure.oid, 'EXECUTE')
+    where namespace.nspname = 'vault'
+      and pg_catalog.has_function_privilege(denied_role.oid, procedure.oid, 'EXECUTE')
   $$,
-  'Data API roles hold no Vault access'
+  'Data API and capability roles other than the function owner hold no Vault access'
+);
+
+select extensions.is_empty(
+  $$
+    select 'schema vault USAGE is missing' as finding
+    where not pg_catalog.has_schema_privilege(
+      'ainigma_function_owner',
+      'vault',
+      'USAGE'
+    )
+    union all
+    select 'schema vault CREATE'
+    where pg_catalog.has_schema_privilege(
+      'ainigma_function_owner',
+      'vault',
+      'CREATE'
+    )
+    union all
+    select relation.oid::regclass::text || ' ' || privilege.privilege_type
+    from pg_catalog.pg_class as relation
+    join pg_catalog.pg_namespace as namespace on namespace.oid = relation.relnamespace
+    cross join lateral (values
+      ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'),
+      ('TRUNCATE'), ('REFERENCES'), ('TRIGGER'), ('MAINTAIN')
+    ) as privilege(privilege_type)
+    where namespace.nspname = 'vault'
+      and relation.relkind in ('r', 'p', 'v', 'm', 'f')
+      and pg_catalog.has_table_privilege(
+        'ainigma_function_owner',
+        relation.oid,
+        privilege.privilege_type
+      )
+    union all
+    select
+      relation.oid::regclass::text || '.' || attribute.attname || ' ' ||
+        privilege.privilege_type
+    from pg_catalog.pg_class as relation
+    join pg_catalog.pg_namespace as namespace on namespace.oid = relation.relnamespace
+    join pg_catalog.pg_attribute as attribute on attribute.attrelid = relation.oid
+    cross join lateral (values
+      ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')
+    ) as privilege(privilege_type)
+    where namespace.nspname = 'vault'
+      and relation.relkind in ('r', 'p', 'v', 'm', 'f')
+      and attribute.attnum > 0
+      and not attribute.attisdropped
+      and pg_catalog.has_column_privilege(
+        'ainigma_function_owner',
+        relation.oid,
+        attribute.attnum,
+        privilege.privilege_type
+      )
+      and not (
+        relation.oid = 'vault.decrypted_secrets'::regclass
+        and attribute.attname in ('id', 'decrypted_secret')
+        and privilege.privilege_type = 'SELECT'
+      )
+    union all
+    select 'vault.decrypted_secrets.id SELECT is missing'
+    where not pg_catalog.has_column_privilege(
+      'ainigma_function_owner',
+      'vault.decrypted_secrets',
+      'id',
+      'SELECT'
+    )
+    union all
+    select 'vault.decrypted_secrets.decrypted_secret SELECT is missing'
+    where not pg_catalog.has_column_privilege(
+      'ainigma_function_owner',
+      'vault.decrypted_secrets',
+      'decrypted_secret',
+      'SELECT'
+    )
+    union all
+    select relation.oid::regclass::text || ' ' || privilege.privilege_type
+    from pg_catalog.pg_class as relation
+    join pg_catalog.pg_namespace as namespace on namespace.oid = relation.relnamespace
+    cross join lateral (values ('USAGE'), ('SELECT'), ('UPDATE')) as privilege(privilege_type)
+    where namespace.nspname = 'vault'
+      and relation.relkind = 'S'
+      and pg_catalog.has_sequence_privilege(
+        'ainigma_function_owner',
+        relation.oid,
+        privilege.privilege_type
+      )
+    union all
+    select procedure.oid::regprocedure::text || ' EXECUTE'
+    from pg_catalog.pg_proc as procedure
+    join pg_catalog.pg_namespace as namespace on namespace.oid = procedure.pronamespace
+    where namespace.nspname = 'vault'
+      and procedure.oid <>
+        'vault._crypto_aead_det_decrypt(bytea,bytea,bigint,bytea,bytea)'::regprocedure
+      and pg_catalog.has_function_privilege(
+        'ainigma_function_owner',
+        procedure.oid,
+        'EXECUTE'
+      )
+    union all
+    select 'vault._crypto_aead_det_decrypt EXECUTE is missing'
+    where not pg_catalog.has_function_privilege(
+      'ainigma_function_owner',
+      'vault._crypto_aead_det_decrypt(bytea,bytea,bigint,bytea,bytea)',
+      'EXECUTE'
+    )
+  $$,
+  'the function owner holds exactly the reviewed Vault allowlist'
 );
 
 select extensions.ok(

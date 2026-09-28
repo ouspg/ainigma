@@ -18,10 +18,7 @@ function jsonResponse(body: Record<string, unknown>, status: number): Response {
   });
 }
 
-function hasSafeHeaderValue(
-  value: string | null,
-  maxLength: number,
-): value is string {
+function hasSafeHeaderValue(value: string | null, maxLength: number): value is string {
   if (value === null || value.length === 0 || value.length > maxLength) {
     return false;
   }
@@ -47,9 +44,7 @@ async function verifyGithubSignature(
   signatureHeader: string | null,
   secret: string,
 ): Promise<boolean> {
-  if (
-    signatureHeader === null || !/^sha256=[0-9a-f]{64}$/.test(signatureHeader)
-  ) {
+  if (signatureHeader === null || !/^sha256=[0-9a-f]{64}$/.test(signatureHeader)) {
     return false;
   }
 
@@ -92,13 +87,7 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "payload_too_large" }, 413);
   }
 
-  if (
-    !(await verifyGithubSignature(
-      body,
-      request.headers.get("x-hub-signature-256"),
-      secret,
-    ))
-  ) {
+  if (!(await verifyGithubSignature(body, request.headers.get("x-hub-signature-256"), secret))) {
     return jsonResponse({ error: "invalid_signature" }, 401);
   }
 
@@ -114,25 +103,22 @@ Deno.serve(async (request) => {
 
   let payload: unknown;
   try {
-    payload = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(body),
-    );
+    payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
   } catch {
     return jsonResponse({ error: "invalid_json" }, 400);
   }
-  if (
-    payload === null || typeof payload !== "object" || Array.isArray(payload)
-  ) {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
     return jsonResponse({ error: "invalid_payload" }, 400);
   }
 
   const payloadAction = (payload as { action?: unknown }).action;
-  const action = typeof payloadAction === "string" &&
-      payloadAction.length > 0 &&
-      payloadAction.length <= 100 &&
-      payloadAction === payloadAction.trim()
-    ? payloadAction
-    : null;
+  const action =
+    typeof payloadAction === "string" &&
+    payloadAction.length > 0 &&
+    payloadAction.length <= 100 &&
+    payloadAction === payloadAction.trim()
+      ? payloadAction
+      : null;
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: {
       autoRefreshToken: false,
@@ -140,16 +126,13 @@ Deno.serve(async (request) => {
       detectSessionInUrl: false,
     },
   });
-  const { data, error } = await supabase.rpc(
-    "receive_external_platform_webhook",
-    {
-      p_provider_kind: PROVIDER_KIND,
-      p_delivery_id: deliveryId,
-      p_event_name: eventName,
-      p_action: action,
-      p_payload: payload,
-    },
-  );
+  const { data, error } = await supabase.rpc("receive_external_platform_webhook", {
+    p_provider_kind: PROVIDER_KIND,
+    p_delivery_id: deliveryId,
+    p_event_name: eventName,
+    p_action: action,
+    p_payload: payload,
+  });
 
   if (error) {
     console.error("github webhook inbox write failed", { code: error.code });

@@ -1,0 +1,86 @@
+---
+kind: week
+weekNumber: 4
+title: "Reverse engineering and malware analysis"
+summary: "Analyze native binaries, malicious documents, trojans, and malware behavior through static and dynamic techniques."
+---
+
+
+## Preliminary tasks
+
+In this lab, you will dive into reverse engineering and malware analysis. These exercises are designed to help you understand how to dissect malicious software, examine its behaviour, and identify potential threats.
+We recommend reading the following materials to get familiar with the topics.
+
+### For the first task
+
+Install and experiment with [Ghidra](https://ghidra-sre.org/).
+Ghidra is a powerful software reverse engineering framework created and maintained by the National Security Agency (NSA). It helps in analysing raw binary files and gives you a better understanding of what the file in question does.
+
+This lab only provides a brief overview of reverse engineering.
+If you are interested in learning more, you can read this [e-book](https://0xinfection.github.io/reversing/), which includes tutorials covering x86, x86_64, 32-bit ARM, and 64-bit ARM architectures.
+
+### For the second and third tasks
+
+What are [macros in Office documents, and why could they pose a threat?](https://learn.microsoft.com/en-us/windows/security/threat-protection/intelligence/macro-malware) How do these malicious documents work?
+
+What about [PDF files?](https://www.decalage.info/file_formats_security/pdf)
+
+Take a look at the [SANS DFIR short guide](https://sansorg.egnyte.com/dl/IQ3GhaH868/) for analysing malicious documents. This guide introduces some of the tools we will use in this lab.
+
+Further reading about malicious PDF and Office documents is [available here](https://www.tandfonline.com/doi/full/10.1080/19393555.2020.1723747?scroll=top&needAccess=true). It is long but quite comprehensive. (Available in the university network, or accessible [via VPN](https://www.oulu.fi/ict/openvpn) or SSH tunnelling.)
+
+Optional: More documentation from the author of the macro-based tools used in this lab is available on the [oletools project page](https://www.decalage.info/python/oletools).
+
+### For the fourth task
+
+These resources provide useful background on the purpose of the executable:
+
+[What is a DDoS attack?](https://www.cloudflare.com/learning/ddos/what-is-a-ddos-attack/) How does it work, and what can it do?
+
+[What is a botnet?](https://www.cloudflare.com/learning/ddos/what-is-a-ddos-botnet/) What are botnets, and what are they used for?
+
+We will decompile a .NET executable to see how malware works at the source-code (C#) level, so there will be some source code reading ahead!
+
+### For the last task
+
+Read a primer on [different types of malware analysis](https://medium.com/@dunstconsulting/the-different-types-of-malware-analysis-c9bfbaa44739).
+
+Review the definition and purpose of a [security sandbox](https://csrc.nist.gov/glossary/term/sandbox) from NIST.
+
+If you are not familiar with packet capture and traffic inspection, consult the [Wireshark user guide](https://www.wireshark.org/docs/wsug_html_chunked/).
+
+For volatile memory analysis, consult the [Volatility 3 documentation](https://volatility3.readthedocs.io/en/latest/). While the automated laboratory environment handles initial capture, Volatility can also be used directly on the memory dump.
+
+The [mutantscan plugin documentation](https://volatility3.readthedocs.io/en/latest/volatility3.plugins.windows.mutantscan.html) covers scanning for mutexes in a memory image. For background on what mutexes are at the operating system level, see Microsoft's documentation on [mutex objects](https://learn.microsoft.com/en-us/windows/win32/sync/mutex-objects).
+
+WannaCry spread by exploiting a vulnerability in SMBv1; the original [Microsoft security bulletin MS17-010](https://learn.microsoft.com/en-us/security-updates/securitybulletins/2017/ms17-010) describes the affected software. You can compare the domain you find in the binary against the [indicators published by CISA](https://www.cisa.gov/news-events/alerts/2017/05/12/indicators-associated-wannacry-ransomware).
+
+## Background
+
+Malicious programs are potentially harmful to almost every internet user.
+One notorious historical example is the _Emotet_ malware family. In August 2020, the Finnish National Cyber Security Centre (NCSC-FI) released [a yellow-level warning](https://www.kyberturvallisuuskeskus.fi/en/emotet-malware-actively-spread-finland) highlighting the substantial risk the malware posed to organisations. A coordinated international law enforcement effort [disrupted Emotet's global infrastructure](https://www.europol.europa.eu/media-press/newsroom/news/world%E2%80%99s-most-dangerous-malware-emotet-disrupted-through-global-action) in January 2021, though it remains a classic case study in modular malware architecture. You can learn more about its operations in this [CISA cybersecurity advisory](https://www.cisa.gov/news-events/cybersecurity-advisories/aa20-280a).
+
+There are many ways for malware to spread.
+This lab focuses on a common tactic that relies on user interaction: email attachments.
+An innocent-looking attachment in an innocent-looking email can easily contain something you did not expect.
+The attachment content is usually designed to resemble everyday correspondence that recipients feel compelled to open, such as invoices, receipts, or legal notices. While Microsoft has since disabled VBA macros by default for documents originating from the internet, malicious documents and PDF files remain widely used delivery vectors, and archive containers such as ZIP or ISO files packaging malicious scripts remain common. The [ENISA Threat Landscape 2026](https://www.enisa.europa.eu/publications/enisa-threat-landscape-2026) notes that social engineering and phishing continue to be common enabling tactics.
+
+_Emotet_ was primarily known as an _information stealer_. It acted as a [remote access trojan (RAT)](https://attack.mitre.org/techniques/T1219/) on the computer and could receive arbitrary commands to carry out actions on infected machines. An information stealer RAT is designed to steal information from the infected machine, typically by logging keystrokes, taking screenshots, and exfiltrating files. Emotet was also well known for its ability to download and install additional malware.
+
+This lab is based on similar scenarios.
+A malicious document can do far more on your computer than you might think! _However, the files here are safe educational samples, although some antivirus products may flag them. We recommend handling them in a Linux-based environment._
+
+> [!WARNING]
+> **With one exception: the malware in the final task (WannaCry) is real ransomware and must never be executed on a Windows machine! Even better, keep it completely off your Windows host machine. Exercise extreme caution!**
+
+In the first task, we begin by taking a brief look at reversing a simple `x86_64` ELF binary.
+
+In the second task, we try to identify whether a PDF or Office document is clean or malicious, and analyse what suspicious activities it performs.
+
+In the third task, we examine an `.eml` file (a saved email message) and analyse its attachment.
+
+In the fourth task, we analyse a payload that the attachment in the previous task attempts to download and install.
+This executable was part of a real-life incident used to deploy a botnet for DDoS attacks against Finnish government websites and other targets.
+The malware was originally distributed disguised as a trojan horse application promising free Steam codes (which it naturally did not provide).
+
+In the last task of the exercise, you have the opportunity to analyse _WannaCry_, the infamous ransomware that caused chaos a few years ago by using worm-like propagation to spread without user interaction.

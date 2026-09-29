@@ -56,7 +56,7 @@ Start/reset the local stack:
 vp run supabase:start
 
 # Optional: recreate the seeded users and courses
-vp run supabase:reset
+vp run supabase:reset_db
 ```
 
 Create or rotate a restricted local publisher login:
@@ -115,13 +115,13 @@ vp -C packages/publisher run ainigma offering create \
   --offering autumn-2026 \
   --definition software-hardware-security \
   --code IC00AJ74 \
-  --owner 50000000-0000-0000-0000-000000000001 \
+  --owner fab35edb-c88b-4208-9828-8ff0ffd4ccdb \
   --verification external_membership \
-  --github-organization-id 320458245 \
-  --github-organization ainigma-test \
+  --github-organization-id 318966819 \
+  --github-organization IC00AJ74 \
   --github-template-owner ouspg \
   --github-template-repository SoftwareHardwareSec-template \
-  --github-email-domain nicce.dev
+  --github-email-domain oulu.fi
 ```
 
 Offering keys are immutable and definition-prefixed: `<course-definition-key>-<instance>`.
@@ -165,6 +165,22 @@ or assets change. For later releases, pass the previous
 `course_definition_release_id` as `--expected-release`; an identical retry is
 safe. `--deadline` optionally initializes new assignment groups' deadlines.
 Existing group deadlines are staff-managed and are not overwritten by a retry.
+
+For the local sample database, first reset the base fixtures and then seed the
+course independently:
+
+```sh
+vp run supabase:reset_db
+vp run supabase:seed:software-hardware-security
+```
+
+This creates the `local` offering, whose learner route is
+`software-hardware-security-local`, adds the seeded learner and instructor to
+their course roles under the seeded owner, and publishes the five assignment
+records from the worker contract against fake local release metadata. To
+replace that sample release with a worker-compatible release, use the publisher
+command above with the actual immutable course source commit and bundle that
+the local workers will run.
 
 Worker-host registration and assignment support remain separate operator
 steps. Both the artifact-builder and instance worker must advertise the

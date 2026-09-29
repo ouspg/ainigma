@@ -42,7 +42,7 @@
     "supabase:start": "vp exec supabase start",
     "supabase:status": "vp exec supabase status",
     "supabase:reset_db": "npm run supabase:fixtures && vp exec supabase db reset --local --yes && npm run supabase:vault:local",
-    "supabase:seed:software-hardware-security": "psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/course-seeds/software-hardware-security.sql",
+    "supabase:seed:software-hardware-security": "node supabase/scripts/seed-software-hardware-security.mjs",
     "supabase:assignment-fixtures": "psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/assignment-seed.sql",
     "supabase:reset_db:assignments": "npm run supabase:reset_db && npm run supabase:assignment-fixtures",
     "supabase:test:db": "vp exec supabase test db --local",

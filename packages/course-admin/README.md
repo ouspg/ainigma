@@ -72,6 +72,10 @@ course at `/courses/software-hardware-security-autumn-2026/`. The database
 stores `autumn-2026` as the offering key and allows another definition to use
 the same short key.
 
+When using `vp -C packages/course-admin`, relative `--file` paths are resolved
+from `packages/course-admin`. Use an absolute path for a file in the repository
+root; the shell expands `$PWD` before Vite+ changes directories.
+
 ```sh
 vp -C packages/course-admin run course-admin --help
 
@@ -95,7 +99,7 @@ vp -C packages/course-admin run course-admin \
   allowlist import \
   --definition test-course-a --offering test-course-a-local \
   --provider github \
-  --file members.json
+  --file "$PWD/members.json"
 
 vp -C packages/course-admin run course-admin \
   requests list \

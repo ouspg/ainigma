@@ -3,7 +3,6 @@ target/
 .vscode/
 .ruff_cache
 .direnv/
-
 .env
 .env.local
 .ainigma/
@@ -15,3 +14,5 @@ node_modules/
 result
 result-*
 dist
+plans
+notes

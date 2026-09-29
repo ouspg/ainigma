@@ -132,7 +132,7 @@ export const COURSE_ASSIGNMENT_FILES: Readonly<Record<string, readonly CourseFil
   "software-hardware-security/week-04/task-2-malicious-documents": [
     {
       "id": "task-2-document-samples",
-      "name": "maldocs_task1.zip",
+      "name": "maldocs_task1.zip (shared example)",
       "url": "/course-assets/software-hardware-security/week-04/misc/malware/maldocs_task1.zip",
       "sourcePath": "software-hardware-security/week-04/assets/misc/malware/maldocs_task1.zip",
       "language": "Binary",

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { AssignmentWorkspaceResponse } from "../../lib/assignment-workspace/contract";
+import type {
+  AssignmentWorkspaceAnswerResponse,
+  AssignmentWorkspaceResponse,
+} from "../../lib/assignment-workspace/contract";
 import { getMessages } from "../../lib/i18n";
-import { assignmentWorkspaceDisplayState } from "./AssignmentWorkspaceIsland";
+import {
+  assignmentWorkspaceDisplayState,
+  assignmentWorkspaceSubmissionFeedback,
+} from "./AssignmentWorkspaceIsland";
 
 const copy = getMessages("en").assignmentWorkspace;
 const response = {
@@ -81,5 +87,98 @@ describe("assignment workspace presentation", () => {
       showAnswerForms: true,
       canStart: false,
     });
+  });
+});
+
+describe("assignment submission confirmation", () => {
+  const accepted = {
+    generationId: response.workspace.generationId,
+    subpartKey: "answer",
+    verdict: "correct",
+  } satisfies AssignmentWorkspaceAnswerResponse;
+
+  it.each(["ready", "stopping", "stopped"] as const)(
+    "keeps confirmation after the answer form disappears and the workspace is %s",
+    (state) => {
+      const completed = {
+        ...response,
+        workspace: { ...response.workspace, state },
+        progress: { ...response.progress, status: "completed" as const },
+        answers: [{ subpartKey: "answer", completed: true }],
+      } satisfies AssignmentWorkspaceResponse;
+
+      expect(assignmentWorkspaceDisplayState(completed, false, false, copy).showAnswerForms).toBe(
+        false,
+      );
+      expect(assignmentWorkspaceSubmissionFeedback(completed, accepted, "flag", copy)).toEqual({
+        title: "Correct flag.",
+        description: "Task completed.",
+      });
+    },
+  );
+
+  it("confirms a correct part without claiming the whole task is complete", () => {
+    const partial = {
+      ...response,
+      answers: [
+        { subpartKey: "answer", completed: true },
+        { subpartKey: "next", completed: false },
+      ],
+    } satisfies AssignmentWorkspaceResponse;
+
+    expect(assignmentWorkspaceSubmissionFeedback(partial, accepted, "answer", copy)).toEqual({
+      title: "Correct answer.",
+      description: "Part completed.",
+    });
+  });
+
+  it("shows saved completion on a later visit without inventing a submission verdict", () => {
+    const completed = {
+      ...response,
+      progress: { ...response.progress, status: "completed" as const },
+    } satisfies AssignmentWorkspaceResponse;
+
+    expect(assignmentWorkspaceSubmissionFeedback(completed, null, "flag", copy)).toEqual({
+      title: "Task completed.",
+    });
+  });
+
+  it.each(["submitted_for_review", "incorrect", "invalid_format", "verifier_error"] as const)(
+    "does not describe %s as correct or complete",
+    (verdict) => {
+      expect(
+        assignmentWorkspaceSubmissionFeedback(response, { ...accepted, verdict }, "flag", copy),
+      ).toBeNull();
+    },
+  );
+
+  it("does not carry a verdict into another generation or subpart", () => {
+    expect(
+      assignmentWorkspaceSubmissionFeedback(
+        response,
+        { ...accepted, generationId: "70000000-0000-4000-8000-000000000099" },
+        "flag",
+        copy,
+      ),
+    ).toBeNull();
+    expect(
+      assignmentWorkspaceSubmissionFeedback(
+        response,
+        { ...accepted, subpartKey: "other" },
+        "flag",
+        copy,
+      ),
+    ).toBeNull();
+  });
+
+  it("localizes the confirmation", () => {
+    expect(
+      assignmentWorkspaceSubmissionFeedback(
+        response,
+        accepted,
+        "flag",
+        getMessages("fi").assignmentWorkspace,
+      ),
+    ).toEqual({ title: "Oikea lippu.", description: "Osatehtävä suoritettu." });
   });
 });

@@ -78,7 +78,6 @@ export default function FlagChallengeIsland({ assignmentKey, challenge, courseRo
 
   return (
     <AssignmentIsland
-      eyebrow="Final checkpoint"
       title={challenge.title}
       description={challenge.description}
       status={

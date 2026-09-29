@@ -1,5 +1,11 @@
 ---
 import AssignmentWorkspaceIsland from "../islands/AssignmentWorkspaceIsland";
+import AssignmentIsland from "../islands/AssignmentIsland";
+import AssignmentWorksheet from "../islands/AssignmentWorksheet";
+import {
+  assignmentWorksheetSchema,
+  type AssignmentWorksheetDefinition,
+} from "../../lib/assignment-workspace/worksheet";
 import CourseInteraction from "./CourseInteraction.astro";
 import { buildCourseRouteKey } from "../../lib/learning/identifiers";
 import { assignmentWorkspaceAnchor } from "../../lib/assignment-workspace/anchors";
@@ -9,13 +15,17 @@ import { requireRouteContext } from "../../lib/middleware/request-state";
 interface Props {
   assignmentKey: string;
   answerKind?: "answer" | "flag";
+  worksheet?: AssignmentWorksheetDefinition;
 }
 
 const { assignmentKey, answerKind = "answer" } = Astro.props;
+const worksheet = Astro.props.worksheet === undefined
+  ? undefined
+  : assignmentWorksheetSchema.parse(Astro.props.worksheet);
 // The page navigation and the dashboard link to the same derived anchor, so the
 // section identity is never authored per workspace.
 const anchor = assignmentWorkspaceAnchor(assignmentKey);
-const { offering } = requireRouteContext(Astro.locals.routeContext, "course");
+const { offering, accessState } = requireRouteContext(Astro.locals.routeContext, "course");
 const courseRouteKey = buildCourseRouteKey(offering.courseDefinitionKey, offering.offeringKey);
 const locale = getLocale(Astro.currentLocale);
 ---
@@ -28,6 +38,12 @@ const locale = getLocale(Astro.currentLocale);
       {answerKind}
       {locale}
       courseRouteKey={courseRouteKey}
+      {...(worksheet ? { worksheet } : {})}
     />
   </CourseInteraction>
+  {worksheet && accessState !== "accepted" && (
+    <AssignmentIsland title={worksheet.title} description={worksheet.description} status={null}>
+      <AssignmentWorksheet {worksheet} {locale} />
+    </AssignmentIsland>
+  )}
 </section>

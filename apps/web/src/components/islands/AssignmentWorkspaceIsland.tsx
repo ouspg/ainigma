@@ -1,23 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Table, TableBody, TableCell, TableRow } from "@astryxdesign/core/Table";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import { TextInput, type TextInputStatus } from "@astryxdesign/core/TextInput";
 import {
   controlAssignmentInstance,
-  createWorkspaceAnswerIdempotencyKey,
   createWorkspaceIdempotencyKey,
   loadAssignmentWorkspace,
   revealChallengeTicket,
   rotateChallengeTicket,
   startAssignmentWorkspace,
-  submitAssignmentWorkspaceAnswer,
 } from "../../lib/assignment-workspace/client";
 import { challengeConnectionExamples } from "../../lib/assignment-workspace/examples";
 import { announceAssignmentWorkspaceChanged } from "../../lib/assignment-workspace/events";
 import type {
+  AssignmentWorkspaceAnswerResponse,
   AssignmentWorkspaceResponse,
   AssignmentWorkspaceStatus,
   ChallengeTicket,
@@ -25,12 +24,19 @@ import type {
 import { getMessages, type Locale } from "../../lib/i18n";
 import type { CourseRouteKey } from "../../lib/learning/identifiers";
 import AssignmentIsland from "./AssignmentIsland";
+import AssignmentAnswerForm, { type AnswerAvailability } from "./AssignmentAnswerForm";
+import AssignmentWorksheet from "./AssignmentWorksheet";
+import {
+  worksheetMatchesAnswers,
+  type AssignmentWorksheetDefinition,
+} from "../../lib/assignment-workspace/worksheet";
 
 interface Props {
   assignmentKey: string;
   answerKind: "answer" | "flag";
   locale: Locale;
   courseRouteKey: CourseRouteKey;
+  worksheet?: AssignmentWorksheetDefinition;
 }
 
 const pollingStates = new Set<AssignmentWorkspaceStatus["state"]>([
@@ -123,6 +129,26 @@ export function assignmentWorkspaceDisplayState(
   };
 }
 
+export function assignmentWorkspaceSubmissionFeedback(
+  response: AssignmentWorkspaceResponse | null,
+  submission: AssignmentWorkspaceAnswerResponse | null,
+  answerKind: Props["answerKind"],
+  copy: ReturnType<typeof getMessages>["assignmentWorkspace"],
+): { title: string; description?: string } | null {
+  const isCompleted = response?.progress.status === "completed";
+  if (
+    submission?.verdict === "correct" &&
+    submission.generationId === response?.workspace.generationId &&
+    response.answers.some((answer) => answer.subpartKey === submission.subpartKey)
+  ) {
+    return {
+      title: answerKind === "flag" ? copy.answer.correctFlag : copy.answer.correctAnswer,
+      description: isCompleted ? copy.answer.taskCompleted : copy.answer.partCompleted,
+    };
+  }
+  return isCompleted ? { title: copy.answer.taskCompleted } : null;
+}
+
 function failureMessage(
   code: string | null,
   hasInstance: boolean,
@@ -193,129 +219,18 @@ function Detail({ label, value }: { label: string; value: string }) {
   );
 }
 
-interface AnswerFormProps {
-  assignmentKey: string;
-  courseRouteKey: CourseRouteKey;
-  generationId: string;
-  subpartKey: string;
-  label: string;
-  buttonLabel: string;
-  completed: boolean;
-  copy: ReturnType<typeof getMessages>["assignmentWorkspace"]["answer"];
-  onSubmitted: () => void;
-}
-
-function AnswerForm({
-  assignmentKey,
-  courseRouteKey,
-  generationId,
-  subpartKey,
-  label,
-  buttonLabel,
-  completed,
-  copy,
-  onSubmitted,
-}: AnswerFormProps) {
-  const [value, setValue] = useState("");
-  const [status, setStatus] = useState<TextInputStatus | undefined>();
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const idempotencyKey = useRef<string | null>(null);
-
-  if (completed) {
-    return (
-      <Text type="supporting">
-        {label}: {copy.complete}
-      </Text>
-    );
-  }
-
-  const submit = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (isSubmitting) return;
-    if (!value.trim()) {
-      setStatus({ type: "error", message: copy.empty });
-      return;
-    }
-    idempotencyKey.current ??= createWorkspaceAnswerIdempotencyKey();
-    setIsSubmitting(true);
-    const outcome = await submitAssignmentWorkspaceAnswer(
-      courseRouteKey,
-      assignmentKey,
-      subpartKey,
-      value,
-      idempotencyKey.current,
-    );
-    setIsSubmitting(false);
-    if (outcome.status === "unavailable") {
-      setStatus({ type: "warning", message: copy.unavailable });
-      return;
-    }
-    if (outcome.status === "rate_limited") {
-      setStatus({ type: "warning", message: copy.rateLimited });
-      return;
-    }
-    const result = outcome.value;
-    idempotencyKey.current = null;
-    if (result.subpartKey !== subpartKey || result.generationId !== generationId) {
-      setStatus({ type: "warning", message: copy.changed });
-      onSubmitted();
-      return;
-    }
-    switch (result.verdict) {
-      case "correct":
-        setValue("");
-        setStatus({ type: "success", message: copy.correct });
-        break;
-      case "incorrect":
-        setStatus({ type: "error", message: copy.incorrect });
-        break;
-      case "invalid_format":
-        setStatus({ type: "error", message: copy.invalidFormat });
-        break;
-      case "verifier_error":
-        setStatus({ type: "warning", message: copy.verifierError });
-        break;
-      case "submitted_for_review":
-        setStatus({ type: "success", message: copy.submittedForReview });
-        break;
-    }
-    onSubmitted();
-  };
-
-  return (
-    <form onSubmit={(event) => void submit(event)}>
-      <VStack gap={3}>
-        <TextInput
-          autoComplete="off"
-          hasClear
-          isRequired
-          isDisabled={isSubmitting}
-          label={label}
-          onChange={(nextValue) => {
-            setValue(nextValue);
-            setStatus(undefined);
-            idempotencyKey.current = null;
-          }}
-          {...(status ? { status } : {})}
-          value={value}
-          width="100%"
-        />
-        <HStack gap={3} wrap="wrap">
-          <Button isLoading={isSubmitting} label={buttonLabel} type="submit" variant="primary" />
-        </HStack>
-      </VStack>
-    </form>
-  );
-}
-
 export default function AssignmentWorkspaceIsland({
   assignmentKey,
   answerKind,
   locale,
   courseRouteKey,
+  worksheet,
 }: Props) {
   const copy = getMessages(locale).assignmentWorkspace;
   const [response, setResponse] = useState<AssignmentWorkspaceResponse | null>(null);
+  // Confirmed verdicts survive form removal and overlapping workspace refreshes.
+  const [submissions, setSubmissions] = useState<AssignmentWorkspaceAnswerResponse[]>([]);
+  const lastSubmission = submissions.at(-1) ?? null;
   const [ticket, setTicket] = useState<ChallengeTicket | null>(null);
   const [hasError, setHasError] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -345,6 +260,32 @@ export default function AssignmentWorkspaceIsland({
   const status = response?.connection ?? null;
   const { isCompleted, isWorkspaceReady, showAnswerForms, label, canStart, statusVariant } =
     assignmentWorkspaceDisplayState(response, hasError, isLoading, copy);
+  const submissionFeedback = assignmentWorkspaceSubmissionFeedback(
+    response,
+    lastSubmission,
+    answerKind,
+    copy,
+  );
+  const worksheetMatches = !worksheet || worksheetMatchesAnswers(worksheet, answers);
+  const completedSubparts = answers
+    .filter((answer) => answer.completed)
+    .map((answer) => answer.subpartKey);
+  for (const submission of submissions) {
+    if (
+      submission.verdict === "correct" &&
+      submission.generationId === currentGenerationId &&
+      !completedSubparts.includes(submission.subpartKey)
+    ) {
+      completedSubparts.push(submission.subpartKey);
+    }
+  }
+  const answerAvailability: AnswerAvailability = hasError
+    ? { state: "disabled", reason: copy.statusUnavailable }
+    : !isWorkspaceReady || !currentGenerationId
+      ? { state: "disabled", reason: copy.worksheet.prepareFirst }
+      : !worksheetMatches
+        ? { state: "disabled", reason: copy.worksheet.mismatch }
+        : { state: "ready", generationId: currentGenerationId };
 
   const applyWorkspace = useCallback((result: AssignmentWorkspaceResponse | null) => {
     setHasError(result === null);
@@ -543,19 +484,33 @@ export default function AssignmentWorkspaceIsland({
         : workspace?.hasInstance
           ? copy.startLab
           : copy.prepareFiles;
+  const onAnswerSubmitted = (result?: AssignmentWorkspaceAnswerResponse) => {
+    if (result) {
+      setSubmissions((current) => [
+        ...current.filter(
+          (submission) =>
+            submission.generationId === result.generationId &&
+            submission.subpartKey !== result.subpartKey,
+        ),
+        result,
+      ]);
+    }
+    announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
+    void refresh(false);
+  };
   return (
     <AssignmentIsland
-      eyebrow={copy.eyebrow}
-      title={workspace?.hasInstance ? copy.labTitle : copy.filesTitle}
+      title={worksheet?.title ?? (workspace?.hasInstance ? copy.labTitle : copy.filesTitle)}
       description={
-        isCompleted
+        worksheet?.description ??
+        (isCompleted
           ? copy.completedDescription
           : workspace?.hasInstance
             ? copy.labDescription
-            : copy.filesDescription
+            : copy.filesDescription)
       }
       status={
-        <HStack gap={2} vAlign="center">
+        <HStack className="assignment-workspace-status" gap={2} vAlign="center">
           <StatusDot label={label} variant={statusVariant} />
           <Text type="supporting" color="secondary">
             {label}
@@ -564,6 +519,7 @@ export default function AssignmentWorkspaceIsland({
       }
     >
       <VStack gap={5}>
+        {submissionFeedback && <Banner status="success" {...submissionFeedback} />}
         {workspace?.hasInstance && !isCompleted && (
           <Text type="supporting" color="secondary">
             {copy.sharedEnvironmentWarning}
@@ -815,16 +771,44 @@ export default function AssignmentWorkspaceIsland({
           </VStack>
         )}
 
-        {showAnswerForms && currentGenerationId && (
+        {worksheet && (
+          <VStack gap={3}>
+            {isWorkspaceReady && !worksheetMatches && (
+              <Banner status="warning" title={copy.worksheet.mismatch} />
+            )}
+            <AssignmentWorksheet
+              worksheet={worksheet}
+              locale={locale}
+              {...(response && !hasError && worksheetMatches ? { completedSubparts } : {})}
+              renderAnswer={(question) => (
+                <AssignmentAnswerForm
+                  key={`${currentGenerationId}:${question.subpartKey}`}
+                  assignmentKey={assignmentKey}
+                  courseRouteKey={courseRouteKey}
+                  availability={answerAvailability}
+                  subpartKey={question.subpartKey}
+                  label={question.question}
+                  buttonLabel={copy.worksheet.checkAnswer}
+                  completed={completedSubparts.includes(question.subpartKey)}
+                  question={question}
+                  copy={copy.answer}
+                  onSubmitted={onAnswerSubmitted}
+                />
+              )}
+            />
+          </VStack>
+        )}
+
+        {!worksheet && showAnswerForms && currentGenerationId && (
           <VStack gap={3}>
             {answers.map((answer) => {
               const label = answerKind === "flag" ? copy.answer.flagLabel : copy.answer.answerLabel;
               return (
-                <AnswerForm
+                <AssignmentAnswerForm
                   key={`${currentGenerationId}:${answer.subpartKey}`}
                   assignmentKey={assignmentKey}
                   courseRouteKey={courseRouteKey}
-                  generationId={currentGenerationId}
+                  availability={answerAvailability}
                   subpartKey={answer.subpartKey}
                   label={
                     answers.length === 1
@@ -837,12 +821,9 @@ export default function AssignmentWorkspaceIsland({
                   buttonLabel={
                     answerKind === "flag" ? copy.answer.submitFlag : copy.answer.submitAnswer
                   }
-                  completed={answer.completed}
+                  completed={completedSubparts.includes(answer.subpartKey)}
                   copy={copy.answer}
-                  onSubmitted={() => {
-                    announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
-                    void refresh(false);
-                  }}
+                  onSubmitted={onAnswerSubmitted}
                 />
               );
             })}

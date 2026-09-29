@@ -40,6 +40,9 @@ const completedWeeks = learner
   : 0;
 const copy = getMessages(locale).course;
 const labels = copy.status;
+const pointsFormatter = new Intl.NumberFormat(locale === "fi" ? "fi-FI" : "en-GB", {
+  maximumFractionDigits: 2,
+});
 
 ---
 
@@ -102,7 +105,7 @@ const labels = copy.status;
               <HStack gap={4}>
                 <VStack gap={0.5}>
                   <Text type="large" hasTabularNumbers>
-                    {learner.earnedPoints}
+                    {pointsFormatter.format(learner.earnedPoints)}
                   </Text>
                   <Text type="supporting" color="secondary">
                     {copy.points}

@@ -243,7 +243,6 @@ export const fi = {
     },
   },
   assignmentWorkspace: {
-    eyebrow: "Tehtävän työtila",
     completionLabel: "Tehtävän suoritus",
     statusLabel: "Tehtävän tila",
     deadlineShort: "Määräaika",
@@ -335,6 +334,16 @@ export const fi = {
     downloadFile: "Lataa {filename}",
     downloadsUnavailable:
       "Tiedostot ovat valmiit, mutta niiden latauslinkit eivät ole juuri nyt saatavilla.",
+    worksheet: {
+      questionCount: "{total} kysymystä",
+      progress: "{completed} / {total} hyväksytty",
+      progressLabel: "Hyväksytyt vastaukset",
+      anyOrder: "Vapaa vastausjärjestys · Vastaukset tallennetaan erikseen",
+      checkAnswer: "Tarkista",
+      prepareFirst: "Luo tehtävän tiedostot ennen vastaamista.",
+      mismatch:
+        "Kysymykset eivät vastaa tehtäväsi versiota. Päivitä sivu tai ota yhteyttä kurssin opettajaan.",
+    },
     answer: {
       answerLabel: "Vastaus",
       flagLabel: "Lippu",
@@ -347,7 +356,10 @@ export const fi = {
       rateLimited: "Liian monta palautusta lyhyessä ajassa. Odota hetki ja yritä uudelleen.",
       changed:
         "Laboratorio tai luodut tiedostot ovat vaihtuneet. Päivitä sivu ennen uutta yritystä.",
-      correct: "Hyväksytty.",
+      correctFlag: "Oikea lippu.",
+      correctAnswer: "Oikea vastaus.",
+      partCompleted: "Osatehtävä suoritettu.",
+      taskCompleted: "Tehtävä suoritettu.",
       incorrect: "Palautus ei ole oikein. Tarkista arvo ja yritä uudelleen.",
       invalidFormat: "Palautuksen muoto on virheellinen. Tarkista tehtävän ohjeet.",
       verifierError:

@@ -242,7 +242,6 @@ export const en = {
     },
   },
   assignmentWorkspace: {
-    eyebrow: "Assignment workspace",
     completionLabel: "Assignment completion",
     statusLabel: "Assignment status",
     deadlineShort: "Deadline",
@@ -251,7 +250,7 @@ export const en = {
     filesTitle: "Files and submission",
     labDescription:
       "Start the lab to get your files and connection details, then submit the result you find.",
-    filesDescription: "Prepare your files, complete the task, then submit your result.",
+    filesDescription: "Prepare your files, complete the task, and then submit your results!",
     completedDescription: "Your result has been saved.",
     state: {
       unavailable: "Unavailable",
@@ -333,6 +332,16 @@ export const en = {
     downloadFile: "Download {filename}",
     downloadsUnavailable:
       "The files are ready, but their download links are temporarily unavailable.",
+    worksheet: {
+      questionCount: "{total} questions",
+      progress: "{completed} / {total} accepted",
+      progressLabel: "Accepted answers",
+      anyOrder: "Work in any order · Each answer saves separately",
+      checkAnswer: "Check",
+      prepareFirst: "Prepare your assignment files to start answering.",
+      mismatch:
+        "These questions do not match your assignment version. Refresh the page or contact course staff.",
+    },
     answer: {
       answerLabel: "Answer",
       flagLabel: "Flag",
@@ -344,7 +353,10 @@ export const en = {
       unavailable: "We couldn't confirm your submission. You can safely retry.",
       rateLimited: "Too many submissions in a short time. Wait a moment and try again.",
       changed: "The lab or generated files have changed. Refresh the page before submitting again.",
-      correct: "Accepted.",
+      correctFlag: "Correct flag.",
+      correctAnswer: "Correct answer.",
+      partCompleted: "Part completed.",
+      taskCompleted: "Task completed.",
       incorrect: "That submission isn't correct. Check the value and try again.",
       invalidFormat: "This submission has an invalid format. Check the task instructions.",
       verifierError: "We couldn't check this submission right now. Try again shortly.",

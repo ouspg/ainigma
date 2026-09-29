@@ -109,7 +109,6 @@ export default function MultipartLabIsland({ assignmentKey, challenge, courseRou
 
   return (
     <AssignmentIsland
-      eyebrow="Guided analysis"
       title={challenge.title}
       description={challenge.description}
       status={

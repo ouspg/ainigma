@@ -144,14 +144,27 @@ export const COURSE_DEFINITIONS = [
             "title": "Task 1 · Reverse engineering",
             "summary": "Reverse-engineer a small native executable and recover its original input.",
             "estimatedMinutes": 120,
-            "points": 1
+            "points": 1,
+            "assignmentLinks": [
+              {
+                "assignmentKey": "week4-malware-task-1",
+                "anchor": "assignment-workspace-week4-malware-task-1"
+              }
+            ]
           },
           {
             "slug": "task-2-malicious-documents",
             "title": "Task 2 · Malicious documents",
             "summary": "Use static-analysis tools to distinguish suspicious PDF and Office documents.",
             "estimatedMinutes": 120,
-            "points": 1
+            "points": 1,
+            "assignmentLinks": [
+              {
+                "assignmentKey": "week4-malware-task-2",
+                "navLabel": "Document investigation",
+                "anchor": "assignment-workspace-week4-malware-task-2"
+              }
+            ]
           },
           {
             "slug": "task-3-office-document-analysis",
@@ -176,8 +189,18 @@ export const COURSE_DEFINITIONS = [
           }
         ],
         "readings": [],
-        "pages": [],
+        "pages": [
+          {
+            "slug": "grading",
+            "title": "Grading"
+          }
+        ],
         "navigation": [
+          {
+            "kind": "page",
+            "slug": "grading",
+            "title": "Grading"
+          },
           {
             "kind": "assignment",
             "slug": "task-1-reverse-engineering",

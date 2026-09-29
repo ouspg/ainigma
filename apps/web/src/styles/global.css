@@ -1082,6 +1082,7 @@ a {
 .course-prose a:not(.astryx-button),
 .reading-prose a:not(.astryx-button) {
   color: var(--color-text-accent);
+  text-decoration-line: underline;
   text-decoration-thickness: var(--border-width);
   text-underline-offset: var(--spacing-1);
 }
@@ -1339,6 +1340,83 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
 
 .assignment-island {
   margin-block: var(--spacing-6);
+  font-family: var(--font-family-body);
+}
+
+.assignment-island .astryx-heading {
+  margin-block: 0;
+}
+
+.assignment-workspace-status {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.assignment-worksheet-progress {
+  padding-block-end: var(--spacing-5);
+}
+
+.assignment-worksheet-section + .assignment-worksheet-section {
+  margin-block-start: var(--spacing-8);
+}
+
+.assignment-worksheet-section-header {
+  border-block-start: var(--spacing-0-5) solid var(--color-border-emphasized);
+  background: var(--color-background-muted);
+}
+
+.assignment-worksheet-section-title {
+  font-size: var(--text-heading-3-size);
+  line-height: var(--text-heading-3-leading);
+}
+
+.assignment-worksheet-section-count {
+  flex-shrink: 0;
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--radius-element);
+  background: var(--color-background-card);
+}
+
+.assignment-worksheet-question {
+  min-width: 0;
+  padding-block: var(--spacing-5);
+}
+
+.assignment-worksheet-question + .assignment-worksheet-question {
+  border-block-start: var(--border-width) solid var(--color-border);
+}
+
+.assignment-worksheet-question-number {
+  min-width: var(--spacing-5);
+  padding-block-start: var(--spacing-0-5);
+  color: var(--color-text-secondary);
+}
+
+.assignment-worksheet-question[data-completed="true"] .assignment-worksheet-question-number,
+.assignment-answer-accepted {
+  color: var(--color-success);
+}
+
+.assignment-answer-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.assignment-answer-input input,
+.assignment-answer-value {
+  font-family: var(--font-family-code);
+}
+
+.assignment-answer-accepted {
+  min-height: var(--spacing-10);
+  padding: var(--spacing-2) var(--spacing-3);
+  border-inline-start: var(--border-width) solid var(--color-success);
+  background: color-mix(in srgb, var(--color-success-muted) 40%, transparent);
+}
+
+.assignment-answer-value {
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
 }
 
 .challenge-ticket-value,

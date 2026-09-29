@@ -9,8 +9,6 @@ summary: The point distribution of the assignments
 
 Make a short step-by-step report (what, why, and how) for each task, including any source code and the key command-line commands you used, when giving written answers. Tasks 1 and 2 are excluded, if you return them here with automated grading.
 
-We recommend reading all tasks before starting. The actual instructions for what to do are highlighted _**in bold and italics**_ in each task.
-
 Each task awards 1 point, giving a total of 5 points for completing the lab. Well-explained ideas and implementations can compensate for minor shortcomings in others.
 _Earning higher points requires completing all previous tasks as well._
 

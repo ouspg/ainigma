@@ -6,6 +6,10 @@ navLabel: "Task 1 · Reverse engineering"
 summary: "Reverse-engineer a small native executable and recover its original input."
 estimatedMinutes: 120
 points: 1
+workspaces:
+  - assignmentKey: week4-malware-task-1
+    answerKind: flag
+    placement: after-content
 files:
   - id: task-1-example-output
     label: encrypted_output.txt
@@ -244,20 +248,8 @@ There are two common ways to accomplish this:
 
 2. Write a short program (in Python, C, or Rust) that reverses the logic to convert `encrypted_output.txt` back into the original input string (or prompt an LLM to help build the script).
 
-### Questions
+> Below, you get a dynamic version of the descriped binary with own secret and flag.
+> Reverse-engineer it and submit the flag!
 
-> [!NOTE]
-> You can have this task automatically graded in the experimental system.
-> If you complete it on there, you do not need to submit written answers for this task in GitHub, though answering them will help verify your understanding.
-
-**1. What is the key used for encryption?**
-
-**2. What do function A and function B do, and what does the program do on a general level?**
-
-**3. What encryption method has been used?**
-
-**4. How did you reverse the ciphertext (using CyberChef or a custom script)? If you wrote a script, include it in your report.**
-
-**5. What is the text inside the original input?**
 
 If you want to explore Ghidra further, check out the [awesome-ghidra repository](https://github.com/AllsafeCyberSecurity/awesome-ghidra) for a curated list of plugins and resources.

@@ -1,4 +1,5 @@
 import type { APIContext, APIRoute, AstroCookies } from "astro";
+import { AuthApiError } from "@supabase/supabase-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const dependencies = vi.hoisted(() => ({
@@ -1127,6 +1128,87 @@ describe("endpoint behavior baseline", () => {
     expect(response.headers.get("Expires")).toBe("0");
     expect(response.headers.get("Pragma")).toBe("no-cache");
     expect(supabase.auth.exchangeCodeForSession).toHaveBeenCalledWith("oauth-code");
+  });
+
+  it("handles an upstream OAuth failure before attempting to exchange a callback code", async () => {
+    const query = new URLSearchParams({
+      code: "must-not-be-exchanged",
+      error: "server_error",
+      error_code: "unexpected_failure",
+      error_description: "Error sending confirmation email",
+      next: "/courses/security-fundamentals/",
+    });
+    const response = await runEndpoint(
+      finishAuthentication,
+      routes.authCallback.pattern,
+      endpointContext(`/auth/callback?${query}`, { method: "GET" }),
+    );
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe(
+      "/login/?error=sign_in_failed&next=%2Fcourses%2Fsecurity-fundamentals%2F",
+    );
+    expect(supabase.auth.exchangeCodeForSession).not.toHaveBeenCalled();
+  });
+
+  it("does not present an unknown upstream failure as an unverified GitHub email", async () => {
+    const query = new URLSearchParams({
+      error: "server_error",
+      error_code: "unexpected_failure",
+      error_description: "Database unavailable",
+      next: "https://external.example/",
+    });
+    const response = await runEndpoint(
+      finishAuthentication,
+      routes.authCallback.pattern,
+      endpointContext(`/auth/callback?${query}`, { method: "GET" }),
+    );
+
+    expect(response.headers.get("Location")).toBe("/login/?error=sign_in_failed&next=%2Fdesk%2F");
+  });
+
+  it("treats a callback with no credentials or upstream error as a malformed response", async () => {
+    const response = await runEndpoint(
+      finishAuthentication,
+      routes.authCallback.pattern,
+      endpointContext("/auth/callback?next=%2Factivity%2F", { method: "GET" }),
+    );
+
+    expect(response.headers.get("Location")).toBe(
+      "/login/?error=sign_in_failed&next=%2Factivity%2F",
+    );
+    expect(supabase.auth.exchangeCodeForSession).not.toHaveBeenCalled();
+  });
+
+  it("shows a restart message for an expired Supabase code exchange", async () => {
+    supabase.auth.exchangeCodeForSession.mockResolvedValue({
+      error: new AuthApiError("Flow expired", 400, "flow_state_expired"),
+    });
+    const response = await runEndpoint(
+      finishAuthentication,
+      routes.authCallback.pattern,
+      endpointContext("/auth/callback?code=expired-code&next=%2Fdesk%2F", { method: "GET" }),
+    );
+
+    expect(response.headers.get("Location")).toBe("/login/?error=sign_in_expired&next=%2Fdesk%2F");
+  });
+
+  it("shows a generic failure if OAuth initiation returns no authorization URL", async () => {
+    supabase.auth.signInWithOAuth.mockResolvedValue({ data: { url: null }, error: null });
+    const response = await runEndpoint(
+      startAuthentication,
+      routes.authStart.pattern,
+      endpointContext("/auth/start", {
+        method: "POST",
+        headers: { Origin: origin },
+        body: new URLSearchParams({ next: "/activity/" }),
+      }),
+    );
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe(
+      "/login/?error=sign_in_failed&next=%2Factivity%2F",
+    );
   });
 
   it("idempotently signs out only the current session through a same-origin JSON endpoint", async () => {

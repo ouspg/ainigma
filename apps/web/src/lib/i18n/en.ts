@@ -1,5 +1,7 @@
 import type { ThemeId } from "../../theme/theme-stylesheets";
 
+import type { LoginAuthError } from "../auth/errors";
+
 export const en = {
   appearance: {
     label: "Appearance",
@@ -94,8 +96,14 @@ export const en = {
     localDescription:
       "Use a seeded Supabase user to test an application state without GitHub OAuth.",
     localNote: "Visible only when local authentication mode is enabled.",
-    authError: "GitHub sign-in could not be completed. Please try again.",
-    startError: "GitHub sign-in could not be started. Please try again.",
+    authErrors: {
+      githubEmailUnverified:
+        "We could not verify the email used for this GitHub sign-in. Check that the primary email is verified on GitHub, then try again. If it already is, contact course staff.",
+      githubAuthorizationDenied:
+        "GitHub access was not granted. Try signing in again. If it keeps happening, contact course staff.",
+      signInExpired: "This sign-in link or session has expired. Please start sign-in again.",
+      signInFailed: "Sign-in could not be completed. Please try again.",
+    } satisfies Record<LoginAuthError, string>,
     sessionInvalidated: "Your session is no longer valid. Please sign in again.",
     access: "Need access? Contact your course staff or review the",
     peppi: "Peppi study guide",

@@ -1,5 +1,7 @@
 import type { AppMessages } from "./messages";
 
+import type { LoginAuthError } from "../auth/errors";
+
 export const fi = {
   appearance: {
     label: "Ulkoasu",
@@ -93,8 +95,15 @@ export const fi = {
     localTitle: "Paikallisen kehityksen käyttäjät",
     localDescription: "Testaa Supabaseen kylvettyä käyttäjää ilman GitHub OAuth -kirjautumista.",
     localNote: "Näkyy vain, kun paikallinen kirjautumistila on käytössä.",
-    authError: "GitHub-kirjautumista ei voitu viimeistellä. Yritä uudelleen.",
-    startError: "GitHub-kirjautumista ei voitu aloittaa. Yritä uudelleen.",
+    authErrors: {
+      githubEmailUnverified:
+        "Tässä GitHub-kirjautumisessa käytettyä sähköpostiosoitetta ei voitu vahvistaa. Tarkista, että ensisijainen osoite on vahvistettu GitHubissa, ja yritä uudelleen. Jos se on jo vahvistettu, ota yhteyttä kurssin henkilökuntaan.",
+      githubAuthorizationDenied:
+        "GitHub-käyttöoikeutta ei myönnetty. Yritä kirjautua uudelleen. Jos ongelma jatkuu, ota yhteyttä kurssin henkilökuntaan.",
+      signInExpired:
+        "Kirjautumislinkki tai -istunto on vanhentunut. Aloita kirjautuminen uudelleen.",
+      signInFailed: "Kirjautumista ei voitu viimeistellä. Yritä uudelleen.",
+    } satisfies Record<LoginAuthError, string>,
     sessionInvalidated: "Istuntosi ei ole enää voimassa. Kirjaudu uudelleen.",
     access: "Tarvitsetko käyttöoikeuden? Ota yhteyttä kurssin henkilökuntaan tai tutustu",
     peppi: "Peppi-oppaaseen",

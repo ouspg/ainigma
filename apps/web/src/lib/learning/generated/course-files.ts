@@ -116,8 +116,9 @@ export const COURSE_ASSIGNMENT_FILES: Readonly<Record<string, readonly CourseFil
       "name": "encrypted_output.txt",
       "url": "/course-assets/software-hardware-security/week-04/misc/task-1-example/encrypted_output.txt",
       "sourcePath": "software-hardware-security/week-04/assets/misc/task-1-example/encrypted_output.txt",
-      "language": "Binary",
-      "sizeBytes": 25
+      "language": "txt",
+      "sizeBytes": 25,
+      "previewUrl": "/course-file-previews/software-hardware-security/week-04/misc/task-1-example/encrypted_output.txt"
     },
     {
       "id": "task-1-example-binary",
@@ -125,39 +126,7 @@ export const COURSE_ASSIGNMENT_FILES: Readonly<Record<string, readonly CourseFil
       "url": "/course-assets/software-hardware-security/week-04/misc/task-1-example/reversable.bin",
       "sourcePath": "software-hardware-security/week-04/assets/misc/task-1-example/reversable.bin",
       "language": "Binary",
-      "sizeBytes": 55920
-    },
-    {
-      "id": "task-1-ghidra-img1",
-      "name": "Ghidra screenshot 1",
-      "url": "/course-assets/software-hardware-security/week-04/img/img1.png",
-      "sourcePath": "software-hardware-security/week-04/assets/img/img1.png",
-      "language": "Binary",
-      "sizeBytes": 15242
-    },
-    {
-      "id": "task-1-ghidra-img2",
-      "name": "Ghidra screenshot 2",
-      "url": "/course-assets/software-hardware-security/week-04/img/img2.png",
-      "sourcePath": "software-hardware-security/week-04/assets/img/img2.png",
-      "language": "Binary",
-      "sizeBytes": 25792
-    },
-    {
-      "id": "task-1-ghidra-img3",
-      "name": "Ghidra screenshot 3",
-      "url": "/course-assets/software-hardware-security/week-04/img/img3.png",
-      "sourcePath": "software-hardware-security/week-04/assets/img/img3.png",
-      "language": "Binary",
-      "sizeBytes": 76826
-    },
-    {
-      "id": "task-1-ghidra-img4",
-      "name": "Ghidra screenshot 4",
-      "url": "/course-assets/software-hardware-security/week-04/img/img4.png",
-      "sourcePath": "software-hardware-security/week-04/assets/img/img4.png",
-      "language": "Binary",
-      "sizeBytes": 133545
+      "sizeBytes": 96944
     }
   ],
   "software-hardware-security/week-04/task-2-malicious-documents": [
@@ -198,14 +167,6 @@ export const COURSE_ASSIGNMENT_FILES: Readonly<Record<string, readonly CourseFil
       "sourcePath": "software-hardware-security/week-04/assets/misc/malware/WannaCry.zip",
       "language": "Binary",
       "sizeBytes": 3592160
-    },
-    {
-      "id": "task-5-warning-image",
-      "name": "WannaCry warning screenshot",
-      "url": "/course-assets/software-hardware-security/week-04/img/oops.png",
-      "sourcePath": "software-hardware-security/week-04/assets/img/oops.png",
-      "language": "Binary",
-      "sizeBytes": 861213
     }
   ]
 };

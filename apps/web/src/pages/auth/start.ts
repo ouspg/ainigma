@@ -1,22 +1,12 @@
-import type { APIContext, APIRoute } from "astro";
-import { safeNextPath } from "../../lib/auth/redirects";
+import type { APIRoute } from "astro";
+import { authFailureFromSupabaseError } from "../../lib/auth/errors";
+import { authFailureRedirectPath, safeNextPath } from "../../lib/auth/redirects";
 import { requireSameOriginRequest } from "../../lib/http/endpoint";
 import { routes } from "../../lib/routes";
 import { getSupabasePublicConfig } from "../../lib/supabase/config";
 import { createServerSupabaseClient } from "../../lib/supabase/server";
 
 export const prerender = false;
-
-function loginErrorRedirect(
-  redirect: APIContext["redirect"],
-  requestUrl: URL,
-  next: string,
-): Response {
-  const login = new URL(routes.login.path(), requestUrl.origin);
-  login.searchParams.set("error", "auth_start");
-  login.searchParams.set("next", next);
-  return redirect(`${login.pathname}${login.search}`, 303);
-}
 
 export const POST: APIRoute = async (context) => {
   const { redirect, request } = context;
@@ -41,8 +31,11 @@ export const POST: APIRoute = async (context) => {
     },
   });
 
-  if (error || !data.url) {
-    return loginErrorRedirect(redirect, requestUrl, next);
+  if (error) {
+    return redirect(authFailureRedirectPath(authFailureFromSupabaseError(error), next), 303);
+  }
+  if (!data.url) {
+    return redirect(authFailureRedirectPath({ kind: "missingAuthorizationUrl" }, next), 303);
   }
 
   const authorizationUrl = new URL(data.url);

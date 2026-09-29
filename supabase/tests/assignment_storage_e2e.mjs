@@ -1,30 +1,38 @@
 // Run manually: vp run supabase:test:storage
 //
 // Clones the current local database, verifies its private Storage contract,
-// starts a temporary Storage API against that clone, and removes every
+// starts temporary Storage and PostgREST APIs against that clone, and removes every
 // database/container/volume it created. The development database and its
 // object volume are never written.
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 const databaseContainer = process.env.SUPABASE_DB_CONTAINER || "supabase_db_supabase";
 const sourceStorageContainer =
   process.env.SUPABASE_STORAGE_CONTAINER || "supabase_storage_supabase";
+const sourceRestContainer = process.env.SUPABASE_REST_CONTAINER || "supabase_rest_supabase";
 const suffix = `${process.pid}_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
 const database = `ainigma_assignment_storage_${suffix}`;
 const storageContainer = `ainigma-storage-test-${suffix}`;
+const restContainer = `ainigma-rest-test-${suffix}`;
 const storageVolume = `ainigma_storage_test_${suffix}`;
 const uploaderRole = "ainigma_artifact_storage_uploader";
 const e2eLogin = `ainigma_week4_${suffix}`;
 let databaseCreated = false;
 let containerCreated = false;
+let restContainerCreated = false;
 let volumeCreated = false;
 let uploaderRoleExisted = false;
 let e2eLoginCreated = false;
+let storageProxy;
 
 function run(command, args, input = "", options = {}) {
   const result = spawnSync(command, args, {
@@ -87,14 +95,35 @@ function signJwt(secret, claims) {
   return `${header}.${payload}.${signature}`;
 }
 
-function learnerSql(authUserId, query) {
-  assert.match(authUserId, /^[0-9a-f-]{36}$/i, "learner Auth ID must be a UUID");
-  return `begin;
-    set local role authenticated;
-    set local request.jwt.claim.sub = '${authUserId}';
-    set local request.jwt.claims = '{"sub":"${authUserId}","role":"authenticated"}';
-    ${query}
-    commit;`;
+async function proxyStorageApi(origin) {
+  const server = createServer((request, response) => {
+    if (!request.url?.startsWith("/storage/v1/")) {
+      response.writeHead(404).end();
+      return;
+    }
+    const upstream = new URL(request.url.slice("/storage/v1".length), origin);
+    const forwarded = httpRequest(
+      upstream,
+      {
+        method: request.method,
+        headers: { ...request.headers, host: upstream.host },
+      },
+      (upstreamResponse) => {
+        response.writeHead(upstreamResponse.statusCode, upstreamResponse.headers);
+        upstreamResponse.pipe(response);
+      },
+    );
+    forwarded.on("error", (error) => response.destroy(error));
+    request.pipe(forwarded);
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  return {
+    server,
+    origin: `http://127.0.0.1:${server.address().port}`,
+  };
 }
 
 function solveWeek4(binary, ciphertext) {
@@ -172,7 +201,7 @@ try {
   ]);
   psql(dump, database, "supabase_admin");
   psql(
-    `grant connect on database ${database} to postgres, supabase_storage_admin;`,
+    `grant connect on database ${database} to postgres, supabase_storage_admin, authenticator;`,
     "postgres",
     "supabase_admin",
   );
@@ -185,6 +214,82 @@ try {
     database,
     "supabase_admin",
   );
+
+  // Give the seed its own unpublished course in the clone. The developer may
+  // have an older sealed contract locally; this test must not rewrite it.
+  const seedCourseKey = "storage-course-e2e";
+  const bootstrapReleaseId = randomUUID();
+  const week4ReleaseId = randomUUID();
+  const courseSeed = sqlFile("../course-seeds/software-hardware-security.sql")
+    .replaceAll("software-hardware-security", seedCourseKey)
+    .replaceAll("60000000-0000-0000-0000-000000000003", bootstrapReleaseId)
+    .replaceAll("60000000-0000-0000-0000-000000000004", week4ReleaseId)
+    .replaceAll("88000103", "88000903");
+
+  // Adding Week 4 and replaying the seed must preserve the Week 3 rows.
+  const week3Snapshot = () =>
+    psql(`
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'id', assignment.id,
+        'version_id', assignment.assignment_version_id,
+        'release_id', assignment.course_definition_release_id,
+        'updated_at', assignment.updated_at,
+        'generations', (select coalesce(jsonb_agg(generation.generation_id order by generation.generation_id), '[]'::jsonb)
+          from private.assignment_generations as generation
+          where generation.assignment_id = assignment.id),
+        'submissions', (select coalesce(jsonb_agg(submission.submission_id order by submission.submission_id), '[]'::jsonb)
+          from private.assignment_submissions as submission
+          where submission.assignment_id = assignment.id)
+      ) order by assignment.assignment_key), '[]'::jsonb)
+      from private.assignments as assignment
+      join public.courses as course on course.id = assignment.course_id
+      where course.course_definition_key = '${seedCourseKey}'
+        and course.offering_key = 'local'
+        and assignment.assignment_key::text like 'shellcoding-lab3-task-%';
+    `).trim();
+  const personas = JSON.parse(
+    readFileSync(new URL("../dev-personas.json", import.meta.url), "utf8"),
+  );
+  const seedArgs = [
+    "exec",
+    "-i",
+    databaseContainer,
+    "psql",
+    "-X",
+    "-qAt",
+    "-U",
+    "postgres",
+    "-d",
+    database,
+    "-v",
+    "ON_ERROR_STOP=1",
+    "-v",
+    `dev_personas_json=${JSON.stringify(personas)}`,
+  ];
+  const week4Boundary = courseSeed.indexOf("-- Publish only Week 4");
+  assert(week4Boundary > 0, "course seed must separate bootstrap and Week 4 publication");
+  docker(
+    seedArgs,
+    `${courseSeed.slice(0, week4Boundary)}\nrevoke ainigma_maintenance from postgres;\ncommit;`,
+  );
+  const week3Before = week3Snapshot();
+  assert.equal(JSON.parse(week3Before).length, 4, "bootstrap must create all four Week 3 tasks");
+  docker(seedArgs, courseSeed);
+  assert.equal(week3Snapshot(), week3Before, "Week 4 publication changed existing Week 3 state");
+  docker(seedArgs, courseSeed);
+  assert.equal(week3Snapshot(), week3Before, "idempotent seed retry changed Week 3 state");
+  assert.equal(
+    psql(`select count(*) from private.assignments as assignment
+      join public.courses as course on course.id = assignment.course_id
+      join private.assignment_versions as version on version.id = assignment.assignment_version_id
+      where course.course_definition_key = '${seedCourseKey}'
+        and course.offering_key = 'local'
+        and assignment.assignment_key in ('week4-malware-task-1', 'week4-malware-task-2')
+        and version.assignment_version = '1.0.2'
+        and assignment.course_definition_release_id = '${week4ReleaseId}';`).trim(),
+    "2",
+  );
+  console.log("PASS: Week 4 seed and retry preserve all existing Week 3 assignment state");
 
   const storageSchemaPresent =
     psql(
@@ -295,6 +400,58 @@ try {
   assert.match(port, /^\d+$/);
   const origin = `http://127.0.0.1:${port}`;
   await waitForStorage(origin);
+  storageProxy = await proxyStorageApi(origin);
+
+  const sourceRest = JSON.parse(docker(["inspect", sourceRestContainer]))[0];
+  const restEnvironment = new Map(
+    sourceRest.Config.Env.map((entry) => {
+      const split = entry.indexOf("=");
+      return [entry.slice(0, split), entry.slice(split + 1)];
+    }),
+  );
+  const restSigningKeys = JSON.parse(restEnvironment.get("PGRST_JWT_SECRET")).keys;
+  assert(
+    restSigningKeys.some(
+      (key) =>
+        key.kty === "oct" && Buffer.from(key.k, "base64url").equals(Buffer.from(jwtSecret, "utf8")),
+    ),
+    "PostgREST and Storage must accept the same local symmetric signing key",
+  );
+  const restDatabaseUrl = new URL(restEnvironment.get("PGRST_DB_URI"));
+  restDatabaseUrl.pathname = `/${database}`;
+  restEnvironment.set("PGRST_DB_URI", restDatabaseUrl.toString());
+  const restRunArgs = [
+    "run",
+    "-d",
+    "--name",
+    restContainer,
+    "--network",
+    network,
+    "-p",
+    "127.0.0.1::3000",
+  ];
+  for (const [name, value] of restEnvironment) restRunArgs.push("-e", `${name}=${value}`);
+  restRunArgs.push(sourceRest.Config.Image);
+  docker(restRunArgs);
+  restContainerCreated = true;
+  const restPortMapping = docker(["port", restContainer, "3000/tcp"]).trim();
+  const restPort = restPortMapping.match(/:(\d+)$/)?.[1];
+  assert(restPort, `cannot determine disposable PostgREST port: ${restPortMapping}`);
+  const restOrigin = `http://127.0.0.1:${restPort}`;
+  let restReady = false;
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    try {
+      const response = await fetch(restOrigin);
+      if (response.status < 500) {
+        restReady = true;
+        break;
+      }
+    } catch {
+      // The container may not have bound its local port yet.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert(restReady, "disposable PostgREST did not become ready");
 
   const now = Math.floor(Date.now() / 1000);
   const baseClaims = decodeClaims(apiKey);
@@ -536,65 +693,116 @@ try {
     "supabase_admin",
   );
   e2eLoginCreated = true;
-  const fixture = testFixture("./fixtures/week4_artifact_builder_e2e.sql").replaceAll(
+  const fixture = testFixture("./fixtures/week4_artifact_builder_e2e.inc").replaceAll(
     "ainigma_week4_e2e",
     e2eLogin,
   );
   const fixtureOutput = psql(fixture).trim().split(/\r?\n/).at(-1);
   const week4 = JSON.parse(fixtureOutput);
-  assert.match(week4.assignment_id, /^[0-9a-f-]{36}$/i);
-  assert.match(week4.generation_id, /^[0-9a-f-]{36}$/i);
-  assert.equal(
-    psql(`select count(*) from private.assignment_generation_operations
-      where generation_id='${week4.generation_id}' and operation_kind='build_assignment_artifact'
-        and status='queued';`).trim(),
-    "1",
-    "Week 4 fixture must enqueue exactly one artifact build",
-  );
-  assert.equal(
-    psql(
-      learnerSql(
-        week4.owner_auth_id,
-        `select workspace_state::text
-        from public.get_my_assignment_workspace_status('${week4.assignment_id}'::uuid);`,
-      ),
-    ).trim(),
-    "building",
-    "authenticated learner RPC must show the queued artifact generation",
-  );
-  console.log("PASS: Week 4 assignment fixture publishes and queues one artifact build");
-
-  if (process.platform !== "linux" || process.arch !== "x64") {
-    console.log(
-      `SKIP: native malware artifact E2E requires an x86_64 Linux host; current host is ${process.platform}/${process.arch}`,
-    );
-  } else {
-    const databasePortMapping = docker(["port", databaseContainer, "5432/tcp"]).trim();
-    const databasePort = databasePortMapping.match(/:(\d+)$/)?.[1];
-    assert(
-      databasePort,
-      `cannot determine host port for ${databaseContainer}: ${databasePortMapping}`,
-    );
-    const workerDatabaseUrl = new URL(sourceDatabaseUrl);
-    workerDatabaseUrl.hostname = "127.0.0.1";
-    workerDatabaseUrl.port = databasePort;
-    workerDatabaseUrl.username = e2eLogin;
-    workerDatabaseUrl.password = e2ePassword;
-    workerDatabaseUrl.pathname = `/${database}`;
-
-    const tokenIssuedAt = Math.floor(Date.now() / 1000);
-    const workerToken = signJwt(jwtSecret, {
-      iss: baseClaims.iss || "supabase",
-      aud: "authenticated",
-      sub: randomUUID(),
-      role: uploaderRole,
-      worker_login: e2eLogin,
-      iat: tokenIssuedAt,
-      exp: tokenIssuedAt + 3600,
+  const tokenIssuedAt = Math.floor(Date.now() / 1000);
+  const learnerToken = signJwt(jwtSecret, {
+    iss: baseClaims.iss || "supabase",
+    aud: "authenticated",
+    sub: week4.owner_auth_id,
+    role: "authenticated",
+    iat: tokenIssuedAt,
+    exp: tokenIssuedAt + 3600,
+  });
+  async function learnerRpc(functionName, parameters) {
+    const response = await fetch(`${restOrigin}/rpc/${functionName}`, {
+      method: "POST",
+      headers: authHeaders(apiKey, learnerToken, {
+        "content-type": "application/json",
+        accept: "application/json",
+      }),
+      body: JSON.stringify(parameters),
     });
-    const workdir = mkdtempSync(join(tmpdir(), "ainigma-week4-artifact-e2e-"));
-    try {
-      const workerResult = run(
+    if (!response.ok) {
+      throw new Error(
+        `${functionName} failed for learner: ${response.status} ${await response.text()}`,
+      );
+    }
+    const rows = await response.json();
+    assert(Array.isArray(rows), `${functionName} must return rows`);
+    return rows;
+  }
+  for (const task of ["task1", "task2"]) {
+    const assignmentId = week4[`${task}_assignment_id`];
+    assert.match(assignmentId, /^[0-9a-f-]{36}$/i);
+    const [requested] = await learnerRpc("request_assignment_generation", {
+      p_assignment_id: assignmentId,
+      p_assignment_version: "1.0.2",
+      p_idempotency_key: `week4-${task}-artifact-e2e`,
+    });
+    assert.match(requested.generation_id, /^[0-9a-f-]{36}$/i);
+    week4[`${task}_generation_id`] = requested.generation_id;
+    assert.equal(
+      psql(`select count(*) from private.assignment_generation_operations
+        where generation_id='${requested.generation_id}'
+          and operation_kind='build_assignment_artifact' and status='queued';`).trim(),
+      "1",
+      `${task} must enqueue exactly one artifact build`,
+    );
+    const [workspace] = await learnerRpc("get_my_assignment_workspace_status", {
+      p_assignment_id: assignmentId,
+    });
+    assert.equal(
+      workspace.workspace_state,
+      "building",
+      `${task} must initially appear as building to the learner`,
+    );
+  }
+  console.log("PASS: learner requested both Week 4 artifact generations");
+
+  const databasePortMapping = docker(["port", databaseContainer, "5432/tcp"]).trim();
+  const databasePort = databasePortMapping.match(/:(\d+)$/)?.[1];
+  assert(databasePort, `cannot determine host database port: ${databasePortMapping}`);
+  const workerDatabaseUrl = new URL(sourceDatabaseUrl);
+  workerDatabaseUrl.hostname = "127.0.0.1";
+  workerDatabaseUrl.port = databasePort;
+  workerDatabaseUrl.username = e2eLogin;
+  workerDatabaseUrl.password = e2ePassword;
+  workerDatabaseUrl.pathname = `/${database}`;
+
+  const artifactWorkerToken = signJwt(jwtSecret, {
+    iss: baseClaims.iss || "supabase",
+    aud: "authenticated",
+    sub: randomUUID(),
+    role: uploaderRole,
+    worker_login: e2eLogin,
+    iat: tokenIssuedAt,
+    exp: tokenIssuedAt + 3600,
+  });
+  const projectRoot = new URL("../../", import.meta.url).pathname;
+  const workdir = mkdtempSync(join(tmpdir(), "ainigma-week4-artifact-e2e-"));
+  try {
+    const bundledContract = readFileSync(
+      join(projectRoot, "crates/ainigma-artifact-builder/contract/software_hardware_security.toml"),
+      "utf8",
+    );
+    const testContract = bundledContract.replace(
+      'course_definition_key = "software-hardware-security"',
+      'course_definition_key = "test-course-a"',
+    );
+    assert.notEqual(testContract, bundledContract, "test contract must change only the course key");
+    const contractPath = join(workdir, "test-course-contract.toml");
+    writeFileSync(contractPath, testContract, { mode: 0o600 });
+
+    const workerEnv = {
+      ...process.env,
+      AINIGMA_ARTIFACT_BUILDER_ONCE: "1",
+      AINIGMA_COURSE_CONTRACT: contractPath,
+      AINIGMA_PROJECT_ROOT: projectRoot,
+      DATABASE_URL: workerDatabaseUrl.toString(),
+      PEPPER_KEY_ID: week4.pepper_id,
+      FLAG_SALT: randomBytes(32).toString("hex"),
+      WORKDIR: workdir,
+      SUPABASE_URL: storageProxy.origin,
+      SUPABASE_PUBLISHABLE_KEY: apiKey,
+      AINIGMA_ARTIFACT_STORAGE_TOKEN: artifactWorkerToken,
+    };
+    for (const task of ["task1", "task2"]) {
+      await execFileAsync(
         "nix",
         [
           "develop",
@@ -606,115 +814,146 @@ try {
           "--example",
           "software_hardware_security",
         ],
-        "",
         {
-          cwd: new URL("../../", import.meta.url).pathname,
-          timeout: 60 * 60 * 1000,
-          env: {
-            ...process.env,
-            AINIGMA_ARTIFACT_BUILDER_ONCE: "1",
-            DATABASE_URL: workerDatabaseUrl.toString(),
-            PEPPER_KEY_ID: week4.pepper_id,
-            FLAG_SALT: randomBytes(32).toString("hex"),
-            WORKDIR: workdir,
-            SUPABASE_URL: origin,
-            SUPABASE_PUBLISHABLE_KEY: apiKey,
-            AINIGMA_ARTIFACT_STORAGE_TOKEN: workerToken,
-          },
+          cwd: projectRoot,
+          timeout: 10 * 60 * 1000,
+          maxBuffer: 4 * 1024 * 1024,
+          env: workerEnv,
         },
       );
-      assert.equal(
-        workerResult.status,
-        0,
-        `artifact worker failed:\n${workerResult.stderr}\n${workerResult.stdout}`,
-      );
-
-      const assignmentId = week4.assignment_id;
-      const authId = week4.owner_auth_id;
-      const week4LearnerToken = signJwt(jwtSecret, {
-        iss: baseClaims.iss || "supabase",
-        aud: "authenticated",
-        sub: authId,
-        role: "authenticated",
-        iat: Math.floor(Date.now() / 1000),
-        exp: Math.floor(Date.now() / 1000) + 600,
+      const [workspace] = await learnerRpc("get_my_assignment_workspace_status", {
+        p_assignment_id: week4[`${task}_assignment_id`],
       });
-      const outputs = JSON.parse(
-        psql(
-          learnerSql(
-            authId,
-            `select coalesce(json_agg(json_build_object(
-              'generation_id', output.generation_id,
-              'output_id', output.output_id,
-              'output_key', output.output_key,
-              'download_name', output.download_name,
-              'object_ref', download.object_ref,
-              'object_digest', download.object_digest,
-              'size_bytes', download.size_bytes
-            ) order by output.output_key), '[]'::json)::text
-            from public.get_my_assignment_outputs('${assignmentId}'::uuid) as output
-            cross join lateral public.get_my_assignment_download(
-              '${assignmentId}'::uuid, output.output_id
-            ) as download
-            where output.output_kind = 'download';`,
-          ),
-        ),
+      assert.equal(
+        workspace.workspace_state,
+        "ready",
+        `${task} did not become ready after the host-run Rust worker`,
       );
-      assert.deepEqual(outputs.map((output) => output.download_name).sort(), [
-        "encrypted_output.txt",
-        "reversable.bin",
-      ]);
-      assert.deepEqual(outputs.map((output) => output.output_key).sort(), [
-        "binary",
-        "encrypted-output",
-      ]);
+    }
 
+    async function learnerDownloads(assignmentId) {
+      const outputs = await learnerRpc("get_my_assignment_outputs", {
+        p_assignment_id: assignmentId,
+      });
       const downloaded = new Map();
       for (const output of outputs) {
-        const downloadResponse = await fetch(
-          `${origin}/object/assignment-downloads/${output.object_ref}`,
-          { headers: authHeaders(apiKey, week4LearnerToken) },
+        assert.equal(output.output_kind, "download");
+        const [download] = await learnerRpc("get_my_assignment_download", {
+          p_assignment_id: assignmentId,
+          p_output_id: output.output_id,
+        });
+        assert.equal(download.output_id, output.output_id);
+        const response = await fetch(
+          `${origin}/object/assignment-downloads/${download.object_ref}`,
+          {
+            headers: authHeaders(apiKey, learnerToken),
+          },
         );
         assert(
-          downloadResponse.ok,
-          `learner download failed for ${output.download_name}: ${downloadResponse.status}`,
+          response.ok,
+          `learner download failed for ${output.download_name}: ${response.status}`,
         );
-        const contents = Buffer.from(await downloadResponse.arrayBuffer());
-        assert.equal(createHash("sha256").update(contents).digest("hex"), output.object_digest);
-        assert.equal(contents.length, Number(output.size_bytes));
+        const contents = Buffer.from(await response.arrayBuffer());
+        assert.equal(createHash("sha256").update(contents).digest("hex"), download.object_digest);
+        assert.equal(contents.length, Number(download.size_bytes));
         downloaded.set(output.download_name, contents);
       }
-      const binary = downloaded.get("reversable.bin");
-      assert(binary.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])));
-      assert.equal(binary[4], 2, "generated challenge must be ELF64");
-      assert.equal(binary[5], 1, "generated challenge must be little-endian ELF");
-      assert.equal(binary.readUInt16LE(18), 62, "generated challenge must target x86_64");
-      const flag = solveWeek4(binary, downloaded.get("encrypted_output.txt"));
-      const submission = JSON.parse(
-        psql(
-          learnerSql(
-            authId,
-            `select row_to_json(result)::text
-            from public.submit_assignment_answer(
-              '${assignmentId}'::uuid, '${flag}', '${randomUUID()}', 'answer'
-            ) as result;`,
-          ),
-        ),
-      );
-      assert.equal(
-        submission.verdict,
-        "correct",
-        "answer recovered from learner downloads must grade correct",
-      );
-      assert.equal(Number(submission.points_awarded_numerator), 1);
-      console.log(
-        "PASS: queued Week 4 generation → native ELF + ciphertext → Storage upload → learner download → solve → correct grade",
-      );
-    } finally {
-      rmSync(workdir, { recursive: true, force: true });
+      return downloaded;
     }
+
+    async function submitAnswer(assignmentId, subpartKey, answer) {
+      const [submission] = await learnerRpc("submit_assignment_answer", {
+        p_assignment_id: assignmentId,
+        p_answer: answer,
+        p_idempotency_key: randomUUID(),
+        p_subpart_key: subpartKey,
+      });
+      assert(submission, "submission RPC returned no grading result");
+      return submission;
+    }
+
+    const task1Downloads = await learnerDownloads(week4.task1_assignment_id);
+    assert.equal(task1Downloads.size, 2);
+    assert(task1Downloads.has("encrypted_output.txt"));
+    assert(task1Downloads.has("reversable.bin"));
+    const binary = task1Downloads.get("reversable.bin");
+    assert(binary.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])));
+    assert.equal(binary[4], 2, "generated challenge must be ELF64");
+    assert.equal(binary[5], 1, "generated challenge must be little-endian ELF");
+    assert.equal(binary.readUInt16LE(18), 62, "generated challenge must target x86_64");
+    const flag = solveWeek4(binary, task1Downloads.get("encrypted_output.txt"));
+    assert.equal(
+      (await submitAnswer(week4.task1_assignment_id, "answer", "wrong-answer")).verdict,
+      "incorrect",
+    );
+    const task1Submission = await submitAnswer(week4.task1_assignment_id, "answer", flag);
+    assert.equal(task1Submission.verdict, "correct");
+    assert.equal(Number(task1Submission.points_awarded_numerator), 1);
+    console.log(
+      "PASS: Task 1 request → host Rust worker → private Storage → ELF solve → wrong/correct grading",
+    );
+
+    const task2Downloads = await learnerDownloads(week4.task2_assignment_id);
+    assert.deepEqual([...task2Downloads.keys()], ["task2-documents.zip"]);
+    const task2Path = join(workdir, "student-task2-documents.zip");
+    writeFileSync(task2Path, task2Downloads.get("task2-documents.zip"), { mode: 0o600 });
+    const task2Answers = JSON.parse(
+      run(
+        "nix",
+        ["develop", "-c", "python3", "supabase/tests/solve_task2_documents.py", task2Path],
+        "",
+        {
+          cwd: projectRoot,
+          timeout: 2 * 60 * 1000,
+          env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+        },
+      ),
+    );
+    const expectedKeys = [
+      "malicious_pdf",
+      "pdf_auto_execution_key",
+      "pdf_action_type",
+      "pdf_decoded_message",
+      "pdf_javascript_method",
+      "pdf_target",
+      "malicious_doc",
+      "macro_entrypoint",
+      "interpreter",
+      "powershell_option",
+      "written_filename",
+      "executed_program",
+    ];
+    assert.deepEqual(Object.keys(task2Answers), expectedKeys);
+    for (const [index, subpartKey] of expectedKeys.entries()) {
+      const submission = await submitAnswer(
+        week4.task2_assignment_id,
+        subpartKey,
+        task2Answers[subpartKey],
+      );
+      assert.equal(submission.verdict, "correct", `${subpartKey} did not grade correct`);
+      console.log(`PASS: Task 2 subpart ${index + 1}/${expectedKeys.length} graded correct`);
+    }
+    const [progress] = await learnerRpc("get_my_assignment_progress", {
+      p_course_route_key: "test-course-a-test-course-a-local",
+      p_assignment_key: "week4-malware-task-2",
+    });
+    assert.equal(progress.required_subparts_completed, expectedKeys.length);
+    assert.equal(progress.required_subparts_total, expectedKeys.length);
+    assert.equal(progress.earned_points_total_numerator, "1");
+    assert.equal(progress.earned_points_total_denominator, "1");
+    console.log(
+      "PASS: Task 2 request → host Rust worker → private Storage → static analysis → all answers graded correct",
+    );
+  } finally {
+    rmSync(workdir, { recursive: true, force: true });
   }
 } finally {
+  if (storageProxy) {
+    await new Promise((resolve) => storageProxy.server.close(resolve));
+  }
+  if (restContainerCreated) {
+    spawnSync("docker", ["rm", "-f", restContainer], { stdio: "ignore" });
+  }
   if (containerCreated) {
     spawnSync("docker", ["rm", "-f", storageContainer], { stdio: "ignore" });
   }

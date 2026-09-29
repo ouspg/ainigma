@@ -464,7 +464,7 @@ alter function private.valid_sha256_hex(text) owner to ainigma_function_owner;
 alter function private.valid_worker_lease_seconds(integer) owner to ainigma_function_owner;
 alter function private.register_assignment_definition(text, text) owner to ainigma_function_owner;
 alter function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) owner to ainigma_function_owner;
-alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode) owner to ainigma_function_owner;
+alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode, boolean) owner to ainigma_function_owner;
 alter function private.publish_course_release_assignments(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) owner to ainigma_function_owner;
 alter function private.bind_instance_worker_offering(uuid, uuid) owner to ainigma_function_owner;
@@ -538,8 +538,8 @@ create policy assignment_generation_outputs_function_access on private.assignmen
 for all to ainigma_function_owner using (true) with check (true);
 grant select, insert on private.assignment_generation_outputs to ainigma_function_owner;
 revoke all on private.assignment_generation_outputs from public, anon, authenticated, service_role;
-alter function private.consume_assignment_request_limit(uuid, uuid) owner to ainigma_function_owner;
-revoke all on function private.consume_assignment_request_limit(uuid, uuid) from public;
+alter function private.consume_assignment_request_limit(uuid, uuid, boolean) owner to ainigma_function_owner;
+revoke all on function private.consume_assignment_request_limit(uuid, uuid, boolean) from public;
 create policy assignment_request_limits_function_access on private.assignment_request_limits
 for all to ainigma_function_owner using (true) with check (true);
 grant select, insert, update on private.assignment_request_limits to ainigma_function_owner;
@@ -824,7 +824,7 @@ revoke all on function
   private.valid_worker_lease_seconds(integer),
   private.register_assignment_definition(text, text),
   private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text),
-  private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode),
+  private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode, boolean),
   private.publish_course_release_assignments(uuid, jsonb),
   private.register_worker_host(uuid, name, private.worker_kind, text, uuid),
   private.bind_instance_worker_offering(uuid, uuid),
@@ -929,7 +929,7 @@ grant execute on function private.provision_live_course_offering(text, text, tex
 grant execute on function private.register_course_definition_release(text, text, text, text) to ainigma_publisher;
 grant execute on function private.register_assignment_definition(text, text) to ainigma_publisher;
 grant execute on function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) to ainigma_publisher;
-grant execute on function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode) to ainigma_publisher;
+grant execute on function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode, boolean) to ainigma_publisher;
 grant execute on function private.publish_course_release_assignments(uuid, jsonb) to ainigma_publisher;
 grant execute on function private.publish_course_offering_assignments(text, jsonb) to ainigma_publisher;
 grant execute on function private.register_shared_assignment_verifier(uuid, text, text, uuid) to ainigma_publisher;

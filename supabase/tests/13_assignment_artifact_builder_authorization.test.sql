@@ -7,7 +7,7 @@ grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance,
 grant ainigma_maintenance to postgres;
 grant ainigma_artifact_builder to postgres;
 
-select extensions.plan(58);
+select extensions.plan(61);
 
 select extensions.has_table(
   'private',
@@ -147,12 +147,39 @@ select set_config(
   )::text,
   true
 );
+select set_config(
+  'ainigma_builder_test.indicator_subpart_id',
+  private.register_assignment_version_subpart(
+    current_setting('ainigma_builder_test.artifact_version_id')::uuid,
+    'indicator',
+    'learner_answer',
+    0,
+    false,
+    'exact-v1',
+    'generated',
+    128,
+    'automatic',
+    true
+  )::text,
+  true
+);
 select extensions.ok(
   current_setting('ainigma_builder_test.artifact_definition_id') <> ''
     and current_setting('ainigma_builder_test.artifact_version_id') <> ''
     and current_setting('ainigma_builder_test.artifact_subpart_id') <> '',
   'publisher creates the generated-verifier artifact fixture'
 );
+select pg_temp.test_reset_authentication();
+select extensions.ok(
+  (select allow_generated_answer_reuse
+   from private.assignment_version_subparts
+   where id = current_setting('ainigma_builder_test.indicator_subpart_id')::uuid)
+  and not (select allow_generated_answer_reuse
+           from private.assignment_version_subparts
+           where id = current_setting('ainigma_builder_test.artifact_subpart_id')::uuid),
+  'only the explicitly marked indicator permits answer reuse'
+);
+set local role ainigma_publisher;
 
 select set_config(
   'ainigma_builder_test.instance_definition_id',
@@ -450,6 +477,12 @@ select set_config(
   ),
   true
 );
+select private.register_generated_assignment_verifier(
+  current_setting('ainigma_builder_test.artifact_operation_id')::uuid,
+  current_setting('ainigma_builder_test.artifact_lease_token')::uuid,
+  'indicator', '/OpenAction',
+  current_setting('ainigma_builder_test.pepper_key_id')::uuid
+);
 select pg_temp.test_reset_authentication();
 select extensions.ok(
   exists (
@@ -679,6 +712,25 @@ select extensions.throws_ok(
   'PT409', 'generated_answer_reused',
   'pepper rotation cannot permit an old flag in a replacement generation'
 );
+select extensions.ok(
+  private.register_generated_assignment_verifier(
+    current_setting('ainigma_builder_test.failed_operation_id')::uuid,
+    current_setting('ainigma_builder_test.failed_lease_token')::uuid,
+    'indicator', '/OpenAction',
+    current_setting('ainigma_builder_test.rotated_pepper_key_id')::uuid
+  ) is not null,
+  'a reusable indicator can repeat across generations and pepper rotation'
+);
+select extensions.throws_ok(
+  $$select private.register_generated_assignment_verifier(
+    current_setting('ainigma_builder_test.failed_operation_id')::uuid,
+    current_setting('ainigma_builder_test.failed_lease_token')::uuid,
+    'indicator', '/JavaScript',
+    current_setting('ainigma_builder_test.rotated_pepper_key_id')::uuid
+  )$$,
+  'PT409', 'generated_verifier_conflict',
+  'reusable indicators still cannot change within one generation'
+);
 select extensions.is(
   (
     select operation_status || '/' || generation_status
@@ -862,6 +914,12 @@ select private.register_generated_assignment_verifier(
   current_setting('ainigma_builder_test.replacement_operation_id')::uuid,
   current_setting('ainigma_builder_test.replacement_token')::uuid,
   'answer', 'new-generation-answer',
+  current_setting('ainigma_builder_test.rotated_pepper_key_id')::uuid
+);
+select private.register_generated_assignment_verifier(
+  current_setting('ainigma_builder_test.replacement_operation_id')::uuid,
+  current_setting('ainigma_builder_test.replacement_token')::uuid,
+  'indicator', '/OpenAction',
   current_setting('ainigma_builder_test.rotated_pepper_key_id')::uuid
 );
 select private.register_assignment_generation_output(

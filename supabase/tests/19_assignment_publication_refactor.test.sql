@@ -79,6 +79,12 @@ select extensions.throws_ok($$select private.parse_assignment_subpart_input(
 select extensions.throws_ok($$select private.parse_assignment_subpart_input(
   '{"subpart_key":"answer","subpart_type":"learner_answer","weight":5,"is_required":true,"grading_mode":"peer","max_answer_bytes":128}')$$,
   'PT400', 'invalid_assignment_subpart_input', 'publication maps invalid enum values to its stable boundary error');
+select extensions.throws_ok($$select private.parse_assignment_subpart_input(
+  '{"subpart_key":"answer","subpart_type":"learner_answer","weight":5,"is_required":true,"normalizer":"trim-v1","verifier_kind":"shared","max_answer_bytes":128,"shared_answer":"fixed","pepper_id":"00000000-0000-0000-0000-000000000001","allow_generated_answer_reuse":true}')$$,
+  'PT400', 'invalid_assignment_subpart_input', 'only generated learner answers may permit reuse');
+select extensions.throws_ok($$select private.parse_assignment_subpart_input(
+  '{"subpart_key":"read","subpart_type":"bookmark","weight":0,"is_required":true,"allow_generated_answer_reuse":true}')$$,
+  'PT400', 'invalid_assignment_subpart_input', 'bookmarks cannot set an answer reuse policy');
 select extensions.col_type_is(
   'private', 'assignment_generation_outputs', 'output_kind',
   'private.assignment_generation_output_kind',
@@ -283,5 +289,69 @@ select extensions.throws_ok($$select private.publish_assignment_release('test-co
     '[{"subpart_key":"read","subpart_type":"bookmark","weight":0,"is_required":true},{"subpart_key":"read","subpart_type":"bookmark","weight":0,"is_required":true}]'),
   current_setting('publication.r2')::uuid)$$,
   'PT400', 'duplicate_assignment_subpart', 'duplicate subpart keys cannot create ambiguous contracts');
+select set_config('publication.reusable_release', private.register_course_definition_release(
+  'test-course-a', repeat('9',40), repeat('9',64), 'artifact://publication-reusable')::text, true);
+select extensions.is(private.publish_assignment_release(
+  'test-course-a-test-course-a-local', current_setting('publication.reusable_release')::uuid,
+  jsonb_build_array(jsonb_build_object(
+    'assignment_key', 'publication-reusable-indicator',
+    'assignment_version', '1.0.0',
+    'backend', 'artifact',
+    'points', jsonb_build_object('numerator', 1, 'denominator', 1),
+    'group_key', 'publication-week',
+    'subparts', jsonb_build_array(jsonb_build_object(
+      'subpart_key', 'indicator', 'subpart_type', 'learner_answer', 'weight', 1,
+      'is_required', true, 'normalizer', 'exact-v1', 'verifier_kind', 'generated',
+      'max_answer_bytes', 128, 'allow_generated_answer_reuse', true))
+  )), current_setting('publication.r2')::uuid
+), 1, 'publication accepts an explicit reusable generated-answer subpart');
+select pg_temp.test_reset_authentication();
+select extensions.ok(
+  (select allow_generated_answer_reuse
+   from private.assignment_version_subparts
+   where assignment_key = 'publication-reusable-indicator'
+     and subpart_key = 'indicator'),
+  'publication persists the indicator reuse policy on its immutable subpart'
+);
+set local role ainigma_publisher;
+select extensions.throws_ok($$select private.register_assignment_version_subpart(
+  private.register_assignment_version(
+    private.register_assignment_definition('test-course-a', 'publication-reusable-indicator'),
+    '1.1.0', 'artifact', 1),
+  'indicator', 'learner_answer', 1, true, 'exact-v1', 'generated', 128)$$,
+  'PT409', 'assignment_subpart_identity_conflict',
+  'an existing indicator key cannot silently change its reuse policy');
+select set_config('publication.structured_release', private.register_course_definition_release(
+  'test-course-a', repeat('d',40), repeat('d',64), 'artifact://publication-structured')::text, true);
+select extensions.is(private.publish_assignment_release(
+  'test-course-a-test-course-a-local', current_setting('publication.structured_release')::uuid,
+  jsonb_build_array(jsonb_build_object(
+    'assignment_key', 'publication-structured-task',
+    'assignment_version', '1.0.0',
+    'backend', 'artifact',
+    'points', jsonb_build_object('numerator', 1, 'denominator', 1),
+    'group_key', 'publication-week',
+    'subparts', (
+      select jsonb_agg(jsonb_build_object(
+        'subpart_key', part.key, 'subpart_type', 'learner_answer',
+        'weight', 1, 'is_required', true, 'normalizer', 'exact-v1',
+        'verifier_kind', 'generated', 'max_answer_bytes', 128,
+        'allow_generated_answer_reuse', true
+      ) order by part.position)
+      from unnest(array[
+        'malicious_pdf', 'pdf_auto_execution_key', 'pdf_action_type',
+        'pdf_javascript_method', 'pdf_target', 'malicious_doc',
+        'macro_entrypoint', 'interpreter', 'powershell_option',
+        'written_filename', 'executed_program'
+      ]) with ordinality as part(key, position)
+    )
+  )), current_setting('publication.reusable_release')::uuid
+), 1, 'publication accepts eleven reusable structured answers in one task');
+select pg_temp.test_reset_authentication();
+select extensions.is(
+  (select count(*)::integer from private.assignment_version_subparts
+   where assignment_key = 'publication-structured-task'
+     and allow_generated_answer_reuse),
+  11, 'all eleven generated indicator policies are stored');
 select * from extensions.finish();
 rollback;

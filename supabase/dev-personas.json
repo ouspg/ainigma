@@ -58,6 +58,9 @@
     "memberships": [
       { "offeringKey": "test-course-a-local", "role": "learner" },
       { "offeringKey": "test-course-b-local", "role": "learner" }
+    ],
+    "courseSeedMemberships": [
+      { "offeringKey": "local", "role": "learner" }
     ]
   },
   {
@@ -69,7 +72,10 @@
     "identityId": "51000000-0000-0000-0000-000000000005",
     "providerId": "90000005",
     "profileLabel": "Course Instructor",
-    "memberships": [{ "offeringKey": "test-course-a-local", "role": "instructor" }]
+    "memberships": [{ "offeringKey": "test-course-a-local", "role": "instructor" }],
+    "courseSeedMemberships": [
+      { "offeringKey": "local", "role": "instructor" }
+    ]
   },
   {
     "key": "owner",

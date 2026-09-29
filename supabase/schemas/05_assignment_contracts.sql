@@ -222,7 +222,8 @@ create type private.assignment_subpart_input as (
   verifier_kind private.assignment_verifier_kind,
   max_answer_bytes private.assignment_answer_byte_limit,
   shared_answer text,
-  pepper_id uuid
+  pepper_id uuid,
+  allow_generated_answer_reuse boolean
 );
 
 create function private.parse_assignment_subpart_input(p_value jsonb)
@@ -233,7 +234,7 @@ declare v_part private.assignment_subpart_input;
 begin
   if not private.jsonb_matches_object_shape(p_value,
     '{"subpart_key":"string","subpart_type":"string","weight":"number","is_required":"boolean"}',
-    '{"grading_mode":"string","normalizer":"string","verifier_kind":"string","max_answer_bytes":"number","shared_answer":"string","pepper_id":"string"}')
+    '{"grading_mode":"string","normalizer":"string","verifier_kind":"string","max_answer_bytes":"number","shared_answer":"string","pepper_id":"string","allow_generated_answer_reuse":"boolean"}')
     or not private.jsonb_is_nonnegative_integer(p_value->'weight')
     or (
       p_value ? 'max_answer_bytes'
@@ -250,8 +251,13 @@ begin
       raise sqlstate 'PT400' using message = 'invalid_assignment_subpart_input';
   end;
   v_part.grading_mode := coalesce(v_part.grading_mode, 'automatic');
+  v_part.allow_generated_answer_reuse := coalesce(v_part.allow_generated_answer_reuse, false);
   if not private.valid_assignment_subpart_contract(v_part.subpart_type, v_part.weight,
     v_part.normalizer, v_part.verifier_kind, v_part.max_answer_bytes, v_part.grading_mode)
+    or (v_part.allow_generated_answer_reuse and (
+      v_part.subpart_type <> 'learner_answer'
+      or v_part.grading_mode <> 'automatic'
+      or v_part.verifier_kind is distinct from 'generated'))
     or (v_part.grading_mode = 'automatic' and v_part.verifier_kind = 'shared'
       and (v_part.shared_answer is null or v_part.pepper_id is null))
     or ((v_part.grading_mode <> 'automatic' or v_part.verifier_kind is distinct from 'shared')

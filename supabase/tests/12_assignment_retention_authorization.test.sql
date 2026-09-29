@@ -269,10 +269,12 @@ select extensions.is(
   'idempotent replay works after the raw answer has been purged'
 );
 select pg_temp.test_reset_authentication();
+-- Include seeded keys so this test does not depend on the local database's
+-- pepper inventory. The transaction rolls all retirements back.
 update private.assignment_verifier_peppers
 set status = 'retired',
     retired_at = clock_timestamp()
-where pepper_key_id = current_setting('ainigma_retention_test.pepper_key_id')::uuid;
+where status = 'active';
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select extensions.is(
   (

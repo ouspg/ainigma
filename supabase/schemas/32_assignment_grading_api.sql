@@ -202,7 +202,12 @@ begin
     raise sqlstate 'PT409' using message = 'assignment_deadline_closed';
   end if;
 
-  perform private.consume_assignment_request_limit(v_actor_profile_id, v_assignment.id);
+  -- Reject every new answer while locked out, before checking correctness.
+  -- Otherwise correct-vs-429 responses would allow unlimited guesses at the
+  -- verifier even after the failed-attempt budget is exhausted.
+  perform private.consume_assignment_request_limit(
+    v_actor_profile_id, v_assignment.id, p_consume => false
+  );
 
   if octet_length(p_answer) > 65536 then
     raise sqlstate 'PT400' using message = 'answer_too_large';
@@ -278,6 +283,13 @@ begin
         v_submitted_verifier_id := v_verifier.verifier_id;
       end if;
     end if;
+  end if;
+
+  -- Correct answers remain durable attempts but do not consume rate-limit
+  -- budget. The learner-state and limiter row locks cover both admission and
+  -- accounting, so concurrent submissions cannot overspend the window.
+  if v_submission_verdict is distinct from 'correct' then
+    perform private.consume_assignment_request_limit(v_actor_profile_id, v_assignment.id);
   end if;
 
   /*

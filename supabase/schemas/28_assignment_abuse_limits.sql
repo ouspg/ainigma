@@ -1,5 +1,7 @@
--- Small rolling windows, independent of generation/answer retention. Only
--- accepted, non-replayed requests consume a slot. Call after authorization.
+-- Small rolling windows, independent of generation/answer retention. New
+-- generation requests and non-correct submissions consume a slot. Call after
+-- authorization; grading checks admission before inspecting the answer and
+-- consumes a slot only after a non-correct verdict. Replays never consume one.
 create table private.assignment_request_limits (
   profile_id uuid not null references public.profiles(id) on delete restrict,
   scope_key text not null,
@@ -11,7 +13,8 @@ create table private.assignment_request_limits (
 
 create function private.consume_assignment_request_limit(
   p_profile_id uuid,
-  p_assignment_id uuid default null
+  p_assignment_id uuid default null,
+  p_consume boolean default true
 )
 returns void
 language plpgsql
@@ -36,8 +39,10 @@ begin
   if cardinality(v_recent) >= v_limit then
     raise sqlstate 'PT429' using message = 'assignment_request_rate_limited';
   end if;
-  update private.assignment_request_limits
-  set recent_requests = array_append(v_recent, v_now)
-  where profile_id = p_profile_id and scope_key = v_scope;
+  if p_consume then
+    update private.assignment_request_limits
+    set recent_requests = array_append(v_recent, v_now)
+    where profile_id = p_profile_id and scope_key = v_scope;
+  end if;
 end
 $function$;

@@ -414,27 +414,30 @@ begin
   end if;
 
   -- The learner-assignment lock above serializes registration and promotion.
-  -- Compare using each historical pepper so rotation cannot permit flag reuse.
-  -- A missing historical key fails closed rather than silently skipping history.
-  for v_previous in
-    select verifier.*
-    from private.assignment_verifiers as verifier
-    where verifier.verifier_kind = 'generated'
-      and verifier.profile_id = v_generation.profile_id
-      and verifier.assignment_id = v_generation.assignment_id
-      and verifier.subpart_key = v_subpart.subpart_key
-      and verifier.generation_id <> v_generation.generation_id
-  loop
-    v_previous_digest := private.assignment_hmac_digest(
-      v_previous.pepper_key_id, v_normalized_answer
-    );
-    if v_previous_digest is null then
-      raise sqlstate 'PT409' using message = 'verifier_history_unavailable';
-    end if;
-    if v_previous_digest = v_previous.expected_digest then
-      raise sqlstate 'PT409' using message = 'generated_answer_reused';
-    end if;
-  end loop;
+  -- Replay-sensitive subparts compare using each historical pepper so rotation
+  -- cannot permit flag reuse. Reusable indicators still keep the same-generation
+  -- digest conflict check below.
+  if not v_subpart.allow_generated_answer_reuse then
+    for v_previous in
+      select verifier.*
+      from private.assignment_verifiers as verifier
+      where verifier.verifier_kind = 'generated'
+        and verifier.profile_id = v_generation.profile_id
+        and verifier.assignment_id = v_generation.assignment_id
+        and verifier.subpart_key = v_subpart.subpart_key
+        and verifier.generation_id <> v_generation.generation_id
+    loop
+      v_previous_digest := private.assignment_hmac_digest(
+        v_previous.pepper_key_id, v_normalized_answer
+      );
+      if v_previous_digest is null then
+        raise sqlstate 'PT409' using message = 'verifier_history_unavailable';
+      end if;
+      if v_previous_digest = v_previous.expected_digest then
+        raise sqlstate 'PT409' using message = 'generated_answer_reused';
+      end if;
+    end loop;
+  end if;
 
   insert into private.assignment_verifiers (
     verifier_kind,

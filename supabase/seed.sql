@@ -86,6 +86,12 @@ select set_config(
         "offeringKey": "test-course-b-local",
         "role": "learner"
       }
+    ],
+    "courseSeedMemberships": [
+      {
+        "offeringKey": "local",
+        "role": "learner"
+      }
     ]
   },
   {
@@ -100,6 +106,12 @@ select set_config(
     "memberships": [
       {
         "offeringKey": "test-course-a-local",
+        "role": "instructor"
+      }
+    ],
+    "courseSeedMemberships": [
+      {
+        "offeringKey": "local",
         "role": "instructor"
       }
     ]

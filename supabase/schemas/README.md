@@ -95,6 +95,11 @@ have zero weight but retain their automatic verifier contract. Unknown fields,
 duplicate keys, wrong JSON types, and incomplete contracts fail closed. Do not log
 payloads containing answers.
 
+Automatic generated `learner_answer` parts may set `allow_generated_answer_reuse: true`
+when a bounded indicator pool can repeat across generations. The default is `false`,
+which preserves the historical answer-reuse check for flags. This policy is part of
+the immutable subpart identity; changing it requires a new subpart key.
+
 The existing lower-level registration/publication operations remain compatible for
 compiler workflows. Register all subparts before sealing a version, and publish a
 complete release mapping in one call. Edits use new immutable versions/releases—not
@@ -197,11 +202,19 @@ reference, and never returns private worker errors. Artifact-only work is ready
 when its generated downloads are sealed; instance work is ready only when the instance
 is ready, at which point any downloads become visible as well.
 
-Generation requests share six starts per rolling hour per learner; submissions
-allow two per rolling minute per learner/assignment, across generations. Matching
-idempotent retries do not consume another request. Assignment delivery has no cron
-or reconciliation sweep: every state transition emits, releases, renews, or archives
-its exact PGMQ message, and visibility timeout handles redelivery.
+Generation requests share six starts per rolling hour per learner. Answer
+submissions allow two non-correct results per rolling minute per learner/assignment,
+shared across subparts and generations. Correct results still create durable
+submissions and advance historical attempt numbers, but never consume or reset
+this budget. Matching idempotent retries consume nothing. Admission is checked
+before grading: once the budget is exhausted, all new answers receive `429` until
+the window expires, including correct answers. This prevents success-versus-throttled
+responses from becoming an unlimited guessing oracle. Manual-review and verifier-error
+results retain their existing rate-limit behavior.
+
+Assignment delivery has no cron or reconciliation sweep: every state transition
+emits, releases, renews, or archives its exact PGMQ message, and visibility timeout
+handles redelivery.
 
 Lifecycle mutations take the course gate first; delivery discovery skips busy courses.
 Run `vp exec supabase test db` and

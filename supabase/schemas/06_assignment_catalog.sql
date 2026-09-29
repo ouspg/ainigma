@@ -137,6 +137,7 @@ create table private.assignment_version_subparts (
   verifier_kind private.assignment_verifier_kind,
   max_answer_bytes private.assignment_answer_byte_limit,
   created_at timestamptz not null default clock_timestamp(),
+  allow_generated_answer_reuse boolean not null default false,
   constraint assignment_version_subparts_version_fkey foreign key (
     assignment_version_id,
     assignment_definition_id,
@@ -145,6 +146,13 @@ create table private.assignment_version_subparts (
   constraint assignment_version_subparts_contract_check check (
     private.valid_assignment_subpart_contract(
       subpart_type, weight, normalizer, verifier_kind, max_answer_bytes, grading_mode
+    )
+  ),
+  constraint assignment_version_subparts_reuse_check check (
+    not allow_generated_answer_reuse or (
+      subpart_type = 'learner_answer'
+      and grading_mode = 'automatic'
+      and verifier_kind = 'generated'
     )
   ),
   constraint assignment_version_subparts_key_unique unique (
@@ -367,7 +375,8 @@ create function private.register_assignment_version_subpart(
   p_normalizer private.assignment_normalizer default null,
   p_verifier_kind private.assignment_verifier_kind default null,
   p_max_answer_bytes integer default null,
-  p_grading_mode private.assignment_grading_mode default 'automatic'
+  p_grading_mode private.assignment_grading_mode default 'automatic',
+  p_allow_generated_answer_reuse boolean default false
 )
 returns uuid
 language plpgsql
@@ -402,7 +411,8 @@ begin
     grading_mode,
     normalizer,
     verifier_kind,
-    max_answer_bytes
+    max_answer_bytes,
+    allow_generated_answer_reuse
   )
   values (
     v_version.id,
@@ -415,7 +425,8 @@ begin
     p_grading_mode,
     p_normalizer,
     p_verifier_kind,
-    p_max_answer_bytes
+    p_max_answer_bytes,
+    p_allow_generated_answer_reuse
   )
   on conflict (assignment_version_id, subpart_key) do nothing
   returning id into v_subpart_id;
@@ -434,6 +445,7 @@ begin
       or v_existing.normalizer is distinct from p_normalizer
       or v_existing.verifier_kind is distinct from p_verifier_kind
       or v_existing.max_answer_bytes is distinct from p_max_answer_bytes
+      or v_existing.allow_generated_answer_reuse is distinct from p_allow_generated_answer_reuse
     then
       raise sqlstate 'PT409' using message = 'assignment_subpart_metadata_mismatch';
     end if;
@@ -604,7 +616,8 @@ begin
       and (subpart.subpart_type is distinct from new.subpart_type
         or subpart.grading_mode is distinct from new.grading_mode
         or subpart.normalizer is distinct from new.normalizer
-        or subpart.verifier_kind is distinct from new.verifier_kind)
+        or subpart.verifier_kind is distinct from new.verifier_kind
+        or subpart.allow_generated_answer_reuse is distinct from new.allow_generated_answer_reuse)
   ) then
     raise sqlstate 'PT409' using message = 'assignment_subpart_identity_conflict';
   end if;

@@ -135,8 +135,9 @@ vp run supabase:seed:software-hardware-security
 ```
 
 The course seed creates the local offering, owner, standalone instructor, multi-course learner, and
-the five runnable assignments from the worker contract. Its fake release provenance is for local
-sample data only. The generated base seed is produced from the schema-aware
+the six runnable assignments from the worker contract. Its Week 4-only release preserves existing
+Week 3 assignment rows and generations. Run the course seed on an existing local database without
+resetting it. Its fake release provenance is for local sample data only. The generated base seed is produced from the schema-aware
 `seed.template.sql` and the fixture data in `supabase/dev-personas.json`; regenerate it after
 changing either file:
 

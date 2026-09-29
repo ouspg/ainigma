@@ -1,12 +1,11 @@
 begin;
 \ir fixtures/seed_identities.inc
-\ir fixtures/reset_rate_window.inc
 
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance, ainigma_publisher;
 grant ainigma_maintenance to postgres;
 
-select extensions.plan(78);
+select extensions.plan(84);
 
 select extensions.has_table(
   'private',
@@ -464,7 +463,9 @@ select extensions.is(
   'ready',
   'a static grading assignment has a ready current generation'
 );
-select pg_temp.reset_submission_window();
+-- Keep one real rolling window for the wrong answer, three correct subparts,
+-- and their retries. Correct submissions must remain auditable without
+-- consuming or resetting the wrong-answer budget.
 select extensions.throws_ok(
   $$select * from public.submit_assignment_answer(
     current_setting('ainigma_grading_test.assignment_id')::uuid,
@@ -488,7 +489,6 @@ select set_config(
   ),
   true
 );
-select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select verdict
@@ -502,7 +502,6 @@ select extensions.is(
   'incorrect',
   'a wrong shared answer produces an incorrect verdict'
 );
-select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select points_awarded_numerator || '/' || points_awarded_denominator
@@ -516,7 +515,6 @@ select extensions.is(
   '0/1',
   'incorrect answers award no points'
 );
-select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select attempt_number
@@ -553,7 +551,6 @@ select extensions.is(
   'the first idempotent key creates one durable submission'
 );
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select submission_id::text
@@ -567,7 +564,6 @@ select extensions.is(
   current_setting('ainigma_grading_test.wrong_submission_id'),
   'matching submission retries return the original submission'
 );
-select pg_temp.reset_submission_window();
 select extensions.throws_ok(
   $$select * from public.submit_assignment_answer(
     current_setting('ainigma_grading_test.assignment_id')::uuid,
@@ -593,7 +589,6 @@ select set_config(
   ),
   true
 );
-select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select verdict
@@ -607,7 +602,6 @@ select extensions.is(
   'correct',
   'the trim normalizer verifies the expected shared answer'
 );
-select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select points_awarded_numerator || '/' || points_awarded_denominator
@@ -621,7 +615,6 @@ select extensions.is(
   '5/1',
   'a first correct learner answer awards its configured points'
 );
-select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select attempt_number
@@ -737,7 +730,6 @@ select set_config(
   ),
   true
 );
-select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select verdict
@@ -751,7 +743,6 @@ select extensions.is(
   'correct',
   'optional answer subparts can be verified independently'
 );
-select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select points_awarded_numerator || '/' || points_awarded_denominator
@@ -800,7 +791,6 @@ select set_config(
   ),
   true
 );
-select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select verdict
@@ -814,7 +804,6 @@ select extensions.is(
   'correct',
   'a correct zero-point shared answer still verifies successfully'
 );
-select pg_temp.reset_submission_window();
 select extensions.is(
   (
     select points_awarded_numerator || '/' || points_awarded_denominator
@@ -995,6 +984,52 @@ select extensions.is(
   'course progress counts the locked assignment once'
 );
 
+-- Reuse the grading fixture above rather than building a second rate-limit
+-- scenario. No sleeps or limiter resets are needed.
+select pg_temp.test_reset_authentication();
+select extensions.is(
+  (select cardinality(recent_requests) from private.assignment_request_limits
+    where profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
+      and scope_key = 'submission:' || current_setting('ainigma_grading_test.assignment_id')),
+  1, 'three correct subparts and their retries leave only the wrong answer in the budget'
+);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
+select extensions.is(
+  (select verdict::text from public.submit_assignment_answer(
+    current_setting('ainigma_grading_test.assignment_id')::uuid,
+    repeat('x', 129), 'grading-invalid-format', 'required')),
+  'invalid_format', 'invalid-format submissions consume the remaining budget'
+);
+select extensions.throws_ok(
+  $$select public.submit_assignment_answer(
+    current_setting('ainigma_grading_test.assignment_id')::uuid,
+    'letmein', 'grading-correct-locked-out', 'required')$$,
+  'PT429', 'assignment_request_rate_limited',
+  'a new correct answer is also blocked during lockout, preventing a guessing oracle'
+);
+select extensions.is(
+  (select submission_id::text from public.submit_assignment_answer(
+    current_setting('ainigma_grading_test.assignment_id')::uuid,
+    '  letmein  ', 'grading-correct-1', 'required')),
+  current_setting('ainigma_grading_test.correct_submission_id'),
+  'a matching correct replay remains available during lockout'
+);
+select pg_temp.test_reset_authentication();
+select extensions.is(
+  (select count(*)::integer from private.assignment_submissions
+    where profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
+      and assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid),
+  5, 'all five graded attempts persist without duplicates from retries or throttled requests'
+);
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('multiCourseLearner'));
+select extensions.throws_ok(
+  $$select public.submit_assignment_answer(
+    current_setting('ainigma_grading_test.assignment_id')::uuid,
+    '  letmein  ', 'grading-correct-1', 'required')$$,
+  'PT409', 'assignment_generation_required',
+  'another student in the same course cannot use the original student generation or retry'
+);
+
 select pg_temp.test_reset_authentication();
 select extensions.throws_ok(
   $$update private.assignment_submissions
@@ -1020,7 +1055,6 @@ select extensions.throws_ok(
   'assignment_not_found',
   'a learner in another offering cannot read assignment grading progress'
 );
-select pg_temp.reset_submission_window();
 select extensions.throws_ok(
   $$select * from public.submit_assignment_answer(
     current_setting('ainigma_grading_test.assignment_id')::uuid,
@@ -1050,7 +1084,6 @@ select extensions.throws_ok(
   'course_not_found',
   'revoked learners cannot read course progress'
 );
-select pg_temp.reset_submission_window();
 select extensions.throws_ok(
   $$select * from public.submit_assignment_answer(
     current_setting('ainigma_grading_test.assignment_id')::uuid,

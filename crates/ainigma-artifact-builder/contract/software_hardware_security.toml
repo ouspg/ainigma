@@ -88,9 +88,10 @@ group_key = "week-04"
 [[categories.assignments]]
 id = "week4-malware-task-1"
 name = "Malware reverse engineering"
+version = "1.0.2"
 backend = "artifact"
 points = 1
-stages = [{ id = "answer", flag = { kind = "pure_random" } }]
+stages = [{ id = "answer", answer = { kind = "builder" } }]
 [categories.assignments.build]
 directory = "crates/ainigma-artifact-builder/assignments/week-04-reverse-engineering"
 builder = { shell = { entrypoint = "build_week4.sh" } }
@@ -103,3 +104,34 @@ key = "encrypted-output"
 kind = { resource = "encrypted_output.txt" }
 name = "encrypted_output.txt"
 media_type = "text/plain"
+[[categories.assignments.build.output]]
+kind = { internal = "flag.txt" }
+
+[[categories.assignments]]
+id = "week4-malware-task-2"
+name = "Malicious document analysis"
+version = "1.0.2"
+backend = "artifact"
+points = 1
+stages = [
+  { id = "malicious_pdf", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "pdf_auto_execution_key", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "pdf_action_type", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "pdf_decoded_message", answer = { kind = "builder" } },
+  { id = "pdf_javascript_method", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "pdf_target", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "malicious_doc", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "macro_entrypoint", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "interpreter", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "powershell_option", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "written_filename", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "executed_program", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+]
+[categories.assignments.build]
+directory = "crates/ainigma-artifact-builder/assignments/week-04-malicious-documents"
+builder = { shell = { entrypoint = "build.sh" } }
+[[categories.assignments.build.output]]
+key = "documents"
+kind = { resource = "task2-documents.zip" }
+name = "task2-documents.zip"
+media_type = "application/zip"

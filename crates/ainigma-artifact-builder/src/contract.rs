@@ -61,7 +61,13 @@ impl AssignmentBackend {
 #[derive(Clone, Debug)]
 pub struct StageContract {
     key: String,
-    flag: FlagContract,
+    source: AnswerSource,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnswerSource {
+    PureRandom,
+    Builder,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -81,6 +87,18 @@ impl FlagContract {
 pub enum FlagKind {
     /// Stable across queue redeliveries for one generation.
     PureRandom,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuilderAnswerContract {
+    kind: BuilderAnswerKind,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum BuilderAnswerKind {
+    Builder,
 }
 
 #[derive(Clone, Debug)]
@@ -207,7 +225,10 @@ struct StageInput {
     #[serde(default = "default_stage_required")]
     #[serde(rename = "required")]
     _required: bool,
-    flag: FlagContract,
+    flag: Option<FlagContract>,
+    answer: Option<BuilderAnswerContract>,
+    #[serde(default)]
+    allow_generated_answer_reuse: bool,
 }
 
 fn default_stage_weight() -> u32 {
@@ -288,11 +309,33 @@ impl AssignmentBuildContract {
                 let stages = item
                     .stages
                     .into_iter()
-                    .map(|stage| StageContract {
-                        key: stage.id,
-                        flag: stage.flag,
+                    .map(|stage| {
+                        let source = match (stage.flag, stage.answer) {
+                            (Some(flag), None) => match flag.kind() {
+                                FlagKind::PureRandom => AnswerSource::PureRandom,
+                            },
+                            (None, Some(answer)) => match answer.kind {
+                                BuilderAnswerKind::Builder => AnswerSource::Builder,
+                            },
+                            _ => {
+                                return invalid(format!(
+                                    "stage '{}' must declare exactly one flag or answer source",
+                                    stage.id
+                                ));
+                            }
+                        };
+                        if stage.allow_generated_answer_reuse && source != AnswerSource::Builder {
+                            return invalid(format!(
+                                "stage '{}' may reuse answers only when built from the seed",
+                                stage.id
+                            ));
+                        }
+                        Ok(StageContract {
+                            key: stage.id,
+                            source,
+                        })
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>, ContractError>>()?;
                 let build = item.build.map(BuildContract::from_input).transpose()?;
                 let assignment = AssignmentContract {
                     key: item.id,
@@ -385,8 +428,8 @@ impl StageContract {
     pub fn key(&self) -> &str {
         &self.key
     }
-    pub fn flag(&self) -> FlagContract {
-        self.flag
+    pub fn source(&self) -> AnswerSource {
+        self.source
     }
 }
 
@@ -702,7 +745,7 @@ kind = { resource = "task.bin" }
     fn bundled_contract_accepts_publisher_metadata() {
         let source = include_str!("../contract/software_hardware_security.toml");
         let contract = AssignmentBuildContract::parse(source).unwrap();
-        assert_eq!(contract.assignments().len(), 5);
+        assert_eq!(contract.assignments().len(), 6);
         assert!(contract.assignment("shellcoding-lab3-task-3b").is_some());
     }
 
@@ -782,6 +825,38 @@ kind = { resource = "task.bin" }
             "{VALID}\n[[categories.assignments.build.output]]\nkey = \"binary\"\nkind = {{ resource = \"other.bin\" }}\n"
         );
         assert!(AssignmentBuildContract::parse(&duplicate).is_err());
+    }
+
+    #[test]
+    fn builder_answers_require_one_source_and_reuse_is_explicit() {
+        let builder = VALID.replace(
+            "flag = { kind = \"pure_random\" }",
+            "answer = { kind = \"builder\" }, allow_generated_answer_reuse = true",
+        );
+        let parsed = AssignmentBuildContract::parse(&builder).unwrap();
+        let stage = &parsed.assignment("download-task").unwrap().stages()[0];
+        assert_eq!(stage.source(), AnswerSource::Builder);
+        assert!(
+            AssignmentBuildContract::parse(&VALID.replace(
+                "flag = { kind = \"pure_random\" }",
+                "flag = { kind = \"pure_random\" }, allow_generated_answer_reuse = true"
+            ))
+            .is_err()
+        );
+        assert!(
+            AssignmentBuildContract::parse(&VALID.replace(
+                "flag = { kind = \"pure_random\" }",
+                "answer = { kind = \"builder\" }, flag = { kind = \"pure_random\" }"
+            ))
+            .is_err()
+        );
+        assert!(
+            AssignmentBuildContract::parse(&VALID.replace(
+                "flag = { kind = \"pure_random\" }",
+                "answer = { kind = \"unknown\" }"
+            ))
+            .is_err()
+        );
     }
 
     #[test]

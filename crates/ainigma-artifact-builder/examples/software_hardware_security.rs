@@ -38,7 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ainigma_artifact_builder::contract::AssignmentBackend;
+    use ainigma_artifact_builder::contract::{AnswerSource, AssignmentBackend};
 
     #[test]
     fn bundled_contract_covers_shellcoding_and_week_four() {
@@ -58,10 +58,18 @@ mod tests {
         ] {
             let assignment = contract.assignment(key).unwrap();
             assert_eq!(assignment.backend(), AssignmentBackend::Instance);
+            assert_eq!(assignment.version(), "1.0.1");
             assert_eq!(assignment.stages().len(), 1);
+            assert_eq!(assignment.stages()[0].source(), AnswerSource::PureRandom);
         }
         let week4 = contract.assignment("week4-malware-task-1").unwrap();
         assert_eq!(week4.backend(), AssignmentBackend::Artifact);
-        assert_eq!(week4.build().unwrap().outputs().len(), 2);
+        assert_eq!(week4.version(), "1.0.2");
+        assert_eq!(week4.stages()[0].source(), AnswerSource::Builder);
+        assert_eq!(week4.build().unwrap().outputs().len(), 3);
+        let task2 = contract.assignment("week4-malware-task-2").unwrap();
+        assert_eq!(task2.backend(), AssignmentBackend::Artifact);
+        assert_eq!(task2.version(), "1.0.2");
+        assert_eq!(task2.stages().len(), 12);
     }
 }

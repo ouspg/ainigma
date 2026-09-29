@@ -8,7 +8,7 @@ the entrypoint and task files. The entrypoint may call a Nix flake, Podman, a
 compiler, or other task-specific tools.
 
 The bundled [course contract](contract/software_hardware_security.toml) covers
-four shellcoding instances and the week 4 C++ download assignment. The example
+four shellcoding instances and the week 4 binary and document assignments. The example
 launcher in `examples/software_hardware_security.rs` only loads that contract
 and starts the reusable worker.
 
@@ -34,7 +34,7 @@ name = "Labs"
 id = "example-lab"
 name = "Example lab"
 backend = "instance" # static, artifact, or instance
-stages = [{ id = "answer", flag = { kind = "pure_random" } }]
+stages = [{ id = "answer", answer = { kind = "builder" } }]
 
 [categories.assignments.build]
 directory = "assignments/example-lab"
@@ -71,7 +71,9 @@ The current web download view does not render instruction data yet.
 
 ## Entrypoint protocol
 
-The runner invokes `/bin/sh <entrypoint>` from the declared `directory`.
+The runner invokes `/bin/sh <entrypoint>` from the declared `directory`,
+relative to `AINIGMA_PROJECT_ROOT`. The published directory strings remain
+unchanged; their values are part of each assignment's content digest.
 For `builder = { shell = {} }`, the entrypoint defaults to `entrypoint.sh`.
 Entrypoint paths and output paths must be relative and cannot traverse upward.
 The build directory may itself be a symlink, as in `course.toml`; the resolved
@@ -81,8 +83,9 @@ small allowlist of host settings and these task inputs:
 | Variable                 | Meaning                                                         |
 | ------------------------ | --------------------------------------------------------------- |
 | `AINIGMA_OUTPUT_DIR`     | Private directory where declared files must be written          |
-| `AINIGMA_FLAGS_DIR`      | Private files named by stage ID, each containing its flag       |
+| `AINIGMA_FLAGS_DIR`      | Private flag files for legacy `pure_random` stages              |
 | `AINIGMA_SEED_FILE`      | Private 64-hex-character build seed, stable for this generation |
+| `AINIGMA_ANSWERS_FILE`   | Private JSON answer-key destination for `builder` stages        |
 | `AINIGMA_GENERATION_ID`  | Immutable generation UUID for stable image tags                 |
 | `AINIGMA_ASSIGNMENT_KEY` | Published assignment key                                        |
 | `AINIGMA_PARAM_<NAME>`   | Non-secret values from TOML `parameters`                        |
@@ -96,12 +99,43 @@ store are visible to it, and its `--iidfile` and `podman cp` destinations must
 live under `$TMPDIR` with the declared outputs copied into
 `AINIGMA_OUTPUT_DIR` afterwards.
 
-Flags and the build seed are derived with domain-separated HMAC-SHA256 from a
-persistent `FLAG_SALT`, generation ID and assignment or stage ID. A queue retry
-gets the same values. `pure_random` currently emits `flag{<32 hex>}` and its
-stage ID must match a published generated-verifier subpart. Other flag kinds
-from the older `course.toml` are not accepted yet: user-derived flags need a
-learner identifier that the leased worker input does not expose.
+The build seed is derived with domain-separated HMAC-SHA256 from persistent
+`FLAG_SALT`, generation ID and assignment ID. A queue retry gets the same seed.
+For `answer = { kind = "builder" }` stages, the entrypoint uses this seed and
+writes a UTF-8 JSON object to `AINIGMA_ANSWERS_FILE`: exactly one string value
+per declared builder stage, keyed by stage ID. The file is capped at 16 KiB;
+each answer must be nonempty and at most 128 UTF-8 bytes. The worker registers
+the answers as private generated verifiers before committing; it never uploads
+the key or includes it in build logs. Entrypoint stderr is suppressed for such
+builds because answers are not known early enough to redact safely.
+
+Legacy `flag = { kind = "pure_random" }` stages remain supported. The worker
+derives their `flag{<32 hex>}` values and writes them under `AINIGMA_FLAGS_DIR`.
+For a bounded indicator pool that may repeat across generations, a builder
+stage can set `allow_generated_answer_reuse = true`; it defaults to false so
+generated flags remain reuse-protected. This policy becomes part of the
+published immutable subpart identity.
+
+Task 1 patches the one reviewed key literal in its pinned x86_64 ELF
+example and computes its matching ciphertext from the seed. It never executes
+the ELF, so an artifact-only build can run on macOS while still distributing a
+Linux challenge. The assignment source tree includes a pinned copy of the
+public course example; the adapter rejects unexpected template changes.
+`week4_task1.cpp` remains a readable reference for the XOR transformation.
+
+The Task 2 adapter uses the reviewed generator in its own `source/` folder with the
+private seed, publishes a deterministic four-document ZIP, and keeps its 12-field
+answer key outside the student bundle. The PDF questions include recovering the
+decoded alert message; the Office questions trace the macro through its encoded
+command and written script to the launched program. The per-generation PDF
+message remains reuse-protected, unlike the bounded indicator pools.
+Its pinned runtime Python includes
+`olefile` and `oletools`. The ZIP is unencrypted because it is delivered through
+private Storage, not an antivirus-sensitive email gateway.
+The Nix worker receives only `crates/ainigma-artifact-builder/assignments` as
+source. A single symlink exposes that tree at its existing published relative
+path; there is no per-file packaging list. Commit the assignment files before a
+Git-flake deployment, since Git excludes untracked files.
 
 For an instance assignment, the declared instance file must contain a full
 lowercase `sha256:<64 hex>` local Podman image ID. The entrypoint builds it in
@@ -127,10 +161,38 @@ must be deployed alongside the matching published assignment version.
 
 ## Running and verification
 
+For the local software/hardware-security offering, start Supabase CLI first,
+then run this from the repository root on macOS or Linux:
+
+```sh
+vp run local:artifact-builder
+```
+
+This is the registered Rust worker, not a direct task adapter. The command
+creates or reuses a dedicated local database login, an artifact-builder host,
+exact `artifact` version `1.0.2` support, and persistent login/salt/pepper
+secrets in local Supabase Vault. It signs the same scoped Storage upload token
+as the deployed worker from the local CLI key, then runs the Rust binary
+through `nix develop`.
+Leave it running while a local learner starts either Week 4 assignment in the
+web workspace; it polls the queue and stores the generated files in private
+Storage. Deactivating the host revokes its Storage upload authority.
+`vp run local:artifact-builder --once` claims at most one job and exits;
+`--setup-only` registers the worker without starting it. This local host
+advertises no instance support, so queued Week 3 shellcoding work is untouched.
+The command refuses non-loopback Supabase endpoints and never resets the DB.
+
 The host needs a dedicated `ainigma_artifact_builder` database login,
 `worker_hosts` registration, and `worker_assignment_support` for the published
 backend and version. Downloads additionally need the scoped Storage uploader
 credential. The runtime image and sandbox must share the local Podman store.
+The contract keeps all four Week 3 shellcoding assignments at their published
+`1.0.1` version and worker-supplied `pure_random` flags, including queued work.
+Only the two Week 4 artifact assignments use version `1.0.2` and
+builder-supplied answers. The worker rejects versions not declared for that
+assignment in the contract. Drain any pending Week 4 Task 1 `1.0.1` builds
+with its matching old worker before switching that assignment to `1.0.2`;
+Week 3 `1.0.1` work remains supported by the new worker.
 
 ```sh
 export DATABASE_URL='postgresql://builder-login:***@127.0.0.1:5432/postgres'
@@ -146,9 +208,13 @@ Set `AINIGMA_COURSE_CONTRACT` to another validated TOML file and
 `AINIGMA_PROJECT_ROOT` if task directories are relative to a different root.
 `WORKDIR` selects the worker scratch root. `AINIGMA_ARTIFACT_BUILDER_ONCE=1`
 claims at most one job for testing. The shellcoding script accepts
-`EXTRA_PLATFORMS`; the week 4 script accepts `CXX`. Week 4 produces an x86_64
-Linux ELF and therefore needs an x86_64 Linux worker for a full build.
+`EXTRA_PLATFORMS`; shellcoding instance builds still need a Linux Podman host.
+Both Week 4 artifact builds can run as host processes on macOS.
 
 Run `nix develop -c cargo test -p ainigma-artifact-builder --all-targets` for
-contract, entrypoint, output and lease-loss tests. The disposable database and
-Storage flow is `vp run supabase:test:storage`.
+contract, entrypoint, output and lease-loss tests. Run the Python adapter
+unittests under `nix develop` for both Week 4 tasks. The disposable database
+and Storage flow is `vp run supabase:test:storage`; it runs the Rust worker on
+the host, analyzes the learner downloads, and grades every Task 2 subpart.
+Correct submissions do not consume the failed-attempt budget, so all 12 Task 2
+answers are checked consecutively without sleeps or rate-limit bypasses.

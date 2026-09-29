@@ -2,7 +2,7 @@
 //! Entrypoints are trusted course files; no per-assignment Rust dispatch exists.
 
 use crate::contract::{
-    AssignmentBackend, AssignmentBuildContract, AssignmentContract, Builder, FlagKind,
+    AnswerSource, AssignmentBackend, AssignmentBuildContract, AssignmentContract, Builder,
     OutputContract,
 };
 use crate::{
@@ -10,8 +10,12 @@ use crate::{
     MAX_TOTAL_DOWNLOAD_SIZE_BYTES, Verifier, WorkerConfig,
 };
 use hmac::{Hmac, KeyInit, Mac};
+use serde::de::{self, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
 use sqlx::{Row, postgres::PgPool};
+use std::collections::BTreeMap;
+use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -33,6 +37,42 @@ const ENTRYPOINT_OUTPUT_LIMIT: usize = 8 * 1024;
 const ENTRYPOINT_JOURNAL_LINES: usize = 8;
 const ENTRYPOINT_REASON_LINES: usize = 3;
 const ENTRYPOINT_REASON_LINE_CHARS: usize = 300;
+const MAX_GENERATED_ANSWERS_BYTES: usize = 16 * 1024;
+const MAX_GENERATED_ANSWER_BYTES: usize = 128;
+
+enum StderrPolicy<'a> {
+    RedactFlags(&'a [String]),
+    SuppressUnknownAnswers,
+}
+
+/// Reject duplicate JSON keys before any answer can become a verifier.
+struct GeneratedAnswers(BTreeMap<String, String>);
+
+impl<'de> Deserialize<'de> for GeneratedAnswers {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct AnswersVisitor;
+
+        impl<'de> Visitor<'de> for AnswersVisitor {
+            type Value = GeneratedAnswers;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a JSON object of subpart answers")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut answers = BTreeMap::new();
+                while let Some((key, value)) = map.next_entry::<String, String>()? {
+                    if answers.insert(key, value).is_some() {
+                        return Err(de::Error::custom("duplicate answer key"));
+                    }
+                }
+                Ok(GeneratedAnswers(answers))
+            }
+        }
+
+        deserializer.deserialize_map(AnswersVisitor)
+    }
+}
 
 pub struct ConfiguredAssignmentBuild {
     contract: AssignmentBuildContract,
@@ -152,11 +192,15 @@ impl ConfiguredAssignmentBuild {
         let seed_file = scratch.join("seed");
         write_private_file(&seed_file, seed.as_bytes())?;
 
-        let mut verifiers = Vec::with_capacity(assignment.stages().len());
+        let has_builder_answers = assignment
+            .stages()
+            .iter()
+            .any(|stage| stage.source() == AnswerSource::Builder);
+        let mut derived_flags = BTreeMap::new();
         let mut redactions = Vec::with_capacity(assignment.stages().len());
         for stage in assignment.stages() {
-            let flag = match stage.flag().kind() {
-                FlagKind::PureRandom => format!(
+            if stage.source() == AnswerSource::PureRandom {
+                let flag = format!(
                     "flag{{{}}}",
                     &hex(&derive_bytes(
                         &self.secret,
@@ -167,14 +211,11 @@ impl ConfiguredAssignmentBuild {
                             stage.key().as_bytes(),
                         ]
                     ))[..32]
-                ),
-            };
-            write_private_file(&flags_dir.join(stage.key()), flag.as_bytes())?;
-            redactions.push(flag.clone());
-            verifiers.push(Verifier {
-                subpart_key: stage.key().to_owned(),
-                expected_answer: flag,
-            });
+                );
+                write_private_file(&flags_dir.join(stage.key()), flag.as_bytes())?;
+                redactions.push(flag.clone());
+                derived_flags.insert(stage.key(), flag);
+            }
         }
 
         let directory = self
@@ -201,12 +242,52 @@ impl ConfiguredAssignmentBuild {
             &scratch,
             job,
             build.parameters(),
-            &redactions,
+            if has_builder_answers {
+                StderrPolicy::SuppressUnknownAnswers
+            } else {
+                StderrPolicy::RedactFlags(&redactions)
+            },
             abort,
         )?;
         if abort.load(Ordering::Relaxed) {
             return Err("build lease was lost".to_owned());
         }
+
+        let generated_answers = if has_builder_answers {
+            let path = safe_output_file(&scratch, "answers.json")?;
+            let bytes = read_bounded(&path, MAX_GENERATED_ANSWERS_BYTES)?;
+            let GeneratedAnswers(answers) = serde_json::from_slice(&bytes).map_err(|_| {
+                "generated answers must be a JSON object of string values".to_owned()
+            })?;
+            let expected = assignment
+                .stages()
+                .iter()
+                .filter(|stage| stage.source() == AnswerSource::Builder)
+                .map(|stage| stage.key())
+                .collect::<Vec<_>>();
+            if answers.len() != expected.len()
+                || expected.iter().any(|key| !answers.contains_key(*key))
+                || answers
+                    .values()
+                    .any(|answer| answer.is_empty() || answer.len() > MAX_GENERATED_ANSWER_BYTES)
+            {
+                return Err("generated answers do not match the declared subparts".to_owned());
+            }
+            answers
+        } else {
+            BTreeMap::new()
+        };
+        let verifiers = assignment
+            .stages()
+            .iter()
+            .map(|stage| Verifier {
+                subpart_key: stage.key().to_owned(),
+                expected_answer: match stage.source() {
+                    AnswerSource::PureRandom => derived_flags[stage.key()].clone(),
+                    AnswerSource::Builder => generated_answers[stage.key()].clone(),
+                },
+            })
+            .collect();
 
         let mut downloads = Vec::new();
         let mut download_bytes = 0_u64;
@@ -347,9 +428,14 @@ fn run_entrypoint(
     scratch: &Path,
     job: &Job,
     parameters: &std::collections::BTreeMap<String, String>,
-    redactions: &[String],
+    stderr_policy: StderrPolicy<'_>,
     abort: &AtomicBool,
 ) -> Result<(), String> {
+    let has_builder_answers = matches!(stderr_policy, StderrPolicy::SuppressUnknownAnswers);
+    let redactions = match stderr_policy {
+        StderrPolicy::RedactFlags(flags) => flags,
+        StderrPolicy::SuppressUnknownAnswers => &[],
+    };
     let mut command = Command::new("/bin/sh");
     command
         .arg(entrypoint)
@@ -362,9 +448,16 @@ fn run_entrypoint(
         .env("AINIGMA_ASSIGNMENT_KEY", &job.assignment_key)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        // Only standard error is captured: task progress on standard output is
-        // noise, while every build tool reports failures there.
-        .stderr(Stdio::piped());
+        // Generator-produced answers are not known until the entrypoint exits,
+        // so its stderr cannot safely be logged or used as a terminal reason.
+        .stderr(if has_builder_answers {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        });
+    if has_builder_answers {
+        command.env("AINIGMA_ANSWERS_FILE", scratch.join("answers.json"));
+    }
     // Pass only the host settings needed by Podman, Nix and the compiler. The
     // database URL, Storage token and flag salt never enter task processes.
     // CONTAINERS_CONF carries the deployment's container engine settings;
@@ -382,7 +475,6 @@ fn run_entrypoint(
         "XDG_CONFIG_HOME",
         "CONTAINERS_CONF",
         "NIX_CONFIG",
-        "CXX",
         "EXTRA_PLATFORMS",
     ] {
         if let Some(value) = std::env::var_os(key) {
@@ -718,6 +810,30 @@ key = "parameters"
 kind = { meta = "meta.json" }
 "#;
 
+    const BUILDER_ARTIFACT: &str = r#"
+schema_version = 2
+course_definition_key = "test-course"
+name = "Test course"
+version = "1.0.0"
+[[categories]]
+number = 1
+name = "New assignments"
+[[categories.assignments]]
+id = "new-assignment"
+name = "New assignment"
+backend = "artifact"
+stages = [
+  { id = "indicator", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "flag", flag = { kind = "pure_random" } },
+]
+[categories.assignments.build]
+directory = "task"
+builder = { shell = { entrypoint = "build.sh" } }
+[[categories.assignments.build.output]]
+key = "starter"
+kind = { resource = "starter.txt" }
+"#;
+
     #[test]
     fn published_work_must_belong_to_the_configured_course_definition() {
         let (_root, builder, _cfg, job) = fixture(ARTIFACT, "exit 0\n");
@@ -732,6 +848,52 @@ kind = { meta = "meta.json" }
                 .unwrap_err(),
             "claimed course definition differs from worker contract"
         );
+    }
+
+    #[test]
+    fn bundled_worker_accepts_existing_week_three_jobs() {
+        let (root, _fixture_builder, _cfg, mut job) = fixture(ARTIFACT, "exit 0\n");
+        let contract = AssignmentBuildContract::parse(include_str!(
+            "../contract/software_hardware_security.toml"
+        ))
+        .unwrap();
+        let builder = ConfiguredAssignmentBuild::new(
+            contract,
+            b"a persistent secret with at least thirty two bytes".to_vec(),
+            root.path().to_path_buf(),
+        )
+        .unwrap();
+        for key in [
+            "shellcoding-lab3-task-1",
+            "shellcoding-lab3-task-2",
+            "shellcoding-lab3-task-3a",
+            "shellcoding-lab3-task-3b",
+        ] {
+            job.assignment_key = key.to_owned();
+            assert!(
+                builder
+                    .validate_work_input(
+                        &job,
+                        "software-hardware-security",
+                        key,
+                        "1.0.1",
+                        "instance"
+                    )
+                    .is_ok(),
+                "{key} must accept its existing 1.0.1 work"
+            );
+            assert!(
+                builder
+                    .validate_work_input(
+                        &job,
+                        "software-hardware-security",
+                        key,
+                        "1.0.2",
+                        "instance"
+                    )
+                    .is_err()
+            );
+        }
     }
 
     #[test]
@@ -804,6 +966,82 @@ printf '{"port":1337}' > "$AINIGMA_OUTPUT_DIR/meta.json"
                 .starts_with("generated://new-assignment/")
         );
         assert_eq!(result.digest.len(), 64);
+    }
+
+    #[test]
+    fn seed_generated_answers_register_each_declared_subpart_without_publishing_the_key() {
+        let (root, builder, cfg, job) = fixture(
+            BUILDER_ARTIFACT,
+            r#"
+set -eu
+seed=$(cat "$AINIGMA_SEED_FILE")
+printf '{"indicator":"%s"}' "$seed" > "$AINIGMA_ANSWERS_FILE"
+printf 'student download' > "$AINIGMA_OUTPUT_DIR/starter.txt"
+"#,
+        );
+        let first = builder.build(&cfg, &job, &AtomicBool::new(false)).unwrap();
+        assert_eq!(first.verifiers.len(), 2);
+        assert_eq!(first.verifiers[0].subpart_key, "indicator");
+        assert_eq!(first.verifiers[0].expected_answer.len(), 64);
+        assert_eq!(first.verifiers[1].subpart_key, "flag");
+        assert!(first.verifiers[1].expected_answer.starts_with("flag{"));
+        assert_eq!(first.downloads.len(), 1);
+        assert!(
+            !fs::read(first.downloads[0].path())
+                .unwrap()
+                .windows(first.verifiers[0].expected_answer.len())
+                .any(|bytes| bytes == first.verifiers[0].expected_answer.as_bytes())
+        );
+        let first_answer = first.verifiers[0].expected_answer.clone();
+        let mut retry = job.clone();
+        retry.lease_token = Uuid::new_v4();
+        let second = builder
+            .build(&cfg, &retry, &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(second.verifiers[0].expected_answer, first_answer);
+        assert!(root.path().join("scratch").exists());
+    }
+
+    #[test]
+    fn generated_answers_reject_missing_extra_duplicate_and_non_string_keys() {
+        for value in [
+            "{}",
+            r#"{"indicator":"a","extra":"b"}"#,
+            r#"{"indicator":"a","indicator":"b"}"#,
+            r#"{"indicator":42}"#,
+        ] {
+            let script = format!(
+                "printf '%s' '{}' > \"$AINIGMA_ANSWERS_FILE\"\nprintf starter > \"$AINIGMA_OUTPUT_DIR/starter.txt\"\n",
+                value
+            );
+            let (_root, builder, cfg, job) = fixture(BUILDER_ARTIFACT, &script);
+            assert!(builder.build(&cfg, &job, &AtomicBool::new(false)).is_err());
+        }
+    }
+
+    #[test]
+    fn generated_answer_failure_never_echoes_unknown_answers() {
+        let (_root, builder, cfg, job) =
+            fixture(BUILDER_ARTIFACT, "printf 'secret-answer' >&2\nexit 3\n");
+        let error = builder
+            .build(&cfg, &job, &AtomicBool::new(false))
+            .err()
+            .unwrap();
+        assert!(error.contains("entrypoint exited"));
+        assert!(!error.contains("secret-answer"));
+    }
+
+    #[test]
+    fn generated_answers_cannot_escape_private_scratch() {
+        let (_root, builder, cfg, job) = fixture(
+            BUILDER_ARTIFACT,
+            "ln -s /etc/hosts \"$AINIGMA_ANSWERS_FILE\"\nprintf starter > \"$AINIGMA_OUTPUT_DIR/starter.txt\"\n",
+        );
+        let error = builder
+            .build(&cfg, &job, &AtomicBool::new(false))
+            .err()
+            .unwrap();
+        assert!(error.contains("not a regular file"));
     }
 
     #[test]

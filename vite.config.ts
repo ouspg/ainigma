@@ -11,6 +11,8 @@ export default defineConfig({
       "**/*.generated.ts",
       "apps/web/src/lib/learning/generated/**",
       "**/database*.types.ts",
+      // SQL include fixtures require line boundaries for psql commands and comments.
+      "**/tests/fixtures/*.inc",
       // Nimbus registry components are tracked by exact source hashes.
       "**/docs/src/components/ui/**",
     ],

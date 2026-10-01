@@ -3,7 +3,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(52);
+select extensions.plan(53);
 
 select extensions.has_table(
   'private',
@@ -540,6 +540,22 @@ select extensions.throws_ok(
   'PT409',
   'generation_already_pending',
   'a second replacement cannot create a parallel pending generation'
+);
+
+-- Model a terminal initial build failure: learners still need a retry path.
+select pg_temp.test_reset_authentication();
+update private.assignment_generations
+set status = 'failed', slot = null, failed_at = clock_timestamp(),
+    terminal_reason = 'test build failure'
+where generation_id = current_setting('ainigma_generation_test.artifact_generation_id')::uuid;
+select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
+select extensions.is(
+  (select status::text from public.request_assignment_generation(
+    current_setting('ainigma_generation_test.artifact_assignment_id')::uuid,
+    '1.0.0', 'generation-artifact-retry'
+  )),
+  'pending',
+  'a failed initial artifact build can be retried by its learner'
 );
 
 select set_config(

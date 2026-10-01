@@ -191,6 +191,26 @@ begin
     and generation.slot = 'current'
   for update;
 
+  -- Downloadable assignments have one ready file set per published version.
+  -- A fresh request key must not let learners replace their files/answers.
+  -- Failed builds (no ready current generation) and newly published versions
+  -- can still be generated. Instance-backed labs retain their lifecycle.
+  if v_backend = 'artifact'
+     and v_current_generation.status = 'ready'
+     and v_current_generation.assignment_version_id = v_assignment.assignment_version_id then
+    return query
+    select v_current_generation.assignment_id,
+           v_current_generation.assignment_key::text,
+           v_assignment_version::text,
+           v_current_generation.backend,
+           v_current_generation.generation_id,
+           v_current_generation.status,
+           v_current_generation.slot,
+           v_current_generation.requested_at,
+           v_current_generation.ready_at;
+    return;
+  end if;
+
   perform private.consume_assignment_request_limit(v_actor_profile_id);
 
   insert into private.assignment_generations (

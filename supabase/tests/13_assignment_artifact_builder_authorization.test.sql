@@ -7,7 +7,30 @@ grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance,
 grant ainigma_maintenance to postgres;
 grant ainigma_artifact_builder to postgres;
 
-select extensions.plan(61);
+select extensions.plan(64);
+
+-- Builder replacement invariants are independent of learner permissions.
+-- Seed operator-created candidates directly; this is not a learner API.
+create function pg_temp.seed_artifact_replacement(p_key text)
+returns uuid language plpgsql as $$
+declare v_id uuid;
+begin
+  insert into private.assignment_generations (
+    profile_id, assignment_id, course_id, course_definition_key,
+    course_definition_release_id, assignment_definition_id,
+    assignment_version_id, assignment_key, backend, slot, status,
+    request_idempotency_key
+  )
+  select profile_id, assignment_id, course_id, course_definition_key,
+    course_definition_release_id, assignment_definition_id,
+    assignment_version_id, assignment_key, backend, 'pending', 'pending', p_key
+  from private.assignment_generations
+  where generation_id = current_setting('ainigma_builder_test.artifact_generation_id')::uuid
+  returning generation_id into v_id;
+  perform private.enqueue_assignment_generation_operation(v_id);
+  return v_id;
+end
+$$;
 
 select extensions.has_table(
   'private',
@@ -650,16 +673,32 @@ select extensions.throws_ok(
 select pg_temp.test_reset_authentication();
 
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
+select extensions.is(
+  (select generation_id from public.request_assignment_generation(
+    current_setting('ainigma_builder_test.artifact_assignment_id')::uuid,
+    '1.2.3+build-7', 'learner-cannot-regenerate'
+  )),
+  current_setting('ainigma_builder_test.artifact_generation_id')::uuid,
+  'a fresh learner key reuses the ready artifact generation'
+);
+select pg_temp.test_reset_authentication();
+select extensions.is(
+  (select count(*)::integer from private.assignment_generations
+   where assignment_id = current_setting('ainigma_builder_test.artifact_assignment_id')::uuid),
+  1,
+  'reusing ready artifacts does not create a candidate or enqueue a build'
+);
+select extensions.is(
+  (select cardinality(recent_requests) from private.assignment_request_limits
+   where profile_id = (select profile_id from private.assignment_generations
+     where generation_id = current_setting('ainigma_builder_test.artifact_generation_id')::uuid)
+   and scope_key = 'generation'),
+  1,
+  'reusing ready artifacts does not consume generation quota'
+);
 select set_config(
   'ainigma_builder_test.failed_generation_id',
-  (
-    select generation_id::text
-    from public.request_assignment_generation(
-      current_setting('ainigma_builder_test.artifact_assignment_id')::uuid,
-      '1.2.3+build-7',
-      'builder-artifact-generation-2'
-    )
-  ),
+  pg_temp.seed_artifact_replacement('builder-artifact-generation-2')::text,
   true
 );
 select pg_temp.test_reset_authentication();
@@ -893,11 +932,8 @@ select extensions.ok(
   'the instance candidate remains pending for the later instance-worker readiness transaction'
 );
 
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select set_config('ainigma_builder_test.replacement_generation_id', generation_id::text, true)
-from public.request_assignment_generation(
-  current_setting('ainigma_builder_test.artifact_assignment_id')::uuid,
-  '1.2.3+build-7', 'builder-artifact-generation-3'
+select set_config('ainigma_builder_test.replacement_generation_id',
+  pg_temp.seed_artifact_replacement('builder-artifact-generation-3')::text, true
 );
 select pg_temp.test_reset_authentication();
 select set_config('ainigma_builder_test.replacement_operation_id', operation_id::text, true)

@@ -1,0 +1,7 @@
+[
+  {
+    "DetectorName": "VirusTotal",
+    "Raw": "cc36b7771c0c738d7923b3209b6ae6c37a868e9412b3c2dd4109b10bda8f4f6e",
+    "reason": "Intentionally shared free VirusTotal API key for the malware analysis course."
+  }
+]

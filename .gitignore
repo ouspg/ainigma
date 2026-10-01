@@ -1,5 +1,6 @@
 debug/
 target/
+__pycache__/
 .vscode/
 .ruff_cache
 .direnv/
@@ -16,3 +17,4 @@ result-*
 dist
 plans
 notes
+backups

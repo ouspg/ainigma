@@ -28,12 +28,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: voidzero-dev/setup-vp@v1.21.1
         with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run infra:lint
-      - run: npm run infra:typecheck
-      - run: npm --workspace infra/pulumi run test:deployment
-      - run: npm --workspace infra/pulumi run test:worker-logins
+          node-version: "24"
+          cache: true
+          run-install: false
+      - run: vp install --frozen-lockfile
+      - run: vp run infra:lint
+      - run: vp run infra:typecheck
+      - run: vp run @ainigma/infrastructure#test:deployment
+      - run: vp run @ainigma/infrastructure#test:worker-logins

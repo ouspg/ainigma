@@ -1,4 +1,5 @@
 import { isRecord } from "./validation.ts";
+import type { Enums } from "@ainigma/supabase-types/private";
 
 const exactVersion =
   /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
@@ -6,7 +7,10 @@ const capability = /^[a-z][a-z0-9:_-]{0,63}$/;
 const labelKey = /^[a-z][a-z0-9_.:-]{0,63}$/;
 
 export interface WorkerAssignmentSupport {
-  readonly backend: "instance" | "artifact";
+  readonly backend: Extract<
+    Enums<{ schema: "private" }, "assignment_backend">,
+    "instance" | "artifact"
+  >;
   readonly versionRange: string;
   readonly capabilities: readonly string[];
   readonly labels: Readonly<Record<string, string>>;
@@ -49,7 +53,7 @@ export function configuredWorkerAssignmentSupport(
       throw new Error(`${worker} support is invalid`);
     }
     return {
-      backend: backend === "instance" ? "instance" : "artifact",
+      backend,
       versionRange: range,
       capabilities: capabilities.map((entry) => String(entry)),
       labels: Object.fromEntries(

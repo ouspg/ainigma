@@ -29,7 +29,7 @@ const registration = {
       capabilities: [],
       labels: { "isolation.profile": "setuid-exercise" },
     },
-    { backend: "artifact", versionRange: "1.0.1", capabilities: [], labels: {} },
+    { backend: "artifact", versionRange: "1.0.2", capabilities: [], labels: {} },
   ],
 };
 
@@ -41,6 +41,7 @@ void test("artifact builder registration binds only its login and exact supporte
   assert.match(sql, /'artifact_builder'::private.worker_kind/);
   assert.match(sql, /register_worker_assignment_support/);
   assert.match(sql, /'1\.0\.1'/);
+  assert.match(sql, /'1\.0\.2'/);
   assert.match(sql, /setuid-exercise/);
   assert.ok(!sql.includes("undefined"));
 });

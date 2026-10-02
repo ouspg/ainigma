@@ -1,26 +1,9 @@
 import type { APIContext } from "astro";
-import { listCourseMemberships, type CourseMembership } from "../auth/course-access";
-import {
-  findOfferingForRouteKey,
-  isCourseRouteKey,
-  type CourseRouteKey,
-} from "../learning/identifiers";
-import { AssignmentRpcError } from "../progress/assignment-progress";
-import type { AppPath } from "../routes";
-import { createServerSupabaseClient } from "../supabase/server";
-import { loadVerifiedUserId } from "../auth/viewer";
-
-type EndpointContext = Pick<APIContext, "cookies" | "locals" | "params" | "request">;
-type ServerSupabaseClient = ReturnType<typeof createServerSupabaseClient>;
-
-export interface AuthenticatedEndpointRequest {
-  readonly supabase: ServerSupabaseClient;
-  readonly userId: string;
-}
-
-export interface CourseMemberEndpointRequest extends AuthenticatedEndpointRequest {
-  readonly membership: CourseMembership;
-}
+import { isProfileProvisioningError } from "../auth/session-errors";
+import { requestPipelineState, type EndpointRequest } from "../middleware/request-state";
+import { logOperationError } from "../observability/request-tracing";
+import type { AppEndpointRouteMatch, AppPath } from "../routes";
+import { rpcError } from "../supabase/rpc-error";
 
 export function jsonResponse(body: Readonly<Record<string, unknown>>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -29,26 +12,8 @@ export function jsonResponse(body: Readonly<Record<string, unknown>>, status = 2
   });
 }
 
-function sameOriginError(request: Request): Response | null {
-  return request.headers.get("Origin") === new URL(request.url).origin
-    ? null
-    : jsonResponse({ error: "invalid_request_origin" }, 403);
-}
-
-/** Defense in depth for state-changing form endpoints covered by Astro's origin check. */
-export function requireSameOriginRequest(request: Request): Response | null {
-  return sameOriginError(request);
-}
-
-/** Astro does not apply its built-in origin check to application/json requests. */
-export function requireSameOriginJson(request: Request): Response | null {
-  const originError = sameOriginError(request);
-  if (originError) return originError;
-
-  const mediaType = request.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase();
-  return mediaType === "application/json"
-    ? null
-    : jsonResponse({ error: "json_content_type_required" }, 415);
+export function requestMediaType(request: Request): string | undefined {
+  return request.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase();
 }
 
 /** Return a same-origin form destination without permitting an open redirect. */
@@ -64,84 +29,44 @@ export function sameOriginFormDestination(request: Request, fallback: AppPath): 
   }
 }
 
-export function parseCourseRouteParam(params: APIContext["params"]): CourseRouteKey | null {
-  const value = params.offering;
-  return value && isCourseRouteKey(value) ? value : null;
+/** Middleware has validated the selected route and enforced every declared policy. */
+export function requireEndpointRequest<Id extends AppEndpointRouteMatch["id"]>(
+  context: Pick<APIContext, "locals">,
+  id: Id,
+): Extract<EndpointRequest, { readonly id: Id }> {
+  const endpoint = requestPipelineState(context).endpoint;
+  if (endpoint?.id !== id) throw new Error(`Expected enforced endpoint context for ${id}`);
+  return endpoint as Extract<EndpointRequest, { readonly id: Id }>;
 }
 
-export async function requireAuthenticatedViewer(
-  context: EndpointContext,
-): Promise<AuthenticatedEndpointRequest | Response> {
-  const supabase = createServerSupabaseClient(context);
-  try {
-    const userId = await loadVerifiedUserId(supabase);
-    return userId === null
-      ? jsonResponse({ error: "sign_in_required" }, 401)
-      : { supabase, userId };
-  } catch (error) {
-    console.error("[ainigma supabase]", {
-      event: "supabase.auth.verify.endpoint.error",
+type RpcErrorStatus = 400 | 401 | 403 | 404 | 409 | 429 | 503;
+
+const rpcErrorStatuses = new Map<string, RpcErrorStatus>([
+  ["PT400", 400],
+  ["PT401", 401],
+  ["PT403", 403],
+  ["PT404", 404],
+  ["PT409", 409],
+  ["PT429", 429],
+]);
+
+export function mapRpcError(
+  error: unknown,
+  context: Pick<APIContext, "locals">,
+  unavailable = "service_unavailable",
+): Response {
+  const failure = rpcError(error);
+  const status =
+    failure && !isProfileProvisioningError(error)
+      ? (rpcErrorStatuses.get(failure.code) ?? 503)
+      : 503;
+  if (status === 503) logOperationError(context, "supabase.rpc.unavailable", error);
+  if (status === 429) {
+    console.warn("[ainigma supabase]", {
+      event: "supabase.rpc.rate_limited",
       trace_id: context.locals.traceId,
-      error,
+      rpc_code: failure?.code,
     });
-    return jsonResponse({ error: "authentication_unavailable" }, 503);
   }
-}
-
-export async function requireCourseMembership(
-  context: EndpointContext,
-  courseRouteKey: CourseRouteKey,
-): Promise<CourseMemberEndpointRequest | Response> {
-  const authenticated = await requireAuthenticatedViewer(context);
-  if (authenticated instanceof Response) return authenticated;
-
-  try {
-    const memberships = await listCourseMemberships(authenticated.supabase);
-    const membership = findOfferingForRouteKey(memberships, courseRouteKey);
-    return membership
-      ? { ...authenticated, membership }
-      : jsonResponse({ error: "course_access_required" }, 403);
-  } catch (error) {
-    return mapAssignmentError(error);
-  }
-}
-
-type AssignmentErrorStatus = 400 | 401 | 403 | 404 | 409 | 429 | 503;
-
-function assignmentErrorStatus(code: string): AssignmentErrorStatus {
-  switch (code) {
-    case "PT400":
-      return 400;
-    case "PT401":
-      return 401;
-    case "PT403":
-      return 403;
-    case "PT404":
-      return 404;
-    case "PT409":
-      return 409;
-    case "PT429":
-      return 429;
-    default:
-      return 503;
-  }
-}
-
-export function mapAssignmentError(error: unknown): Response {
-  if (error instanceof AssignmentRpcError) {
-    const status = assignmentErrorStatus(error.rpcCode);
-    if (status === 429) {
-      console.warn("[ainigma assignment]", {
-        event: "assignment.rate_limited",
-        rpc_code: error.rpcCode,
-        rpc_message: error.rpcMessage,
-      });
-    }
-    return jsonResponse(
-      { error: status === 503 ? "activity_unavailable" : error.rpcMessage },
-      status,
-    );
-  }
-  console.error("[ainigma assignment]", error);
-  return jsonResponse({ error: "activity_unavailable" }, 503);
+  return jsonResponse({ error: failure && status !== 503 ? failure.message : unavailable }, status);
 }

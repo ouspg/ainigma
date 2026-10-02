@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const dependencies = vi.hoisted(() => ({
   createSignedUrl: vi.fn(),
-  createServerSupabaseClient: vi.fn(),
+  getServerSupabaseClient: vi.fn(),
   listCourseAccessRequests: vi.fn(),
-  listCourseMemberships: vi.fn(),
+  loadCourseMembership: vi.fn(),
   loadAssignmentProgress: vi.fn(),
   loadAssignmentWorkspaceStatus: vi.fn(),
   loadChallengeConnectionStatus: vi.fn(),
@@ -19,22 +19,22 @@ const dependencies = vi.hoisted(() => ({
 }));
 
 vi.mock("./lib/supabase/server", () => ({
-  createServerSupabaseClient: dependencies.createServerSupabaseClient,
+  getServerSupabaseClient: dependencies.getServerSupabaseClient,
 }));
 
 // Generic Vite tests do not install Astro's virtual-module alias.
 vi.mock("astro:middleware", async () => import("astro/virtual-modules/middleware.js"));
 
-vi.mock("./lib/auth/course-access", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./lib/auth/course-access")>();
+vi.mock("./lib/learning/course-access", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./lib/learning/course-access")>();
   return {
     ...original,
     listCourseAccessRequests: dependencies.listCourseAccessRequests,
-    listCourseMemberships: dependencies.listCourseMemberships,
+    loadCourseMembership: dependencies.loadCourseMembership,
   };
 });
 
-vi.mock("./lib/auth/profile", () => ({
+vi.mock("./lib/learning/profile", () => ({
   loadStudentProfile: dependencies.loadStudentProfile,
 }));
 
@@ -49,8 +49,8 @@ vi.mock("./lib/assignment-workspace/repository", async (importOriginal) => {
   };
 });
 
-vi.mock("./lib/auth/public-course-catalog-cache", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./lib/auth/public-course-catalog-cache")>();
+vi.mock("./lib/learning/course-catalog-cache", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./lib/learning/course-catalog-cache")>();
   return {
     ...original,
     loadCourseCatalogForRequest: dependencies.loadCourseCatalogForRequest,
@@ -74,7 +74,6 @@ vi.mock("./lib/progress/assignment-progress", async (importOriginal) => {
   };
 });
 
-import { PRIVATE_NO_STORE_CACHE_CONTROL } from "./lib/http/response-cache";
 import { AssignmentRpcError } from "./lib/progress/assignment-progress";
 import { requestPipelineState } from "./lib/middleware/request-state";
 import {
@@ -118,11 +117,6 @@ const offering = {
   offeringKey,
   courseDefinitionKey,
   courseDefinitionReleaseId,
-  code: "IC00AAAA",
-  enrollmentMode: "approval_required" as const,
-  startsAt: null,
-  endsAt: null,
-  externalUrl: null,
 };
 const membership = {
   offeringKey,
@@ -256,7 +250,9 @@ function renderAuthenticatedPage(
 }
 
 function expectPrivate(response: Response) {
-  expect(response.headers.get("Cache-Control")).toBe(PRIVATE_NO_STORE_CACHE_CONTROL);
+  expect(response.headers.get("Cache-Control")?.split(/,\s*/)).toEqual(
+    expect.arrayContaining(["private", "no-store"]),
+  );
 }
 
 function endpointContext(
@@ -279,6 +275,7 @@ async function runEndpoint(
     return endpointResponse;
   });
   if (!response) throw new Error("The request pipeline returned no response");
+  expectPrivate(response);
   return response;
 }
 
@@ -306,12 +303,12 @@ beforeEach(() => {
   supabase.auth.signOut.mockResolvedValue({ error: null });
   supabase.auth.verifyOtp.mockResolvedValue({ error: null });
   supabase.rpc.mockResolvedValue({ data: null, error: null });
-  dependencies.createServerSupabaseClient.mockImplementation((context: APIContext) => {
+  dependencies.getServerSupabaseClient.mockImplementation((context: APIContext) => {
     supabaseContext = context;
     return supabase;
   });
   dependencies.listCourseAccessRequests.mockResolvedValue([]);
-  dependencies.listCourseMemberships.mockResolvedValue([membership]);
+  dependencies.loadCourseMembership.mockResolvedValue(membership);
   dependencies.loadAssignmentProgress.mockResolvedValue(assignmentProgress);
   dependencies.loadAssignmentWorkspaceStatus.mockResolvedValue({
     assignmentId: assignmentProgress.assignmentId,
@@ -415,7 +412,7 @@ describe("page behavior baseline", () => {
     expectPrivate(response);
     expect(context.locals.routeContext).toBeUndefined();
     expect(dependencies.loadStudentProfile).not.toHaveBeenCalled();
-    expect(dependencies.listCourseMemberships).not.toHaveBeenCalled();
+    expect(dependencies.loadCourseMembership).not.toHaveBeenCalled();
   });
 
   it("renders authenticated desk with its complete account context", async () => {
@@ -433,8 +430,23 @@ describe("page behavior baseline", () => {
       offerings: [offering],
     });
     expect(dependencies.loadStudentProfile).toHaveBeenCalledOnce();
-    expect(dependencies.listCourseMemberships).not.toHaveBeenCalled();
+    expect(dependencies.loadCourseMembership).not.toHaveBeenCalled();
     expect(dependencies.loadCourseCatalogForRequest).toHaveBeenCalledOnce();
+  });
+
+  it("preserves a valid session when its application profile is not provisioned", async () => {
+    authenticate();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    dependencies.loadStudentProfile.mockRejectedValueOnce(
+      new Error("Profile unavailable", {
+        cause: { code: "PT403", message: "profile_not_provisioned" },
+      }),
+    );
+    const { response } = await renderAuthenticatedPage("/desk/", routes.desk.pattern);
+    expect(response.status).toBe(503);
+    expectPrivate(response);
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(response.headers.get("Location")).toBeNull();
   });
 
   it("renders public course content without learner data for guests", async () => {
@@ -453,7 +465,7 @@ describe("page behavior baseline", () => {
       offering,
       offerings: [offering],
     });
-    expect(dependencies.listCourseMemberships).not.toHaveBeenCalled();
+    expect(dependencies.loadCourseMembership).not.toHaveBeenCalled();
   });
 
   it("renders enrolled course content with an accepted learner context", async () => {
@@ -477,7 +489,7 @@ describe("page behavior baseline", () => {
       offerings: [offering],
     });
     expect(dependencies.listCourseAccessRequests).toHaveBeenCalledOnce();
-    expect(dependencies.listCourseMemberships).not.toHaveBeenCalled();
+    expect(dependencies.loadCourseMembership).not.toHaveBeenCalled();
   });
 
   it("rewrites Supabase failures to a private 503 response", async () => {
@@ -493,7 +505,7 @@ describe("page behavior baseline", () => {
     expect(logged).toHaveBeenCalledWith(
       "[ainigma supabase]",
       expect.objectContaining({
-        event: "supabase.rpc.list_available_courses.public_home.error",
+        event: "supabase.page_context.home.error",
         trace_id: traceId,
       }),
     );
@@ -510,7 +522,7 @@ describe("page behavior baseline", () => {
     expect(response.status).toBe(404);
     expect(response.headers.get("Cache-Control")).toBeNull();
     expect(rewrites).toEqual([]);
-    expect(dependencies.createServerSupabaseClient).not.toHaveBeenCalled();
+    expect(dependencies.getServerSupabaseClient).not.toHaveBeenCalled();
   });
 });
 
@@ -602,7 +614,7 @@ describe("endpoint behavior baseline", () => {
       expect(response.status).toBe(403);
       expectPrivate(response);
     }
-    expect(dependencies.createServerSupabaseClient).not.toHaveBeenCalled();
+    expect(dependencies.getServerSupabaseClient).not.toHaveBeenCalled();
   });
 
   it("rejects a JSON mutation without the JSON media type", async () => {
@@ -626,29 +638,11 @@ describe("endpoint behavior baseline", () => {
     await expect(response.json()).resolves.toEqual({
       error: "json_content_type_required",
     });
-    expect(dependencies.createServerSupabaseClient).not.toHaveBeenCalled();
+    expect(dependencies.getServerSupabaseClient).not.toHaveBeenCalled();
   });
 
   it("creates an authenticated course access request and returns to a local referrer", async () => {
     authenticate();
-    supabase.rpc.mockImplementation(async (name: string) => ({
-      data:
-        name === "list_available_courses"
-          ? [
-              {
-                offering_key: offeringKey,
-                course_definition_key: courseDefinitionKey,
-                course_definition_release_id: courseDefinitionReleaseId,
-                code: offering.code,
-                enrollment_mode: offering.enrollmentMode,
-                starts_at: null,
-                ends_at: null,
-                external_url: null,
-              },
-            ]
-          : null,
-      error: null,
-    }));
     const context = endpointContext(
       `/api/courses/${courseRouteKey}/access-request`,
       {
@@ -673,6 +667,7 @@ describe("endpoint behavior baseline", () => {
     expect(supabase.rpc).toHaveBeenCalledWith("request_course_access", {
       p_course_route_key: courseRouteKey,
     });
+    expect(supabase.rpc).toHaveBeenCalledOnce();
   });
 
   it("requires authentication before creating a course access request", async () => {
@@ -745,7 +740,7 @@ describe("endpoint behavior baseline", () => {
     await expect(response.json()).resolves.toEqual({
       progress: assignmentProgress,
     });
-    expect(dependencies.listCourseMemberships).toHaveBeenCalledOnce();
+    expect(dependencies.loadCourseMembership).toHaveBeenCalledOnce();
     expect(dependencies.loadAssignmentProgress).toHaveBeenCalledWith(
       supabase,
       courseRouteKey,
@@ -755,7 +750,7 @@ describe("endpoint behavior baseline", () => {
 
   it("requires course membership before loading challenge progress", async () => {
     authenticate();
-    dependencies.listCourseMemberships.mockResolvedValue([]);
+    dependencies.loadCourseMembership.mockResolvedValue(null);
 
     const response = await runEndpoint(
       getChallenge,
@@ -1061,7 +1056,7 @@ describe("endpoint behavior baseline", () => {
 
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toEqual({
-      error: "activity_unavailable",
+      error: "service_unavailable",
     });
     expect(logged).toHaveBeenCalledOnce();
   });
@@ -1098,9 +1093,9 @@ describe("endpoint behavior baseline", () => {
       error: "assignment_request_rate_limited",
     });
     expect(warned).toHaveBeenCalledWith(
-      "[ainigma assignment]",
+      "[ainigma supabase]",
       expect.objectContaining({
-        event: "assignment.rate_limited",
+        event: "supabase.rpc.rate_limited",
         rpc_code: "PT429",
       }),
     );
@@ -1134,7 +1129,7 @@ describe("endpoint behavior baseline", () => {
     expect(supabase.auth.signInWithOAuth).toHaveBeenCalledWith({
       provider: "github",
       options: {
-        redirectTo: `${origin}/auth/callback?next=%2Factivity%2F%3Fview%3Drecent`,
+        redirectTo: `${origin}/auth/callback?next=%2Factivity%2F%3Fview%3Drecent&locale=en`,
       },
     });
   });
@@ -1176,7 +1171,7 @@ describe("endpoint behavior baseline", () => {
 
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe(
-      "/login/?error=sign_in_failed&next=%2Fcourses%2Fsecurity-fundamentals%2F",
+      "/login/?next=%2Fcourses%2Fsecurity-fundamentals%2F&error=sign_in_failed",
     );
     expect(supabase.auth.exchangeCodeForSession).not.toHaveBeenCalled();
   });
@@ -1194,7 +1189,7 @@ describe("endpoint behavior baseline", () => {
       endpointContext(`/auth/callback?${query}`, { method: "GET" }),
     );
 
-    expect(response.headers.get("Location")).toBe("/login/?error=sign_in_failed&next=%2Fdesk%2F");
+    expect(response.headers.get("Location")).toBe("/login/?next=%2Fdesk%2F&error=sign_in_failed");
   });
 
   it("treats a callback with no credentials or upstream error as a malformed response", async () => {
@@ -1205,7 +1200,7 @@ describe("endpoint behavior baseline", () => {
     );
 
     expect(response.headers.get("Location")).toBe(
-      "/login/?error=sign_in_failed&next=%2Factivity%2F",
+      "/login/?next=%2Factivity%2F&error=sign_in_failed",
     );
     expect(supabase.auth.exchangeCodeForSession).not.toHaveBeenCalled();
   });
@@ -1220,7 +1215,7 @@ describe("endpoint behavior baseline", () => {
       endpointContext("/auth/callback?code=expired-code&next=%2Fdesk%2F", { method: "GET" }),
     );
 
-    expect(response.headers.get("Location")).toBe("/login/?error=sign_in_expired&next=%2Fdesk%2F");
+    expect(response.headers.get("Location")).toBe("/login/?next=%2Fdesk%2F&error=sign_in_expired");
   });
 
   it("shows a generic failure if OAuth initiation returns no authorization URL", async () => {
@@ -1237,7 +1232,7 @@ describe("endpoint behavior baseline", () => {
 
     expect(response.status).toBe(303);
     expect(response.headers.get("Location")).toBe(
-      "/login/?error=sign_in_failed&next=%2Factivity%2F",
+      "/login/?next=%2Factivity%2F&error=sign_in_failed",
     );
   });
 

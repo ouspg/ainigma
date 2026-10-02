@@ -26,6 +26,7 @@ export const shikiLanguageAliases = {
   console: "shellsession",
   sh: "shellscript",
   shell: "shellscript",
+  txt: "text",
 } as const;
 
 const shikiLanguageModules = {

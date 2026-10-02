@@ -1,6 +1,8 @@
 import type { APIContext } from "astro";
 import { defineMiddleware } from "astro:middleware";
 import { applyRouteResponseCachePolicy, markPrivateNoStore } from "../http/response-cache";
+import { jsonResponse } from "../http/endpoint";
+import { courseAssetErrorResponse } from "../learning/course-assets";
 import {
   addTraceHeaders,
   logRequestComplete,
@@ -105,14 +107,20 @@ export const applyResponsePolicy = defineMiddleware(async (context, next) => {
       });
       break;
     case "invalidParams":
-      response = route.route.kind === "page" ? await rewriteToNotFound(context) : await next();
+      response =
+        route.route.kind === "page"
+          ? await rewriteToNotFound(context)
+          : route.route.profile === "publicCourseAsset"
+            ? courseAssetErrorResponse(404)
+            : jsonResponse({ error: "course_not_found" }, 404);
       break;
     case "matched":
       response = await next();
       if (
         response.status === 404 &&
         route.route.kind === "page" &&
-        route.route.profile !== "errorPage"
+        route.route.profile !== "errorPage" &&
+        requestPipelineState(context) === state
       ) {
         response = await rewriteToNotFound(context);
       }

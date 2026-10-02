@@ -124,6 +124,51 @@ The endpoint owns the download policy (`application/octet-stream`, attachment di
 same `/course-assets/` prefix as defense in depth, but the application remains safe if that edge
 override is removed. The Astro Node process is still loopback-only in deployment.
 
+## Question worksheets in MDX
+
+`AssignmentWorkspace` accepts an optional `worksheet` for assignments with several short answers.
+Keep its frontmatter workspace at `placement: inline`, then place the component where the questions
+belong in the lesson:
+
+```mdx
+import AssignmentWorkspace from "@course-components/AssignmentWorkspace.astro";
+
+<AssignmentWorkspace
+  assignmentKey="document-analysis"
+  worksheet={{
+    title: "Document investigation",
+    description: "Download your files and record the evidence you find.",
+    sections: [
+      {
+        title: "PDF analysis",
+        description: "Follow the action from its trigger to its target.",
+        questions: [
+          {
+            subpartKey: "suspicious_file",
+            question: "Which file is suspicious?",
+            description: "Compare the documents in your generated set.",
+            placeholder: "PDF filename",
+            hint: "Include the extension; leave out the directory path.",
+          },
+        ],
+      },
+    ],
+  }}
+/>
+```
+
+Titles and questions are required. Section descriptions and question descriptions, placeholders,
+and hints are optional plain text. Each `subpartKey` must appear once and match an existing server
+answer; the worksheet must cover the complete set. A mismatch disables submission and shows an
+explanation. Do not put expected answers or evaluation rules in MDX.
+
+Sections and questions use the authored order, while answers can be submitted independently.
+Questions stay visible after acceptance, with section counts and overall progress. The accepted
+value remains visible only in the current page's memory; revisiting restores the saved acceptance
+status without retrieving or storing answer text. Visitors can read the questions before signing
+in, while file preparation, downloads, and submissions retain the normal course access checks.
+Assignments without a worksheet keep the standard submission form.
+
 ## Routes and access policy
 
 `src/lib/routes.ts` is the review surface for application routes. Each typed contract co-locates
@@ -139,18 +184,20 @@ the current definition-directory slug and rejects offering/workspace release mis
 loading MDX. A null release is the valid bootstrap state before a rolling offering's first release.
 
 `src/middleware.ts` composes one ordered Astro middleware pipeline for route resolution, tracing,
-response policy, viewer loading, and route-context loading. Page behavior is selected by one
-exhaustive profile-to-controller map in `lib/auth/route-access.ts`; route path strings are not
+response policy, endpoint access, viewer loading, and route-context loading. Page behavior is selected by one
+exhaustive profile-to-controller map in `lib/middleware/page-context.ts`; route path strings are not
 duplicated in access logic. This is a rendering boundary, not the database authorization boundary:
 every read or mutation must still be constrained by Postgres grants, RLS, or a narrowly granted RPC.
 Rendered pages receive one discriminated `routeContext` value, so anonymous, authenticated learner,
 and course data cannot be assembled from unrelated optional fields.
 
-Explicit Astro endpoints share the small guards in `lib/http/endpoint.ts` for authentication,
-offering validation, course membership, same-origin JSON requests, and JSON error responses.
+Endpoint policies enforce authentication, narrow course membership, mutation origin, and body media
+type in `lib/middleware/endpoint-access.ts`. Handlers consume the typed request context through
+`lib/http/endpoint.ts`; course parameters are validated during route resolution. JSON and auth form
+bodies share a byte-limited reader with a ten-second deadline in `lib/http/request-body.ts`.
 Resource-specific authorization remains visible beside the operation and remains enforced by its
 RPC/RLS contract. Sign-out is a same-origin server endpoint and revokes only the current session.
-The request-scoped Supabase SSR adapter carries its cookie cache-safety headers through middleware
+The pipeline owns one Supabase SSR client across loaders, endpoints, sign-out and rewrites. It carries its cookie cache-safety headers through middleware
 to redirects, endpoint responses, and rendered pages without weakening a route's `no-store` policy.
 
 Course pages use the `publicCourse` profile: authored material is public, but learner workspace,
@@ -180,3 +227,23 @@ The reported zero-byte profiles mean no external hydrated module graph; they do 
 contains zero JavaScript. Static pages retain a small native inline appearance script.
 `src/behavior-baseline.test.ts` similarly locks down route, authentication, cache, and same-origin
 behavior while the remaining middleware phases are refactored.
+
+From `apps/web`, run `vp run build` followed by `vp run test:auth` to verify real local Supabase
+session rotation and the built Astro request pipeline. The seeded local Supabase stack must already
+be running. These tests authenticate a seeded persona through a real magic-link callback and clean
+up only their new session; they do not start a server or reset data. The Astro test checks activity
+reuse, refreshed cookies through a rewrite, endpoint protection and sign-out. On PostgREST 16.2 it
+also reports the known `JWT issued at future` error, verifies the private 503 preserves the session,
+and allows at most two new GET requests after that exact error. Other failures fail the test. This
+test-only handling can be removed once the local stack includes the upstream fix in 16.3 or later.
+
+After a fresh build, `vp run bench:auth` benchmarks 17 real request scenarios against that same
+local stack. It requires the `multiCourseLearner` persona to have a published, authored course and
+assignment; it does not publish content or start assignment instances. The report includes local
+latency, an additional 100 ms per RPC to expose serial dependencies, four concurrent desk requests,
+and separate counters for middleware passes, client construction and claims verification. Responses
+are fully consumed, while cookies, tokens and response contents are excluded from the report.
+Set `AINIGMA_AUTH_BENCHMARK_OUTPUT=/tmp/ainigma-auth-benchmark.json` to retain the detailed JSON,
+and optionally `AINIGMA_AUTH_BENCHMARK_SAMPLES=20` (5–50; default 20). Known PostgREST clock failures
+are reported separately from successful-request percentiles. These are local handler measurements;
+they exclude browser hydration, the listening server/proxy and production network conditions.

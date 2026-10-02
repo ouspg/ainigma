@@ -1,14 +1,15 @@
 import type { AuthError as SupabaseAuthError } from "@supabase/supabase-js";
 
 /** Stable, user-facing codes carried from the auth endpoints to the login page. */
-export const authErrorQueryValues = {
+export const loginNoticeQueryValues = {
   githubEmailUnverified: "github_email_unverified",
   githubAuthorizationDenied: "github_authorization_denied",
   signInExpired: "sign_in_expired",
   signInFailed: "sign_in_failed",
+  sessionInvalidated: "session_invalid",
 } as const;
 
-export type LoginAuthError = keyof typeof authErrorQueryValues;
+export type LoginNotice = keyof typeof loginNoticeQueryValues;
 
 /** Failures reported to our callback by Supabase Auth or its GitHub provider. */
 export type OAuthRedirectError =
@@ -74,7 +75,7 @@ function assertNever(value: never): never {
 }
 
 /** The only place that decides which safe message an auth failure displays. */
-export function loginAuthErrorForFailure(failure: AuthFailure): LoginAuthError {
+export function loginNoticeForFailure(failure: AuthFailure): LoginNotice {
   switch (failure.kind) {
     case "supabaseProviderEmailNeedsVerification":
       return "githubEmailUnverified";
@@ -92,11 +93,17 @@ export function loginAuthErrorForFailure(failure: AuthFailure): LoginAuthError {
   }
 }
 
-export function authErrorFromLoginQuery(value: string | null): LoginAuthError | null {
-  if (value === null) return null;
-
-  const knownError = (Object.keys(authErrorQueryValues) as LoginAuthError[]).find(
-    (kind) => authErrorQueryValues[kind] === value,
-  );
-  return knownError ?? "signInFailed";
+export function loginNoticesFromQuery(params: URLSearchParams): LoginNotice[] {
+  const notices: LoginNotice[] = [];
+  if (params.get("reason") === loginNoticeQueryValues.sessionInvalidated) {
+    notices.push("sessionInvalidated");
+  }
+  const error = params.get("error");
+  if (error !== null) {
+    const known = (Object.keys(loginNoticeQueryValues) as LoginNotice[]).find(
+      (notice) => notice !== "sessionInvalidated" && loginNoticeQueryValues[notice] === error,
+    );
+    notices.push(known ?? "signInFailed");
+  }
+  return notices;
 }

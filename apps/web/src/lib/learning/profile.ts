@@ -1,21 +1,19 @@
 import { z } from "astro/zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@ainigma/supabase-types/public";
-import type { StudentProfile } from "../learning/types";
+import type { PublicRpcRow } from "../supabase/rpc-contract";
+import type { StudentProfile } from "./types";
 
 const profileRowSchema = z.object({
   display_name: z.string().trim().min(1),
-});
+}) satisfies z.ZodType<Pick<PublicRpcRow<"get_my_profile">, "display_name">>;
 
 export async function loadStudentProfile(
   supabase: SupabaseClient<Database>,
 ): Promise<StudentProfile> {
   const { data, error } = await supabase.rpc("get_my_profile");
-  if (error) {
-    throw new Error("Unable to load the authenticated profile.", { cause: error });
-  }
-  const profile = profileRowSchema.parse(data[0]);
-  const displayName = profile.display_name.trim();
+  if (error) throw new Error("Unable to load the authenticated profile.", { cause: error });
+  const displayName = profileRowSchema.parse(data[0]).display_name;
 
   return {
     displayName,

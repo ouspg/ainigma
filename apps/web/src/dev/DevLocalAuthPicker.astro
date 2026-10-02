@@ -30,6 +30,7 @@ const copy = getMessages(locale).login;
       <VStack gap={1}>
         <form action={routes.authLocal.path()} method="post">
           <input name="next" type="hidden" value={next} />
+          <input name="locale" type="hidden" value={locale} />
           <input name="persona" type="hidden" value={persona.key} />
           <Button
             label={persona.label}

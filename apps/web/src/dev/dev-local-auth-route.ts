@@ -1,8 +1,9 @@
 import type { APIRoute } from "astro";
 import { safeNextPath } from "../lib/auth/redirects";
 import { markPrivateNoStore } from "../lib/http/response-cache";
-import { requireSameOriginRequest } from "../lib/http/endpoint";
+import { readBoundedForm } from "../lib/http/request-body";
 import { routes } from "../lib/routes";
+import { getLocale } from "../lib/i18n";
 import { isLocalAuthEnabled } from "./dev-local-auth";
 import { createLocalSupabaseAdmin, getLocalAuthPersona } from "./dev-local-auth-server";
 
@@ -16,15 +17,9 @@ export const POST: APIRoute = async ({ redirect, request }) => {
     return markPrivateNoStore(new Response("Not found", { status: 404 }));
   }
 
-  const originError = requireSameOriginRequest(request);
-  if (originError) return markPrivateNoStore(originError);
-
-  let form: FormData;
-  try {
-    form = await request.formData();
-  } catch {
-    return markPrivateNoStore(new Response("Invalid local auth request.", { status: 400 }));
-  }
+  const body = await readBoundedForm(request);
+  if ("response" in body) return markPrivateNoStore(body.response);
+  const form = body.data;
   const personaKey = form.get("persona");
   const persona = getLocalAuthPersona(typeof personaKey === "string" ? personaKey : null);
   if (!persona) {
@@ -45,6 +40,11 @@ export const POST: APIRoute = async ({ redirect, request }) => {
 
     const callback = new URL(routes.authCallback.path(), requestUrl.origin);
     const next = form.get("next");
+    const submittedLocale = form.get("locale");
+    callback.searchParams.set(
+      "locale",
+      getLocale(typeof submittedLocale === "string" ? submittedLocale : undefined),
+    );
     callback.searchParams.set("next", safeNextPath(typeof next === "string" ? next : null));
     callback.searchParams.set("token_hash", data.properties.hashed_token);
     callback.searchParams.set("type", "magiclink");

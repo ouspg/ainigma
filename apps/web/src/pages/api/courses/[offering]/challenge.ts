@@ -9,24 +9,15 @@ import {
   assignmentKeySchema,
   challengeSubmissionSchema,
 } from "../../../../lib/challenges/submission";
-import {
-  jsonResponse,
-  mapAssignmentError,
-  parseCourseRouteParam,
-  requireCourseMembership,
-  requireSameOriginJson,
-} from "../../../../lib/http/endpoint";
+import { jsonResponse, mapRpcError, requireEndpointRequest } from "../../../../lib/http/endpoint";
 import { readBoundedJson } from "../../../../lib/http/request-body";
 
 export const prerender = false;
 
 export const GET: APIRoute = async (context) => {
-  const { params, request } = context;
-  const courseRouteKey = parseCourseRouteParam(params);
-  if (!courseRouteKey) return jsonResponse({ error: "course_not_found" }, 404);
-
-  const authorized = await requireCourseMembership(context, courseRouteKey);
-  if (authorized instanceof Response) return authorized;
+  const { request } = context;
+  const authorized = requireEndpointRequest(context, "courseChallenge");
+  const { courseRouteKey } = authorized.params;
 
   const assignmentKey = assignmentKeySchema.safeParse(
     new URL(request.url).searchParams.get("assignmentKey"),
@@ -41,20 +32,14 @@ export const GET: APIRoute = async (context) => {
     );
     return jsonResponse({ progress });
   } catch (error) {
-    return mapAssignmentError(error);
+    return mapRpcError(error, context);
   }
 };
 
 export const POST: APIRoute = async (context) => {
-  const { params, request } = context;
-  const originError = requireSameOriginJson(request);
-  if (originError) return originError;
-
-  const courseRouteKey = parseCourseRouteParam(params);
-  if (!courseRouteKey) return jsonResponse({ error: "course_not_found" }, 404);
-
-  const authorized = await requireCourseMembership(context, courseRouteKey);
-  if (authorized instanceof Response) return authorized;
+  const { request } = context;
+  const authorized = requireEndpointRequest(context, "courseChallenge");
+  const { courseRouteKey } = authorized.params;
 
   const body = await readBoundedJson(request, 256 * 1024);
   if ("response" in body) return body.response;
@@ -109,6 +94,6 @@ export const POST: APIRoute = async (context) => {
       progress: nextProgress,
     });
   } catch (error) {
-    return mapAssignmentError(error);
+    return mapRpcError(error, context);
   }
 };

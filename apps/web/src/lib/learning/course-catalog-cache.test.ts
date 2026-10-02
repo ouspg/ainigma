@@ -3,7 +3,7 @@ import {
   clearPublicCourseCatalogCacheForTests,
   loadPublicCourseCatalog,
   shouldUsePublicCourseCatalogCache,
-} from "./public-course-catalog-cache";
+} from "./course-catalog-cache";
 
 const courseResponse = [
   {
@@ -126,11 +126,13 @@ describe("public course catalog cache", () => {
   it("returns copies so caller mutations do not change the cached catalog", async () => {
     const supabase = fakeSupabase([{ data: courseResponse }]);
     const first = await loadPublicCourseCatalog(supabase as never);
-    first[0] = { ...first[0]!, code: "MUTATED" };
+    first[0]!.courseDefinitionReleaseId = null;
 
     const second = await loadPublicCourseCatalog(supabase as never);
 
-    expect(second[0]?.code).toBe("SEC101");
+    expect(second[0]?.courseDefinitionReleaseId).toBe(
+      courseResponse[0]?.course_definition_release_id,
+    );
   });
 
   it("is used only for requests without user or Supabase auth cookies", () => {

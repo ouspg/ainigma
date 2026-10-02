@@ -10,15 +10,8 @@ import {
 } from "../../../../lib/assignment-workspace/repository";
 import { assignmentWorkspaceMutationSchema } from "../../../../lib/assignment-workspace/contract";
 import { assignmentKeySchema } from "../../../../lib/challenges/submission";
-import {
-  jsonResponse,
-  mapAssignmentError,
-  parseCourseRouteParam,
-  requireCourseMembership,
-  requireSameOriginJson,
-} from "../../../../lib/http/endpoint";
+import { jsonResponse, mapRpcError, requireEndpointRequest } from "../../../../lib/http/endpoint";
 import { readBoundedJson } from "../../../../lib/http/request-body";
-import { markPrivateNoStore } from "../../../../lib/http/response-cache";
 import {
   loadAssignmentProgress,
   submitAssignmentAnswer,
@@ -78,10 +71,8 @@ async function loadWorkspaceResponse(
 }
 
 export const GET: APIRoute = async (context) => {
-  const courseRouteKey = parseCourseRouteParam(context.params);
-  if (!courseRouteKey) return jsonResponse({ error: "course_not_found" }, 404);
-  const authorized = await requireCourseMembership(context, courseRouteKey);
-  if (authorized instanceof Response) return authorized;
+  const authorized = requireEndpointRequest(context, "courseAssignmentWorkspace");
+  const { courseRouteKey } = authorized.params;
   const assignmentKey = assignmentKeySchema.safeParse(
     new URL(context.request.url).searchParams.get("assignmentKey"),
   );
@@ -95,21 +86,15 @@ export const GET: APIRoute = async (context) => {
       courseRouteKey,
       assignmentKey.data,
     );
-    return markPrivateNoStore(
-      jsonResponse(await loadWorkspaceResponse(authorized.supabase, courseRouteKey, progress)),
-    );
+    return jsonResponse(await loadWorkspaceResponse(authorized.supabase, courseRouteKey, progress));
   } catch (error) {
-    return mapAssignmentError(error);
+    return mapRpcError(error, context);
   }
 };
 
 export const POST: APIRoute = async (context) => {
-  const originError = requireSameOriginJson(context.request);
-  if (originError) return originError;
-  const courseRouteKey = parseCourseRouteParam(context.params);
-  if (!courseRouteKey) return jsonResponse({ error: "course_not_found" }, 404);
-  const authorized = await requireCourseMembership(context, courseRouteKey);
-  if (authorized instanceof Response) return authorized;
+  const authorized = requireEndpointRequest(context, "courseAssignmentWorkspace");
+  const { courseRouteKey } = authorized.params;
   const body = await readBoundedJson(context.request, 256 * 1_024);
   if ("response" in body) return body.response;
   const mutation = assignmentWorkspaceMutationSchema.safeParse(body.data);
@@ -130,8 +115,8 @@ export const POST: APIRoute = async (context) => {
         progress.assignmentVersion,
         mutation.data.idempotencyKey,
       );
-      return markPrivateNoStore(
-        jsonResponse(await loadWorkspaceResponse(authorized.supabase, courseRouteKey, progress)),
+      return jsonResponse(
+        await loadWorkspaceResponse(authorized.supabase, courseRouteKey, progress),
       );
     }
 
@@ -154,8 +139,8 @@ export const POST: APIRoute = async (context) => {
         mutation.data.instanceId,
         mutation.data.idempotencyKey,
       );
-      return markPrivateNoStore(
-        jsonResponse(await loadWorkspaceResponse(authorized.supabase, courseRouteKey, progress)),
+      return jsonResponse(
+        await loadWorkspaceResponse(authorized.supabase, courseRouteKey, progress),
       );
     }
 
@@ -175,13 +160,11 @@ export const POST: APIRoute = async (context) => {
       ) {
         throw new Error("The assignment service returned a mismatched answer result.");
       }
-      return markPrivateNoStore(
-        jsonResponse({
-          subpartKey: answer.subpartKey,
-          generationId: answer.generationId,
-          verdict: answer.verdict,
-        }),
-      );
+      return jsonResponse({
+        subpartKey: answer.subpartKey,
+        generationId: answer.generationId,
+        verdict: answer.verdict,
+      });
     }
 
     const workspace = await loadAssignmentWorkspaceStatus(
@@ -198,8 +181,8 @@ export const POST: APIRoute = async (context) => {
       mutation.data.action === "reveal"
         ? await revealChallengeTicket(authorized.supabase)
         : await rotateChallengeTicket(authorized.supabase, mutation.data.expectedGeneration);
-    return markPrivateNoStore(jsonResponse({ ticket }));
+    return jsonResponse({ ticket });
   } catch (error) {
-    return mapAssignmentError(error);
+    return mapRpcError(error, context);
   }
 };

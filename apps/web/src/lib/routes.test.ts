@@ -139,30 +139,46 @@ describe("application route contract", () => {
       matchedRoute(
         resolveAppRoute(routes.courseChallenge.pattern, { offering: courseRouteKey }, "GET"),
       ),
-    ).toMatchObject({ method: "GET", profile: "authenticatedCourseQuery" });
+    ).toMatchObject({
+      method: "GET",
+      profile: "courseMember",
+      authPolicy: "courseMember",
+      bodyPolicy: "none",
+    });
     expect(
       matchedRoute(
         resolveAppRoute(routes.courseChallenge.pattern, { offering: courseRouteKey }, "POST"),
       ),
-    ).toMatchObject({ method: "POST", profile: "authenticatedCourseMutation" });
+    ).toMatchObject({
+      method: "POST",
+      profile: "courseMember",
+      authPolicy: "courseMember",
+      bodyPolicy: "json",
+    });
     expect(matchedRoute(resolveAppRoute(routes.activityFeed.pattern, {}, "GET"))).toMatchObject({
       method: "GET",
-      profile: "authenticatedLearnerQuery",
+      profile: "authenticated",
+      authPolicy: "authenticated",
+      bodyPolicy: "none",
     });
     expect(matchedRoute(resolveAppRoute(routes.activityClear.pattern, {}, "POST"))).toMatchObject({
       method: "POST",
-      profile: "authenticatedLearnerMutation",
+      profile: "authenticated",
+      authPolicy: "authenticated",
+      bodyPolicy: "json",
     });
     expect(
       matchedRoute(resolveAppRoute(routes.activityRealtimeSession.pattern, {}, "POST")),
     ).toMatchObject({
       method: "POST",
-      profile: "authenticatedLearnerMutation",
+      profile: "authenticated",
       cache: "privateNoStore",
     });
     expect(matchedRoute(resolveAppRoute(routes.authSignOut.pattern, {}, "POST"))).toMatchObject({
       method: "POST",
       profile: "authProtocol",
+      authPolicy: "public",
+      bodyPolicy: "formOrJson",
     });
 
     expect(

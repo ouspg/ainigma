@@ -1,11 +1,8 @@
 import type { APIRoute } from "astro";
-import {
-  jsonResponse,
-  requireAuthenticatedViewer,
-  requireSameOriginJson,
-} from "../../../lib/http/endpoint";
+import { jsonResponse, requireEndpointRequest } from "../../../lib/http/endpoint";
 import { readBoundedJson } from "../../../lib/http/request-body";
 import { clearLearnerActivity } from "../../../lib/learning/repository";
+import { logOperationError } from "../../../lib/observability/request-tracing";
 
 export const prerender = false;
 
@@ -21,26 +18,18 @@ function clearThroughEventId(value: unknown): number | null {
 }
 
 export const POST: APIRoute = async (context) => {
-  const originError = requireSameOriginJson(context.request);
-  if (originError) return originError;
-
   const body = await readBoundedJson(context.request, 256);
   if ("response" in body) return body.response;
   const eventId = clearThroughEventId(body.data);
   if (eventId === null) return jsonResponse({ error: "invalid_activity_cursor" }, 400);
 
-  const authenticated = await requireAuthenticatedViewer(context);
-  if (authenticated instanceof Response) return authenticated;
+  const authenticated = requireEndpointRequest(context, "activityClear");
 
   try {
     const clearedThroughEventId = await clearLearnerActivity(authenticated.supabase, eventId);
     return jsonResponse({ clearedThroughEventId });
   } catch (error) {
-    console.error("[ainigma activity]", {
-      event: "supabase.rpc.clear_my_activity.endpoint.error",
-      trace_id: context.locals.traceId,
-      error,
-    });
+    logOperationError(context, "supabase.rpc.clear_my_activity.endpoint.error", error);
     return jsonResponse({ error: "activity_unavailable" }, 503);
   }
 };

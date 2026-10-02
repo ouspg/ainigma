@@ -1,16 +1,43 @@
+import { safeProtocolCode } from "../observability/request-tracing";
 import { AuthApiError } from "@supabase/supabase-js";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  authErrorFromLoginQuery,
+  loginNoticesFromQuery,
   authFailureFromSupabaseError,
-  loginAuthErrorForFailure,
+  loginNoticeForFailure,
   oauthRedirectErrorFromQuery,
 } from "./errors";
 
 describe("authentication failure classification", () => {
+  it("parses both session notices and safe error notices centrally", () => {
+    expect(
+      loginNoticesFromQuery(
+        new URLSearchParams({ reason: "session_invalid", error: "github_email_unverified" }),
+      ),
+    ).toEqual(["sessionInvalidated", "githubEmailUnverified"]);
+    expect(loginNoticesFromQuery(new URLSearchParams({ reason: "unknown" }))).toEqual([]);
+    expect(loginNoticesFromQuery(new URLSearchParams({ error: "session_invalid" }))).toEqual([
+      "signInFailed",
+    ]);
+  });
+
+  it("logs bounded protocol codes without reflecting secrets or free text", () => {
+    expect(safeProtocolCode("unexpected_failure")).toBe("unexpected_failure");
+    for (const value of [
+      "https://provider.test/?token=secret",
+      "eyJ.token.signature",
+      "user@example.test",
+      "a".repeat(100),
+      "description\nsecret",
+      null,
+    ]) {
+      expect(safeProtocolCode(value)).toBeUndefined();
+    }
+  });
+
   it("does not turn an ordinary callback into an error", () => {
     expect(oauthRedirectErrorFromQuery(new URLSearchParams({ code: "oauth-code" }))).toBeNull();
-    expect(authErrorFromLoginQuery(null)).toBeNull();
+    expect(loginNoticesFromQuery(new URLSearchParams())).toEqual([]);
   });
 
   it("treats unexpected failures generically regardless of their description", () => {
@@ -26,9 +53,7 @@ describe("authentication failure classification", () => {
       error: "server_error",
       code: "unexpected_failure",
     });
-    expect(confirmationFailure && loginAuthErrorForFailure(confirmationFailure)).toBe(
-      "signInFailed",
-    );
+    expect(confirmationFailure && loginNoticeForFailure(confirmationFailure)).toBe("signInFailed");
 
     const other = oauthRedirectErrorFromQuery(
       new URLSearchParams({
@@ -42,7 +67,7 @@ describe("authentication failure classification", () => {
       error: "server_error",
       code: "unexpected_failure",
     });
-    expect(other && loginAuthErrorForFailure(other)).toBe("signInFailed");
+    expect(other && loginNoticeForFailure(other)).toBe("signInFailed");
   });
 
   it("uses Supabase's provider-email code without depending on its prose", () => {
@@ -54,7 +79,7 @@ describe("authentication failure classification", () => {
       }),
     );
     expect(failure).toEqual({ kind: "supabaseProviderEmailNeedsVerification" });
-    expect(failure && loginAuthErrorForFailure(failure)).toBe("githubEmailUnverified");
+    expect(failure && loginNoticeForFailure(failure)).toBe("githubEmailUnverified");
   });
 
   it("classifies access denial without matching GitHub's description", () => {
@@ -65,7 +90,7 @@ describe("authentication failure classification", () => {
       }),
     );
     expect(failure).toEqual({ kind: "githubAuthorizationDenied" });
-    expect(failure && loginAuthErrorForFailure(failure)).toBe("githubAuthorizationDenied");
+    expect(failure && loginNoticeForFailure(failure)).toBe("githubAuthorizationDenied");
   });
 
   it("classifies expired Supabase sessions by code and keeps unknown codes generic", () => {
@@ -73,12 +98,14 @@ describe("authentication failure classification", () => {
       new AuthApiError("Flow expired", 400, "flow_state_expired"),
     );
     expect(expired).toEqual({ kind: "supabaseSessionExpired", code: "flow_state_expired" });
-    expect(loginAuthErrorForFailure(expired)).toBe("signInExpired");
+    expect(loginNoticeForFailure(expired)).toBe("signInExpired");
 
     const unknown = authFailureFromSupabaseError(
       new AuthApiError("Service unavailable", 500, "unexpected_failure"),
     );
-    expect(loginAuthErrorForFailure(unknown)).toBe("signInFailed");
-    expect(authErrorFromLoginQuery("not_a_known_error")).toBe("signInFailed");
+    expect(loginNoticeForFailure(unknown)).toBe("signInFailed");
+    expect(loginNoticesFromQuery(new URLSearchParams({ error: "not_a_known_error" }))).toEqual([
+      "signInFailed",
+    ]);
   });
 });

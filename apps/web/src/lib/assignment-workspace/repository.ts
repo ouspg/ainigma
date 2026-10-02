@@ -15,35 +15,25 @@ import {
   type ChallengeTicket,
 } from "./contract";
 
-type StatusRow = PublicRpcRow<"get_my_challenge_connection_status">;
-type NullableStatusColumn =
-  | "connection_host"
-  | "connection_port"
-  | "last_outcome"
-  | "last_outcome_at"
-  | "retry_at";
-type LearnerStatusRow = Omit<StatusRow, NullableStatusColumn> & {
-  [Key in NullableStatusColumn]: StatusRow[Key] | null;
-};
-type WorkspaceStatusRow = PublicRpcRow<"get_my_assignment_workspace_status">;
-type NullableWorkspaceColumn =
-  | "failure_code"
-  | "generation_id"
-  | "instance_id"
-  | "requested_at"
-  | "support_reference";
-type LearnerWorkspaceStatusRow = Omit<WorkspaceStatusRow, NullableWorkspaceColumn> & {
-  [Key in NullableWorkspaceColumn]: WorkspaceStatusRow[Key] | null;
-};
+type LearnerStatusRow = PublicRpcRow<
+  "get_my_challenge_connection_status",
+  "connection_host" | "connection_port" | "last_outcome" | "last_outcome_at" | "retry_at"
+>;
+type LearnerWorkspaceStatusRow = PublicRpcRow<
+  "get_my_assignment_workspace_status",
+  "failure_code" | "generation_id" | "instance_id" | "requested_at" | "support_reference"
+>;
 type GenerationRow = PublicRpcRow<"request_assignment_generation">;
 type GenerationBackend = Exclude<GenerationRow["backend"], "static">;
-type GenerationResultRow = Omit<
-  Pick<GenerationRow, "assignment_id" | "assignment_version" | "backend" | "generation_id">,
-  "backend"
+type GenerationResultRow = Pick<
+  GenerationRow,
+  "assignment_id" | "assignment_version" | "generation_id"
 > & { backend: GenerationBackend };
-type OutputRow = PublicRpcRow<"get_my_assignment_outputs">;
-type DownloadRow = Pick<
-  OutputRow,
+type LearnerOutputRow = Pick<
+  PublicRpcRow<
+    "get_my_assignment_outputs",
+    "download_name" | "media_type" | "object_digest" | "size_bytes"
+  >,
   | "download_name"
   | "generation_id"
   | "media_type"
@@ -53,11 +43,12 @@ type DownloadRow = Pick<
   | "output_kind"
   | "size_bytes"
 >;
-type NullableDownloadColumn = "download_name" | "media_type" | "object_digest" | "size_bytes";
-type LearnerOutputRow = Omit<DownloadRow, NullableDownloadColumn> & {
-  [Key in NullableDownloadColumn]: DownloadRow[Key] | null;
-};
 type DownloadLocatorRow = PublicRpcRow<"get_my_assignment_download">;
+type InstanceControlRow = Pick<
+  PublicRpcRow<"request_assignment_instance_stop", "successor_generation_id"> &
+    PublicRpcRow<"request_assignment_instance_restart", "successor_generation_id">,
+  "instance_id" | "control_kind" | "control_status" | "successor_generation_id"
+>;
 
 export interface AssignmentDownloadRecord {
   readonly outputId: string;
@@ -101,11 +92,19 @@ const generationRowsSchema: z.ZodType<GenerationResultRow[]> = z.array(
   }),
 );
 
-const instanceControlRowsSchema = z.array(
+const instanceControlRowsSchema: z.ZodType<InstanceControlRow[]> = z.array(
   z.object({
     instance_id: z.uuid(),
-    control_kind: z.enum(["stop", "restart"]),
-    control_status: z.enum(["queued", "claimed", "completed", "cancelled"]),
+    control_kind: exhaustiveStringEnumSchema<InstanceControlRow["control_kind"]>()([
+      "stop",
+      "restart",
+    ]),
+    control_status: exhaustiveStringEnumSchema<InstanceControlRow["control_status"]>()([
+      "queued",
+      "claimed",
+      "completed",
+      "cancelled",
+    ]),
     successor_generation_id: z.uuid().nullable(),
   }),
 );

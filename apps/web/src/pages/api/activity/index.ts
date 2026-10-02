@@ -1,21 +1,17 @@
 import type { APIRoute } from "astro";
-import { jsonResponse, requireAuthenticatedViewer } from "../../../lib/http/endpoint";
+import { jsonResponse, requireEndpointRequest } from "../../../lib/http/endpoint";
 import { loadLearnerActivity } from "../../../lib/learning/repository";
+import { logOperationError } from "../../../lib/observability/request-tracing";
 
 export const prerender = false;
 
 export const GET: APIRoute = async (context) => {
-  const authenticated = await requireAuthenticatedViewer(context);
-  if (authenticated instanceof Response) return authenticated;
+  const authenticated = requireEndpointRequest(context, "activityFeed");
 
   try {
     return jsonResponse({ activity: await loadLearnerActivity(authenticated.supabase) });
   } catch (error) {
-    console.error("[ainigma activity]", {
-      event: "supabase.rpc.list_my_activity.endpoint.error",
-      trace_id: context.locals.traceId,
-      error,
-    });
+    logOperationError(context, "supabase.rpc.list_my_activity.endpoint.error", error);
     return jsonResponse({ error: "activity_unavailable" }, 503);
   }
 };

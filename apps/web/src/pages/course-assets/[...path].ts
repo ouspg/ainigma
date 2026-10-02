@@ -7,6 +7,7 @@ import type { APIRoute } from "astro";
 import type { CourseFile } from "../../lib/learning/course-files";
 import {
   courseAssetResponseHeaders,
+  courseAssetErrorResponse,
   courseAssetSourcePath,
   findCourseAsset,
 } from "../../lib/learning/course-assets";
@@ -21,28 +22,6 @@ function assetRoot(): string {
   return process.env.AINIGMA_COURSE_ASSET_ROOT ?? path.resolve(process.cwd(), "../../courses");
 }
 
-function internalError(): Response {
-  return new Response("Internal Server Error", {
-    status: 500,
-    headers: {
-      "Content-Security-Policy": "default-src 'none'; sandbox",
-      "Content-Type": "text/plain; charset=utf-8",
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
-}
-
-function notFound(): Response {
-  return new Response("Not Found", {
-    status: 404,
-    headers: {
-      "Content-Security-Policy": "default-src 'none'; sandbox",
-      "Content-Type": "text/plain; charset=utf-8",
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
-}
-
 export const GET: APIRoute = async ({ params, request }) => {
   const pathParam = params.path;
   let file: CourseFile | undefined;
@@ -51,30 +30,31 @@ export const GET: APIRoute = async ({ params, request }) => {
   } catch {
     file = undefined;
   }
-  if (!file) return notFound();
+  if (!file) return courseAssetErrorResponse(404);
 
   let relativePath: string;
   try {
     relativePath = courseAssetSourcePath(file);
   } catch (error) {
     console.error("[ainigma course assets] generated path invariant failed", error);
-    return internalError();
+    return courseAssetErrorResponse(500);
   }
 
   const root = path.resolve(assetRoot());
   const filePath = path.resolve(root, ...relativePath.split("/"));
   if (filePath !== root && !filePath.startsWith(`${root}${path.sep}`)) {
     console.error("[ainigma course assets] generated path escaped asset root");
-    return internalError();
+    return courseAssetErrorResponse(500);
   }
 
   let fileStats;
   try {
     fileStats = await stat(filePath);
   } catch {
-    return internalError();
+    return courseAssetErrorResponse(500);
   }
-  if (!fileStats.isFile() || fileStats.size !== file.sizeBytes) return internalError();
+  if (!fileStats.isFile() || fileStats.size !== file.sizeBytes)
+    return courseAssetErrorResponse(500);
 
   const headers = courseAssetResponseHeaders(file.name, fileStats.size);
   if (request.method === "HEAD") return new Response(null, { headers });

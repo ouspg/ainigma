@@ -186,14 +186,14 @@ describe("course manifest", () => {
     const files = (await buildCourseFileManifest(records))[
       "software-hardware-security/week-03/task-1-buffer-overflows"
     ];
-    expect(files?.[0]?.previewHtml).toContain("stackoverflow");
-    expect(files?.[0]?.previewHtml).toContain('class="shiki');
-    expect(files?.[0]?.previewHtml).toContain('data-line-numbers="on"');
-    expect(files?.[0]?.previewHtml).toContain("--shiki-academic-light");
-    expect(files?.[0]?.previewHtml).toContain("&#x3C;");
-    expect(files?.[0]?.previewHtml).not.toContain("<script");
+    expect(files?.[0]?.preview?.html).toContain("stackoverflow");
+    expect(files?.[0]?.preview?.html).toContain('class="shiki');
+    expect(files?.[0]?.preview?.html).toContain('data-line-numbers="on"');
+    expect(files?.[0]?.preview?.html).toContain("--shiki-academic-light");
+    expect(files?.[0]?.preview?.html).toContain("&#x3C;");
+    expect(files?.[0]?.preview?.html).not.toContain("<script");
     expect(files?.[0]?.language).toBe("C");
-    expect(files?.[0]?.previewUrl).toBe(
+    expect(files?.[0]?.preview?.url).toBe(
       "/course-file-previews/software-hardware-security/week-03/src/vuln_progs/overflow.c",
     );
     expect(files?.[0]?.url).toBe(
@@ -203,7 +203,7 @@ describe("course manifest", () => {
       "/course-assets/software-hardware-security/week-03/prog_bins/task1",
     );
     expect(files?.[1]?.language).toBe("Binary");
-    expect(files?.[1]?.previewHtml).toBeUndefined();
+    expect(files?.[1]?.preview?.html).toBeUndefined();
   });
 
   it("attaches files declared by a reading", async () => {
@@ -225,6 +225,43 @@ describe("course manifest", () => {
     expect(files?.[0]?.language).toBe("Dockerfile");
   });
 
+  it("shares a preview without enabling it for a download-only reference", async () => {
+    const file = { id: "source", path: "assets/src/vuln_progs/overflow.c", language: "C" };
+    const records = [
+      assignmentWithFiles("software-hardware-security", "week-03", "first", [
+        { ...file, preview: true },
+      ]),
+      assignmentWithFiles("software-hardware-security", "week-03", "second", [
+        { ...file, preview: true },
+      ]),
+      reading("software-hardware-security", "week-03", "download", 0, [file]),
+    ];
+    const files = await buildCourseFileManifest(records);
+    const first = files["software-hardware-security/week-03/first"]?.[0];
+    const second = files["software-hardware-security/week-03/second"]?.[0];
+    const download = files["software-hardware-security/week-03/readings/download"]?.[0];
+
+    expect(first?.preview?.html).toContain("stackoverflow");
+    expect(second?.preview).toEqual(first?.preview);
+    expect(download?.url).toBe(first?.url);
+    expect(download?.preview).toBeUndefined();
+    expect(await buildCourseFileManifest([...records].reverse())).toEqual(files);
+  });
+
+  it("rejects conflicting languages for one shared preview", async () => {
+    const file = { id: "source", path: "assets/src/vuln_progs/overflow.c", preview: true };
+    await expect(
+      buildCourseFileManifest([
+        assignmentWithFiles("software-hardware-security", "week-03", "first", [
+          { ...file, language: "C" },
+        ]),
+        assignmentWithFiles("software-hardware-security", "week-03", "second", [
+          { ...file, language: "Python" },
+        ]),
+      ]),
+    ).rejects.toThrow("conflicting preview languages");
+  });
+
   it.each([
     {
       name: "duplicate file IDs",
@@ -239,6 +276,14 @@ describe("course manifest", () => {
         },
       ],
       message: "Duplicate assignment file ID same",
+    },
+    {
+      name: "a file listed twice under different IDs",
+      files: [
+        { id: "first", path: "assets/src/vuln_progs/overflow.c" },
+        { id: "second", path: "assets/src/vuln_progs/overflow.c" },
+      ],
+      message: "is listed more than once",
     },
     {
       name: "files outside the week's authored asset root",

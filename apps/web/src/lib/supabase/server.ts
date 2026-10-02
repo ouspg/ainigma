@@ -30,12 +30,14 @@ export function authCookieOptions(request: Request): CookieOptions {
   };
 }
 
-export function createServerSupabaseClient(context: ServerClientContext) {
+export function getServerSupabaseClient(context: ServerClientContext) {
+  const state = requestPipelineState(context);
+  if (state.supabase) return state.supabase;
   const { cookies, request } = context;
-  const pendingHeaders = requestPipelineState(context).supabaseResponseHeaders;
+  const pendingHeaders = state.supabaseResponseHeaders;
   const { url, publishableKey } = getSupabaseServerConfig();
 
-  return createServerClient<Database>(url, publishableKey, {
+  return (state.supabase = createServerClient<Database>(url, publishableKey, {
     global: { fetch: fetchSupabase },
     cookieOptions: authCookieOptions(request),
     cookies: {
@@ -47,5 +49,5 @@ export function createServerSupabaseClient(context: ServerClientContext) {
         recordSupabaseResponseHeaders(pendingHeaders, headers);
       },
     },
-  });
+  }));
 }

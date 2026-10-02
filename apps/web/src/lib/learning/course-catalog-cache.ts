@@ -1,9 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@ainigma/supabase-types/public";
 import { listAvailableCourseOfferings, type AvailableCourseOffering } from "./course-access";
+import { requestHasSupabaseAuthCookie } from "../auth/viewer";
 
 const PUBLIC_COURSE_CATALOG_CACHE_TTL_MS = 30_000;
-const SUPABASE_AUTH_COOKIE_PATTERN = /(?:^|;\s*)sb-[^=;]*-auth-token(?:\.\d+)?=/;
 
 interface CacheEntry {
   expiresAt: number;
@@ -20,10 +20,6 @@ let pendingLoad: Promise<AvailableCourseOffering[]> | null = null;
 
 function cloneOfferings(offerings: readonly AvailableCourseOffering[]): AvailableCourseOffering[] {
   return offerings.map((offering) => ({ ...offering }));
-}
-
-export function requestHasSupabaseAuthCookie(request: Request): boolean {
-  return SUPABASE_AUTH_COOKIE_PATTERN.test(request.headers.get("Cookie") ?? "");
 }
 
 export function shouldUsePublicCourseCatalogCache(
@@ -61,11 +57,8 @@ export async function loadPublicCourseCatalog(
 
   pendingLoad ??= listAvailableCourseOfferings(supabase)
     .then((offerings) => {
-      cacheEntry = {
-        expiresAt: now() + ttlMs,
-        offerings: cloneOfferings(offerings),
-      };
-      return cloneOfferings(cacheEntry.offerings);
+      cacheEntry = { expiresAt: now() + ttlMs, offerings };
+      return offerings;
     })
     .finally(() => {
       pendingLoad = null;

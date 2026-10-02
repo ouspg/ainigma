@@ -19,6 +19,7 @@ import { assignmentWorkspaceAnchor } from "../src/lib/assignment-workspace/ancho
 import { canonicalCourseEntryId } from "../src/lib/learning/content-entry-id.ts";
 import { courseAssetUrl, courseFilePreviewUrl } from "../src/lib/learning/course-asset-path.ts";
 import { isCourseDefinitionSlug } from "../src/lib/learning/identifiers.ts";
+import type { CourseFile } from "../src/lib/learning/course-files.ts";
 import type { CourseDefinition } from "../src/lib/learning/types.ts";
 import { writeGeneratedFile } from "./generated-file.ts";
 import { normalizeShikiLanguage, shikiThemes } from "./syntax-highlighting.ts";
@@ -57,33 +58,14 @@ interface CourseGroup {
   overview?: CourseEntryDataOfKind<"course">;
 }
 
-interface GeneratedCourseFile {
-  readonly id: string;
-  readonly name: string;
-  readonly url: `/${string}`;
-  /** Authored source path, relative to the configured courses root. */
-  readonly sourcePath: string;
-  readonly language: string;
-  readonly sizeBytes: number;
-  readonly previewUrl?: `/${string}`;
-  readonly previewHtml?: string;
-  readonly previewModulePath?: string;
+interface GeneratedCourseFile extends Omit<CourseFile, "previewUrl"> {
+  readonly preview?: GeneratedCourseFilePreview;
 }
 
-type GeneratedCourseFilePreview = GeneratedCourseFile & {
-  readonly previewHtml: string;
-  readonly previewModulePath: string;
-  readonly previewUrl: `/${string}`;
-};
-
-function isGeneratedCourseFilePreview(
-  file: GeneratedCourseFile,
-): file is GeneratedCourseFilePreview {
-  return (
-    file.previewHtml !== undefined &&
-    file.previewModulePath !== undefined &&
-    file.previewUrl !== undefined
-  );
+interface GeneratedCourseFilePreview {
+  readonly html: string;
+  readonly modulePath: string;
+  readonly url: `/${string}`;
 }
 
 function compareText(left: string, right: string): number {
@@ -390,7 +372,7 @@ function resolvedCourseAsset(relativePath: string, sourcePath: string): Resolved
   };
 }
 
-function assertRegularCourseAsset(asset: ResolvedCourseAsset, relativePath: string): void {
+function courseAssetSize(asset: ResolvedCourseAsset, relativePath: string): number {
   let stats;
   try {
     stats = statSync(asset.absolutePath);
@@ -400,6 +382,7 @@ function assertRegularCourseAsset(asset: ResolvedCourseAsset, relativePath: stri
   if (!stats.isFile()) {
     throw new Error(`Assignment file is not a regular file: ${relativePath}`);
   }
+  return stats.size;
 }
 
 export async function buildCourseFileManifest(
@@ -432,22 +415,13 @@ export async function buildCourseFileManifest(
       ids.add(file.id);
 
       const asset = resolvedCourseAsset(file.path, record.sourcePath);
-      assertRegularCourseAsset(asset, `${file.path} (${record.sourcePath})`);
-
+      const sizeBytes = courseAssetSize(asset, `${file.path} (${record.sourcePath})`);
       const url = courseAssetUrl(asset.assetRelativePath);
-      const bytes = readFileSync(asset.absolutePath);
-      if (file.preview && bytes.byteLength > previewLimitBytes) {
+      if (file.preview && sizeBytes > previewLimitBytes) {
         throw new Error(
           `Preview file ${file.path} exceeds ${previewLimitBytes} bytes; set preview: false`,
         );
       }
-      if (file.preview && bytes.includes(0)) {
-        throw new Error(`Preview file ${file.path} is binary; set preview: false`);
-      }
-      if (file.preview && file.language === undefined) {
-        throw new Error(`Preview file ${file.path} must declare a language`);
-      }
-
       const entryId = canonicalCourseEntryId(record.sourcePath);
       let registration = sourceByAssetUrl.get(url);
       if (registration !== undefined) {
@@ -456,61 +430,64 @@ export async function buildCourseFileManifest(
             `Assignment files collide at ${url}: ${registration.sourcePath}, ${asset.sourcePath}`,
           );
         }
-        if (registration.entryIds.has(entryId)) {
-          throw new Error(
-            `Assignment file ${url} is listed more than once in ${record.sourcePath}`,
-          );
+      } else {
+        registration = {
+          sourcePath: asset.sourcePath,
+          entryIds: new Set(),
+        };
+        sourceByAssetUrl.set(url, registration);
+      }
+      if (registration.entryIds.has(entryId)) {
+        throw new Error(`Assignment file ${url} is listed more than once in ${record.sourcePath}`);
+      }
+      registration.entryIds.add(entryId);
+
+      // Shiki escapes source text before adding its own spans. Keep this as
+      // the only producer of previewHtml; the preview endpoint returns only
+      // this generated markup, never file contents or request data directly.
+      if (file.preview) {
+        if (file.language === undefined) {
+          throw new Error(`Preview file ${file.path} must declare a language`);
         }
         if (
-          file.preview &&
           registration.previewLanguage !== undefined &&
           registration.previewLanguage !== file.language
         ) {
           throw new Error(`Assignments declare conflicting preview languages for ${url}`);
         }
-        registration.entryIds.add(entryId);
-        if (file.preview && file.language !== undefined) {
-          registration.previewLanguage = file.language;
-        }
-      } else {
-        registration = {
-          sourcePath: asset.sourcePath,
-          entryIds: new Set([entryId]),
-          ...(file.preview && file.language !== undefined
-            ? { previewLanguage: file.language }
-            : {}),
-        };
-        sourceByAssetUrl.set(url, registration);
-      }
-
-      // Shiki escapes source text before adding its own spans. Keep this as
-      // the only producer of previewHtml; the preview endpoint returns only
-      // this generated markup, never file contents or request data directly.
-      let previewHtml: string | undefined;
-      if (file.preview) {
-        previewHtml =
-          registration.previewHtml ??
-          (await codeToHtml(bytes.toString("utf8"), {
+        registration.previewLanguage = file.language;
+        if (registration.previewHtml === undefined) {
+          const bytes = readFileSync(asset.absolutePath);
+          if (bytes.byteLength > previewLimitBytes) {
+            throw new Error(
+              `Preview file ${file.path} exceeds ${previewLimitBytes} bytes; set preview: false`,
+            );
+          }
+          if (bytes.includes(0)) {
+            throw new Error(`Preview file ${file.path} is binary; set preview: false`);
+          }
+          registration.previewHtml = await codeToHtml(bytes.toString("utf8"), {
             lang: normalizeShikiLanguage(file.language),
             themes: shikiThemes,
             defaultColor: false,
             meta: { "data-line-numbers": "on" },
-          }));
-        registration.previewHtml = previewHtml;
+          });
+        }
       }
-      const displayLanguage = file.language ?? "Binary";
       const generatedFile = {
         id: file.id,
         name: file.label ?? path.posix.basename(file.path),
         url: url as `/${string}`,
         sourcePath: asset.sourcePath,
-        language: displayLanguage,
-        sizeBytes: bytes.byteLength,
-        ...(previewHtml !== undefined
+        language: file.language ?? "Binary",
+        sizeBytes,
+        ...(file.preview && registration.previewHtml !== undefined
           ? {
-              previewHtml,
-              previewModulePath: `${asset.assetRelativePath}.ts`,
-              previewUrl: courseFilePreviewUrl(asset.assetRelativePath),
+              preview: {
+                html: registration.previewHtml,
+                modulePath: `${asset.assetRelativePath}.ts`,
+                url: courseFilePreviewUrl(asset.assetRelativePath),
+              },
             }
           : {}),
       } satisfies GeneratedCourseFile;
@@ -665,14 +642,10 @@ function allGeneratedFiles(
 }
 
 function generatedFileMetadata(file: GeneratedCourseFile) {
+  const { preview, ...metadata } = file;
   return {
-    id: file.id,
-    name: file.name,
-    url: file.url,
-    sourcePath: file.sourcePath,
-    language: file.language,
-    sizeBytes: file.sizeBytes,
-    ...(file.previewUrl !== undefined ? { previewUrl: file.previewUrl } : {}),
+    ...metadata,
+    ...(preview ? { previewUrl: preview.url } : {}),
   };
 }
 
@@ -696,33 +669,30 @@ function renderFilePreview(previewHtml: string): string {
   return `// @generated by scripts/build-course-manifest.ts — do not edit manually.\nconst COURSE_FILE_PREVIEW = ${JSON.stringify(previewHtml)};\n\nexport default COURSE_FILE_PREVIEW;\n`;
 }
 
-function renderFilePreviewLoaders(
+function generatedFilePreviews(
   files: Readonly<Record<string, readonly GeneratedCourseFile[]>>,
-): string {
+): GeneratedCourseFilePreview[] {
   const previewsByUrl = new Map<string, GeneratedCourseFilePreview>();
   for (const file of allGeneratedFiles(files)) {
-    if (isGeneratedCourseFilePreview(file) && !previewsByUrl.has(file.previewUrl)) {
-      previewsByUrl.set(file.previewUrl, file);
-    }
+    if (file.preview) previewsByUrl.set(file.preview.url, file.preview);
   }
-  const entries = [...previewsByUrl.values()]
-    .sort((left, right) => compareText(left.previewUrl, right.previewUrl))
+  return [...previewsByUrl.values()].sort((left, right) => compareText(left.url, right.url));
+}
+
+function renderFilePreviewLoaders(previews: readonly GeneratedCourseFilePreview[]): string {
+  const entries = previews
     .map(
-      (file) =>
-        `  ${JSON.stringify(file.previewUrl)}: () => import(${JSON.stringify(`./course-file-previews/${file.previewModulePath}`)}).then((module) => module.default),`,
+      (preview) =>
+        `  ${JSON.stringify(preview.url)}: () => import(${JSON.stringify(`./course-file-previews/${preview.modulePath}`)}).then((module) => module.default),`,
     )
     .join("\n");
   return `// @generated by scripts/build-course-manifest.ts — do not edit manually.\nexport const COURSE_FILE_PREVIEW_LOADERS: Readonly<Record<string, () => Promise<string>>> = {\n${entries}\n};\n`;
 }
 
 function renderFilePreviewSources(
-  files: Readonly<Record<string, readonly GeneratedCourseFile[]>>,
+  previews: readonly GeneratedCourseFilePreview[],
 ): ReadonlyMap<string, string> {
-  return new Map(
-    allGeneratedFiles(files)
-      .filter(isGeneratedCourseFilePreview)
-      .map((file) => [file.previewModulePath, renderFilePreview(file.previewHtml)]),
-  );
+  return new Map(previews.map((preview) => [preview.modulePath, renderFilePreview(preview.html)]));
 }
 
 function generatedFilesIn(directory: string, rootDirectory = directory): string[] {
@@ -752,13 +722,12 @@ function generatedFilesAreCurrent(
   );
 }
 
-function removeStaleGeneratedFiles(directory: string, expected: ReadonlyMap<string, string>): void {
+function removeStaleGeneratedFiles(directory: string, expectedPaths: ReadonlySet<string>): void {
   if (!existsSync(directory)) return;
-  const expectedPaths = new Set(expected.keys());
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const fullPath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
-      removeStaleGeneratedFiles(fullPath, expected);
+      removeStaleGeneratedFiles(fullPath, expectedPaths);
       if (readdirSync(fullPath).length === 0) rmdirSync(fullPath);
       continue;
     }
@@ -768,7 +737,7 @@ function removeStaleGeneratedFiles(directory: string, expected: ReadonlyMap<stri
 }
 
 function writeGeneratedPreviewFiles(sources: ReadonlyMap<string, string>): void {
-  removeStaleGeneratedFiles(filePreviewDirectory, sources);
+  removeStaleGeneratedFiles(filePreviewDirectory, new Set(sources.keys()));
   for (const [relativePath, source] of sources) {
     writeGeneratedFile(path.join(filePreviewDirectory, ...relativePath.split("/")), source);
   }
@@ -784,8 +753,9 @@ async function main(): Promise<void> {
   const source = renderManifest(buildCourseDefinitions(records));
   const files = await buildCourseFileManifest(records);
   const fileSource = renderFileManifest(files);
-  const filePreviewLoadersSource = renderFilePreviewLoaders(files);
-  const filePreviewSources = renderFilePreviewSources(files);
+  const previews = generatedFilePreviews(files);
+  const filePreviewLoadersSource = renderFilePreviewLoaders(previews);
+  const filePreviewSources = renderFilePreviewSources(previews);
   if (arguments_[0] === "--check") {
     if (
       !existsSync(output) ||
@@ -816,7 +786,7 @@ async function main(): Promise<void> {
     `${loadersChanged ? "wrote" : "unchanged"} ${filePreviewLoadersOutput} (${filePreviewLoadersSource.length} bytes)`,
   );
   writeGeneratedPreviewFiles(filePreviewSources);
-  console.log(`wrote ${filePreviewDirectory} (${filePreviewSources.size} files)`);
+  console.log(`synced ${filePreviewDirectory} (${filePreviewSources.size} files)`);
 }
 
 const invokedScript = process.argv[1];

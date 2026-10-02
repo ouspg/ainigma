@@ -56,7 +56,7 @@ describe("challenge API client", () => {
   it("turns an API error response into an unavailable result", async () => {
     await expect(
       loadChallengeProgress(courseRouteKey, assignmentKey, async () =>
-        jsonResponse({ error: "activity_unavailable" }, 503),
+        jsonResponse({ error: "service_unavailable" }, 503),
       ),
     ).resolves.toBeNull();
   });

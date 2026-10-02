@@ -1,13 +1,29 @@
 import type { APIContext } from "astro";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { AvailableCourseOffering, CourseAccessState } from "../auth/course-access";
+import type {
+  AvailableCourseOffering,
+  CourseAccessState,
+  CourseMembership,
+} from "../learning/course-access";
 import type { StudentProfile } from "../learning/types";
 import type { LearningSnapshot } from "../learning/repository";
 import type { RequestTrace } from "../observability/request-tracing";
-import type { AppRouteResolution } from "../routes";
+import type { AppEndpointRouteMatch, AppRouteResolution } from "../routes";
 import type { Database } from "@ainigma/supabase-types/public";
 
 type ServerSupabaseClient = SupabaseClient<Database>;
+
+type AuthenticatedEndpointRequest = Exclude<AppEndpointRouteMatch, { authPolicy: "public" }> & {
+  readonly supabase: ServerSupabaseClient;
+  readonly userId: string;
+};
+
+export type EndpointRequest =
+  | Extract<AppEndpointRouteMatch, { authPolicy: "public" }>
+  | Extract<AuthenticatedEndpointRequest, { authPolicy: "authenticated" }>
+  | (Extract<AuthenticatedEndpointRequest, { authPolicy: "courseMember" }> & {
+      readonly membership: CourseMembership;
+    });
 
 export type Viewer =
   | { readonly kind: "anonymous" }
@@ -89,11 +105,13 @@ export interface RequestPipelineState {
   /** Cache-safety headers emitted by the request-scoped Supabase SSR client. */
   readonly supabaseResponseHeaders: Headers;
   readonly route: AppRouteResolution;
+  supabase: ServerSupabaseClient | undefined;
+  endpoint: EndpointRequest | undefined;
   trace: PipelineTrace;
   viewer: ViewerLoadState;
 }
 
-/** Initialize one pipeline pass while carrying only trace identity across Astro rewrites. */
+/** Reset route state while retaining request-owned resources across Astro rewrites. */
 export function initializeRequestPipeline(
   context: APIContext,
   route: AppRouteResolution,
@@ -109,9 +127,12 @@ export function initializeRequestPipeline(
     // A rewrite is another pipeline pass for the same response. Keep pending
     // auth headers until the outermost pass returns the final response.
     supabaseResponseHeaders: previousState?.supabaseResponseHeaders ?? new Headers(),
+    supabase: previousState?.supabase,
+    endpoint: undefined,
     trace,
     viewer: { kind: "pending" },
   };
+  delete context.locals.routeContext;
   context.locals.requestPipeline = state;
   return state;
 }

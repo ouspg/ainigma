@@ -1079,8 +1079,8 @@ a {
   margin-block-start: var(--spacing-2);
 }
 
-.course-prose a:not(.astryx-button),
-.reading-prose a:not(.astryx-button) {
+.course-prose a:not(.astryx-button, .course-map-row),
+.reading-prose a:not(.astryx-button, .course-map-row) {
   color: var(--color-text-accent);
   text-decoration-line: underline;
   text-decoration-thickness: var(--border-width);

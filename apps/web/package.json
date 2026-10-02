@@ -15,6 +15,8 @@
     "bundle:baseline:update": "node scripts/client-bundle-baseline.mjs --write",
     "check": "vp check && node scripts/build-course-manifest.ts --check && astro sync && node scripts/check-types.mjs",
     "test": "vp test",
+    "test:auth": "AINIGMA_AUTH_INTEGRATION=1 vp test src/lib/supabase/session.integration.test.ts && node scripts/auth-request-integration.mjs",
+    "bench:auth": "node scripts/auth-request-integration.mjs --benchmark",
     "preview": "astro preview --port 4323",
     "astro": "astro"
   },

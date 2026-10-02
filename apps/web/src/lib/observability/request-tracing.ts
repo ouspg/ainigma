@@ -1,4 +1,31 @@
 import type { APIContext } from "astro";
+import { rpcError } from "../supabase/rpc-error";
+
+/** Bounded protocol identifiers exclude free text, URLs, and token encodings. */
+export function safeProtocolCode(value: string | null | undefined): string | undefined {
+  return value && /^[a-z][a-z0-9_]{0,63}$/i.test(value) ? value : undefined;
+}
+
+function safeErrorFields(error: unknown) {
+  const failure = rpcError(error);
+  return {
+    error_type: error instanceof Error ? safeProtocolCode(error.name) : "RpcError",
+    rpc_code: safeProtocolCode(failure?.code),
+    rpc_message: safeProtocolCode(failure?.message),
+  };
+}
+
+export function logOperationError(
+  context: Pick<APIContext, "locals">,
+  event: string,
+  error: unknown,
+): void {
+  console.error("[ainigma supabase]", {
+    event,
+    trace_id: context.locals.traceId,
+    ...safeErrorFields(error),
+  });
+}
 
 const TRACEPARENT_PATTERN = /^00-([\da-f]{32})-([\da-f]{16})-[\da-f]{2}$/i;
 
@@ -72,6 +99,6 @@ export function logRequestError(
     http_request_method: context.request.method,
     route,
     http_server_request_duration_ms: requestDurationMs(trace),
-    error,
+    ...safeErrorFields(error),
   });
 }

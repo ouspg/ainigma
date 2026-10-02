@@ -1,41 +1,41 @@
 import type { APIRoute } from "astro";
 import { authFailureFromSupabaseError } from "../../lib/auth/errors";
-import { authFailureRedirectPath, safeNextPath } from "../../lib/auth/redirects";
-import { requireSameOriginRequest } from "../../lib/http/endpoint";
+import { redirectAuthFailure, safeNextPath } from "../../lib/auth/redirects";
+import { getLocale } from "../../lib/i18n";
 import { routes } from "../../lib/routes";
+import { readBoundedForm } from "../../lib/http/request-body";
 import { getSupabasePublicConfig } from "../../lib/supabase/config";
-import { createServerSupabaseClient } from "../../lib/supabase/server";
+import { getServerSupabaseClient } from "../../lib/supabase/server";
 
 export const prerender = false;
 
 export const POST: APIRoute = async (context) => {
   const { redirect, request } = context;
   const requestUrl = new URL(request.url);
-  const originError = requireSameOriginRequest(request);
-  if (originError) return originError;
-
-  const formData = await request.formData();
+  const body = await readBoundedForm(request);
+  if ("response" in body) return body.response;
+  const formData = body.data;
   const submittedNext = formData.get("next");
   const next = safeNextPath(typeof submittedNext === "string" ? submittedNext : null);
+  const submittedLocale = formData.get("locale");
+  const locale = getLocale(typeof submittedLocale === "string" ? submittedLocale : undefined);
   const callbackUrl = new URL(routes.authCallback.path(), requestUrl.origin);
   callbackUrl.searchParams.set("next", next);
+  callbackUrl.searchParams.set("locale", locale);
 
-  const supabase = createServerSupabaseClient(context);
+  const supabase = getServerSupabaseClient(context);
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: "github",
     options: {
       redirectTo: callbackUrl.toString(),
-      // GitHub may hide the public email. This permits Supabase to receive a
-      // provider-verified address when the user grants the read-only scope, alllowing enumerating GitHub API `/user/emails` endpoint. Not added yet - or maybe never.
-      // scopes: "user:email",
     },
   });
 
   if (error) {
-    return redirect(authFailureRedirectPath(authFailureFromSupabaseError(error), next), 303);
+    return redirectAuthFailure(context, authFailureFromSupabaseError(error), next, locale, 303);
   }
   if (!data.url) {
-    return redirect(authFailureRedirectPath({ kind: "missingAuthorizationUrl" }, next), 303);
+    return redirectAuthFailure(context, { kind: "missingAuthorizationUrl" }, next, locale, 303);
   }
 
   const authorizationUrl = new URL(data.url);

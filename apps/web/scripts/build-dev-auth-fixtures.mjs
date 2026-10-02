@@ -39,10 +39,26 @@ for (const persona of personas) {
     }
   }
 
-  for (const field of ["memberships", "accessRequests"]) {
+  for (const field of ["memberships", "courseSeedMemberships", "accessRequests"]) {
     if (persona[field] !== undefined && !Array.isArray(persona[field])) {
       throw new Error(`${field} must be an array for local auth persona ${persona.key}`);
     }
+  }
+
+  const courseSeedOfferingKeys = new Set();
+  for (const membership of persona.courseSeedMemberships ?? []) {
+    if (
+      !membership ||
+      typeof membership !== "object" ||
+      typeof membership.offeringKey !== "string" ||
+      !["instructor", "learner"].includes(membership.role)
+    ) {
+      throw new Error(`Invalid course seed membership for local auth persona ${persona.key}`);
+    }
+    if (courseSeedOfferingKeys.has(membership.offeringKey)) {
+      throw new Error(`Duplicate course seed membership for local auth persona ${persona.key}`);
+    }
+    courseSeedOfferingKeys.add(membership.offeringKey);
   }
 }
 

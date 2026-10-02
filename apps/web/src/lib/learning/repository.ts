@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "astro/zod";
-import type { CourseOfferingReference } from "../auth/course-access";
+import type { CourseOfferingReference } from "../learning/course-access";
 import type { Database } from "@ainigma/supabase-types/public";
 import type { Tables as PrivateTables } from "@ainigma/supabase-types/private";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
@@ -13,14 +13,10 @@ import {
 import type { CourseStatus } from "./types";
 
 type DatabaseProgressStatus = PublicRpcRow<"get_my_course_progress">["progress_status"];
-type GeneratedActivityRow = PublicRpcRow<"list_my_activity">;
 type ActivityEventRow = PrivateTables<{ schema: "private" }, "learner_activity_events">;
-type AssignmentGenerationRow = PrivateTables<{ schema: "private" }, "assignment_generations">;
 type DatabaseActivityKind = ActivityEventRow["event_kind"];
-type DatabaseActivityRow = Omit<GeneratedActivityRow, "assignment_id" | "assignment_key"> & {
-  assignment_id: ActivityEventRow["assignment_id"];
-  assignment_key: AssignmentGenerationRow["assignment_key"] | null;
-};
+const ACTIVITY_PAGE_SIZE = 50;
+type DatabaseActivityRow = PublicRpcRow<"list_my_activity", "assignment_id" | "assignment_key">;
 
 const databaseProgressStatusSchema = exhaustiveStringEnumSchema<DatabaseProgressStatus>()([
   "not_started",
@@ -113,7 +109,9 @@ const workspaceResponseSchema = z
       .optional(),
     // Accept the previous RPC shape while a generated migration is applied.
     agenda: z.array(z.never()).optional(),
-    activity: z.array(activitySchema),
+    activity: z.array(activitySchema).max(ACTIVITY_PAGE_SIZE),
+    // Deploy the accepting web parser before adding pagination metadata to the RPC.
+    activity_has_more: z.boolean().optional(),
   })
   .refine((response) => (response.assignments === undefined) !== (response.agenda === undefined), {
     message: "Learning workspace must contain either assignments or the legacy agenda.",
@@ -180,6 +178,7 @@ export interface LearningSnapshot {
   readonly assignments: readonly LearningAssignmentSnapshot[];
   readonly announcements: readonly LearningAnnouncementSnapshot[];
   readonly activity: readonly LearningActivitySnapshot[];
+  readonly activityHasMore?: boolean;
 }
 
 function courseStatus(status: DatabaseProgressStatus): CourseStatus {
@@ -261,6 +260,9 @@ export function parseLearningSnapshot(data: unknown): LearningSnapshot {
       status: courseStatus(assignment.progress_status),
     })),
     activity: result.activity.map(activitySnapshot),
+    ...(result.activity_has_more === undefined
+      ? {}
+      : { activityHasMore: result.activity_has_more }),
   };
 }
 
@@ -275,7 +277,7 @@ export async function loadLearningSnapshot(
 export async function loadLearnerActivity(
   supabase: SupabaseClient<Database>,
   beforeEventId: number | null = null,
-  limit = 50,
+  limit = ACTIVITY_PAGE_SIZE,
 ): Promise<LearningActivitySnapshot[]> {
   const cursor = beforeEventId === null ? null : eventIdSchema.parse(beforeEventId);
   const pageSize = activityPageSizeSchema.parse(limit);
@@ -285,6 +287,22 @@ export async function loadLearnerActivity(
   });
   if (error) throw new Error("Unable to load learner activity.", { cause: error });
   return z.array(activitySchema).parse(data).map(activitySnapshot);
+}
+
+/** Reuse the initial workspace page; retain the old query until its metadata is deployed. */
+export async function loadLearnerActivityPage(
+  supabase: SupabaseClient<Database>,
+  snapshot: Pick<LearningSnapshot, "activity" | "activityHasMore">,
+  beforeEventId: number | null,
+): Promise<{ activity: readonly LearningActivitySnapshot[]; hasMore: boolean }> {
+  if (beforeEventId === null && snapshot.activityHasMore !== undefined) {
+    return { activity: snapshot.activity, hasMore: snapshot.activityHasMore };
+  }
+  const activity = await loadLearnerActivity(supabase, beforeEventId, ACTIVITY_PAGE_SIZE + 1);
+  return {
+    activity: activity.slice(0, ACTIVITY_PAGE_SIZE),
+    hasMore: activity.length > ACTIVITY_PAGE_SIZE,
+  };
 }
 
 export async function clearLearnerActivity(

@@ -3,13 +3,11 @@ import ActivityHistory from "../../components/pages/ActivityHistory.astro";
 import LearningLayout from "../../components/layout/LearningLayout.astro";
 import { buildLearnerActivity } from "../../lib/learning/activity";
 import { loadLearningPageContext } from "../../lib/learning/page-data";
-import {
-  loadLearnerActivity,
-  type LearningActivitySnapshot,
-} from "../../lib/learning/repository";
+import { loadLearnerActivityPage } from "../../lib/learning/repository";
+import { logOperationError } from "../../lib/observability/request-tracing";
 import { requireRouteContext } from "../../lib/middleware/request-state";
 import { localizedPath, routes } from "../../lib/routes";
-import { createServerSupabaseClient } from "../../lib/supabase/server";
+import { getServerSupabaseClient } from "../../lib/supabase/server";
 
 export const prerender = false;
 
@@ -31,33 +29,26 @@ if (beforeParameter !== null) {
   beforeEventId = parsed;
 }
 
-const pageSize = 50;
-let activitySnapshots: LearningActivitySnapshot[];
+let page: Awaited<ReturnType<typeof loadLearnerActivityPage>>;
 try {
-  activitySnapshots = await loadLearnerActivity(
-    createServerSupabaseClient(Astro),
+  page = await loadLearnerActivityPage(
+    getServerSupabaseClient(Astro),
+    routeContext.learning,
     beforeEventId,
-    pageSize + 1,
   );
 } catch (error) {
-  console.error("[ainigma supabase]", {
-    event: "supabase.rpc.list_my_activity.error",
-    trace_id: Astro.locals.traceId,
-    error,
-  });
+  logOperationError(Astro, "supabase.rpc.list_my_activity.error", error);
   return Astro.rewrite(new URL(routes.status.path({ code: "503" }), Astro.url));
 }
 
-if (beforeEventId !== null && activitySnapshots.length === 0) {
+if (beforeEventId !== null && page.activity.length === 0) {
   return Astro.redirect(activityPath);
 }
 
-const hasOlderActivity = activitySnapshots.length > pageSize;
-const visibleSnapshots = activitySnapshots.slice(0, pageSize);
-const activities = buildLearnerActivity(visibleSnapshots, workspace.courses);
-const oldestVisibleEventId = visibleSnapshots.at(-1)?.eventId;
+const activities = buildLearnerActivity(page.activity, workspace.courses);
+const oldestVisibleEventId = page.activity.at(-1)?.eventId;
 const olderHref =
-  hasOlderActivity && oldestVisibleEventId
+  page.hasMore && oldestVisibleEventId
     ? `${activityPath}?before=${oldestVisibleEventId}`
     : undefined;
 ---

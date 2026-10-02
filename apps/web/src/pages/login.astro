@@ -2,7 +2,7 @@
 import PublicLayout from "../components/layout/PublicLayout.astro";
 import LoginPage from "../components/pages/LoginPage.astro";
 import type { LocalAuthPersonaOption } from "../dev/dev-local-auth";
-import { authErrorFromLoginQuery } from "../lib/auth/errors";
+import { loginNoticesFromQuery } from "../lib/auth/errors";
 import { safeNextPath } from "../lib/auth/redirects";
 import { getLocale, getMessages } from "../lib/i18n";
 import { routes } from "../lib/routes";
@@ -12,8 +12,7 @@ export const prerender = false;
 const locale = getLocale(Astro.currentLocale);
 const metadata = getMessages(locale).metadata;
 const next = safeNextPath(Astro.url.searchParams.get("next"));
-const authError = authErrorFromLoginQuery(Astro.url.searchParams.get("error"));
-const sessionInvalidated = Astro.url.searchParams.get("reason") === "session_invalid";
+const notices = loginNoticesFromQuery(Astro.url.searchParams);
 let localAuth = false;
 let localAuthPersonas: readonly LocalAuthPersonaOption[] = [];
 let LocalAuthPicker: typeof import("../dev/DevLocalAuthPicker.astro").default | undefined;
@@ -33,7 +32,7 @@ if (import.meta.env.DEV && import.meta.env.PUBLIC_AUTH_MODE === "local") {
   variant="login"
   {locale}
 >
-  <LoginPage {authError} {locale} {next} {sessionInvalidated}>
+  <LoginPage {notices} {locale} {next}>
     {localAuth && LocalAuthPicker ? (
       <LocalAuthPicker {locale} {next} personas={localAuthPersonas} />
     ) : null}

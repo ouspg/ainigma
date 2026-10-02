@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vite-plus/test";
-import { parseLearningSnapshot } from "./repository";
+import { describe, expect, it, vi } from "vite-plus/test";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@ainigma/supabase-types/public";
+import { loadLearnerActivityPage, parseLearningSnapshot } from "./repository";
 
 const response = {
   as_of: "2026-09-18T12:00:00+00:00",
@@ -75,6 +77,50 @@ const response = {
 };
 
 describe("learning workspace repository", () => {
+  it("reuses initial activity and pagination metadata without another RPC", async () => {
+    const rpc = vi.fn();
+    const supabase = { rpc } as unknown as SupabaseClient<Database>;
+    const snapshot = parseLearningSnapshot({ ...response, activity_has_more: true });
+    await expect(loadLearnerActivityPage(supabase, snapshot, null)).resolves.toEqual({
+      activity: snapshot.activity,
+      hasMore: true,
+    });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("keeps pagination working during rollout before metadata is present", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: response.activity, error: null });
+    const supabase = { rpc } as unknown as SupabaseClient<Database>;
+    const snapshot = parseLearningSnapshot(response);
+    expect(snapshot.activityHasMore).toBeUndefined();
+    await expect(loadLearnerActivityPage(supabase, snapshot, null)).resolves.toEqual({
+      activity: snapshot.activity,
+      hasMore: false,
+    });
+    expect(rpc).toHaveBeenCalledWith("list_my_activity", { p_limit: 51 });
+  });
+
+  it("loads cursor pages with one lookahead row and returns only fifty", async () => {
+    const rows = Array.from({ length: 51 }, (_, index) => ({
+      ...response.activity[0],
+      event_id: 100 - index,
+    }));
+    const rpc = vi.fn().mockResolvedValue({ data: rows, error: null });
+    const supabase = { rpc } as unknown as SupabaseClient<Database>;
+    const page = await loadLearnerActivityPage(
+      supabase,
+      parseLearningSnapshot({ ...response, activity_has_more: false }),
+      101,
+    );
+    expect(page.activity).toHaveLength(50);
+    expect(page.hasMore).toBe(true);
+    expect(rpc).toHaveBeenCalledWith("list_my_activity", { p_before_event_id: 101, p_limit: 51 });
+  });
+
+  it("rejects invalid pagination metadata", () => {
+    expect(() => parseLearningSnapshot({ ...response, activity_has_more: "true" })).toThrow();
+  });
+
   it("validates and maps the database projection", () => {
     const snapshot = parseLearningSnapshot(response);
 

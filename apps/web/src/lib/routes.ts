@@ -14,15 +14,11 @@ type PageRouteProfile =
   | "authenticatedLearner"
   | "publicCourse"
   | "errorPage";
-type EndpointRouteProfile =
-  | "authProtocol"
-  | "authenticatedLearnerQuery"
-  | "authenticatedLearnerMutation"
-  | "authenticatedCourseMutation"
-  | "authenticatedCourseQuery"
-  | "publicCourseAsset";
+type EndpointRouteProfile = "authProtocol" | "authenticated" | "courseMember" | "publicCourseAsset";
 export type RouteProfile = PageRouteProfile | EndpointRouteProfile;
 export type EndpointMethod = "GET" | "POST";
+export type EndpointAuthPolicy = "public" | "authenticated" | "courseMember";
+export type EndpointBodyPolicy = "none" | "json" | "form" | "formOrJson";
 export type AstroRouteParams = Readonly<Record<string, string | undefined>>;
 export type { CoursePageName };
 
@@ -30,19 +26,25 @@ const profilePolicies = {
   staticPublic: { cache: "public", shell: "none" },
   accountAwareHome: { cache: "privateNoStore", shell: "none" },
   guestOnly: { cache: "privateNoStore", shell: "none" },
-  authProtocol: { cache: "privateNoStore", shell: "none" },
-  authenticatedLearnerQuery: { cache: "privateNoStore", shell: "none" },
-  authenticatedLearnerMutation: { cache: "privateNoStore", shell: "none" },
+  authProtocol: { cache: "privateNoStore", shell: "none", authPolicy: "public" },
+  authenticated: { cache: "privateNoStore", shell: "none", authPolicy: "authenticated" },
   authenticatedLearner: { cache: "privateNoStore", shell: "learner" },
   publicCourse: { cache: "privateNoStore", shell: "learner" },
-  authenticatedCourseMutation: { cache: "privateNoStore", shell: "none" },
-  authenticatedCourseQuery: { cache: "privateNoStore", shell: "none" },
-  publicCourseAsset: { cache: "public", shell: "none" },
+  courseMember: { cache: "privateNoStore", shell: "none", authPolicy: "courseMember" },
+  publicCourseAsset: { cache: "public", shell: "none", authPolicy: "public" },
   errorPage: { cache: "public", shell: "none" },
 } as const satisfies Record<
-  RouteProfile,
+  PageRouteProfile,
   { readonly cache: RouteCacheProfile; readonly shell: RouteShellProfile }
->;
+> &
+  Record<
+    EndpointRouteProfile,
+    {
+      readonly cache: RouteCacheProfile;
+      readonly shell: "none";
+      readonly authPolicy: EndpointAuthPolicy;
+    }
+  >;
 
 type RoutePolicy<Profile extends RouteProfile = RouteProfile> = Profile extends RouteProfile
   ? { readonly profile: Profile } & (typeof profilePolicies)[Profile]
@@ -50,12 +52,16 @@ type RoutePolicy<Profile extends RouteProfile = RouteProfile> = Profile extends 
 
 type EndpointMethods =
   | {
-      readonly GET: RoutePolicy<EndpointRouteProfile>;
-      readonly POST?: RoutePolicy<EndpointRouteProfile>;
+      readonly GET: RoutePolicy<EndpointRouteProfile> & { readonly bodyPolicy: "none" };
+      readonly POST?: RoutePolicy<EndpointRouteProfile> & {
+        readonly bodyPolicy: EndpointBodyPolicy;
+      };
     }
   | {
-      readonly GET?: RoutePolicy<EndpointRouteProfile>;
-      readonly POST: RoutePolicy<EndpointRouteProfile>;
+      readonly GET?: RoutePolicy<EndpointRouteProfile> & { readonly bodyPolicy: "none" };
+      readonly POST: RoutePolicy<EndpointRouteProfile> & {
+        readonly bodyPolicy: EndpointBodyPolicy;
+      };
     };
 
 interface RouteContractBase {
@@ -73,6 +79,13 @@ type RouteContract =
 
 function routePolicy<const Profile extends RouteProfile>(profile: Profile): RoutePolicy<Profile> {
   return { profile, ...profilePolicies[profile] } as RoutePolicy<Profile>;
+}
+
+function endpointPolicy<
+  const Profile extends EndpointRouteProfile,
+  const Body extends EndpointBodyPolicy,
+>(profile: Profile, bodyPolicy: Body) {
+  return { ...routePolicy(profile), bodyPolicy };
 }
 
 function defineRoute<const Contract extends RouteContract, PathArguments extends unknown[]>(
@@ -214,28 +227,28 @@ export const routes = {
   authStart: defineRoute({
     kind: "endpoint",
     pattern: "/auth/start",
-    methods: { POST: routePolicy("authProtocol") },
+    methods: { POST: endpointPolicy("authProtocol", "form") },
     path: () => asAppPath("/auth/start"),
     parseParams: noParams,
   }),
   authCallback: defineRoute({
     kind: "endpoint",
     pattern: "/auth/callback",
-    methods: { GET: routePolicy("authProtocol") },
+    methods: { GET: endpointPolicy("authProtocol", "none") },
     path: () => asAppPath("/auth/callback"),
     parseParams: noParams,
   }),
   authSignOut: defineRoute({
     kind: "endpoint",
     pattern: "/auth/sign-out",
-    methods: { POST: routePolicy("authProtocol") },
+    methods: { POST: endpointPolicy("authProtocol", "formOrJson") },
     path: () => asAppPath("/auth/sign-out"),
     parseParams: noParams,
   }),
   authLocal: defineRoute({
     kind: "endpoint",
     pattern: "/auth/local",
-    methods: { POST: routePolicy("authProtocol") },
+    methods: { POST: endpointPolicy("authProtocol", "form") },
     path: () => asAppPath("/auth/local"),
     parseParams: noParams,
   }),
@@ -323,28 +336,28 @@ export const routes = {
   activityFeed: defineRoute({
     kind: "endpoint",
     pattern: "/api/activity",
-    methods: { GET: routePolicy("authenticatedLearnerQuery") },
+    methods: { GET: endpointPolicy("authenticated", "none") },
     path: () => asAppPath("/api/activity"),
     parseParams: noParams,
   }),
   activityClear: defineRoute({
     kind: "endpoint",
     pattern: "/api/activity/clear",
-    methods: { POST: routePolicy("authenticatedLearnerMutation") },
+    methods: { POST: endpointPolicy("authenticated", "json") },
     path: () => asAppPath("/api/activity/clear"),
     parseParams: noParams,
   }),
   activityRealtimeSession: defineRoute({
     kind: "endpoint",
     pattern: "/api/activity/realtime-session",
-    methods: { POST: routePolicy("authenticatedLearnerMutation") },
+    methods: { POST: endpointPolicy("authenticated", "json") },
     path: () => asAppPath("/api/activity/realtime-session"),
     parseParams: noParams,
   }),
   courseAccessRequest: defineRoute({
     kind: "endpoint",
     pattern: "/api/courses/[offering]/access-request",
-    methods: { POST: routePolicy("authenticatedCourseMutation") },
+    methods: { POST: endpointPolicy("authenticated", "none") },
     path: ({ courseRouteKey }: { courseRouteKey: CourseRouteKey }) =>
       asAppPath(`/api/courses/${encodeSegment(courseRouteKey)}/access-request`),
     parseParams: courseRouteParams,
@@ -352,7 +365,7 @@ export const routes = {
   courseRepository: defineRoute({
     kind: "endpoint",
     pattern: "/api/courses/[offering]/repository",
-    methods: { POST: routePolicy("authenticatedCourseMutation") },
+    methods: { POST: endpointPolicy("courseMember", "none") },
     path: ({ courseRouteKey }: { courseRouteKey: CourseRouteKey }) =>
       asAppPath(`/api/courses/${encodeSegment(courseRouteKey)}/repository`),
     parseParams: courseRouteParams,
@@ -361,8 +374,8 @@ export const routes = {
     kind: "endpoint",
     pattern: "/api/courses/[offering]/challenge",
     methods: {
-      GET: routePolicy("authenticatedCourseQuery"),
-      POST: routePolicy("authenticatedCourseMutation"),
+      GET: endpointPolicy("courseMember", "none"),
+      POST: endpointPolicy("courseMember", "json"),
     },
     path: ({ courseRouteKey }: { courseRouteKey: CourseRouteKey }) =>
       asAppPath(`/api/courses/${encodeSegment(courseRouteKey)}/challenge`),
@@ -372,8 +385,8 @@ export const routes = {
     kind: "endpoint",
     pattern: "/api/courses/[offering]/assignment-workspace",
     methods: {
-      GET: routePolicy("authenticatedCourseQuery"),
-      POST: routePolicy("authenticatedCourseMutation"),
+      GET: endpointPolicy("courseMember", "none"),
+      POST: endpointPolicy("courseMember", "json"),
     },
     path: ({ courseRouteKey }: { courseRouteKey: CourseRouteKey }) =>
       asAppPath(`/api/courses/${encodeSegment(courseRouteKey)}/assignment-workspace`),
@@ -382,7 +395,7 @@ export const routes = {
   courseAssignmentDownload: defineRoute({
     kind: "endpoint",
     pattern: "/api/courses/[offering]/assignment-downloads/[output]",
-    methods: { GET: routePolicy("authenticatedCourseQuery") },
+    methods: { GET: endpointPolicy("courseMember", "none") },
     path: ({
       courseRouteKey,
       assignmentKey,
@@ -400,14 +413,14 @@ export const routes = {
   courseAsset: defineRoute({
     kind: "endpoint",
     pattern: "/course-assets/[...path]",
-    methods: { GET: routePolicy("publicCourseAsset") },
+    methods: { GET: endpointPolicy("publicCourseAsset", "none") },
     path: ({ path }: { path: string }) => courseAssetUrl(path),
     parseParams: courseFilePathParams,
   }),
   courseFilePreview: defineRoute({
     kind: "endpoint",
     pattern: "/course-file-previews/[...path]",
-    methods: { GET: routePolicy("publicCourseAsset") },
+    methods: { GET: endpointPolicy("publicCourseAsset", "none") },
     path: ({ path }: { path: string }) => courseFilePreviewUrl(path),
     parseParams: courseFilePathParams,
   }),

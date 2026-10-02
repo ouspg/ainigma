@@ -141,7 +141,7 @@ describe("assignment workspace client", () => {
       courseRouteKey,
       assignmentKey,
       "lab-request-0003",
-      async () => jsonResponse({ error: "activity_unavailable" }, 503),
+      async () => jsonResponse({ error: "service_unavailable" }, 503),
     );
 
     expect(result).toEqual({ status: "unavailable" });

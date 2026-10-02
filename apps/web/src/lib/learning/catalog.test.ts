@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { AvailableCourseOffering } from "../auth/course-access";
+import type { AvailableCourseOffering } from "./course-access";
 import { buildLearnerActivity } from "./activity";
 import {
   buildOutlineSections,
@@ -59,11 +59,6 @@ const courseAOffering: AvailableCourseOffering = {
   offeringKey: courseAOfferingKey,
   courseDefinitionKey: courseADefinitionKey,
   courseDefinitionReleaseId: courseAReleaseId,
-  code: "IC00AAAA",
-  enrollmentMode: "approval_required",
-  startsAt: null,
-  endsAt: null,
-  externalUrl: null,
 };
 const profile = { displayName: "Test Learner", firstName: "Test" };
 
@@ -107,11 +102,6 @@ describe("buildCourseCatalog", () => {
         courseDefinitionReleaseId: parseCourseDefinitionReleaseId(
           "60000000-0000-0000-0000-000000000003",
         ),
-        code: "IC00BBBB",
-        enrollmentMode: "approval_required",
-        startsAt: null,
-        endsAt: null,
-        externalUrl: null,
       },
       {
         offeringKey: parseCourseOfferingKey("local"),
@@ -119,11 +109,6 @@ describe("buildCourseCatalog", () => {
         courseDefinitionReleaseId: parseCourseDefinitionReleaseId(
           "60000000-0000-0000-0000-000000000001",
         ),
-        code: "IC00AAAA",
-        enrollmentMode: "approval_required",
-        startsAt: null,
-        endsAt: null,
-        externalUrl: null,
       },
       {
         offeringKey: parseCourseOfferingKey("autumn-2026"),
@@ -131,11 +116,6 @@ describe("buildCourseCatalog", () => {
         courseDefinitionReleaseId: parseCourseDefinitionReleaseId(
           "60000000-0000-0000-0000-000000000004",
         ),
-        code: "IC00AJ74",
-        enrollmentMode: "approval_required",
-        startsAt: null,
-        endsAt: null,
-        externalUrl: null,
       },
     ]);
 

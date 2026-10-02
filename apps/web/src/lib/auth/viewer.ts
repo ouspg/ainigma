@@ -2,6 +2,12 @@ import { type SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@ainigma/supabase-types/public";
 import { isSessionInvalidatingError } from "./session-errors";
 
+const SUPABASE_AUTH_COOKIE_PATTERN = /(?:^|;\s*)sb-[^=;]*-auth-token(?:\.\d+)?=/;
+
+export function requestHasSupabaseAuthCookie(request: Request): boolean {
+  return SUPABASE_AUTH_COOKIE_PATTERN.test(request.headers.get("Cookie") ?? "");
+}
+
 class AuthVerificationUnavailableError extends Error {
   constructor(cause: unknown) {
     super("Authentication verification is temporarily unavailable.", { cause });

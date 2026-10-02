@@ -1,4 +1,4 @@
-import type { AvailableCourseOffering } from "../auth/course-access";
+import type { AvailableCourseOffering } from "./course-access";
 import type { AssignmentWorkspaceDefinition } from "./course-frontmatter";
 import type { LearningAssignmentSnapshot, LearningSnapshot } from "./repository";
 

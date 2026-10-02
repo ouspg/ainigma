@@ -17,7 +17,7 @@ vi.mock("./config", () => ({
 import { initializeRequestPipeline, requestPipelineState } from "../middleware/request-state";
 import { resolveAppRoute, routes } from "../routes";
 import { applySupabaseResponseHeaders } from "./response-headers";
-import { createServerSupabaseClient } from "./server";
+import { getServerSupabaseClient } from "./server";
 
 interface CookieWrite {
   readonly name: string;
@@ -45,6 +45,33 @@ beforeEach(() => {
 });
 
 describe("Supabase SSR response state", () => {
+  it("reuses one client across callers and rewrite passes, clearing route context", () => {
+    const setCookie = vi.fn();
+    const context = {
+      cookies: { set: setCookie } as unknown as AstroCookies,
+      locals: {},
+      request: new Request("https://ainigma.test/desk/"),
+    } as APIContext;
+    initializeRequestPipeline(context, resolveAppRoute(routes.desk.pattern, {}, "GET"));
+    const first = getServerSupabaseClient(context);
+    expect(getServerSupabaseClient(context)).toBe(first);
+    context.locals.routeContext = { kind: "public" };
+    initializeRequestPipeline(
+      context,
+      resolveAppRoute(routes.status.pattern, { code: "503" }, "GET"),
+    );
+
+    expect(getServerSupabaseClient(context)).toBe(first);
+    expect(dependencies.createServerClient).toHaveBeenCalledOnce();
+    expect(context.locals.routeContext).toBeUndefined();
+    expect(requestPipelineState(context).viewer).toEqual({ kind: "pending" });
+    cookieAdapter.setAll([{ name: "session", value: "refreshed", options: {} }], {
+      Pragma: "no-cache",
+    });
+    expect(setCookie).toHaveBeenCalledWith("session", "refreshed", {});
+    expect(requestPipelineState(context).supabaseResponseHeaders.get("Pragma")).toBe("no-cache");
+  });
+
   it("records cookie writes and only the documented cache-safety headers", () => {
     const setCookie = vi.fn();
     const context = {
@@ -56,7 +83,7 @@ describe("Supabase SSR response state", () => {
     } as APIContext;
     initializeRequestPipeline(context, resolveAppRoute(routes.home.pattern, {}, "GET"));
 
-    expect(createServerSupabaseClient(context)).toBe(client);
+    expect(getServerSupabaseClient(context)).toBe(client);
     expect(dependencies.createServerClient).toHaveBeenCalledWith(
       "https://supabase.example.test",
       "test-publishable-key",
@@ -90,8 +117,8 @@ describe("Supabase SSR response state", () => {
       return context;
     };
 
-    createServerSupabaseClient(requestContext("https://ainigma.test/"));
-    createServerSupabaseClient(requestContext("http://localhost:4323/"));
+    getServerSupabaseClient(requestContext("https://ainigma.test/"));
+    getServerSupabaseClient(requestContext("http://localhost:4323/"));
 
     const cookieOptions = dependencies.createServerClient.mock.calls.map(
       (call) => (call[2] as { cookieOptions: unknown }).cookieOptions,

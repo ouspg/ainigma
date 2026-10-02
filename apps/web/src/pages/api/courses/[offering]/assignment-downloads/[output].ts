@@ -4,11 +4,9 @@ import { resolveAssignmentDownload } from "../../../../../lib/assignment-workspa
 import { assignmentKeySchema } from "../../../../../lib/challenges/submission";
 import {
   jsonResponse,
-  mapAssignmentError,
-  parseCourseRouteParam,
-  requireCourseMembership,
+  mapRpcError,
+  requireEndpointRequest,
 } from "../../../../../lib/http/endpoint";
-import { markPrivateNoStore } from "../../../../../lib/http/response-cache";
 import { loadAssignmentProgress } from "../../../../../lib/progress/assignment-progress";
 import {
   getSupabasePublicConfig,
@@ -21,10 +19,8 @@ const outputIdSchema = z.uuid();
 const SIGNED_DOWNLOAD_TTL_SECONDS = 60;
 
 export const GET: APIRoute = async (context) => {
-  const courseRouteKey = parseCourseRouteParam(context.params);
-  if (!courseRouteKey) return jsonResponse({ error: "course_not_found" }, 404);
-  const authorized = await requireCourseMembership(context, courseRouteKey);
-  if (authorized instanceof Response) return authorized;
+  const authorized = requireEndpointRequest(context, "courseAssignmentDownload");
+  const { courseRouteKey } = authorized.params;
 
   const assignmentKey = assignmentKeySchema.safeParse(
     new URL(context.request.url).searchParams.get("assignmentKey"),
@@ -64,13 +60,11 @@ export const GET: APIRoute = async (context) => {
     signedUrl.hostname = publicUrl.hostname;
     signedUrl.port = publicUrl.port;
 
-    return markPrivateNoStore(
-      new Response(null, {
-        status: 303,
-        headers: { Location: signedUrl.href },
-      }),
-    );
+    return new Response(null, {
+      status: 303,
+      headers: { Location: signedUrl.href },
+    });
   } catch (error) {
-    return mapAssignmentError(error);
+    return mapRpcError(error, context);
   }
 };

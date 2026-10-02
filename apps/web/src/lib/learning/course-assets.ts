@@ -13,6 +13,17 @@ const previewLoadersByUrl = new Map<string, () => Promise<string>>(
   Object.entries(COURSE_FILE_PREVIEW_LOADERS),
 );
 
+export function courseAssetErrorResponse(status: 404 | 500): Response {
+  return new Response(status === 404 ? "Not Found" : "Internal Server Error", {
+    status,
+    headers: {
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Content-Type": "text/plain; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
 /** Resolve only a URL that the build-time course manifest explicitly declared. */
 export function findCourseAsset(pathname: string): CourseFile | undefined {
   if (!pathname.startsWith(courseAssetUrlPrefix)) return undefined;

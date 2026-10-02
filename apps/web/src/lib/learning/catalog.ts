@@ -22,7 +22,7 @@ import type {
   AvailableCourseOffering,
   CourseAccessState,
   CourseOfferingReference,
-} from "../auth/course-access";
+} from "../learning/course-access";
 function courseForAnnouncement(
   item: LearningAnnouncementSnapshot,
   courseByRouteKey: Map<ReturnType<typeof buildCourseRouteKey>, CourseInfo>,

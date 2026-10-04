@@ -3,7 +3,12 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select extensions.plan(53);
+select extensions.plan(62);
+
+select extensions.ok(
+  not has_function_privilege('anon', 'public.get_my_course_membership(text)', 'execute'),
+  'anonymous callers cannot use the membership preflight'
+);
 
 select extensions.has_table('public', 'courses', 'courses table exists');
 select extensions.has_table(
@@ -279,6 +284,12 @@ revoke ainigma_maintenance from postgres;
 select pg_temp.test_authenticate_as('30000000-0000-0000-0000-000000000001');
 
 select extensions.is(
+  (select count(*) from public.get_my_course_membership('security-fundamentals-security-fundamentals-2026-test')),
+  1::bigint,
+  'the narrow preflight retains active staff access to draft offerings'
+);
+
+select extensions.is(
   (
     select count(*)::bigint
     from public.list_course_roster('security-fundamentals-security-fundamentals-2026-test')
@@ -317,6 +328,23 @@ where offering_key = 'security-fundamentals-2026-test';
 select pg_temp.test_authenticate_as('30000000-0000-0000-0000-000000000003');
 
 select extensions.is(
+  (select offering_key from public.get_my_course_membership('security-fundamentals-security-fundamentals-2026-test')),
+  'security-fundamentals-2026-test'::text,
+  'the narrow preflight returns the selected active learner membership'
+);
+select extensions.is(
+  (select array_agg(key order by key) from public.get_my_course_membership('security-fundamentals-security-fundamentals-2026-test') as membership,
+    lateral jsonb_object_keys(to_jsonb(membership)) as key),
+  array['course_definition_key', 'course_definition_release_id', 'offering_key']::text[],
+  'the preflight exposes only offering identifiers, not roster or inactive membership state'
+);
+select extensions.is(
+  (select count(*) from public.get_my_course_membership('unknown-course-unknown-offering')),
+  0::bigint,
+  'the preflight returns no membership for an unknown offering'
+);
+
+select extensions.is(
   (select jsonb_array_length(public.list_my_courses()->'courses')),
   1,
   'an active learner sees their published course'
@@ -340,6 +368,16 @@ select extensions.is(
 );
 
 select pg_temp.test_authenticate_as('30000000-0000-0000-0000-000000000004');
+select extensions.is(
+  (select count(*) from public.get_my_course_membership('security-fundamentals-security-fundamentals-2026-test')),
+  0::bigint,
+  'the preflight rejects a membership in a different course'
+);
+select extensions.is(
+  (select course_definition_release_id from public.get_my_course_membership('security-fundamentals-security-fundamentals-2027-test')),
+  current_setting('ainigma_test.security_release_id')::uuid,
+  'the preflight retains archived membership and its release identity'
+);
 select extensions.is(
   (
     select count(*)::bigint
@@ -413,6 +451,11 @@ select extensions.is(
   (select jsonb_array_length(public.list_my_courses()->'courses')),
   0,
   'a suspended instructor loses course access'
+);
+select extensions.is(
+  (select count(*) from public.get_my_course_membership('security-fundamentals-security-fundamentals-2026-test')),
+  0::bigint,
+  'the preflight rejects suspended membership'
 );
 select extensions.is(
   (
@@ -622,6 +665,15 @@ select extensions.ok(
   not has_table_privilege('authenticated', 'public.course_memberships', 'UPDATE'),
   'browser users cannot update memberships'
 );
+
+set role authenticated;
+select extensions.throws_ok(
+  $$select * from public.get_my_course_membership('unknown-course-unknown-offering')$$,
+  'PT401',
+  'authentication_required',
+  'the preflight verifies identity even when the offering does not exist'
+);
+reset role;
 
 select * from extensions.finish();
 rollback;

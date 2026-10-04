@@ -112,6 +112,36 @@ begin atomic
   );
 end;
 
+-- Narrow request preflight; operation RPCs still authorize their own work.
+-- Apply the same active-membership visibility rules as list_my_courses.
+create function public.get_my_course_membership(p_course_route_key text)
+returns table (
+  offering_key text,
+  course_definition_key text,
+  course_definition_release_id uuid
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+begin
+  return query
+  select course.offering_key, course.course_definition_key, course.course_definition_release_id
+  from public.courses as course
+  join public.course_memberships as membership on membership.course_id = course.id
+  where membership.profile_id = v_profile_id
+    and membership.status = 'active'
+    and (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
+    and (
+      course.status in ('published', 'archived')
+      or (course.status = 'draft' and membership.role in ('owner', 'instructor'))
+    );
+end
+$function$;
+
 -- Roster access intentionally hides whether an unknown or unauthorized offering exists.
 create function public.list_course_roster(p_course_route_key text)
 returns table (

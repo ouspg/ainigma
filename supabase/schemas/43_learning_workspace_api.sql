@@ -84,6 +84,9 @@ begin
     where course.status = 'published'
       and course.role = 'learner'
       and assignment.availability = 'enabled'
+  ),
+  recent_activity as materialized (
+    select * from public.list_my_activity(null, 51)
   )
   select jsonb_build_object(
     'as_of', current_timestamp,
@@ -166,23 +169,12 @@ begin
     ),
     'activity', coalesce(
       (
-        select jsonb_agg(
-          jsonb_build_object(
-            'event_id', activity.event_id,
-            'offering_key', activity.offering_key,
-            'course_definition_key', activity.course_definition_key,
-            'assignment_id', activity.assignment_id,
-            'assignment_key', activity.assignment_key,
-            'activity_kind', activity.activity_kind,
-            'occurred_at', activity.occurred_at,
-            'is_cleared', activity.is_cleared
-          )
-          order by activity.event_id desc
-        )
-        from public.list_my_activity(null, 50) as activity
+        select jsonb_agg(to_jsonb(activity) order by activity.event_id desc)
+        from (select * from recent_activity order by event_id desc limit 50) as activity
       ),
       '[]'::jsonb
-    )
+    ),
+    'activity_has_more', (select count(*) > 50 from recent_activity)
   )
   into v_result;
 

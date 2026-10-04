@@ -435,6 +435,7 @@ alter function private.claim_external_platform_webhook(private.external_provider
 alter function private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid) owner to ainigma_function_owner;
 alter function public.list_available_courses() owner to ainigma_function_owner;
 alter function public.list_my_courses() owner to ainigma_function_owner;
+alter function public.get_my_course_membership(text) owner to ainigma_function_owner;
 -- This adapter alone needs the schema-installer owner's access to the
 -- Supabase-managed Realtime schema. It exposes no data and remains private.
 alter function private.send_learner_activity_broadcast(uuid, bigint) owner to postgres;
@@ -799,6 +800,7 @@ revoke all on function
   public.get_my_profile(),
   public.update_my_profile(text),
   public.list_my_courses(),
+  public.get_my_course_membership(text),
   private.send_learner_activity_broadcast(uuid, bigint),
   private.record_ready_assignment_activity(),
   private.record_completed_assignment_activity(),
@@ -1026,6 +1028,7 @@ grant execute on function
   public.update_my_profile(text),
   public.list_available_courses(),
   public.list_my_courses(),
+  public.get_my_course_membership(text),
   public.list_my_activity(bigint, integer),
   public.clear_my_activity(bigint),
   public.get_my_learning_workspace(),

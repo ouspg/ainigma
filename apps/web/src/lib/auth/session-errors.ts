@@ -1,5 +1,5 @@
 import { isAuthError, isAuthSessionMissingError } from "@supabase/supabase-js";
-import { rpcError } from "../supabase/rpc-error";
+import { rpcError } from "../supabase/rpc";
 
 const invalidSessionAuthCodes = new Set<string>([
   "bad_jwt",

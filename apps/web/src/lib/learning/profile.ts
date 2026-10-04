@@ -2,6 +2,7 @@ import { z } from "astro/zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@ainigma/supabase-types/public";
 import type { PublicRpcRow } from "../supabase/rpc-contract";
+import { throwRpcError } from "../supabase/rpc";
 import type { StudentProfile } from "./types";
 
 const profileRowSchema = z.object({
@@ -12,7 +13,7 @@ export async function loadStudentProfile(
   supabase: SupabaseClient<Database>,
 ): Promise<StudentProfile> {
   const { data, error } = await supabase.rpc("get_my_profile");
-  if (error) throw new Error("Unable to load the authenticated profile.", { cause: error });
+  if (error) throwRpcError("Unable to load the authenticated profile.", error);
   const displayName = profileRowSchema.parse(data[0]).display_name;
 
   return {

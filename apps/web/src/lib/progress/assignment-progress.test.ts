@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  AssignmentRpcError,
   loadAssignmentProgress,
   setAssignmentBookmark,
   submitAssignmentAnswer,
 } from "./assignment-progress";
+import { PublicRpcError } from "../supabase/rpc";
 import { parseCourseRouteKey } from "../learning/identifiers";
 
 const courseRouteKey = parseCourseRouteKey("test-course-a-local");
@@ -235,6 +235,6 @@ describe("assignment progress RPC adapter", () => {
         subpartKey: "unusual-exchange",
         completed: true,
       }),
-    ).rejects.toBeInstanceOf(AssignmentRpcError);
+    ).rejects.toBeInstanceOf(PublicRpcError);
   });
 });

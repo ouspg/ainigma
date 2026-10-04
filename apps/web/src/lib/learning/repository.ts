@@ -4,6 +4,7 @@ import type { CourseOfferingReference } from "../learning/course-access";
 import type { Database } from "@ainigma/supabase-types/public";
 import type { Tables as PrivateTables } from "@ainigma/supabase-types/private";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
+import { throwRpcError } from "../supabase/rpc";
 import type { CourseDefinitionKey, CourseOfferingKey } from "./identifiers";
 import {
   courseDefinitionKeySchema,
@@ -270,7 +271,7 @@ export async function loadLearningSnapshot(
   supabase: SupabaseClient<Database>,
 ): Promise<LearningSnapshot> {
   const { data, error } = await supabase.rpc("get_my_learning_workspace");
-  if (error) throw new Error("Unable to load the learning workspace.", { cause: error });
+  if (error) throwRpcError("Unable to load the learning workspace.", error);
   return parseLearningSnapshot(data);
 }
 
@@ -285,7 +286,7 @@ export async function loadLearnerActivity(
     ...(cursor === null ? {} : { p_before_event_id: cursor }),
     p_limit: pageSize,
   });
-  if (error) throw new Error("Unable to load learner activity.", { cause: error });
+  if (error) throwRpcError("Unable to load learner activity.", error);
   return z.array(activitySchema).parse(data).map(activitySnapshot);
 }
 
@@ -313,6 +314,6 @@ export async function clearLearnerActivity(
   const { data, error } = await supabase.rpc("clear_my_activity", {
     p_through_event_id: eventId,
   });
-  if (error) throw new Error("Unable to clear learner activity.", { cause: error });
+  if (error) throwRpcError("Unable to clear learner activity.", error);
   return eventIdSchema.parse(data);
 }

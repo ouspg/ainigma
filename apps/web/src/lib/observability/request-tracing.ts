@@ -1,5 +1,5 @@
 import type { APIContext } from "astro";
-import { rpcError } from "../supabase/rpc-error";
+import { rpcError } from "../supabase/rpc";
 
 /** Bounded protocol identifiers exclude free text, URLs, and token encodings. */
 export function safeProtocolCode(value: string | null | undefined): string | undefined {

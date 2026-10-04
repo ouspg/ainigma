@@ -2,7 +2,7 @@ import { z } from "astro/zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@ainigma/supabase-types/public";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
-import { AssignmentRpcError } from "../progress/assignment-progress";
+import { PublicRpcError, singleRow, throwRpcError } from "../supabase/rpc";
 import {
   assignmentDownloadDigestSchema,
   assignmentDownloadMediaTypeSchema,
@@ -167,15 +167,8 @@ const ticketRowsSchema = z.array(
   }),
 );
 
-function throwRpcError(error: { code: string; message: string }): never {
-  throw new AssignmentRpcError(error.code, error.message, error);
-}
-
 function ticketFromRows(rows: z.infer<typeof ticketRowsSchema>): ChallengeTicket {
-  const row = rows[0];
-  if (!row || rows.length !== 1) {
-    throw new Error("The challenge service returned an invalid ticket result.");
-  }
+  const row = singleRow(rows, "ticket results");
   return {
     ticket: row.ticket,
     generation: row.generation,
@@ -191,12 +184,9 @@ export async function loadAssignmentWorkspaceStatus(
   const { data, error } = await supabase.rpc("get_my_assignment_workspace_status", {
     p_assignment_id: assignmentId,
   });
-  if (error) throwRpcError(error);
+  if (error) throwRpcError("The assignment service is unavailable.", error);
   const rows = workspaceStatusRowsSchema.parse(data);
-  const row = rows[0];
-  if (!row || rows.length !== 1) {
-    throw new Error("The assignment service returned an invalid workspace lifecycle result.");
-  }
+  const row = singleRow(rows, "workspace lifecycle results");
   return {
     assignmentId: row.assignment_id,
     assignmentKey: row.assignment_key,
@@ -222,7 +212,7 @@ export async function requestAssignmentWorkspace(
     p_assignment_version: assignmentVersion,
     p_idempotency_key: idempotencyKey,
   });
-  if (error) throwRpcError(error);
+  if (error) throwRpcError("The assignment service is unavailable.", error);
   const rows = generationRowsSchema.parse(data);
   const row = rows[0];
   if (
@@ -245,12 +235,10 @@ export async function requestAssignmentInstanceControl(
     action === "stop" ? "request_assignment_instance_stop" : "request_assignment_instance_restart",
     { p_instance_id: instanceId, p_idempotency_key: idempotencyKey },
   );
-  if (error) throwRpcError(error);
+  if (error) throwRpcError("The assignment service is unavailable.", error);
   const rows = instanceControlRowsSchema.parse(data);
-  const row = rows[0];
+  const row = singleRow(rows, "instance control results");
   if (
-    !row ||
-    rows.length !== 1 ||
     row.instance_id !== instanceId ||
     row.control_kind !== action ||
     (action === "restart" && row.successor_generation_id === null) ||
@@ -259,7 +247,12 @@ export async function requestAssignmentInstanceControl(
     throw new Error("The assignment service returned an invalid instance control result.");
   }
   if (row.control_status === "cancelled") {
-    throw new AssignmentRpcError("PT409", "instance_control_cancelled", row);
+    throw new PublicRpcError(
+      "The assignment service is unavailable.",
+      "PT409",
+      "instance_control_cancelled",
+      row,
+    );
   }
 }
 
@@ -271,7 +264,7 @@ export async function loadAssignmentDownloads(
   const { data, error } = await supabase.rpc("get_my_assignment_outputs", {
     p_assignment_id: assignmentId,
   });
-  if (error) throwRpcError(error);
+  if (error) throwRpcError("The assignment service is unavailable.", error);
 
   return downloadRowsSchema.parse(data).flatMap((row): AssignmentDownloadRecord[] => {
     if (row.generation_id !== generationId || row.output_kind !== "download") return [];
@@ -305,12 +298,9 @@ export async function resolveAssignmentDownload(
     p_assignment_id: assignmentId,
     p_output_id: outputId,
   });
-  if (error) throwRpcError(error);
+  if (error) throwRpcError("The assignment service is unavailable.", error);
   const rows = downloadLocatorRowsSchema.parse(data);
-  const row = rows[0];
-  if (!row || rows.length !== 1) {
-    throw new Error("The assignment service returned an invalid download result.");
-  }
+  const row = singleRow(rows, "download results");
   return {
     outputId: row.output_id,
     outputKey: row.output_key,
@@ -327,7 +317,7 @@ export async function loadChallengeConnectionStatus(
   assignmentId: string,
 ): Promise<ChallengeConnectionStatus | null> {
   const { data, error } = await supabase.rpc("get_my_challenge_connection_status");
-  if (error) throwRpcError(error);
+  if (error) throwRpcError("The assignment service is unavailable.", error);
   const rows = statusRowsSchema.parse(data);
   const matches = rows.filter((row) => row.assignment_id === assignmentId);
   if (matches.length > 1) {
@@ -363,7 +353,7 @@ export async function revealChallengeTicket(
   supabase: SupabaseClient<Database>,
 ): Promise<ChallengeTicket> {
   const { data, error } = await supabase.rpc("get_my_challenge_ticket");
-  if (error) throwRpcError(error);
+  if (error) throwRpcError("The assignment service is unavailable.", error);
   return ticketFromRows(ticketRowsSchema.parse(data));
 }
 
@@ -374,6 +364,6 @@ export async function rotateChallengeTicket(
   const { data, error } = await supabase.rpc("rotate_my_challenge_ticket", {
     p_expected_generation: expectedGeneration,
   });
-  if (error) throwRpcError(error);
+  if (error) throwRpcError("The assignment service is unavailable.", error);
   return ticketFromRows(ticketRowsSchema.parse(data));
 }

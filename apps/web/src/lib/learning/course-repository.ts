@@ -4,7 +4,7 @@ import type { Database } from "@ainigma/supabase-types/public";
 import type { Tables as PrivateTables } from "@ainigma/supabase-types/private";
 import { courseOfferingKeySchema } from "./identifier-schemas";
 import type { CourseOfferingKey, CourseRouteKey } from "./identifiers";
-import { throwPublicRpcError } from "../supabase/rpc-error";
+import { throwRpcError } from "../supabase/rpc";
 import { exhaustiveStringEnumSchema } from "../supabase/rpc-contract";
 
 type CourseRepositoryRow = PrivateTables<{ schema: "private" }, "course_repository_provisioning">;
@@ -142,7 +142,7 @@ async function courseRepositoryRpc(
   courseRouteKey: CourseRouteKey,
 ): Promise<CourseRepository> {
   const { data, error } = await supabase.rpc(operation, { p_course_route_key: courseRouteKey });
-  if (error) throwPublicRpcError("The course repository service is unavailable.", error);
+  if (error) throwRpcError("The course repository service is unavailable.", error);
   return parseCourseRepository(data);
 }
 

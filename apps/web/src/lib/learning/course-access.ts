@@ -8,7 +8,7 @@ import {
 } from "./identifier-schemas";
 import type { Database } from "@ainigma/supabase-types/public";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
-import { throwPublicRpcError } from "../supabase/rpc-error";
+import { throwRpcError } from "../supabase/rpc";
 
 type CourseAccessRequestStatus = PublicRpcRow<"list_my_course_access_requests">["status"];
 type CourseMembershipRow = PublicRpcRow<"get_my_course_membership", "course_definition_release_id">;
@@ -71,7 +71,7 @@ export async function listAvailableCourseOfferings(
   supabase: SupabaseClient<Database>,
 ): Promise<AvailableCourseOffering[]> {
   const { data, error } = await supabase.rpc("list_available_courses");
-  if (error) throw new Error("Unable to load the published course catalog.", { cause: error });
+  if (error) throwRpcError("Unable to load the published course catalog.", error);
 
   return availableCourseResponseSchema.parse(data);
 }
@@ -83,7 +83,7 @@ export async function loadCourseMembership(
   const { data, error } = await supabase.rpc("get_my_course_membership", {
     p_course_route_key: courseRouteKey,
   });
-  if (error) throwPublicRpcError("Unable to load course membership.", error);
+  if (error) throwRpcError("Unable to load course membership.", error);
   const course = membershipResponseSchema.parse(data)[0];
   if (!course) return null;
   if (buildCourseRouteKey(course.courseDefinitionKey, course.offeringKey) !== courseRouteKey) {
@@ -96,7 +96,7 @@ export async function listCourseAccessRequests(
   supabase: SupabaseClient<Database>,
 ): Promise<CourseAccessRequest[]> {
   const { data, error } = await supabase.rpc("list_my_course_access_requests");
-  if (error) throw new Error("Unable to load course access requests.", { cause: error });
+  if (error) throwRpcError("Unable to load course access requests.", error);
   return parseCourseAccessRequests(data);
 }
 

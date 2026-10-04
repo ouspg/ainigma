@@ -74,7 +74,7 @@ vi.mock("./lib/progress/assignment-progress", async (importOriginal) => {
   };
 });
 
-import { AssignmentRpcError } from "./lib/progress/assignment-progress";
+import { PublicRpcError } from "./lib/supabase/rpc";
 import { requestPipelineState } from "./lib/middleware/request-state";
 import {
   buildCourseRouteKey,
@@ -1065,10 +1065,12 @@ describe("endpoint behavior baseline", () => {
     authenticate();
     const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     dependencies.requestAssignmentWorkspace.mockRejectedValueOnce(
-      new AssignmentRpcError("PT429", "assignment_request_rate_limited", {
-        code: "PT429",
-        message: "assignment_request_rate_limited",
-      }),
+      new PublicRpcError(
+        "The assignment service is unavailable.",
+        "PT429",
+        "assignment_request_rate_limited",
+        { code: "PT429", message: "assignment_request_rate_limited" },
+      ),
     );
     const response = await runEndpoint(
       mutateAssignmentWorkspace,

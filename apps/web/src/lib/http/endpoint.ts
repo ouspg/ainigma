@@ -3,7 +3,7 @@ import { isProfileProvisioningError } from "../auth/session-errors";
 import { requestPipelineState, type EndpointRequest } from "../middleware/request-state";
 import { logOperationError } from "../observability/request-tracing";
 import type { AppEndpointRouteMatch, AppPath } from "../routes";
-import { rpcError } from "../supabase/rpc-error";
+import { rpcError } from "../supabase/rpc";
 
 export function jsonResponse(body: Readonly<Record<string, unknown>>, status = 200): Response {
   return new Response(JSON.stringify(body), {

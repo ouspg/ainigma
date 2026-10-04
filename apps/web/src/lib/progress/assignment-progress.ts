@@ -4,7 +4,7 @@ import type { CourseRouteKey } from "../learning/identifiers";
 import type { Database } from "@ainigma/supabase-types/public";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
 import type { AssignmentProgress } from "./assignment-progress-contract";
-import { PublicRpcError } from "../supabase/rpc-error";
+import { firstRow, throwRpcError } from "../supabase/rpc";
 
 type AssignmentProgressRow = PublicRpcRow<"get_my_assignment_progress">;
 type DatabaseProgressStatus = AssignmentProgressRow["progress_status"];
@@ -134,17 +134,6 @@ const assignmentBookmarkRowsSchema = z.array(
   }),
 );
 
-export class AssignmentRpcError extends PublicRpcError {
-  constructor(rpcCode: string, rpcMessage: string, cause: unknown) {
-    super("The assignment service is unavailable.", rpcCode, rpcMessage, cause);
-    this.name = "AssignmentRpcError";
-  }
-}
-
-function throwRpcError(error: { code: string; message: string }): never {
-  throw new AssignmentRpcError(error.code, error.message, error);
-}
-
 function progressStatus(value: DatabaseProgressStatus): AssignmentProgress["status"] {
   switch (value) {
     case "not_started":
@@ -156,12 +145,6 @@ function progressStatus(value: DatabaseProgressStatus): AssignmentProgress["stat
   }
 }
 
-function firstRow<T>(rows: T[], description: string): T {
-  const first = rows[0];
-  if (!first) throw new Error(`The assignment service returned no ${description}.`);
-  return first;
-}
-
 export async function loadAssignmentProgress(
   supabase: SupabaseClient<Database>,
   courseRouteKey: CourseRouteKey,
@@ -171,7 +154,7 @@ export async function loadAssignmentProgress(
     p_course_route_key: courseRouteKey,
     p_assignment_key: assignmentKey,
   });
-  if (error) throwRpcError(error);
+  if (error) throwRpcError("The assignment service is unavailable.", error);
 
   const rows = assignmentProgressRowsSchema.parse(data);
   const first = firstRow(rows, "progress rows");
@@ -224,7 +207,7 @@ export async function submitAssignmentAnswer(
           p_subpart_key: input.subpartKey,
         };
   const { data, error } = await supabase.rpc("submit_assignment_answer", args);
-  if (error) throwRpcError(error);
+  if (error) throwRpcError("The assignment service is unavailable.", error);
 
   const row = firstRow(assignmentSubmissionRowsSchema.parse(data), "submission rows");
   return {
@@ -253,7 +236,7 @@ export async function setAssignmentBookmark(
     p_subpart_key: input.subpartKey,
     p_completed: input.completed,
   });
-  if (error) throwRpcError(error);
+  if (error) throwRpcError("The assignment service is unavailable.", error);
 
   const row = firstRow(assignmentBookmarkRowsSchema.parse(data), "bookmark rows");
   return {

@@ -1,6 +1,7 @@
 begin;
-\ir fixtures/seed_identities.inc
-\ir fixtures/reset_rate_window.inc
+\ir fixtures/table_security.sql
+\ir fixtures/seed_identities.sql
+\ir fixtures/reset_rate_window.sql
 
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance, ainigma_publisher;
@@ -9,34 +10,18 @@ grant ainigma_maintenance to postgres;
 select extensions.no_plan();
 
 select extensions.ok(
-  has_function_privilege(
-    'authenticated',
-    'public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text)',
-    'EXECUTE'
-  )
-    and has_function_privilege(
-      'authenticated',
-      'public.get_my_assignment_submission(uuid)',
-      'EXECUTE'
-    )
-    and has_function_privilege(
-      'authenticated',
-      'public.get_course_assignment_submission(text, uuid)',
-      'EXECUTE'
-    ),
+  pg_temp.test_rpc_grants(
+    ('authenticated', 'public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text)', true),
+    ('authenticated', 'public.get_my_assignment_submission(uuid)', true),
+    ('authenticated', 'public.get_course_assignment_submission(text, uuid)', true)
+  ),
   'authenticated callers receive the scoped manual-review RPC surface'
 );
 select extensions.ok(
-  not has_function_privilege(
-    'anon',
-    'public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text)',
-    'EXECUTE'
+  pg_temp.test_rpc_grants(
+    ('anon', 'public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text)', false),
+    ('service_role', 'public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text)', false)
   )
-    and not has_function_privilege(
-      'service_role',
-      'public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text)',
-      'EXECUTE'
-    )
     and not has_table_privilege('authenticated', 'private.assignment_submission_answers', 'SELECT')
     and not has_table_privilege('authenticated', 'private.assignment_grading_events', 'INSERT'),
   'manual review remains behind authenticated RPCs and private tables'
@@ -82,7 +67,7 @@ set local role ainigma_publisher;
 select extensions.is(
   private.publish_assignment_release(
     'test-course-a-test-course-a-local',
-    pg_temp.test_course_release_id('test-course-a-local'),
+    pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
     jsonb_build_array(
       jsonb_build_object(
         'assignment_key', 'manual-review-task',
@@ -120,7 +105,7 @@ select extensions.is(
         ))
       )
     ),
-    pg_temp.test_course_release_id('test-course-a-local')
+    pg_temp.test_course_release_id('test-course-a', 'test-course-a-local')
   ),
   2,
   'one publication transaction accepts manual and automatic assignments'
@@ -129,47 +114,27 @@ select pg_temp.test_reset_authentication();
 
 select set_config(
   'ainigma_manual_review.manual_assignment_id',
-  (
-    select assignment.id::text
-    from private.assignments as assignment
-    where assignment.assignment_key = 'manual-review-task'
-  ),
+  pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'manual-review-task')::text,
   true
 );
 select set_config(
   'ainigma_manual_review.automatic_assignment_id',
-  (
-    select assignment.id::text
-    from private.assignments as assignment
-    where assignment.assignment_key = 'automatic-review-task'
-  ),
+  pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'automatic-review-task')::text,
   true
 );
 select set_config(
   'ainigma_manual_review.course_id',
-  (
-    select course.id::text
-    from public.courses as course
-    where course.offering_key = 'test-course-a-local'
-  ),
+  pg_temp.test_course_id('test-course-a', 'test-course-a-local')::text,
   true
 );
 select set_config(
   'ainigma_manual_review.owner_profile_id',
-  (
-    select link.profile_id::text
-    from private.auth_user_links as link
-    where link.auth_user_id = pg_temp.test_auth_user_id('owner')
-  ),
+  pg_temp.test_profile_id('owner')::text,
   true
 );
 select set_config(
   'ainigma_manual_review.instructor_profile_id',
-  (
-    select link.profile_id::text
-    from private.auth_user_links as link
-    where link.auth_user_id = pg_temp.test_auth_user_id('instructor')
-  ),
+  pg_temp.test_profile_id('instructor')::text,
   true
 );
 select extensions.is(
@@ -513,10 +478,7 @@ select extensions.ok(
     where assignment_id = current_setting(
       'ainigma_manual_review.automatic_assignment_id'
     )::uuid
-      and profile_id = (
-        select profile_id from private.auth_user_links
-        where auth_user_id = pg_temp.test_auth_user_id('memberCourseA')
-      )
+      and profile_id = pg_temp.test_profile_id('memberCourseA')
   ),
   'an incomplete review unlocks generation for revision'
 );

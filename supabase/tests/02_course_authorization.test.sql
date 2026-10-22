@@ -1,5 +1,6 @@
 begin;
-\ir fixtures/auth_context.inc
+\ir fixtures/table_security.sql
+\ir fixtures/auth_context.sql
 
 create extension if not exists pgtap with schema extensions;
 
@@ -32,27 +33,27 @@ select extensions.ok(
   'each course has at most one active owner'
 );
 select extensions.ok(
-  (select relrowsecurity from pg_class where oid = 'public.profiles'::regclass),
+  pg_temp.test_rls_enabled('public.profiles'),
   'profiles has RLS enabled'
 );
 select extensions.ok(
-  (select relforcerowsecurity from pg_class where oid = 'public.profiles'::regclass),
+  pg_temp.test_rls_forced('public.profiles'),
   'profiles forces RLS for non-bypass owners'
 );
 select extensions.ok(
-  (select relrowsecurity from pg_class where oid = 'public.courses'::regclass),
+  pg_temp.test_rls_enabled('public.courses'),
   'courses has RLS enabled'
 );
 select extensions.ok(
-  (select relforcerowsecurity from pg_class where oid = 'public.courses'::regclass),
+  pg_temp.test_rls_forced('public.courses'),
   'courses forces RLS for non-bypass owners'
 );
 select extensions.ok(
-  (select relrowsecurity from pg_class where oid = 'public.course_memberships'::regclass),
+  pg_temp.test_rls_enabled('public.course_memberships'),
   'memberships has RLS enabled'
 );
 select extensions.ok(
-  (select relforcerowsecurity from pg_class where oid = 'public.course_memberships'::regclass),
+  pg_temp.test_rls_forced('public.course_memberships'),
   'memberships forces RLS for non-bypass owners'
 );
 

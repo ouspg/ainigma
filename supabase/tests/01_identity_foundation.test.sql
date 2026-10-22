@@ -1,5 +1,6 @@
 begin;
-\ir fixtures/auth_context.inc
+\ir fixtures/table_security.sql
+\ir fixtures/auth_context.sql
 
 create extension if not exists pgtap with schema extensions;
 
@@ -529,61 +530,36 @@ select extensions.is(
   'pure identity functions use parsed SQL-standard bodies'
 );
 select extensions.ok(
-  not has_function_privilege('anon', 'private.current_profile_id()', 'EXECUTE'),
-  'anonymous users cannot execute authorization helpers'
-);
-select extensions.ok(
-  not has_function_privilege('authenticated', 'private.ensure_auth_user_profile(uuid)', 'EXECUTE'),
-  'browser users cannot execute reconciliation functions'
-);
-select extensions.ok(
-  has_function_privilege('authenticated', 'public.get_my_profile()', 'EXECUTE'),
-  'authenticated users can call the profile RPC'
-);
-select extensions.ok(
-  has_function_privilege('anon', 'public.list_available_courses()', 'EXECUTE'),
-  'anonymous users can discover published course offerings'
-);
-select extensions.ok(
-  has_function_privilege('authenticated', 'public.list_available_courses()', 'EXECUTE'),
-  'authenticated users can discover published course offerings'
-);
-select extensions.ok(
-  not has_function_privilege('anon', 'public.get_my_profile()', 'EXECUTE'),
-  'anonymous users cannot call the profile RPC'
-);
-select extensions.ok(
-  has_function_privilege('authenticated', 'public.get_my_course_repository(text)', 'EXECUTE'),
-  'authenticated users can inspect their course repository request'
-);
-select extensions.ok(
-  not has_function_privilege('anon', 'public.get_my_course_repository(text)', 'EXECUTE'),
-  'anonymous users cannot inspect course repository requests'
-);
-select extensions.ok(
-  has_function_privilege('authenticated', 'public.request_my_course_repository(text)', 'EXECUTE'),
-  'authenticated users can request their course repository'
-);
-select extensions.ok(
-  not has_function_privilege('anon', 'public.request_my_course_repository(text)', 'EXECUTE'),
-  'anonymous users cannot request course repositories'
-);
-select extensions.ok(
-  not has_function_privilege(
-    'ainigma_external_provisioning_worker',
-    'private.enqueue_course_repository_provisioning(uuid, uuid)',
-    'EXECUTE'
-  ),
-  'the external provisioning worker cannot request repositories on behalf of learners'
-);
-select extensions.ok(
-  not has_function_privilege(
-    'authenticated',
-    'private.enqueue_course_repository_provisioning(uuid, uuid)',
-    'EXECUTE'
-  ),
-  'browser users cannot execute the internal repository enqueue function'
-);
+  pg_temp.test_rpc_grants((expected.role_name::regrole, expected.routine::regprocedure, expected.allowed)),
+  expected.description
+)
+from (values
+  (1, 'anon', 'private.current_profile_id()', false,
+    'anonymous users cannot execute authorization helpers'),
+  (2, 'authenticated', 'private.ensure_auth_user_profile(uuid)', false,
+    'browser users cannot execute reconciliation functions'),
+  (3, 'authenticated', 'public.get_my_profile()', true,
+    'authenticated users can call the profile RPC'),
+  (4, 'anon', 'public.list_available_courses()', true,
+    'anonymous users can discover published course offerings'),
+  (5, 'authenticated', 'public.list_available_courses()', true,
+    'authenticated users can discover published course offerings'),
+  (6, 'anon', 'public.get_my_profile()', false,
+    'anonymous users cannot call the profile RPC'),
+  (7, 'authenticated', 'public.get_my_course_repository(text)', true,
+    'authenticated users can inspect their course repository request'),
+  (8, 'anon', 'public.get_my_course_repository(text)', false,
+    'anonymous users cannot inspect course repository requests'),
+  (9, 'authenticated', 'public.request_my_course_repository(text)', true,
+    'authenticated users can request their course repository'),
+  (10, 'anon', 'public.request_my_course_repository(text)', false,
+    'anonymous users cannot request course repositories'),
+  (11, 'ainigma_external_provisioning_worker', 'private.enqueue_course_repository_provisioning(uuid, uuid)', false,
+    'the external provisioning worker cannot request repositories on behalf of learners'),
+  (12, 'authenticated', 'private.enqueue_course_repository_provisioning(uuid, uuid)', false,
+    'browser users cannot execute the internal repository enqueue function')
+) as expected(ordinal, role_name, routine, allowed, description)
+order by expected.ordinal;
 select extensions.ok(
   not exists (
     select 1

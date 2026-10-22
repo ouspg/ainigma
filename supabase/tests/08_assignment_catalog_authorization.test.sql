@@ -1,5 +1,6 @@
 begin;
-\ir fixtures/seed_identities.inc
+\ir fixtures/table_security.sql
+\ir fixtures/seed_identities.sql
 
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance, ainigma_publisher;
@@ -16,19 +17,19 @@ select extensions.has_table('private', 'assignments', 'offering assignments tabl
 select extensions.has_table('private', 'worker_hosts', 'worker host registration table exists');
 
 select extensions.ok(
-  (select relrowsecurity from pg_class where oid = 'private.assignment_definitions'::regclass),
+  pg_temp.test_rls_enabled('private.assignment_definitions'),
   'assignment definitions have RLS enabled'
 );
 select extensions.ok(
-  (select relforcerowsecurity from pg_class where oid = 'private.assignment_definitions'::regclass),
+  pg_temp.test_rls_forced('private.assignment_definitions'),
   'assignment definitions force RLS'
 );
 select extensions.ok(
-  (select relrowsecurity from pg_class where oid = 'private.assignments'::regclass),
+  pg_temp.test_rls_enabled('private.assignments'),
   'offering assignments have RLS enabled'
 );
 select extensions.ok(
-  (select relforcerowsecurity from pg_class where oid = 'private.assignments'::regclass),
+  pg_temp.test_rls_forced('private.assignments'),
   'offering assignments force RLS'
 );
 
@@ -41,25 +42,22 @@ select extensions.ok(
   'publisher role receives catalog authority only through RPCs'
 );
 select extensions.ok(
-  has_function_privilege('ainigma_publisher', 'private.register_assignment_definition(text,text)', 'EXECUTE'),
-  'publisher can register assignment definitions'
-);
-select extensions.ok(
-  not has_function_privilege('authenticated', 'private.register_assignment_definition(text,text)', 'EXECUTE'),
-  'browser cannot register assignment definitions'
-);
-select extensions.ok(
-  has_function_privilege('authenticated', 'public.extend_assignment_group_deadline(text,text,timestamptz,text,text,uuid)', 'EXECUTE'),
-  'authenticated callers can use the staff deadline RPC boundary'
-);
-select extensions.ok(
-  not has_function_privilege('anon', 'public.extend_assignment_group_deadline(text,text,timestamptz,text,text,uuid)', 'EXECUTE'),
-  'anonymous callers cannot use the staff deadline RPC boundary'
-);
-select extensions.ok(
-  has_function_privilege('ainigma_instance_worker', 'private.start_worker_process(uuid)', 'EXECUTE'),
-  'instance capability role can start only its process-registration RPC'
-);
+  pg_temp.test_rpc_grants((expected.role_name::regrole, expected.routine::regprocedure, expected.allowed)),
+  expected.description
+)
+from (values
+  (1, 'ainigma_publisher', 'private.register_assignment_definition(text,text)', true,
+    'publisher can register assignment definitions'),
+  (2, 'authenticated', 'private.register_assignment_definition(text,text)', false,
+    'browser cannot register assignment definitions'),
+  (3, 'authenticated', 'public.extend_assignment_group_deadline(text,text,timestamptz,text,text,uuid)', true,
+    'authenticated callers can use the staff deadline RPC boundary'),
+  (4, 'anon', 'public.extend_assignment_group_deadline(text,text,timestamptz,text,text,uuid)', false,
+    'anonymous callers cannot use the staff deadline RPC boundary'),
+  (5, 'ainigma_instance_worker', 'private.start_worker_process(uuid)', true,
+    'instance capability role can start only its process-registration RPC')
+) as expected(ordinal, role_name, routine, allowed, description)
+order by expected.ordinal;
 select extensions.ok(
   not has_table_privilege('ainigma_instance_worker', 'private.worker_hosts', 'SELECT'),
   'instance capability role cannot read worker registration tables directly'
@@ -149,7 +147,7 @@ select extensions.throws_ok(
 
 select extensions.is(
   private.publish_course_release_assignments(
-    pg_temp.test_course_release_id('test-course-a-local'),
+    pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one',
       'assignment_version', '1.0.0'
@@ -160,7 +158,7 @@ select extensions.is(
 );
 select extensions.is(
   private.publish_course_release_assignments(
-    pg_temp.test_course_release_id('test-course-a-local'),
+    pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one',
       'assignment_version', '1.0.0'
@@ -209,23 +207,23 @@ select extensions.is(
 select pg_temp.test_reset_authentication();
 select set_config(
   'ainigma_assignment_test.owner_profile_id',
-  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('owner')),
+  pg_temp.test_profile_id('owner')::text,
   true
 );
 select set_config(
   'ainigma_assignment_test.member_a_profile_id',
-  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('memberCourseA')),
+  pg_temp.test_profile_id('memberCourseA')::text,
   true
 );
 select set_config(
   'ainigma_assignment_test.member_b_profile_id',
-  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('memberCourseB')),
+  pg_temp.test_profile_id('memberCourseB')::text,
   true
 );
 set role ainigma_maintenance;
 select private.branch_course_offering(
   'test-course-a-second-local',
-  pg_temp.test_course_release_id('test-course-a-local'),
+  pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
   'TEST-A2',
   current_setting('ainigma_assignment_test.owner_profile_id')::uuid
 );
@@ -345,7 +343,7 @@ select extensions.throws_ok(
 select pg_temp.test_reset_authentication();
 select set_config(
   'ainigma_assignment_test.course_id',
-  (select course.id::text from public.courses as course where course.offering_key = 'test-course-a-local'),
+  pg_temp.test_course_id('test-course-a', 'test-course-a-local')::text,
   true
 );
 set role ainigma_maintenance;

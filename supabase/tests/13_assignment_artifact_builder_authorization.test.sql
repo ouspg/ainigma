@@ -1,5 +1,7 @@
 begin;
-\ir fixtures/seed_identities.inc
+\ir fixtures/table_security.sql
+\ir fixtures/seed_identities.sql
+\ir fixtures/assignment_catalog.sql
 
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance,
@@ -43,25 +45,35 @@ select extensions.has_table(
   'generation artifact provenance table exists'
 );
 select extensions.ok(
-  (select relrowsecurity and relforcerowsecurity
-   from pg_class
-   where oid = 'private.assignment_generation_operations'::regclass),
+  pg_temp.test_rls_enabled('private.assignment_generation_operations')
+    and pg_temp.test_rls_forced('private.assignment_generation_operations'),
   'generation operations have forced RLS'
 );
 select extensions.ok(
-  (select relrowsecurity and relforcerowsecurity
-   from pg_class
-   where oid = 'private.assignment_generation_artifacts'::regclass),
+  pg_temp.test_rls_enabled('private.assignment_generation_artifacts')
+    and pg_temp.test_rls_forced('private.assignment_generation_artifacts'),
   'generation artifacts have forced RLS'
 );
 select extensions.ok(
-  not has_table_privilege('authenticated', 'private.assignment_generation_operations', 'SELECT')
-    and not has_table_privilege('authenticated', 'private.assignment_generation_artifacts', 'SELECT'),
+  pg_temp.test_table_privileges_absent(
+    'authenticated',
+    array[
+      'private.assignment_generation_operations',
+      'private.assignment_generation_artifacts'
+    ]::regclass[],
+    'SELECT'
+  ),
   'browser callers cannot read orchestration tables directly'
 );
 select extensions.ok(
-  not has_table_privilege('service_role', 'private.assignment_generation_operations', 'SELECT')
-    and not has_table_privilege('service_role', 'private.assignment_generation_artifacts', 'SELECT'),
+  pg_temp.test_table_privileges_absent(
+    'service_role',
+    array[
+      'private.assignment_generation_operations',
+      'private.assignment_generation_artifacts'
+    ]::regclass[],
+    'SELECT'
+  ),
   'service role cannot read orchestration tables directly'
 );
 select extensions.ok(
@@ -70,16 +82,24 @@ select extensions.ok(
   'artifact builders cannot bypass orchestration RPCs with table access'
 );
 select extensions.ok(
-  not has_table_privilege('ainigma_instance_worker', 'private.assignment_generation_operations', 'SELECT')
-    and not has_table_privilege('ainigma_instance_worker', 'private.assignment_generation_artifacts', 'SELECT'),
+  pg_temp.test_table_privileges_absent(
+    'ainigma_instance_worker',
+    array[
+      'private.assignment_generation_operations',
+      'private.assignment_generation_artifacts'
+    ]::regclass[],
+    'SELECT'
+  ),
   'instance workers cannot read builder operation or artifact tables directly'
 );
 select extensions.ok(
-  has_function_privilege('ainigma_artifact_builder', 'private.claim_assignment_artifact_build(uuid, uuid, integer)', 'EXECUTE')
-    and has_function_privilege('ainigma_artifact_builder', 'private.renew_assignment_artifact_build(uuid, uuid, integer)', 'EXECUTE')
-    and has_function_privilege('ainigma_artifact_builder', 'private.register_generated_assignment_verifier(uuid, uuid, text, text, uuid)', 'EXECUTE')
-    and has_function_privilege('ainigma_artifact_builder', 'private.complete_assignment_artifact_build(uuid, uuid, text, text)', 'EXECUTE')
-    and has_function_privilege('ainigma_artifact_builder', 'private.fail_assignment_artifact_build(uuid, uuid, text)', 'EXECUTE'),
+  pg_temp.test_rpc_grants(
+    ('ainigma_artifact_builder', 'private.claim_assignment_artifact_build(uuid, uuid, integer)', true),
+    ('ainigma_artifact_builder', 'private.renew_assignment_artifact_build(uuid, uuid, integer)', true),
+    ('ainigma_artifact_builder', 'private.register_generated_assignment_verifier(uuid, uuid, text, text, uuid)', true),
+    ('ainigma_artifact_builder', 'private.complete_assignment_artifact_build(uuid, uuid, text, text)', true),
+    ('ainigma_artifact_builder', 'private.fail_assignment_artifact_build(uuid, uuid, text)', true)
+  ),
   'artifact builders receive only their five fenced RPCs'
 );
 select extensions.ok(
@@ -89,8 +109,11 @@ select extensions.ok(
   'anonymous, browser, and instance roles cannot call builder verifier APIs'
 );
 select extensions.ok(
-  not has_function_privilege('ainigma_artifact_builder', 'private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind)', 'EXECUTE')
-    and not has_function_privilege('ainigma_artifact_builder', 'private.enqueue_assignment_generation_operation(uuid)', 'EXECUTE'),
+  pg_temp.test_rpc_grants(
+    ('ainigma_artifact_builder',
+     'private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind)', false),
+    ('ainigma_artifact_builder', 'private.enqueue_assignment_generation_operation(uuid)', false)
+  ),
   'artifact builders cannot enqueue arbitrary generation operations'
 );
 select extensions.ok(
@@ -137,52 +160,23 @@ select set_config(
 select pg_temp.test_reset_authentication();
 
 set local role ainigma_publisher;
-select set_config(
-  'ainigma_builder_test.artifact_definition_id',
-  private.register_assignment_definition('test-course-a', 'builder-artifact-one')::text,
-  true
-);
-select set_config(
-  'ainigma_builder_test.artifact_version_id',
-  private.register_assignment_version(
-    current_setting('ainigma_builder_test.artifact_definition_id')::uuid,
-    '1.2.3+build-7',
-    'artifact',
-    5,
-    1,
-    array['artifact:build']::private.assignment_capability[],
-    '{"os":"linux"}'::jsonb,
-    null
-  )::text,
-  true
-);
+select
+  set_config('ainigma_builder_test.artifact_definition_id', fixture.definition_id::text, true),
+  set_config('ainigma_builder_test.artifact_version_id', fixture.version_id::text, true)
+from pg_temp.test_register_assignment_fixture('builder-artifact-one') as fixture;
 select set_config(
   'ainigma_builder_test.artifact_subpart_id',
-  private.register_assignment_version_subpart(
-    current_setting('ainigma_builder_test.artifact_version_id')::uuid,
-    'answer',
-    'learner_answer',
-    5,
-    true,
-    'trim-v1',
-    'generated',
-    128
+  pg_temp.test_register_subpart_fixture(
+    'builder-artifact-one', 'answer',
+    current_setting('ainigma_builder_test.artifact_version_id')::uuid
   )::text,
   true
 );
 select set_config(
   'ainigma_builder_test.indicator_subpart_id',
-  private.register_assignment_version_subpart(
-    current_setting('ainigma_builder_test.artifact_version_id')::uuid,
-    'indicator',
-    'learner_answer',
-    0,
-    false,
-    'exact-v1',
-    'generated',
-    128,
-    'automatic',
-    true
+  pg_temp.test_register_subpart_fixture(
+    'builder-artifact-one', 'indicator',
+    current_setting('ainigma_builder_test.artifact_version_id')::uuid
   )::text,
   true
 );
@@ -204,36 +198,15 @@ select extensions.ok(
 );
 set local role ainigma_publisher;
 
-select set_config(
-  'ainigma_builder_test.instance_definition_id',
-  private.register_assignment_definition('test-course-a', 'builder-instance-one')::text,
-  true
-);
-select set_config(
-  'ainigma_builder_test.instance_version_id',
-  private.register_assignment_version(
-    current_setting('ainigma_builder_test.instance_definition_id')::uuid,
-    '1.2.3',
-    'instance',
-    5,
-    1,
-    array['artifact:build']::private.assignment_capability[],
-    '{"os":"linux"}'::jsonb,
-    null
-  )::text,
-  true
-);
+select
+  set_config('ainigma_builder_test.instance_definition_id', fixture.definition_id::text, true),
+  set_config('ainigma_builder_test.instance_version_id', fixture.version_id::text, true)
+from pg_temp.test_register_assignment_fixture('builder-instance-one') as fixture;
 select set_config(
   'ainigma_builder_test.instance_subpart_id',
-  private.register_assignment_version_subpart(
-    current_setting('ainigma_builder_test.instance_version_id')::uuid,
-    'answer',
-    'learner_answer',
-    5,
-    true,
-    'exact-v1',
-    'generated',
-    128
+  pg_temp.test_register_subpart_fixture(
+    'builder-instance-one', 'answer',
+    current_setting('ainigma_builder_test.instance_version_id')::uuid
   )::text,
   true
 );
@@ -246,11 +219,8 @@ select extensions.ok(
 
 select extensions.is(
   private.publish_course_release_assignments(
-    pg_temp.test_course_release_id('test-course-a-local'),
-    jsonb_build_array(
-      jsonb_build_object('assignment_key', 'builder-artifact-one', 'assignment_version', '1.2.3+build-7'),
-      jsonb_build_object('assignment_key', 'builder-instance-one', 'assignment_version', '1.2.3')
-    )
+    pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
+    (pg_temp.test_fixture_manifests(array['builder-artifact-one', 'builder-instance-one'])).release
   ),
   2,
   'publisher maps both builder fixtures to the immutable release'
@@ -258,10 +228,7 @@ select extensions.is(
 select extensions.is(
   private.publish_course_offering_assignments(
     'test-course-a-test-course-a-local',
-    jsonb_build_array(
-      jsonb_build_object('assignment_key', 'builder-artifact-one', 'group_key', 'week-1', 'submission_deadline', '2099-01-01T00:00:00Z'),
-      jsonb_build_object('assignment_key', 'builder-instance-one', 'group_key', 'week-1', 'submission_deadline', '2099-01-01T00:00:00Z')
-    )
+    (pg_temp.test_fixture_manifests(array['builder-artifact-one', 'builder-instance-one'])).offering
   ),
   2,
   'publisher creates both offering-specific generation identities'
@@ -270,12 +237,12 @@ select pg_temp.test_reset_authentication();
 
 select set_config(
   'ainigma_builder_test.artifact_assignment_id',
-  (select assignment.id::text from private.assignments as assignment where assignment.assignment_key = 'builder-artifact-one'),
+  pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'builder-artifact-one')::text,
   true
 );
 select set_config(
   'ainigma_builder_test.instance_assignment_id',
-  (select assignment.id::text from private.assignments as assignment where assignment.assignment_key = 'builder-instance-one'),
+  pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'builder-instance-one')::text,
   true
 );
 
@@ -794,11 +761,7 @@ select extensions.ok(
     and exists (
       select 1
       from private.assignment_generations as generation
-      where generation.profile_id = (
-          select link.profile_id
-          from private.auth_user_links as link
-          where link.auth_user_id = pg_temp.test_auth_user_id('memberCourseA')
-        )
+      where generation.profile_id = pg_temp.test_profile_id('memberCourseA')
         and generation.assignment_id = current_setting('ainigma_builder_test.artifact_assignment_id')::uuid
         and generation.status = 'ready'
         and generation.slot = 'current'

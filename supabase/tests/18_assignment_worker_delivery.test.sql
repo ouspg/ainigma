@@ -1,5 +1,5 @@
 begin;
-\ir fixtures/seed_identities.inc
+\ir fixtures/seed_identities.sql
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_publisher, ainigma_maintenance,
   ainigma_artifact_builder, ainigma_artifact_storage_uploader, ainigma_instance_worker;

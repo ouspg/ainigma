@@ -109,15 +109,15 @@ try {
     "--no-subscriptions",
   ]);
   sql(dump, database, "supabase_admin");
-  const authContext = readFileSync(new URL("./fixtures/auth_context.inc", import.meta.url), "utf8");
+  const authContext = readFileSync(new URL("./fixtures/auth_context.sql", import.meta.url), "utf8");
   const seedIdentities = readFileSync(
-    new URL("./fixtures/seed_identities.inc", import.meta.url),
+    new URL("./fixtures/seed_identities.sql", import.meta.url),
     "utf8",
-  ).replace("\\ir auth_context.inc", authContext);
+  ).replace("\\ir auth_context.sql", authContext);
   const fixture = readFileSync(
     new URL("./18_assignment_worker_delivery.test.sql", import.meta.url),
     "utf8",
-  ).replace("\\ir fixtures/seed_identities.inc", seedIdentities);
+  ).replace("\\ir fixtures/seed_identities.sql", seedIdentities);
   const boundary = fixture.indexOf(
     "update private.assignment_instances\nset expires_at = clock_timestamp()",
   );

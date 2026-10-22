@@ -1,5 +1,6 @@
 begin;
-\ir fixtures/seed_identities.inc
+\ir fixtures/table_security.sql
+\ir fixtures/seed_identities.sql
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_publisher;
 select extensions.no_plan();
@@ -121,15 +122,9 @@ select extensions.ok(not has_function_privilege('authenticated', 'private.assign
   and not has_function_privilege('ainigma_instance_worker', 'private.publish_assignment_release(text,uuid,jsonb,uuid)', 'execute'),
   'internal scoring and publication have no browser/service/worker execution grants');
 select extensions.ok(
-  has_function_privilege(
-    'ainigma_publisher',
-    'private.register_course_definition_release(text,text,text,text)',
-    'execute'
-  )
-  and not has_function_privilege(
-    'authenticated',
-    'private.register_course_definition_release(text,text,text,text)',
-    'execute'
+  pg_temp.test_rpc_grants(
+    ('ainigma_publisher', 'private.register_course_definition_release(text,text,text,text)', true),
+    ('authenticated', 'private.register_course_definition_release(text,text,text,text)', false)
   )
   and not has_table_privilege(
     'ainigma_publisher',
@@ -176,10 +171,10 @@ select extensions.is(
 );
 set local role ainigma_publisher;
 select extensions.is(private.publish_assignment_release('test-course-a-test-course-a-local', current_setting('publication.r1')::uuid,
-  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a-local')),
+  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a', 'test-course-a-local')),
   1, 'one publisher call registers, seals, advances and exposes an assignment');
 select extensions.is(private.publish_assignment_release('test-course-a-test-course-a-local', current_setting('publication.r1')::uuid,
-  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a-local')),
+  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a', 'test-course-a-local')),
   0, 'complete publication replay is idempotent');
 select pg_temp.test_reset_authentication();
 select set_config('publication.assignment', (select id::text from private.assignments where assignment_key='publication-task'), true);
@@ -199,7 +194,7 @@ select extensions.is(private.publish_assignment_release('test-course-a-test-cour
   pg_temp.publication_manifest('1.1.0', 8, true), current_setting('publication.r1')::uuid),
   0, 'point edits and added parts preserve the offering assignment identity');
 select extensions.throws_ok($$select private.publish_assignment_release('test-course-a-test-course-a-local', current_setting('publication.r1')::uuid,
-  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a-local'))$$,
+  pg_temp.publication_manifest('1.0.0', 5), pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'))$$,
   'PT409', 'course_release_changed', 'delayed publication retry cannot roll back a newer offering');
 select pg_temp.test_reset_authentication();
 select extensions.is((select course_definition_release_id from private.assignment_generations

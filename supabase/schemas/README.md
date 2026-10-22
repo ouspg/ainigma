@@ -217,7 +217,7 @@ emits, releases, renews, or archives its exact PGMQ message, and visibility time
 handles redelivery.
 
 Lifecycle mutations take the course gate first; delivery discovery skips busy courses.
-Run `vp exec supabase test db` and
+Run `vp run supabase:test:db` and
 `vp exec node supabase/tests/assignment_concurrency.mjs` for the SQL and concurrent-session
 regressions. The latter creates and removes an isolated database and restricted
 test logins in the local database container, without resetting development data.

@@ -1,5 +1,6 @@
 begin;
-\ir fixtures/seed_identities.inc
+\ir fixtures/table_security.sql
+\ir fixtures/seed_identities.sql
 
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_maintenance, ainigma_publisher;
@@ -20,37 +21,22 @@ select extensions.ok(
 );
 
 select extensions.ok(
-  has_function_privilege(
-    'ainigma_publisher',
-    'private.provision_live_course_offering(text,text,text,uuid,timestamp with time zone,timestamp with time zone,text,private.course_membership_verification,private.course_offering_status)',
-    'EXECUTE'
-  ),
-  'the publisher may register a rolling offering'
-);
-select extensions.ok(
-  not has_function_privilege(
-    'ainigma_maintenance',
-    'private.provision_live_course_offering(text,text,text,uuid,timestamp with time zone,timestamp with time zone,text,private.course_membership_verification,private.course_offering_status)',
-    'EXECUTE'
-  ),
-  'general maintenance cannot provision offerings or owners'
-);
-select extensions.ok(
-  has_function_privilege(
-    'ainigma_publisher',
-    'private.configure_github_course_definition(text,text,text,text,text,text)',
-    'EXECUTE'
-  ),
-  'the publisher may configure a GitHub-backed course definition'
-);
-select extensions.ok(
-  not has_function_privilege(
-    'ainigma_maintenance',
-    'private.configure_github_course_definition(text,text,text,text,text,text)',
-    'EXECUTE'
-  ),
-  'general maintenance cannot configure external course definitions'
-);
+  pg_temp.test_rpc_grants((expected.role_name::regrole, expected.routine::regprocedure, expected.allowed)),
+  expected.description
+)
+from (values
+  (1, 'ainigma_publisher',
+    'private.provision_live_course_offering(text,text,text,uuid,timestamp with time zone,timestamp with time zone,text,private.course_membership_verification,private.course_offering_status)', true,
+    'the publisher may register a rolling offering'),
+  (2, 'ainigma_maintenance',
+    'private.provision_live_course_offering(text,text,text,uuid,timestamp with time zone,timestamp with time zone,text,private.course_membership_verification,private.course_offering_status)', false,
+    'general maintenance cannot provision offerings or owners'),
+  (3, 'ainigma_publisher', 'private.configure_github_course_definition(text,text,text,text,text,text)', true,
+    'the publisher may configure a GitHub-backed course definition'),
+  (4, 'ainigma_maintenance', 'private.configure_github_course_definition(text,text,text,text,text,text)', false,
+    'general maintenance cannot configure external course definitions')
+) as expected(ordinal, role_name, routine, allowed, description)
+order by expected.ordinal;
 select extensions.ok(
   not has_table_privilege('ainigma_publisher', 'public.courses', 'INSERT'),
   'the publisher provisions through the function without direct course-table writes'
@@ -326,11 +312,7 @@ select extensions.is(
       and membership.role = 'owner'
       and membership.status = 'active'
   ),
-  (
-    select link.profile_id
-    from private.auth_user_links as link
-    where link.auth_user_id = pg_temp.test_auth_user_id('owner')
-  ),
+  pg_temp.test_profile_id('owner'),
   'the requested Auth user owns the offering through its application profile'
 );
 select extensions.is(

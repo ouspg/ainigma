@@ -1,5 +1,5 @@
 begin;
-\ir fixtures/seed_identities.inc
+\ir fixtures/seed_identities.sql
 
 create extension if not exists pgtap with schema extensions;
 

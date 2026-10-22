@@ -1,4 +1,5 @@
 begin;
+\ir fixtures/table_security.sql
 
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance,
@@ -11,12 +12,12 @@ select extensions.has_table('private', 'assignment_instance_capacity', 'instance
 select extensions.has_table('private', 'assignment_instances', 'instance event state exists');
 select extensions.has_table('private', 'assignment_instance_control_operations', 'instance cleanup events are durable');
 select extensions.ok(
-  (select relrowsecurity and relforcerowsecurity from pg_class
-   where oid = 'private.assignment_instances'::regclass)
-  and (select relrowsecurity and relforcerowsecurity from pg_class
-       where oid = 'private.assignment_instance_capacity'::regclass)
-  and (select relrowsecurity and relforcerowsecurity from pg_class
-       where oid = 'private.assignment_instance_control_operations'::regclass),
+  pg_temp.test_rls_enabled('private.assignment_instances')
+    and pg_temp.test_rls_forced('private.assignment_instances')
+    and pg_temp.test_rls_enabled('private.assignment_instance_capacity')
+    and pg_temp.test_rls_forced('private.assignment_instance_capacity')
+    and pg_temp.test_rls_enabled('private.assignment_instance_control_operations')
+    and pg_temp.test_rls_forced('private.assignment_instance_control_operations'),
   'instance event tables have forced RLS'
 );
 select extensions.ok(
@@ -28,12 +29,12 @@ select extensions.ok(
   'workers and callers have no direct instance-state or control-table authority'
 );
 select extensions.ok(
-  has_function_privilege('ainigma_instance_worker',
-    'private.complete_assignment_instance_provision(uuid,uuid,uuid,uuid,text,text,text,integer)', 'EXECUTE')
-    and has_function_privilege('ainigma_instance_worker',
-      'private.claim_assignment_instance_cleanup(uuid,uuid,integer)', 'EXECUTE')
-    and has_function_privilege('ainigma_instance_worker',
-      'private.complete_assignment_instance_cleanup(uuid,uuid,uuid,uuid)', 'EXECUTE'),
+  pg_temp.test_rpc_grants(
+    ('ainigma_instance_worker',
+     'private.complete_assignment_instance_provision(uuid,uuid,uuid,uuid,text,text,text,integer)', true),
+    ('ainigma_instance_worker', 'private.claim_assignment_instance_cleanup(uuid,uuid,integer)', true),
+    ('ainigma_instance_worker', 'private.complete_assignment_instance_cleanup(uuid,uuid,uuid,uuid)', true)
+  ),
   'instance workers receive only fenced provision and cleanup outcome RPCs'
 );
 select extensions.ok(
@@ -68,12 +69,14 @@ select extensions.ok(
   'learner APIs expose only non-secret connection descriptors'
 );
 select extensions.ok(
-  has_function_privilege('authenticated', 'public.get_my_assignment_instance(uuid)', 'EXECUTE')
-    and has_function_privilege('authenticated', 'public.list_my_assignment_instances(text,text)', 'EXECUTE')
-    and has_function_privilege('authenticated', 'public.request_assignment_instance_stop(uuid,text)', 'EXECUTE')
-    and has_function_privilege('authenticated', 'public.request_assignment_instance_restart(uuid,text)', 'EXECUTE')
-    and not has_function_privilege('anon', 'public.request_assignment_instance_stop(uuid,text)', 'EXECUTE')
-    and not has_function_privilege('service_role', 'public.request_assignment_instance_restart(uuid,text)', 'EXECUTE'),
+  pg_temp.test_rpc_grants(
+    ('authenticated', 'public.get_my_assignment_instance(uuid)', true),
+    ('authenticated', 'public.list_my_assignment_instances(text,text)', true),
+    ('authenticated', 'public.request_assignment_instance_stop(uuid,text)', true),
+    ('authenticated', 'public.request_assignment_instance_restart(uuid,text)', true),
+    ('anon', 'public.request_assignment_instance_stop(uuid,text)', false),
+    ('service_role', 'public.request_assignment_instance_restart(uuid,text)', false)
+  ),
   'only authenticated learners receive the public instance control API'
 );
 select extensions.ok(

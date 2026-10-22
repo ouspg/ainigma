@@ -17,7 +17,7 @@ vp exec supabase start
 
 ```sh
 vp run supabase:reset_db
-vp exec supabase test db --local
+vp run supabase:test:db
 vp exec supabase migration list --local
 vp run supabase:types
 ```
@@ -188,7 +188,7 @@ vp exec supabase db push --linked --include-roles
 
 ```sh
 vp run supabase:reset_db
-vp exec supabase test db --local
+vp run supabase:test:db
 vp run supabase:test:storage
 vp exec supabase db lint --local --fail-on error
 vp exec supabase db advisors --local --type security --level info
@@ -327,8 +327,8 @@ The inventory is intentionally comprehensive and does not decide whether a grant
 application tables and roles from the catalogs and fails `vp run supabase:test:db` when the
 deny-by-default, RLS, role-attribute, function-hardening, or capability-role invariants drift.
 
-Authorization tests load `tests/fixtures/auth_context.inc` directly or through
-`tests/fixtures/seed_identities.inc`. Use `pg_temp.test_authenticate_as(uuid)` instead of setting
+Authorization tests load `tests/fixtures/auth_context.sql` directly or through
+`tests/fixtures/seed_identities.sql`. Use `pg_temp.test_authenticate_as(uuid)` instead of setting
 the `authenticated` role and JWT claims separately, and call
 `pg_temp.test_reset_authentication()` before privileged fixture setup. The helpers validate normal
 identities and keep the database role and both Supabase JWT claim forms synchronized.

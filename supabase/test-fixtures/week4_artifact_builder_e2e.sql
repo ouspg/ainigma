@@ -1,6 +1,6 @@
 -- Included by assignment_storage_e2e.mjs; not a standalone pgTAP test.
 begin;
-\ir fixtures/seed_identities.inc
+\ir ../tests/fixtures/seed_identities.sql
 
 grant usage on schema extensions to ainigma_maintenance, ainigma_publisher,
   ainigma_artifact_builder;

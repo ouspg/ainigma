@@ -76,12 +76,16 @@ function sqlFile(path) {
 }
 
 function testFixture(path) {
-  const authContext = sqlFile("./fixtures/auth_context.inc");
-  const identities = sqlFile("./fixtures/seed_identities.inc").replace(
-    "\\ir auth_context.inc",
+  const authContext = sqlFile("./fixtures/auth_context.sql");
+  const identities = sqlFile("./fixtures/seed_identities.sql").replace(
+    "\\ir auth_context.sql",
     authContext,
   );
-  return sqlFile(path).replace("\\ir fixtures/seed_identities.inc", identities);
+  return sqlFile(path)
+    .replace("\\ir fixtures/table_security.sql", sqlFile("./fixtures/table_security.sql"))
+    .replace("\\ir fixtures/assignment_catalog.sql", sqlFile("./fixtures/assignment_catalog.sql"))
+    .replace("\\ir fixtures/seed_identities.sql", identities)
+    .replace("\\ir ../tests/fixtures/seed_identities.sql", identities);
 }
 
 function base64url(value) {
@@ -693,7 +697,7 @@ try {
     "supabase_admin",
   );
   e2eLoginCreated = true;
-  const fixture = testFixture("./fixtures/week4_artifact_builder_e2e.inc").replaceAll(
+  const fixture = testFixture("../test-fixtures/week4_artifact_builder_e2e.sql").replaceAll(
     "ainigma_week4_e2e",
     e2eLogin,
   );

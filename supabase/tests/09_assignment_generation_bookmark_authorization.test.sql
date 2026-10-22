@@ -1,5 +1,7 @@
 begin;
-\ir fixtures/seed_identities.inc
+\ir fixtures/table_security.sql
+\ir fixtures/seed_identities.sql
+\ir fixtures/assignment_catalog.sql
 
 create extension if not exists pgtap with schema extensions;
 
@@ -22,27 +24,27 @@ select extensions.has_table(
 );
 
 select extensions.ok(
-  (select relrowsecurity from pg_class where oid = 'private.assignment_learner_states'::regclass),
+  pg_temp.test_rls_enabled('private.assignment_learner_states'),
   'learner-assignment state has RLS enabled'
 );
 select extensions.ok(
-  (select relforcerowsecurity from pg_class where oid = 'private.assignment_learner_states'::regclass),
+  pg_temp.test_rls_forced('private.assignment_learner_states'),
   'learner-assignment state forces RLS'
 );
 select extensions.ok(
-  (select relrowsecurity from pg_class where oid = 'private.assignment_generations'::regclass),
+  pg_temp.test_rls_enabled('private.assignment_generations'),
   'assignment generations have RLS enabled'
 );
 select extensions.ok(
-  (select relforcerowsecurity from pg_class where oid = 'private.assignment_generations'::regclass),
+  pg_temp.test_rls_forced('private.assignment_generations'),
   'assignment generations force RLS'
 );
 select extensions.ok(
-  (select relrowsecurity from pg_class where oid = 'private.assignment_bookmarks'::regclass),
+  pg_temp.test_rls_enabled('private.assignment_bookmarks'),
   'assignment bookmarks have RLS enabled'
 );
 select extensions.ok(
-  (select relforcerowsecurity from pg_class where oid = 'private.assignment_bookmarks'::regclass),
+  pg_temp.test_rls_forced('private.assignment_bookmarks'),
   'assignment bookmarks force RLS'
 );
 
@@ -80,205 +82,70 @@ select extensions.ok(
 );
 
 select extensions.ok(
-  has_function_privilege(
-    'authenticated',
-    'public.request_assignment_generation(uuid, text, text)',
-    'EXECUTE'
-  ),
-  'authenticated learners can request generations through the RPC'
-);
-select extensions.ok(
-  has_function_privilege(
-    'authenticated',
-    'public.get_my_assignment_generation(uuid)',
-    'EXECUTE'
-  ),
-  'authenticated learners can read their generation summary through the RPC'
-);
-select extensions.ok(
-  has_function_privilege(
-    'authenticated',
-    'public.set_my_assignment_bookmark(text, text, text, text, boolean)',
-    'EXECUTE'
-  ),
-  'authenticated learners can set bookmarks through the RPC'
-);
-select extensions.ok(
-  not has_function_privilege(
-    'anon',
-    'public.request_assignment_generation(uuid, text, text)',
-    'EXECUTE'
-  ),
-  'anonymous callers cannot request generations'
-);
-select extensions.ok(
-  not has_function_privilege(
-    'ainigma_maintenance',
-    'public.request_assignment_generation(uuid, text, text)',
-    'EXECUTE'
-  ),
-  'maintenance cannot impersonate learners through the generation RPC'
-);
-select extensions.ok(
-  not has_function_privilege(
-    'ainigma_artifact_builder',
-    'public.set_my_assignment_bookmark(text, text, text, text, boolean)',
-    'EXECUTE'
-  ),
-  'artifact builders cannot call the learner bookmark RPC'
-);
+  pg_temp.test_rpc_grants((expected.role_name::regrole, expected.routine::regprocedure, expected.allowed)),
+  expected.description
+)
+from (values
+  (1, 'authenticated', 'public.request_assignment_generation(uuid, text, text)', true,
+    'authenticated learners can request generations through the RPC'),
+  (2, 'authenticated', 'public.get_my_assignment_generation(uuid)', true,
+    'authenticated learners can read their generation summary through the RPC'),
+  (3, 'authenticated', 'public.set_my_assignment_bookmark(text, text, text, text, boolean)', true,
+    'authenticated learners can set bookmarks through the RPC'),
+  (4, 'anon', 'public.request_assignment_generation(uuid, text, text)', false,
+    'anonymous callers cannot request generations'),
+  (5, 'ainigma_maintenance', 'public.request_assignment_generation(uuid, text, text)', false,
+    'maintenance cannot impersonate learners through the generation RPC'),
+  (6, 'ainigma_artifact_builder', 'public.set_my_assignment_bookmark(text, text, text, text, boolean)', false,
+    'artifact builders cannot call the learner bookmark RPC')
+) as expected(ordinal, role_name, routine, allowed, description)
+order by expected.ordinal;
 
 grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance, ainigma_publisher;
 grant ainigma_maintenance to postgres;
 
 set local role ainigma_publisher;
-select set_config(
-  'ainigma_generation_test.static_definition_id',
-  private.register_assignment_definition('test-course-a', 'static-one')::text,
-  true
-);
-select set_config(
-  'ainigma_generation_test.static_version_id',
-  private.register_assignment_version(
-    current_setting('ainigma_generation_test.static_definition_id')::uuid,
-    '1.0.0',
-    'static',
-    10,
-    1,
-    '{}'::private.assignment_capability[],
-    '{}'::jsonb,
-    null
-  )::text,
-  true
-);
-select set_config(
-  'ainigma_generation_test.static_bookmark_subpart_id',
-  private.register_assignment_version_subpart(
-    current_setting('ainigma_generation_test.static_version_id')::uuid,
-    'bookmark',
-    'bookmark',
-    0,
-    true,
-    null,
-    null,
-    null
-  )::text,
-  true
+select
+  set_config('ainigma_generation_test.static_definition_id', fixture.definition_id::text, true),
+  set_config('ainigma_generation_test.static_version_id', fixture.version_id::text, true)
+from pg_temp.test_register_assignment_fixture('static-one') as fixture;
+select pg_temp.test_register_subpart_fixture(
+  'static-one', 'bookmark', current_setting('ainigma_generation_test.static_version_id')::uuid
 );
 select set_config(
   'ainigma_generation_test.static_answer_subpart_id',
-  private.register_assignment_version_subpart(
-    current_setting('ainigma_generation_test.static_version_id')::uuid,
-    'answer',
-    'learner_answer',
-    10,
-    true,
-    'exact-v1',
-    'shared',
-    128
+  pg_temp.test_register_subpart_fixture(
+    'static-one', 'answer',
+    current_setting('ainigma_generation_test.static_version_id')::uuid
   )::text,
   true
 );
 
-select set_config(
-  'ainigma_generation_test.artifact_definition_id',
-  private.register_assignment_definition('test-course-a', 'artifact-one')::text,
-  true
-);
-select set_config(
-  'ainigma_generation_test.artifact_version_id',
-  private.register_assignment_version(
-    current_setting('ainigma_generation_test.artifact_definition_id')::uuid,
-    '1.0.0',
-    'artifact',
-    5,
-    1,
-    array['artifact:build']::private.assignment_capability[],
-    '{}'::jsonb,
-    null
-  )::text,
-  true
-);
-select private.register_assignment_version_subpart(
-  current_setting('ainigma_generation_test.artifact_version_id')::uuid,
-  'answer',
-  'learner_answer',
-  5,
-  true,
-  'trim-v1',
-  'generated',
-  128
+select set_config('ainigma_generation_test.artifact_version_id', fixture.version_id::text, true)
+from pg_temp.test_register_assignment_fixture('artifact-one') as fixture;
+select pg_temp.test_register_subpart_fixture(
+  'artifact-one', 'answer',
+  current_setting('ainigma_generation_test.artifact_version_id')::uuid
 );
 
-select set_config(
-  'ainigma_generation_test.instance_definition_id',
-  private.register_assignment_definition('test-course-a', 'instance-one')::text,
-  true
-);
-select set_config(
-  'ainigma_generation_test.instance_version_id',
-  private.register_assignment_version(
-    current_setting('ainigma_generation_test.instance_definition_id')::uuid,
-    '1.0.0',
-    'instance',
-    5,
-    1,
-    array['instance:provision']::private.assignment_capability[],
-    '{}'::jsonb,
-    null
-  )::text,
-  true
-);
-select private.register_assignment_version_subpart(
-  current_setting('ainigma_generation_test.instance_version_id')::uuid,
-  'answer',
-  'learner_answer',
-  5,
-  true,
-  'exact-v1',
-  'generated',
-  128
+select set_config('ainigma_generation_test.instance_version_id', fixture.version_id::text, true)
+from pg_temp.test_register_assignment_fixture('instance-one') as fixture;
+select pg_temp.test_register_subpart_fixture(
+  'instance-one', 'answer',
+  current_setting('ainigma_generation_test.instance_version_id')::uuid
 );
 
-select set_config(
-  'ainigma_generation_test.expired_definition_id',
-  private.register_assignment_definition('test-course-a', 'expired-one')::text,
-  true
-);
-select set_config(
-  'ainigma_generation_test.expired_version_id',
-  private.register_assignment_version(
-    current_setting('ainigma_generation_test.expired_definition_id')::uuid,
-    '1.0.0',
-    'static',
-    1,
-    1,
-    '{}'::private.assignment_capability[],
-    '{}'::jsonb,
-    null
-  )::text,
-  true
-);
-select private.register_assignment_version_subpart(
-  current_setting('ainigma_generation_test.expired_version_id')::uuid,
-  'answer',
-  'learner_answer',
-  1,
-  true,
-  'exact-v1',
-  'shared',
-  128
+select set_config('ainigma_generation_test.expired_version_id', fixture.version_id::text, true)
+from pg_temp.test_register_assignment_fixture('expired-one') as fixture;
+select pg_temp.test_register_subpart_fixture(
+  'expired-one', 'answer',
+  current_setting('ainigma_generation_test.expired_version_id')::uuid
 );
 
 select extensions.is(
   private.publish_course_release_assignments(
-    pg_temp.test_course_release_id('test-course-a-local'),
-    jsonb_build_array(
-      jsonb_build_object('assignment_key', 'static-one', 'assignment_version', '1.0.0'),
-      jsonb_build_object('assignment_key', 'artifact-one', 'assignment_version', '1.0.0'),
-      jsonb_build_object('assignment_key', 'instance-one', 'assignment_version', '1.0.0'),
-      jsonb_build_object('assignment_key', 'expired-one', 'assignment_version', '1.0.0')
-    )
+    pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
+    (pg_temp.test_fixture_manifests(array['static-one', 'artifact-one', 'instance-one', 'expired-one'])).release
   ),
   4,
   'publisher maps every generation backend fixture into the release'
@@ -289,28 +156,7 @@ set local role ainigma_publisher;
 select extensions.is(
   private.publish_course_offering_assignments(
     'test-course-a-test-course-a-local',
-    jsonb_build_array(
-      jsonb_build_object(
-        'assignment_key', 'static-one',
-        'group_key', 'week-1',
-        'submission_deadline', '2099-01-01T00:00:00Z'
-      ),
-      jsonb_build_object(
-        'assignment_key', 'artifact-one',
-        'group_key', 'week-1',
-        'submission_deadline', '2099-01-01T00:00:00Z'
-      ),
-      jsonb_build_object(
-        'assignment_key', 'instance-one',
-        'group_key', 'week-1',
-        'submission_deadline', '2099-01-01T00:00:00Z'
-      ),
-      jsonb_build_object(
-        'assignment_key', 'expired-one',
-        'group_key', 'week-2',
-        'submission_deadline', '2000-01-01T00:00:00Z'
-      )
-    )
+    (pg_temp.test_fixture_manifests(array['static-one', 'artifact-one', 'instance-one', 'expired-one'])).offering
   ),
   4,
   'publisher creates four offering-specific assignments'
@@ -319,42 +165,42 @@ select extensions.is(
 select pg_temp.test_reset_authentication();
 select set_config(
   'ainigma_generation_test.static_assignment_id',
-  (select assignment.id::text from private.assignments as assignment where assignment.assignment_key = 'static-one'),
+  pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'static-one')::text,
   true
 );
 select set_config(
   'ainigma_generation_test.artifact_assignment_id',
-  (select assignment.id::text from private.assignments as assignment where assignment.assignment_key = 'artifact-one'),
+  pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'artifact-one')::text,
   true
 );
 select set_config(
   'ainigma_generation_test.instance_assignment_id',
-  (select assignment.id::text from private.assignments as assignment where assignment.assignment_key = 'instance-one'),
+  pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'instance-one')::text,
   true
 );
 select set_config(
   'ainigma_generation_test.expired_assignment_id',
-  (select assignment.id::text from private.assignments as assignment where assignment.assignment_key = 'expired-one'),
+  pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'expired-one')::text,
   true
 );
 select set_config(
   'ainigma_generation_test.member_a_profile_id',
-  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('memberCourseA')),
+  pg_temp.test_profile_id('memberCourseA')::text,
   true
 );
 select set_config(
   'ainigma_generation_test.member_b_profile_id',
-  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('memberCourseB')),
+  pg_temp.test_profile_id('memberCourseB')::text,
   true
 );
 select set_config(
   'ainigma_generation_test.owner_profile_id',
-  (select link.profile_id::text from private.auth_user_links as link where link.auth_user_id = pg_temp.test_auth_user_id('owner')),
+  pg_temp.test_profile_id('owner')::text,
   true
 );
 select set_config(
   'ainigma_generation_test.course_id',
-  (select course.id::text from public.courses as course where course.offering_key = 'test-course-a-local'),
+  pg_temp.test_course_id('test-course-a', 'test-course-a-local')::text,
   true
 );
 
@@ -633,7 +479,7 @@ select extensions.throws_ok(
     current_setting('ainigma_generation_test.static_assignment_id')::uuid,
     current_setting('ainigma_generation_test.course_id')::uuid,
     'test-course-a',
-    pg_temp.test_course_release_id('test-course-a-local'),
+    pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
     current_setting('ainigma_generation_test.static_definition_id')::uuid,
     current_setting('ainigma_generation_test.static_version_id')::uuid,
     'static-one',

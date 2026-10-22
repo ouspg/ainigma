@@ -1,6 +1,6 @@
 begin;
-\ir fixtures/seed_identities.inc
-\ir fixtures/reset_rate_window.inc
+\ir fixtures/seed_identities.sql
+\ir fixtures/reset_rate_window.sql
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to ainigma_publisher, ainigma_maintenance;
 grant ainigma_maintenance to postgres;
@@ -23,7 +23,7 @@ select private.register_assignment_version_subpart(
   current_setting('release_test.v1')::uuid, 'bookmark', 'bookmark', 0, false);
 select private.register_shared_assignment_verifier(
   current_setting('release_test.v1')::uuid, 'answer', 'answer-v1', current_setting('release_test.pepper')::uuid);
-select private.publish_course_release_assignments(pg_temp.test_course_release_id('test-course-a-local'),
+select private.publish_course_release_assignments(pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
   '[{"assignment_key":"release-continuity","assignment_version":"1.0.0"}]');
 select private.publish_course_offering_assignments('test-course-a-test-course-a-local',
   '[{"assignment_key":"release-continuity","group_key":"release-week","submission_deadline":"2099-01-01T00:00:00Z"}]');
@@ -34,8 +34,7 @@ select extensions.lives_ok($$select private.register_assignment_version_subpart(
   current_setting('release_test.v1')::uuid, 'answer', 'learner_answer', 5, true,
   'trim-v1', 'shared', 128)$$, 'identical published registration is idempotent');
 select pg_temp.test_reset_authentication();
-select set_config('release_test.assignment', (select id::text from private.assignments
-  where assignment_key = 'release-continuity'), true);
+select set_config('release_test.assignment', pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'release-continuity')::text, true);
 select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
 select set_config('release_test.g1', (select generation_id::text from public.request_assignment_generation(
   current_setting('release_test.assignment')::uuid, '1.0.0', 'release-generation-one')), true);

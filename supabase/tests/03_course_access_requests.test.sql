@@ -1,5 +1,5 @@
 begin;
-\ir fixtures/seed_identities.inc
+\ir fixtures/seed_identities.sql
 
 create extension if not exists pgtap with schema extensions;
 
@@ -111,7 +111,7 @@ select set_config(
 );
 select set_config(
   'ainigma_access_test.owner_profile_id',
-  (select profile_id::text from private.auth_user_links where auth_user_id = pg_temp.test_auth_user_id('owner')),
+  pg_temp.test_profile_id('owner')::text,
   true
 );
 select set_config(

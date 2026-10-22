@@ -1,15 +1,11 @@
 begin;
-\ir fixtures/seed_identities.inc
+\ir fixtures/seed_identities.sql
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to authenticated, ainigma_maintenance, ainigma_publisher;
 grant ainigma_maintenance, ainigma_publisher to postgres;
 select extensions.no_plan();
 
-select set_config('ingress.profile_id', (
-  select link.profile_id::text
-  from private.auth_user_links as link
-  where link.auth_user_id = pg_temp.test_auth_user_id('memberCourseA')
-), true);
+select set_config('ingress.profile_id', pg_temp.test_profile_id('memberCourseA')::text, true);
 
 select extensions.is(
   private.ensure_learner_challenge_credential(current_setting('ingress.profile_id')::uuid),
@@ -109,7 +105,7 @@ select private.register_assignment_version_subpart(
   128
 );
 select private.publish_course_release_assignments(
-  pg_temp.test_course_release_id('test-course-a-local'),
+  pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
   '[{"assignment_key":"ingress-contract","assignment_version":"1.0.0"}]'
 );
 select private.publish_course_offering_assignments(
@@ -117,11 +113,7 @@ select private.publish_course_offering_assignments(
   '[{"assignment_key":"ingress-contract","group_key":"ingress","submission_deadline":"2099-01-01T00:00:00Z"}]'
 );
 select pg_temp.test_reset_authentication();
-select set_config('ingress.assignment_id', (
-  select assignment.id::text
-  from private.assignments as assignment
-  where assignment.assignment_key = 'ingress-contract'
-), true);
+select set_config('ingress.assignment_id', pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'ingress-contract')::text, true);
 set local role ainigma_publisher;
 select extensions.is(
   private.publish_assignment_ingress_policy(
@@ -148,9 +140,7 @@ select pg_temp.test_reset_authentication();
 
 create role ainigma_instance_ingress_pgtap login;
 grant ainigma_instance_worker to ainigma_instance_ingress_pgtap;
-select set_config('ingress.course_id', (
-  select id::text from public.courses where offering_key = 'test-course-a-local'
-), true);
+select set_config('ingress.course_id', pg_temp.test_course_id('test-course-a', 'test-course-a-local')::text, true);
 set local role ainigma_maintenance;
 select extensions.is(
   private.register_worker_host(

@@ -74,11 +74,28 @@ in
     ];
     script = ''
       require_cinder_disk() {
-        serial=$(udevadm info --query=property --name="$1" | sed -n 's/^ID_SERIAL=//p')
-        if ! printf '%s\n' "$serial" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]$'; then
-          echo "$1 does not have the expected Cinder virtio serial" >&2
-          exit 1
+        device="$1"
+        max_attempts=60
+        attempts="$max_attempts"
+        serial=""
+
+        while [ "$attempts" -gt 0 ]; do
+          serial=$(udevadm info --query=property --name="$device" 2>/dev/null | sed -n 's/^ID_SERIAL=//p' || true)
+          if printf '%s\n' "$serial" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]$'; then
+            return 0
+          fi
+
+          attempts=$((attempts - 1))
+          if [ "$attempts" -gt 0 ]; then
+            sleep 1
+          fi
+        done
+
+        if [ -z "$serial" ]; then
+          serial="<missing>"
         fi
+        echo "$device does not have the expected Cinder virtio serial after $max_attempts attempts; observed ID_SERIAL=$serial" >&2
+        exit 1
       }
 
       if [ -b /dev/disk/by-label/ainigma-data ]; then

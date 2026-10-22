@@ -35,7 +35,7 @@ Pulumi accepts the value on stdin and stores it encrypted with `--secret`. [Pulu
 Configure the production logins, including the artifact builder. These
 `passwordVersion` values are for initial creation; don’t reset an existing
 version to `1` later. The checked-in stack configuration also registers the
-artifact-builder host and its exact `1.0.1` instance and artifact support, plus
+artifact-builder host and its exact `1.0.1` instance / `1.0.2` artifact support, plus
 the existing instance and ingress logins as worker hosts. Production
 infrastructure enables the front and worker challenge security-group rules.
 

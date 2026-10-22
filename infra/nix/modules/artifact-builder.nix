@@ -25,9 +25,12 @@ let
     pkgs.findutils
     pkgs.gnugrep
     pkgs.gnused
-    pkgs.clang
     pkgs.nix
     pkgs.systemd
+    (pkgs.python3.withPackages (pythonPackages: [
+      pythonPackages.olefile
+      pythonPackages.oletools
+    ]))
   ];
 in
 {
@@ -41,7 +44,7 @@ in
     source = lib.mkOption {
       type = lib.types.nullOr lib.types.package;
       default = artifactBuilderSource;
-      description = "Immutable assignment contract and build files.";
+      description = "Immutable assignment build source with the published relative paths.";
     };
     sopsFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;

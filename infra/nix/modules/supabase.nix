@@ -136,10 +136,13 @@ in {
       "d ${stateDirectory} 0700 root root -"
       "d ${stateDirectory}/volumes 0750 root root -"
       "d ${stateDirectory}/volumes/db 0750 root root -"
-      "d ${stateDirectory}/volumes/db/data 0750 root root -"
-      "d ${stateDirectory}/volumes/deno-cache 0750 root root -"
-      "d ${stateDirectory}/volumes/storage 0750 root root -"
-      "d ${stateDirectory}/volumes/snippets 0750 root root -"
+      # Container entrypoints own bind-mount permissions after initialization.
+      # Apply defaults only on creation: tmpfiles also runs during activation
+      # and must not reset a running database's directory to root:root.
+      "d ${stateDirectory}/volumes/db/data :0750 :root :root -"
+      "d ${stateDirectory}/volumes/deno-cache :0750 :root :root -"
+      "d ${stateDirectory}/volumes/storage :0750 :root :root -"
+      "d ${stateDirectory}/volumes/snippets :0750 :root :root -"
     ];
 
     systemd.services.supabase = lib.mkIf cfg.enable {

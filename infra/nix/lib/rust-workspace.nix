@@ -58,7 +58,7 @@
       sources = craneLib.fileset.commonCargoSources crateRoot;
     in
       if crate == "ainigma-artifact-builder" then
-        lib.fileset.difference sources (crateRoot + "/assignments")
+        lib.fileset.difference sources (lib.fileset.maybeMissing (crateRoot + "/assignments"))
       else
         sources;
   workerSource = crate: lib.fileset.toSource {

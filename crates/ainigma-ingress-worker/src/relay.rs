@@ -435,6 +435,40 @@ mod tests {
         assert_eq!(relay.await.unwrap().reason, RelayCloseReason::LeaseExpired);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn renewed_lab_lease_preserves_the_session_hard_deadline() {
+        let (mut learner, mut ingress_client) = duplex(64);
+        let (mut ingress_backend, mut service) = duplex(64);
+        let mut initial = authorization(64, 64);
+        initial.lease_deadline = Instant::now() + Duration::from_secs(3);
+        initial.hard_deadline = Instant::now() + Duration::from_secs(6);
+        let (updates, receiver) = watch::channel(initial);
+        let relay = tokio::spawn(async move {
+            relay_buffered(&mut ingress_client, &mut ingress_backend, &[], receiver)
+                .await
+                .unwrap()
+        });
+        learner.write_all(b"a").await.unwrap();
+        let mut byte = [0];
+        service.read_exact(&mut byte).await.unwrap();
+
+        tokio::time::advance(Duration::from_secs(2)).await;
+        let mut renewed = initial;
+        renewed.lease_deadline = Instant::now() + Duration::from_secs(10);
+        updates.send(renewed).unwrap();
+        learner.write_all(b"b").await.unwrap();
+        service.read_exact(&mut byte).await.unwrap();
+        tokio::time::advance(Duration::from_secs(2)).await;
+        learner.write_all(b"c").await.unwrap();
+        service.read_exact(&mut byte).await.unwrap();
+        assert_eq!(byte, *b"c", "traffic continues past the previous lab lease");
+
+        tokio::time::advance(Duration::from_secs(3)).await;
+        let report = relay.await.unwrap();
+        assert_eq!(report.reason, RelayCloseReason::HardDeadline);
+        assert_eq!(report.input_bytes, 3);
+    }
+
     #[tokio::test]
     async fn initially_revoked_stream_forwards_nothing() {
         let (mut learner, mut ingress_client) = duplex(64);

@@ -764,7 +764,7 @@ async fn handle_challenge_stream(
     let session_id = read_session_prelude(stream).await.map_err(|error| {
         DatabaseWorkerError::LocalState(format!("invalid worker session prelude: {error}"))
     })?;
-    let session = match database.claim_challenge_session(session_id).await {
+    let mut session = match database.claim_challenge_session(session_id).await {
         Ok(session) => session,
         Err(error) => {
             let _ = write_worker_error(stream).await;
@@ -819,6 +819,18 @@ async fn handle_challenge_stream(
         let _ = write_worker_error(stream).await;
         return Ok(());
     }
+    // Renew after opening the real backend: this may extend a lab near expiry
+    // and gives the relay its current lease before any learner payload flows.
+    session.authorization = match database.renew_challenge_session(session_id, 0, 0).await {
+        Ok(Some(authorization)) if authorization.authorized => authorization,
+        result => {
+            tracing::debug!(?result, "initial worker relay authorization unavailable");
+            close_failed_worker_session(database, session_id, "backend authorization unavailable")
+                .await;
+            let _ = write_worker_error(stream).await;
+            return Ok(());
+        }
+    };
     write_worker_ready(stream).await.map_err(|error| {
         DatabaseWorkerError::LocalState(format!("cannot confirm worker readiness: {error}"))
     })?;

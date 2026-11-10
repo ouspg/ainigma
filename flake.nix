@@ -100,7 +100,7 @@
               inherit cacheKey;
             };
           });
-      stablePackages = nixpkgs.lib.genAttrs linuxSystems (
+      stablePackages = nixpkgs.lib.genAttrs developmentSystems (
         targetSystem: import nixpkgs { system = targetSystem; }
       );
       unstablePackages = nixpkgs.lib.genAttrs developmentSystems (
@@ -176,11 +176,10 @@
       artifactBuilderSources = nixpkgs.lib.genAttrs linuxSystems (
         workerSystem:
         stablePackages.${workerSystem}.runCommand "ainigma-assignment-source" {
-          src = ./crates/ainigma-artifact-builder;
+          src = ./crates/ainigma-artifact-builder/assignments;
         } ''
-          mkdir -p $out/crates/ainigma-artifact-builder
-          cp -r $src/assignments $out/crates/ainigma-artifact-builder/
-          cp -r $src/contract $out/crates/ainigma-artifact-builder/
+          mkdir -p "$out/crates/ainigma-artifact-builder"
+          ln -s "$src" "$out/crates/ainigma-artifact-builder/assignments"
         ''
       );
       supabaseStateDirectory = "/var/lib/ainigma/supabase";
@@ -240,19 +239,31 @@
       );
       rustDevShells = nixpkgs.lib.genAttrs developmentSystems (workerSystem: {
         default = rustWorkspaces.${workerSystem}.devShell.overrideAttrs (old: {
-          nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ unstablePackages.${workerSystem}.fish ];
+          nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
+            unstablePackages.${workerSystem}.fish
+            (stablePackages.${workerSystem}.python3.withPackages (pythonPackages: [
+              pythonPackages.olefile
+              pythonPackages.oletools
+            ]))
+          ];
           shellHook = (old.shellHook or "") + ''
-            export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
-            export SUPABASE_URL=http://127.0.0.1:54321
-            SUPABASE_STATUS_JSON="$(./node_modules/.bin/supabase status -o json)" || {
-              echo "Unable to read local Supabase status; is Supabase running?" >&2
-              exit 1
-            }
-            SUPABASE_PUBLISHABLE_KEY="$(printf '%s\n' "$SUPABASE_STATUS_JSON" | jq -er '.PUBLISHABLE_KEY')" || {
-              echo "Local Supabase status did not contain PUBLISHABLE_KEY." >&2
-              exit 1
-            }
-            export SUPABASE_PUBLISHABLE_KEY
+            if [[ -z "$DATABASE_URL" ]]; then
+              export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
+            fi
+            if [[ -z "$SUPABASE_URL" ]]; then
+              export SUPABASE_URL=http://127.0.0.1:54321
+            fi
+            if [[ -z "$SUPABASE_PUBLISHABLE_KEY" ]]; then
+              SUPABASE_STATUS_JSON="$(./node_modules/.bin/supabase status -o json)" || {
+                echo "Unable to read local Supabase status; is Supabase running?" >&2
+                exit 1
+              }
+              SUPABASE_PUBLISHABLE_KEY="$(printf '%s\n' "$SUPABASE_STATUS_JSON" | jq -er '.PUBLISHABLE_KEY')" || {
+                echo "Local Supabase status did not contain PUBLISHABLE_KEY." >&2
+                exit 1
+              }
+              export SUPABASE_PUBLISHABLE_KEY
+            fi
             if [[ $- == *i* ]]; then
               exec fish
             fi

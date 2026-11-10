@@ -395,6 +395,14 @@ export type Database = {
           ticket: string
         }[]
       }
+      get_my_course_membership: {
+        Args: { p_course_route_key: string }
+        Returns: {
+          course_definition_key: string
+          course_definition_release_id: string
+          offering_key: string
+        }[]
+      }
       get_my_course_progress: {
         Args: { p_course_route_key: string }
         Returns: {

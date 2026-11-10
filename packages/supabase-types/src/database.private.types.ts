@@ -1757,6 +1757,7 @@ export type Database = {
       }
       assignment_version_subparts: {
         Row: {
+          allow_generated_answer_reuse: boolean
           assignment_definition_id: string
           assignment_key: string
           assignment_version_id: string
@@ -1776,6 +1777,7 @@ export type Database = {
           weight: number
         }
         Insert: {
+          allow_generated_answer_reuse?: boolean
           assignment_definition_id: string
           assignment_key: string
           assignment_version_id: string
@@ -1795,6 +1797,7 @@ export type Database = {
           weight?: number
         }
         Update: {
+          allow_generated_answer_reuse?: boolean
           assignment_definition_id?: string
           assignment_key?: string
           assignment_version_id?: string
@@ -3698,7 +3701,11 @@ export type Database = {
         Returns: undefined
       }
       consume_assignment_request_limit: {
-        Args: { p_assignment_id?: string; p_profile_id: string }
+        Args: {
+          p_assignment_id?: string
+          p_consume?: boolean
+          p_profile_id: string
+        }
         Returns: undefined
       }
       current_challenge_relay_side: { Args: never; Returns: string }
@@ -4056,6 +4063,7 @@ export type Database = {
       }
       register_assignment_version_subpart: {
         Args: {
+          p_allow_generated_answer_reuse?: boolean
           p_assignment_version_id: string
           p_grading_mode?: Database["private"]["Enums"]["assignment_grading_mode"]
           p_is_required?: boolean
@@ -4445,6 +4453,7 @@ export type Database = {
         max_answer_bytes: unknown
         shared_answer: string | null
         pepper_id: string | null
+        allow_generated_answer_reuse: boolean | null
       }
       exact_fraction_input: {
         numerator: unknown

@@ -153,7 +153,7 @@ async fn handle_connection(
         }
     };
     drop(admission_permit);
-    let admitted = match admission {
+    let mut admitted = match admission {
         Admission::Admitted(session) => session,
         Admission::Denied(denied) => {
             let status = match denied.result_code.as_str() {
@@ -229,6 +229,22 @@ async fn handle_connection(
         return Ok(());
     }
     drop(backend_permit);
+    // Admission reserved the route; the worker has now claimed it. Fetch the
+    // actual lease, capped by the lab expiry, before forwarding early payloads.
+    admitted.authorization = match database
+        .renew(admitted.session_id, 0, 0)
+        .await
+        .map(|renewal| renewal.authorization)
+    {
+        Ok(Some(authorization)) if authorization.authorized => authorization,
+        result => {
+            tracing::debug!(?result, "initial ingress relay authorization unavailable");
+            close_failed_open(database, admitted.session_id, "backend authorization unavailable")
+                .await;
+            write_error(stream, protocol, ErrorStatus::Unavailable).await;
+            return Ok(());
+        }
+    };
     stream
         .write_all(protocol.success_response())
         .await

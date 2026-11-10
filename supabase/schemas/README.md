@@ -216,6 +216,16 @@ Assignment delivery has no cron or reconciliation sweep: every state transition
 emits, releases, renews, or archives its exact PGMQ message, and visibility timeout
 handles redelivery.
 
+An active challenge connection's sandbox-worker authorization renewal adds 15
+minutes to the lab expiry when less than five minutes remain. Extensions are
+bounded by the original authorization time plus `max_absolute_lifetime_seconds`
+and the learner's effective submission deadline. Expired labs and labs already
+in cleanup cannot be extended. The existing delayed cleanup delivery rechecks
+the expiry before claiming cleanup, so no additional scheduler is needed.
+Connection duration and submission deadlines only tighten; renewable relay
+leases separately enforce the current lab expiry. Both relays obtain a fresh
+lease after the backend opens, before forwarding learner payloads.
+
 Lifecycle mutations take the course gate first; delivery discovery skips busy courses.
 Run `vp run supabase:test:db` and
 `vp exec node supabase/tests/assignment_concurrency.mjs` for the SQL and concurrent-session

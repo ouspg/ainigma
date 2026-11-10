@@ -1227,8 +1227,10 @@ declare
   v_input_bytes bigint;
   v_output_bytes bigint;
   v_session private.challenge_ingress_sessions%rowtype;
+  v_instance private.assignment_instances%rowtype;
   v_policy private.assignment_ingress_policies%rowtype;
   v_now timestamptz;
+  v_extended_expiry timestamptz;
   v_rank bigint;
 begin
   if p_process_generation is null or p_reports is null
@@ -1281,6 +1283,13 @@ begin
       continue;
     end if;
     perform 1 from public.courses as course where course.id = v_session.course_id for update;
+    -- Cleanup takes the same course/instance locks. Once it changes the state,
+    -- no renewal may extend or revive that incarnation.
+    select instance.* into v_instance
+    from private.assignment_instances as instance
+    where instance.instance_id = v_session.instance_id
+      and instance.instance_incarnation = v_session.instance_incarnation
+    for update;
     v_now := clock_timestamp();
     select session.* into strict v_session
     from private.challenge_ingress_sessions as session
@@ -1322,13 +1331,9 @@ begin
           and credential.generation = v_session.credential_generation
           and credential.revoked_at is null
       )
-      or not exists (
-        select 1 from private.assignment_instances as instance
-        where instance.instance_id = v_session.instance_id
-          and instance.instance_incarnation = v_session.instance_incarnation
-          and instance.state = 'ready'
-          and instance.expires_at > v_now
-      )
+      or v_instance.instance_id is null
+      or v_instance.state <> 'ready'
+      or v_instance.expires_at <= v_now
     then
       update private.challenge_ingress_sessions as session
       set state = case when session.state = 'closed' then session.state else 'closing' end,
@@ -1388,11 +1393,34 @@ begin
       continue;
     end if;
 
+    -- Only the authenticated sandbox relay extends a live lab. Recheck the
+    -- threshold under the instance lock so retries and concurrent connections
+    -- cannot stack extensions. The original authorization time anchors the cap.
+    if v_side = 'worker' and v_instance.expires_at < v_now + interval '5 minutes' then
+      select least(
+        v_instance.expires_at + interval '15 minutes',
+        v_instance.authorized_at + pg_catalog.make_interval(secs => capacity.max_absolute_lifetime_seconds),
+        private.effective_assignment_deadline(
+          v_instance.assignment_id, v_instance.course_id, v_instance.profile_id
+        )
+      ) into v_extended_expiry
+      from private.assignment_instance_capacity as capacity
+      where capacity.capacity_key;
+      if v_extended_expiry > v_instance.expires_at then
+        update private.assignment_instances as instance
+        set expires_at = v_extended_expiry
+        where instance.instance_id = v_instance.instance_id
+        returning instance.* into v_instance;
+      end if;
+    end if;
+
     if v_side = 'ingress' then
       update private.challenge_ingress_sessions as session
       set ingress_input_bytes = v_input_bytes,
           ingress_output_bytes = v_output_bytes,
-          ingress_lease_expires_at = least(v_now + interval '30 seconds', v_session.hard_deadline_at),
+          ingress_lease_expires_at = least(
+            v_now + interval '30 seconds', v_session.hard_deadline_at, v_instance.expires_at
+          ),
           hard_deadline_at = v_session.hard_deadline_at,
           idle_timeout_seconds = v_session.idle_timeout_seconds,
           max_input_bytes = v_session.max_input_bytes,
@@ -1403,7 +1431,9 @@ begin
       update private.challenge_ingress_sessions as session
       set worker_input_bytes = v_input_bytes,
           worker_output_bytes = v_output_bytes,
-          worker_lease_expires_at = least(v_now + interval '30 seconds', v_session.hard_deadline_at),
+          worker_lease_expires_at = least(
+            v_now + interval '30 seconds', v_session.hard_deadline_at, v_instance.expires_at
+          ),
           hard_deadline_at = v_session.hard_deadline_at,
           idle_timeout_seconds = v_session.idle_timeout_seconds,
           max_input_bytes = v_session.max_input_bytes,
@@ -1874,9 +1904,10 @@ begin
   where accounting.profile_id = v_account.profile_id
     and accounting.assignment_id = v_account.assignment_id;
 
+  -- The session/assignment deadline only tightens. The renewable leases enforce
+  -- the lab's adjustable expiry separately, so an extension keeps live sessions.
   v_deadline := least(
     v_now + pg_catalog.make_interval(secs => v_policy.session_duration_seconds),
-    v_instance.expires_at,
     private.effective_assignment_deadline(v_assignment.id, v_assignment.course_id, v_credential.profile_id)
   );
   insert into private.challenge_ingress_sessions (
@@ -1893,7 +1924,7 @@ begin
     v_endpoint.endpoint_id, v_endpoint.endpoint_generation, v_policy.revision,
     v_now, v_deadline, v_policy.idle_timeout_seconds,
     v_policy.max_input_bytes, v_policy.max_output_bytes,
-    least(v_now + interval '30 seconds', v_deadline)
+    least(v_now + interval '30 seconds', v_deadline, v_instance.expires_at)
   );
 
   return query select true, 'admitted'::text, null::timestamptz,
@@ -1929,6 +1960,7 @@ declare
   v_now timestamptz;
   v_worker private.worker_hosts%rowtype;
   v_session private.challenge_ingress_sessions%rowtype;
+  v_instance private.assignment_instances%rowtype;
 begin
   if p_session_id is null or p_process_generation is null then
     raise sqlstate 'PT400' using message = 'invalid_worker_session_claim';
@@ -1950,6 +1982,12 @@ begin
   end if;
   perform 1 from public.courses as course
   where course.id = v_session.course_id for update;
+  select instance.* into v_instance
+  from private.assignment_instances as instance
+  where instance.instance_id = v_session.instance_id
+    and instance.instance_incarnation = v_session.instance_incarnation
+    and instance.worker_host_id = v_worker.worker_host_id
+  for update;
   v_now := clock_timestamp();
   select session.* into strict v_session
   from private.challenge_ingress_sessions as session
@@ -1976,14 +2014,9 @@ begin
         and credential.generation = v_session.credential_generation
         and credential.revoked_at is null
     )
-    or not exists (
-      select 1 from private.assignment_instances as instance
-      where instance.instance_id = v_session.instance_id
-        and instance.instance_incarnation = v_session.instance_incarnation
-        and instance.worker_host_id = v_worker.worker_host_id
-        and instance.state = 'ready'
-        and instance.expires_at > v_now
-    )
+    or v_instance.instance_id is null
+    or v_instance.state <> 'ready'
+    or v_instance.expires_at <= v_now
   then
     update private.challenge_ingress_sessions as session
     set state = 'closing', outcome = 'claim_denied',
@@ -1998,7 +2031,9 @@ begin
   update private.challenge_ingress_sessions as session
   set state = 'active', activated_at = v_now,
       worker_process_generation = p_process_generation,
-      worker_lease_expires_at = least(v_now + interval '30 seconds', session.hard_deadline_at)
+      worker_lease_expires_at = least(
+        v_now + interval '30 seconds', session.hard_deadline_at, v_instance.expires_at
+      )
   where session.session_id = p_session_id
   returning session.* into v_session;
   return query select true, 'claimed'::text, v_session.instance_id,

@@ -76,7 +76,7 @@ Do these steps in this sequence.
 4. Optional: run the SQL contract tests.
 
    ```sh
-   vp exec supabase test db --local
+   vp run supabase:test:db
    ```
 
 Notes:
@@ -165,7 +165,7 @@ DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/ainigma_durability'
 - The clone starts from the fixture every time. A previous test run cannot
   change the next run. No reset of the main database is necessary.
 - The main `postgres` database keeps all local development data.
-- The SQL contract tests (`vp exec supabase test db --local`) still
+- The SQL contract tests (`vp run supabase:test:db`) still
   use the main database and stay independent.
 - The clone has no pg_cron schema. The durability tests do not use scheduled
   jobs.

@@ -291,7 +291,7 @@ estimatedMinutes: 10
 | 170 | AA  | 10101010 | ª         | ordinal indicator      |
 | 171 | AB  | 10101011 | «         |                        |
 | 172 | AC  | 10101100 | ¬         |                        |
-| 173 | AD  | 10101101 | ­         |                        |
+| 173 | AD  | 10101101 | ­          |                        |
 | 174 | AE  | 10101110 | ®         | registered trademark   |
 | 175 | AF  | 10101111 | ¯         |                        |
 | 176 | B0  | 10110000 | °         | degree                 |

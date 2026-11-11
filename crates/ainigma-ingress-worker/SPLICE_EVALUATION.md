@@ -38,17 +38,17 @@ transferred 1.25 GiB through four concurrent sessions, interactive performed
 200,000 32-byte request/response exchanges, idle held 100 sessions for one
 second in each iteration, and churn opened 5,000 sessions with concurrency 64.
 
-| Workload | Buffered Tokio | Tokio + `splice` | `splice` difference |
-| --- | ---: | ---: | ---: |
-| Bulk throughput | 4525.12 MiB/s | 4238.84 MiB/s | -6.33% |
-| Bulk process CPU | 930.46 ms | 832.16 ms | -10.57% |
-| Bulk peak RSS | 4824 KiB | 4520 KiB | -6.30% |
-| Interactive p99 | 63 us | 59 us | -6.35% |
-| Interactive process CPU | 1568.69 ms | 2001.81 ms | +27.61% |
-| Idle process CPU | 90.56 ms | 110.54 ms | +22.07% |
-| Idle peak RSS | 10020 KiB | 10708 KiB | +6.87% |
-| Churn wall time | 113.76 ms | 189.32 ms | +66.42% |
-| Churn process CPU | 415.29 ms | 733.31 ms | +76.57% |
+| Workload                | Buffered Tokio | Tokio + `splice` | `splice` difference |
+| ----------------------- | -------------: | ---------------: | ------------------: |
+| Bulk throughput         |  4525.12 MiB/s |    4238.84 MiB/s |              -6.33% |
+| Bulk process CPU        |      930.46 ms |        832.16 ms |             -10.57% |
+| Bulk peak RSS           |       4824 KiB |         4520 KiB |              -6.30% |
+| Interactive p99         |          63 us |            59 us |              -6.35% |
+| Interactive process CPU |     1568.69 ms |       2001.81 ms |             +27.61% |
+| Idle process CPU        |       90.56 ms |        110.54 ms |             +22.07% |
+| Idle peak RSS           |      10020 KiB |        10708 KiB |              +6.87% |
+| Churn wall time         |      113.76 ms |        189.32 ms |             +66.42% |
+| Churn process CPU       |      415.29 ms |        733.31 ms |             +76.57% |
 
 Every run finished with an FD delta of zero. This environment does not expose
 the target NixOS service sandbox, full Nginx/ingress/worker chain, real VMs,

@@ -132,6 +132,13 @@ means the worker verified readiness during provisioning. A delayed durable
 the cleanup immediately visible. The worker stores the public ingress
 descriptor in the database, never its private loopback forward.
 
+After opening the backend and every ten seconds while connected, the worker
+renews the session's database authorization. With less than five minutes left,
+a valid renewal adds 15 minutes to the lab expiry, capped by the original
+authorization time plus the configured absolute lifetime and by the submission
+deadline. Cleanup and expiry cannot be reversed by a renewal. The relay's
+renewable lease enforces lab expiry independently of its fixed connection limit.
+
 ### Required configuration
 
 - `AINIGMA_SANDBOX_WORKER_DATABASE_URL`: direct/session-pooled PostgreSQL URL for

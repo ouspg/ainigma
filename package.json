@@ -61,13 +61,13 @@
     "astryx": "node node_modules/@astryxdesign/cli/clients/cli/bin/astryx.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.117.0"
+    "@supabase/supabase-js": "^2.119.0"
   },
   "devDependencies": {
-    "@astryxdesign/cli": "^0.6.2",
-    "@types/node": "^26.6.2",
-    "supabase": "^2.117.0",
-    "vite-plus": "^0.3.3"
+    "@astryxdesign/cli": "^0.7.13",
+    "@types/node": "^26.6.6",
+    "supabase": "^2.122.1",
+    "vite-plus": "^1.5.1"
   },
   "devEngines": {
     "packageManager": {

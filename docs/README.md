@@ -56,6 +56,13 @@ artifacts: the current build at the host root and each release build at the
 base path used during compilation. Rebuild all active artifacts when
 `DOCS_ACTIVE_VERSIONS` changes so every static version selector agrees.
 
+Only a build whose base is `/` publishes Nimbus's origin-root agent discovery
+(`/.well-known/` and the homepage discovery links); builds under a version or
+`DOCS_ROOT_PATH` share that origin and publish none. Every build writes a
+`_headers` file with base-prefixed rules. Hosts that read `_headers` only at
+the origin root, such as Cloudflare, need those rules merged when artifacts are
+combined.
+
 Environment variables:
 
 - `DOCS_VERSION`: version represented by this checkout; defaults to `main`.

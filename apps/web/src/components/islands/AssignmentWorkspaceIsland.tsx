@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { useAnnounce, type AnnouncePoliteness } from "@astryxdesign/core/hooks";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Table, TableBody, TableCell, TableRow } from "@astryxdesign/core/Table";
@@ -202,6 +203,29 @@ function connectionOutcomeLabel(
     : copy.outcome.other;
 }
 
+/**
+ * The message to announce when a banner's message moves from `previous` to `next`.
+ * `previous` is undefined on the first render: content present on load is read
+ * with the page, so only a later appearance or change is announced.
+ */
+export function bannerAnnouncement(
+  previous: string | null | undefined,
+  next: string | null,
+): string | null {
+  return previous !== undefined && next !== previous ? next : null;
+}
+
+/** Astryx Banners carry no live-region role, so asynchronous outcomes are spoken here. */
+function useAnnounceWhenShown(message: string | null, politeness: AnnouncePoliteness): void {
+  const announce = useAnnounce({ hasReplace: true });
+  const previous = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const announcement = bannerAnnouncement(previous.current, message);
+    previous.current = message;
+    if (announcement) announce(announcement, politeness);
+  }, [announce, message, politeness]);
+}
+
 function Detail({ label, value }: { label: string; value: string }) {
   return (
     <HStack gap={3} vAlign="start">
@@ -267,6 +291,14 @@ export default function AssignmentWorkspaceIsland({
     copy,
   );
   const worksheetMatches = !worksheet || worksheetMatchesAnswers(worksheet, answers);
+  const showWorksheetMismatch = Boolean(worksheet) && isWorkspaceReady && !worksheetMatches;
+  useAnnounceWhenShown(
+    submissionFeedback
+      ? [submissionFeedback.title, submissionFeedback.description].filter(Boolean).join(". ")
+      : null,
+    "polite",
+  );
+  useAnnounceWhenShown(showWorksheetMismatch ? copy.worksheet.mismatch : null, "assertive");
   const completedSubparts = answers
     .filter((answer) => answer.completed)
     .map((answer) => answer.subpartKey);
@@ -773,9 +805,7 @@ export default function AssignmentWorkspaceIsland({
 
         {worksheet && (
           <VStack gap={3}>
-            {isWorkspaceReady && !worksheetMatches && (
-              <Banner status="warning" title={copy.worksheet.mismatch} />
-            )}
+            {showWorksheetMismatch && <Banner status="warning" title={copy.worksheet.mismatch} />}
             <AssignmentWorksheet
               worksheet={worksheet}
               locale={locale}

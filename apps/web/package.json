@@ -13,7 +13,7 @@
     "course:check": "node scripts/build-course-manifest.ts --check",
     "bundle:baseline": "node scripts/client-bundle-baseline.mjs --check",
     "bundle:baseline:update": "node scripts/client-bundle-baseline.mjs --write",
-    "check": "vp check && node scripts/build-course-manifest.ts --check && astro sync && node scripts/check-types.mjs",
+    "check": "vp check && node scripts/build-course-manifest.ts --check && astro sync && tsc --noEmit --runExternalCode",
     "test": "vp test",
     "test:auth": "AINIGMA_AUTH_INTEGRATION=1 vp test src/lib/supabase/session.integration.test.ts && node scripts/auth-request-integration.mjs",
     "bench:auth": "node scripts/auth-request-integration.mjs --benchmark",
@@ -23,26 +23,26 @@
   "dependencies": {
     "@ainigma/design-tokens": "^0.0.1",
     "@ainigma/supabase-types": "^0.0.1",
-    "@astrojs/markdown-satteri": "^0.4.2",
-    "@astrojs/mdx": "^8.0.2",
-    "@astrojs/node": "^11.1.6",
-    "@astrojs/react": "^7.0.0",
-    "@astryxdesign/core": "^0.6.2",
-    "@astryxdesign/theme-neutral": "^0.6.2",
-    "@supabase/realtime-js": "^2.117.0",
+    "@astrojs/markdown-satteri": "^0.4.8",
+    "@astrojs/mdx": "^8.1.4",
+    "@astrojs/node": "^11.1.12",
+    "@astrojs/react": "^7.1.7",
+    "@astryxdesign/core": "^0.7.13",
+    "@astryxdesign/theme-neutral": "^0.7.13",
+    "@supabase/realtime-js": "^2.119.0",
     "@supabase/ssr": "^0.12.7",
-    "astro": "^7.3.4",
-    "js-yaml": "^5.4.2",
-    "lucide-react": "^1.47.0",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
-    "satteri": "^0.10.5"
+    "astro": "^7.4.10",
+    "js-yaml": "^5.5.0",
+    "lucide-react": "^1.71.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "satteri": "^0.11.7"
   },
   "devDependencies": {
     "@astrojs/ts-content-mapper": "0.2.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "shiki": "^4.4.3",
-    "typescript": "7.1.0-dev.20260923.1"
+    "shiki": "^4.6.0",
+    "typescript": "7.1.0-beta"
   }
 }

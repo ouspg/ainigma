@@ -23,6 +23,12 @@ const nimbusConfig = defineNimbusConfig({
   github: repositoryUrl,
   editPattern: `${repositoryUrl}/edit/${encodedGitRef}/{path}`,
   socialImageAlt: "Ainigma documentation",
+  agents: {
+    // Origin-root discovery (/.well-known and homepage rel links) belongs to
+    // the build mounted at the origin root. Release builds and builds under
+    // DOCS_ROOT_PATH share that origin, so they must not publish their own.
+    discovery: docsVersions.current.base === "/",
+  },
   head: [
     {
       tag: "link",
@@ -68,6 +74,9 @@ export default defineConfig({
   },
   integrations: [
     nimbus(nimbusConfig, {
+      // Nimbus admonitions need its native Sätteri processor. This site keeps
+      // unified for remarkDocsLinks and authors no admonition directives.
+      admonitions: false,
       markdown: {
         processor: unified({
           remarkPlugins: [

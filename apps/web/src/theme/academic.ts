@@ -31,7 +31,7 @@ export const academicTheme = createTheme({
         boxShadow: "none",
       },
     },
-    navicon: {
+    "nav-icon": {
       base: {
         backgroundColor: "var(--color-accent-muted)",
         color: "var(--color-text-accent)",
@@ -45,12 +45,12 @@ export const academicTheme = createTheme({
         "--color-accent": "var(--color-text-accent)",
       },
     },
-    progressbar: {
+    "progress-bar": {
       "variant:accent": {
         "--color-accent": "var(--color-text-accent)",
       },
     },
-    statusdot: {
+    "status-dot": {
       "variant:accent": {
         backgroundColor: "var(--color-text-accent)",
       },

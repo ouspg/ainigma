@@ -13,10 +13,10 @@ ainigma-ingress-worker = { path = "../ainigma-ingress-worker" }
 base16ct = { version = "1", features = ["alloc"] }
 clap = { version = "4.6", features = ["derive"] }
 ctrlc = { version = "3.5", features = ["termination"] }
-libc = "0.2"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-sha2 = "0.11"
+libc = "0.2.191"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11.1"
 sqlx = { version = "0.9.0", default-features = false, features = [
   "json",
   "postgres",
@@ -27,8 +27,8 @@ sqlx = { version = "0.9.0", default-features = false, features = [
 # smolvm = { path = "../../vendor/smolvm" }
 smolvm = { git = "https://github.com/smol-machines/smolvm.git", tag = "v1.16.1", optional = true }
 
-thiserror = "2.0"
-tokio = { version = "1.53", features = [
+thiserror.workspace = true
+tokio = { version = "1.54.1", features = [
   "io-util",
   "macros",
   "net",
@@ -36,9 +36,9 @@ tokio = { version = "1.53", features = [
   "sync",
   "time",
 ] }
-tracing = "0.1"
+tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-uuid = { version = "1", features = ["serde", "v4"] }
+uuid = { version = "1.29.2", features = ["serde", "v4"] }
 
 [features]
 # The VM backend. Off by default: a build without it refuses the `smolvm` runtime

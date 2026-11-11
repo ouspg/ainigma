@@ -113,7 +113,7 @@ a {
   min-width: 0;
 }
 
-.learning-frame .astryx-side-nav-item.selected {
+.learning-frame .astryx-side-nav-item:is([data-selected="selected"]) {
   background: var(--color-accent-muted);
   color: var(--color-text-accent);
 }

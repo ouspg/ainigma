@@ -70,7 +70,7 @@
           # The fetcher version must match `npmDepsFetcherVersion` in
           # infra/nix/packages/web.nix, and one hash serves every system because
           # the v2 cache holds the dependencies of all platforms.
-          npmDepsHash = "sha256-r4KDxwd5Ut3y1iLWMNv5gcyyfilbHv7pd0jyzgWADGA=";
+          npmDepsHash = "sha256-S5AryNpMNA/9aoFpTRQedplhGyPVO71Uq2tNQpnVx9I=";
         };
       };
       mkLayeredImage =

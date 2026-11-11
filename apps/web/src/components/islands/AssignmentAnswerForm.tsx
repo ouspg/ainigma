@@ -124,7 +124,7 @@ export default function AssignmentAnswerForm({
 
   const input = (
     <TextInput
-      className={question ? "assignment-answer-input" : undefined}
+      {...(question ? { controlClassName: "assignment-answer-input" } : {})}
       autoComplete="off"
       hasClear={!question}
       isRequired={!question}

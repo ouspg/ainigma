@@ -13,7 +13,7 @@ base64.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.11"
+sha2 = "0.11.1"
 sqlx = { version = "0.9.0", default-features = false, features = [
   "json",
   "postgres",
@@ -22,7 +22,7 @@ sqlx = { version = "0.9.0", default-features = false, features = [
   "uuid",
 ] }
 thiserror.workspace = true
-tokio = { version = "1.53", features = [
+tokio = { version = "1.54.1", features = [
   "io-util",
   "macros",
   "net",
@@ -33,10 +33,10 @@ tokio = { version = "1.53", features = [
 ] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-uuid = { version = "1", features = ["serde", "v4"] }
+uuid = { version = "1.29.2", features = ["serde", "v4"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", optional = true, features = ["pipe", "time"] }
+rustix = { version = "1.1.6", optional = true, features = ["pipe", "time"] }
 
 [dev-dependencies]
-tokio = { version = "1.53", features = ["test-util"] }
+tokio = { version = "1.54.1", features = ["test-util"] }

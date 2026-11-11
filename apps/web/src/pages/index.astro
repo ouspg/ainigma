@@ -6,8 +6,6 @@ import { getLocale, getMessages } from "../lib/i18n";
 import { requireRouteContext } from "../lib/middleware/request-state";
 import { routes } from "../lib/routes";
 
-export const prerender = false;
-
 const routeContext = requireRouteContext(Astro.locals.routeContext, "home");
 const courses = buildCourseCatalog(routeContext.offerings);
 const locale = getLocale(Astro.currentLocale);

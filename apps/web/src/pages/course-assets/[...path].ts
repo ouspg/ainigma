@@ -12,17 +12,19 @@ import {
   findCourseAsset,
 } from "../../lib/learning/course-assets";
 import { courseAssetUrl } from "../../lib/learning/course-asset-path";
-
-export const prerender = false;
+import { logEvent, logOperationError } from "../../lib/observability/log";
 
 const developmentAssetRoot = fileURLToPath(new URL("../../../../../courses/", import.meta.url));
 
-function assetRoot(): string {
+/** Production serves only the absolute root its wrapper configures, never a cwd-relative guess. */
+function assetRoot(): string | null {
   if (import.meta.env.DEV) return developmentAssetRoot;
-  return process.env.AINIGMA_COURSE_ASSET_ROOT ?? path.resolve(process.cwd(), "../../courses");
+  const configured = process.env.AINIGMA_COURSE_ASSET_ROOT;
+  return configured && path.isAbsolute(configured) ? configured : null;
 }
 
-export const GET: APIRoute = async ({ params, request }) => {
+export const GET: APIRoute = async (context) => {
+  const { params, request } = context;
   const pathParam = params.path;
   let file: CourseFile | undefined;
   try {
@@ -36,14 +38,19 @@ export const GET: APIRoute = async ({ params, request }) => {
   try {
     relativePath = courseAssetSourcePath(file);
   } catch (error) {
-    console.error("[ainigma course assets] generated path invariant failed", error);
+    logOperationError(context, "course_assets.path_invariant.error", error);
     return courseAssetErrorResponse(500);
   }
 
-  const root = path.resolve(assetRoot());
+  const configuredRoot = assetRoot();
+  if (!configuredRoot) {
+    logEvent(context, "error", "course_assets.root_unconfigured");
+    return courseAssetErrorResponse(500);
+  }
+  const root = path.resolve(configuredRoot);
   const filePath = path.resolve(root, ...relativePath.split("/"));
   if (filePath !== root && !filePath.startsWith(`${root}${path.sep}`)) {
-    console.error("[ainigma course assets] generated path escaped asset root");
+    logEvent(context, "error", "course_assets.path_escaped_root");
     return courseAssetErrorResponse(500);
   }
 

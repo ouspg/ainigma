@@ -84,8 +84,8 @@ function summarize(samples) {
 export async function benchmarkAuthRequests({
   request,
   forceRefresh,
-  callback,
   api,
+  origin,
   publishableKey,
   cookieJar,
   fetch,
@@ -184,7 +184,7 @@ export async function benchmarkAuthRequests({
         status: 200,
         options: {
           method: "POST",
-          headers: { origin: "http://localhost:4323", "content-type": "application/json" },
+          headers: { origin, "content-type": "application/json" },
           body: "{}",
         },
       },
@@ -371,7 +371,6 @@ export async function benchmarkAuthRequests({
         "Built Astro in-process handler; real local Supabase; response fully consumed; logging muted; fetch timings end at response headers; setup/discovery and known clock failures excluded from successful-request percentiles.",
       sampleCount,
       discoveryClockFailures,
-      callback: { durationMs: round(callback.durationMs), fetches: callback.fetches },
       results,
       chainCounts,
       clockFailures: failures,

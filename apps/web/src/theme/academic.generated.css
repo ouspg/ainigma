@@ -161,7 +161,7 @@
     --_astryx-pre-tempo-duration-slow-max: 935ms;
     --_astryx-motion-tempo: 1;
     --font-family-body: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --font-family-heading: "IBM Plex Serif", Georgia, Cambria, "Times New Roman", serif;
+    --font-family-heading: var(--font-ibm-plex-serif);
     --font-family-code: "SF Mono", Menlo, Monaco, Consolas, monospace;
     --color-syntax-keyword: light-dark(#6b187c, #efa8ff);
     --color-syntax-string: light-dark(#0b5615, #a4d6a3);
@@ -676,7 +676,7 @@
     --text-display-3-weight: var(--font-weight-normal);
     --text-display-3-leading: 1.4667;
     --font-family-body: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --font-family-heading: "IBM Plex Serif", Georgia, Cambria, "Times New Roman", serif;
+    --font-family-heading: var(--font-ibm-plex-serif);
     --font-family-code: "SF Mono", Menlo, Monaco, Consolas, monospace;
   }
   }

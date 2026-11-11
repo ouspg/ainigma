@@ -1,9 +1,7 @@
 import type { APIRoute } from "astro";
 import { jsonResponse, requireEndpointRequest } from "../../../lib/http/endpoint";
 import { loadLearnerActivity } from "../../../lib/learning/repository";
-import { logOperationError } from "../../../lib/observability/request-tracing";
-
-export const prerender = false;
+import { logOperationError } from "../../../lib/observability/log";
 
 export const GET: APIRoute = async (context) => {
   const authenticated = requireEndpointRequest(context, "activityFeed");

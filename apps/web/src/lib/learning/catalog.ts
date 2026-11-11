@@ -1,6 +1,5 @@
 import type { MarkdownHeading } from "astro";
 import { courseRouteTargetPath, courseWeekContentSubpath, routes } from "../routes";
-import type { ActivityOutlineEntry } from "../markdown/satteri-activity-outline";
 import type {
   Announcement,
   CourseInfo,
@@ -402,23 +401,9 @@ function buildWorkspace(
   };
 }
 
-export interface OutlineSection extends MarkdownHeading {
-  activityIds: readonly string[];
-}
+/** A page outline entry: an h2 or h3 heading a reader navigates by. */
+export type OutlineSection = MarkdownHeading;
 
-export function buildOutlineSections(
-  headings: readonly MarkdownHeading[],
-  activityOutline: readonly ActivityOutlineEntry[] | undefined,
-): OutlineSection[] {
-  const activityIdsByHeading = new Map(
-    activityOutline?.map(({ activityIds, headingIndex }) => [headingIndex, activityIds] as const),
-  );
-
-  return headings
-    .map((heading, index) => ({ heading, index }))
-    .filter(({ heading }) => heading.depth === 2 || heading.depth === 3)
-    .map(({ heading, index }) => ({
-      ...heading,
-      activityIds: activityIdsByHeading.get(index) ?? [],
-    }));
+export function buildOutlineSections(headings: readonly MarkdownHeading[]): OutlineSection[] {
+  return headings.filter((heading) => heading.depth === 2 || heading.depth === 3);
 }

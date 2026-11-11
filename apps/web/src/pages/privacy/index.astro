@@ -5,6 +5,8 @@ import PrivacyPolicy from "../../content/legal/privacy-policy.en.mdx";
 import { getLocale, getMessages } from "../../lib/i18n";
 import { routes } from "../../lib/routes";
 
+export const prerender = true;
+
 const locale = getLocale(Astro.currentLocale);
 const metadata = getMessages(locale).metadata;
 ---

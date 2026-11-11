@@ -2,9 +2,9 @@ import { getLocale, getMessages, type Locale } from "../i18n";
 import type { CourseRouteContext } from "../middleware/request-state";
 import {
   courseRouteTargetPath,
-  parseCourseWeekContentSubpath,
   type AppPath,
   type CoursePageName,
+  type CourseWeekContentLocation,
 } from "../routes";
 import { assignmentPageDeadline, type AssignmentPageDeadline } from "./assignment-page-deadline";
 import { loadCourseContentPageData, type CourseContentPageData } from "./course-content";
@@ -125,11 +125,9 @@ export async function loadWeekReadingContent(
 export async function loadWeekContentReadingContent(
   context: CourseRouteContext,
   weekSlug: string,
-  contentPath: string,
+  location: CourseWeekContentLocation,
   currentLocale: string | undefined,
 ) {
-  const location = parseCourseWeekContentSubpath(contentPath);
-  if (!location) return null;
   if (location.kind === "reading") {
     return loadReadingContent(context, weekSlug, location.slug, currentLocale);
   }

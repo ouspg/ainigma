@@ -350,28 +350,17 @@ describe("getCoursePageData", () => {
 });
 
 describe("buildOutlineSections", () => {
-  it("keeps reader-facing headings and attaches their activity identifiers", () => {
-    const outline = buildOutlineSections(
-      [
-        { depth: 1, slug: "title", text: "Title" },
-        { depth: 2, slug: "observe", text: "Observe" },
-        { depth: 3, slug: "verify", text: "Verify" },
-        { depth: 4, slug: "aside", text: "Aside" },
-      ],
-      [
-        { headingIndex: 1, activityIds: ["packet-investigation"] },
-        { headingIndex: 2, activityIds: ["packet-flag"] },
-      ],
-    );
+  it("keeps only the reader-facing h2 and h3 headings", () => {
+    const outline = buildOutlineSections([
+      { depth: 1, slug: "title", text: "Title" },
+      { depth: 2, slug: "observe", text: "Observe" },
+      { depth: 3, slug: "verify", text: "Verify" },
+      { depth: 4, slug: "aside", text: "Aside" },
+    ]);
 
     expect(outline).toEqual([
-      {
-        depth: 2,
-        slug: "observe",
-        text: "Observe",
-        activityIds: ["packet-investigation"],
-      },
-      { depth: 3, slug: "verify", text: "Verify", activityIds: ["packet-flag"] },
+      { depth: 2, slug: "observe", text: "Observe" },
+      { depth: 3, slug: "verify", text: "Verify" },
     ]);
   });
 });

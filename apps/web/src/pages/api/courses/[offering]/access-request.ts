@@ -7,8 +7,6 @@ import {
 } from "../../../../lib/http/endpoint";
 import { routes } from "../../../../lib/routes";
 
-export const prerender = false;
-
 export const POST: APIRoute = async (context) => {
   const { redirect, request } = context;
   const authenticated = requireEndpointRequest(context, "courseAccessRequest");

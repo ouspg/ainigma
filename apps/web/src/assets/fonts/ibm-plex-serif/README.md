@@ -4,6 +4,10 @@ Self-hosted webfonts for academic-theme headings and long-form reading text.
 The application UI retains its system sans-serif stack, and the terminal theme
 retains its own typography.
 
+They are loaded through Astro's Fonts API (`fonts` in `astro.config.mjs`), which
+fingerprints them, writes the `@font-face` rules and preloads the faces the
+academic theme needs above the fold.
+
 The files are the complete WOFF2 faces from the official
 `@ibm/plex-serif@2.0.0` package:
 

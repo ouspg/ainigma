@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  loadAssignmentProgress,
-  setAssignmentBookmark,
-  submitAssignmentAnswer,
-} from "./assignment-progress";
+import { loadAssignmentProgress, submitAssignmentAnswer } from "./assignment-progress";
 import { PublicRpcError } from "../supabase/rpc";
 import { parseCourseRouteKey } from "../learning/identifiers";
 
@@ -228,12 +224,11 @@ describe("assignment progress RPC adapter", () => {
     });
 
     await expect(
-      setAssignmentBookmark(supabase as never, {
-        courseRouteKey,
-        assignmentKey: "packet-triage",
-        assignmentVersion: "1.0.0",
-        subpartKey: "unusual-exchange",
-        completed: true,
+      submitAssignmentAnswer(supabase as never, {
+        assignmentId,
+        answer: "dns",
+        idempotencyKey: "challenge-test-0002",
+        subpartKey: "application-protocol",
       }),
     ).rejects.toBeInstanceOf(PublicRpcError);
   });

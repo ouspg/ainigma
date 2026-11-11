@@ -4,9 +4,7 @@ import { Section } from "@astryxdesign/core/Section";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { getMessages, type Locale } from "../../lib/i18n";
-import { localizedPath, routes } from "../../lib/routes";
-
-export type ErrorStatus = 403 | 404 | 500 | 503;
+import { localizedPath, routes, type ErrorStatus } from "../../lib/routes";
 
 interface Props {
   status: ErrorStatus;

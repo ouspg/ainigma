@@ -90,10 +90,12 @@ export default function AssignmentPageStatusIsland({
 
   const refresh = useCallback(() => {
     const sequence = ++requestSequence.current;
-    void loadAssignmentWorkspace(courseRouteKey, assignmentKey).then((result) => {
+    void loadAssignmentWorkspace(courseRouteKey, assignmentKey).then((outcome) => {
       if (sequence !== requestSequence.current) return;
       setStatus(
-        result?.workspace.assignmentKey === assignmentKey ? result.progress.status : "unavailable",
+        outcome.status === "ok" && outcome.value.workspace.assignmentKey === assignmentKey
+          ? outcome.value.progress.status
+          : "unavailable",
       );
     });
   }, [assignmentKey, courseRouteKey]);

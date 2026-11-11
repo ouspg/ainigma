@@ -1,13 +1,15 @@
 // @ts-check
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "astro/config";
+import { defineConfig, fontProviders } from "astro/config";
+import { academicTypography } from "@ainigma/design-tokens/academic";
 import mdx from "@astrojs/mdx";
 import { satteri } from "@astrojs/markdown-satteri";
 import node from "@astrojs/node";
 import react from "@astrojs/react";
 import { loadEnv } from "vite";
 import { resolveFeatureFlags } from "./src/lib/features.ts";
-import { satteriActivityOutline } from "./src/lib/markdown/satteri-activity-outline.ts";
 import { shikiGrammars, shikiLanguageAliases, shikiThemes } from "./scripts/syntax-highlighting.ts";
 
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
@@ -26,10 +28,31 @@ const shikiLineNumbersTransformer = {
     if (hasLineNumbers) node.properties.dataLineNumbers = "on";
   },
 };
-const featureFlags = resolveFeatureFlags({
-  ...loadEnv(mode, appRoot, ""),
-  ...process.env,
-});
+const environment = { ...loadEnv(mode, appRoot, ""), ...process.env };
+const featureFlags = resolveFeatureFlags(environment);
+
+// BaseLayout inlines this file verbatim before first paint; hashing the same file
+// keeps its CSP allowance in step with every edit.
+/** @type {`sha256-${string}`} */
+const appearanceBootScriptHash = `sha256-${createHash("sha256")
+  .update(readFileSync(new URL("./src/scripts/appearance-boot.js", import.meta.url)))
+  .digest("base64")}`;
+
+/**
+ * The browser's only cross-origin connection is the Realtime socket to Supabase. Without a
+ * configured URL the policy stays same-origin, so a missing value fails closed.
+ * @param {string | undefined} supabaseUrl
+ */
+function supabaseConnectSources(supabaseUrl) {
+  if (!supabaseUrl) return [];
+  const http = new URL(supabaseUrl);
+  const socket = new URL(http);
+  socket.protocol = http.protocol === "https:" ? "wss:" : "ws:";
+  return [http.origin, socket.origin];
+}
+
+const academicHeading = academicTypography.heading;
+const plexSerif = (/** @type {string} */ file) => `./src/assets/fonts/ibm-plex-serif/${file}`;
 
 /** @returns {import("astro").AstroIntegration} */
 function localAuthDevRoute() {
@@ -42,7 +65,6 @@ function localAuthDevRoute() {
         injectRoute({
           pattern: "/auth/local",
           entrypoint: fileURLToPath(new URL("./src/dev/dev-local-auth-route.ts", import.meta.url)),
-          prerender: false,
         });
       },
     },
@@ -50,6 +72,9 @@ function localAuthDevRoute() {
 }
 
 export default defineConfig({
+  // Pages render per request unless they opt in with `export const prerender = true`, so a
+  // page that forgets the flag can never be frozen at build time as an anonymous visitor.
+  output: "server",
   adapter: node({
     mode: "standalone",
   }),
@@ -65,6 +90,21 @@ export default defineConfig({
   security: {
     // Astro default; JSON requests are covered by the endpoint guard instead.
     checkOrigin: true,
+    // Every allowance the pages need lives here. Astro adds a hash for each inline script it
+    // emits to every page, which keeps ClientRouter navigation working. Styles allow inline
+    // because Shiki and Astryx write style attributes. Production builds only: `astro dev`
+    // sends no policy. Framing stays with the edge's X-Frame-Options, and form-action is
+    // omitted because browsers check it on every OAuth redirect hop after /auth/start.
+    csp: {
+      scriptDirective: { resources: ["'self'"], hashes: [appearanceBootScriptHash] },
+      styleDirective: { resources: ["'self'", "'unsafe-inline'"] },
+      directives: [
+        "default-src 'self'",
+        `connect-src ${["'self'", ...supabaseConnectSources(environment.PUBLIC_SUPABASE_URL)].join(" ")}`,
+        "object-src 'none'",
+        "base-uri 'none'",
+      ],
+    },
     allowedDomains: [
       { hostname: "ainigma.ouspg.org", protocol: "https" },
       { hostname: "staging.ainigma.ouspg.org", protocol: "https" },
@@ -100,7 +140,7 @@ export default defineConfig({
     },
   },
   markdown: {
-    processor: satteri({ mdastPlugins: [satteriActivityOutline] }),
+    processor: satteri(),
     shikiConfig: {
       langs: shikiGrammars,
       langAlias: shikiLanguageAliases,
@@ -109,5 +149,25 @@ export default defineConfig({
       transformers: [shikiLineNumbersTransformer],
     },
   },
+  // The academic heading face, self-hosted. Astro serves it under a generated family name
+  // with metric-matched fallbacks; the web theme reads it through the CSS variable.
+  fonts: [
+    {
+      provider: fontProviders.local(),
+      name: academicHeading.family,
+      cssVariable: "--font-ibm-plex-serif",
+      fallbacks: academicHeading.fallbacks
+        .split(",")
+        .map((font) => font.trim().replace(/^"(.*)"$/, "$1")),
+      options: {
+        variants: [
+          { src: [plexSerif("ibm-plex-serif-regular.woff2")], weight: 400, style: "normal" },
+          { src: [plexSerif("ibm-plex-serif-italic.woff2")], weight: 400, style: "italic" },
+          { src: [plexSerif("ibm-plex-serif-semibold.woff2")], weight: 600, style: "normal" },
+          { src: [plexSerif("ibm-plex-serif-bold.woff2")], weight: 700, style: "normal" },
+        ],
+      },
+    },
+  ],
   integrations: [react(), mdx(), localAuthDevRoute()],
 });

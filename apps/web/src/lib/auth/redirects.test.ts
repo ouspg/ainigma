@@ -22,7 +22,7 @@ describe("authentication redirects", () => {
       "/fi/login/?next=%2Ffi%2Fdesk%2F&error=sign_in_failed",
     );
     expect(warn).toHaveBeenCalledWith(
-      "[ainigma auth]",
+      "[ainigma]",
       expect.objectContaining({
         event: "auth.failure",
         trace_id: "trace-1",

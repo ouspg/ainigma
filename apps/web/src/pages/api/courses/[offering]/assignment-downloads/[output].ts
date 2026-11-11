@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { z } from "astro/zod";
 import { resolveAssignmentDownload } from "../../../../../lib/assignment-workspace/repository";
-import { assignmentKeySchema } from "../../../../../lib/challenges/submission";
+import { assignmentKeySchema } from "../../../../../lib/learning/identifier-schemas";
 import {
   jsonResponse,
   mapRpcError,
@@ -13,8 +13,6 @@ import {
   getSupabaseServerConfig,
 } from "../../../../../lib/supabase/config";
 
-export const prerender = false;
-
 const outputIdSchema = z.uuid();
 const SIGNED_DOWNLOAD_TTL_SECONDS = 60;
 
@@ -23,7 +21,7 @@ export const GET: APIRoute = async (context) => {
   const { courseRouteKey } = authorized.params;
 
   const assignmentKey = assignmentKeySchema.safeParse(
-    new URL(context.request.url).searchParams.get("assignmentKey"),
+    context.url.searchParams.get("assignmentKey"),
   );
   const outputId = outputIdSchema.safeParse(context.params.output);
   if (!assignmentKey.success || !outputId.success) {

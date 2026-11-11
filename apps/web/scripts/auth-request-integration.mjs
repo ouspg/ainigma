@@ -35,6 +35,11 @@ const cookieJar = new Map();
 const calls = [];
 const requestTimings = new AsyncLocalStorage();
 const benchmarking = process.argv.includes("--benchmark");
+// Present requests the way the production edge forwards them. The Node adapter lets only a
+// Host listed in security.allowedDomains set the request URL, and endpoints compare Origin
+// with that URL, so a mutation from any other host is rejected as cross-origin.
+const edgeHost = "staging.ainigma.ouspg.org";
+const edgeOrigin = `https://${edgeHost}`;
 let expireAt;
 let sessionExpiresAt;
 let clockFailures = 0;
@@ -83,7 +88,7 @@ const admin = createClient(api.origin, status.SERVICE_ROLE_KEY, {
 });
 const logging = { info: console.info, warn: console.warn, error: console.error };
 const diagnostics = [];
-// Avoid printing cookies, callback credentials or framework diagnostics on failure.
+// Avoid printing cookies, session credentials or framework diagnostics on failure.
 console.info = () => {};
 console.warn = console.error = (_label, fields) => {
   if (!fields || typeof fields !== "object") return;
@@ -128,7 +133,8 @@ try {
     incoming.url = path;
     incoming.method = method;
     incoming.headers = {
-      host: "localhost:4323",
+      host: edgeHost,
+      "x-forwarded-proto": "https",
       cookie: [...cookieJar]
         .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
         .join("; "),
@@ -239,20 +245,23 @@ try {
     link.error === null && link.data.user.id === persona.userId,
     "Authenticate the expected seeded user.",
   );
-  const callback = await request(
-    `/auth/callback?${new URLSearchParams({
-      token_hash: link.data.properties.hashed_token,
-      type: "magiclink",
-      next: "/activity/",
-    })}`,
-  );
-  assert.equal(callback.status, 302, "A real callback must establish the browser session.");
-  assert.equal(callback.headers.location, "/activity/");
-  assert.match(callback.headers["cache-control"], /no-store/);
-  assert(
-    callback.cookies.length > 0 && callback.cookies.every((cookie) => /HttpOnly/i.test(cookie)),
-    "Auth cookies must remain HTTP-only.",
-  );
+  // The production callback accepts only the OAuth code flow, which needs GitHub.
+  // Store the seeded session exactly as @supabase/ssr does; every later request
+  // then refreshes, rewrites and revokes it through the real Astro pipeline.
+  const seededSession = createServerClient(api.origin, status.PUBLISHABLE_KEY, {
+    global: { fetch: boundedFetch },
+    cookies: {
+      getAll: () => [...cookieJar].map(([name, value]) => ({ name, value })),
+      setAll: (cookies) => cookies.forEach(({ name, value }) => cookieJar.set(name, value)),
+    },
+  });
+  const verified = await seededSession.auth.verifyOtp({
+    token_hash: link.data.properties.hashed_token,
+    type: "magiclink",
+  });
+  assert(verified.error === null && verified.data.session, "Sign in the seeded user.");
+  assert(cookieJar.size > 0, "The seeded session must be stored as cookies.");
+  sessionExpiresAt = verified.data.session.expires_at;
 
   function forceRefresh() {
     assert(Number.isSafeInteger(sessionExpiresAt), "Auth must return the real session expiry.");
@@ -273,8 +282,8 @@ try {
     await benchmarkAuthRequests({
       request,
       forceRefresh,
-      callback,
       api: api.origin,
+      origin: edgeOrigin,
       publishableKey: status.PUBLISHABLE_KEY,
       cookieJar,
       fetch: boundedFetch,
@@ -319,7 +328,7 @@ try {
     calls.length = 0;
     const signOut = await request("/auth/sign-out", {
       method: "POST",
-      headers: { origin: "http://localhost:4323", "content-type": "application/json" },
+      headers: { origin: edgeOrigin, "content-type": "application/json" },
       body: "{}",
     });
     assert.equal(signOut.status, 200, "Sign-out must revoke the new test session.");
@@ -355,5 +364,5 @@ try {
 }
 if (!process.exitCode && !benchmarking)
   console.log(
-    `PASS: real Astro callback, refresh, activity reuse, rewrite cookies, endpoint policy and sign-out; ${clockFailures} PostgREST clock failure(s) observed`,
+    `PASS: real Astro refresh, activity reuse, rewrite cookies, endpoint policy and sign-out; ${clockFailures} PostgREST clock failure(s) observed`,
   );

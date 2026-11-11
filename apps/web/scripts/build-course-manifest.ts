@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "astro/zod";
 import { JSON_SCHEMA, load } from "js-yaml";
-import { codeToHtml } from "shiki";
+import { codeToHast, hastToHtml } from "shiki";
 import { coursePageNameSchema, type CoursePageName } from "../src/lib/learning/course-grammar.ts";
 import { courseEntrySchema, type CourseEntryData } from "../src/lib/learning/course-frontmatter.ts";
 import { assignmentWorkspaceAnchor } from "../src/lib/assignment-workspace/anchors.ts";
@@ -34,6 +34,36 @@ const fileManifestOutput = path.join(generatedDirectory, "course-files.ts");
 const filePreviewLoadersOutput = path.join(generatedDirectory, "course-file-previews.ts");
 const filePreviewDirectory = path.join(generatedDirectory, "course-file-previews");
 const previewLimitBytes = 128 * 1024;
+
+// The browser assigns previews with innerHTML, where the endpoint's own CSP no
+// longer applies, so the generator admits only Shiki's highlight structure.
+const previewElementProperties: Readonly<Record<string, ReadonlySet<string>>> = {
+  pre: new Set(["class", "style", "tabindex", "data-line-numbers"]),
+  code: new Set(),
+  span: new Set(["class", "style"]),
+};
+
+interface PreviewNode {
+  readonly type: string;
+  readonly tagName?: string;
+  readonly properties?: Readonly<Record<string, unknown>>;
+  readonly children?: readonly PreviewNode[];
+}
+
+function assertHighlightOnlyPreview(node: PreviewNode, source: string): void {
+  if (node.type === "element") {
+    const allowed = node.tagName === undefined ? undefined : previewElementProperties[node.tagName];
+    const unexpected = Object.keys(node.properties ?? {}).find((name) => !allowed?.has(name));
+    if (!allowed || unexpected !== undefined) {
+      throw new Error(
+        `Preview for ${source} contains <${node.tagName}${unexpected ? ` ${unexpected}` : ""}>`,
+      );
+    }
+  } else if (node.type !== "root" && node.type !== "text") {
+    throw new Error(`Preview for ${source} contains a ${node.type} node`);
+  }
+  node.children?.forEach((child) => assertHighlightOnlyPreview(child, source));
+}
 
 type CourseEntryKind = CourseEntryData["kind"];
 type CourseEntryDataOfKind<Kind extends CourseEntryKind> = Extract<CourseEntryData, { kind: Kind }>;
@@ -442,9 +472,10 @@ export async function buildCourseFileManifest(
       }
       registration.entryIds.add(entryId);
 
-      // Shiki escapes source text before adding its own spans. Keep this as
-      // the only producer of previewHtml; the preview endpoint returns only
-      // this generated markup, never file contents or request data directly.
+      // Shiki escapes source text before adding its own spans, and the tree is
+      // checked before serialization. Keep this as the only producer of
+      // previewHtml; the preview endpoint returns only this generated markup,
+      // never file contents or request data directly.
       if (file.preview) {
         if (file.language === undefined) {
           throw new Error(`Preview file ${file.path} must declare a language`);
@@ -466,12 +497,14 @@ export async function buildCourseFileManifest(
           if (bytes.includes(0)) {
             throw new Error(`Preview file ${file.path} is binary; set preview: false`);
           }
-          registration.previewHtml = await codeToHtml(bytes.toString("utf8"), {
+          const preview = await codeToHast(bytes.toString("utf8"), {
             lang: normalizeShikiLanguage(file.language),
             themes: shikiThemes,
             defaultColor: false,
             meta: { "data-line-numbers": "on" },
           });
+          assertHighlightOnlyPreview(preview, file.path);
+          registration.previewHtml = hastToHtml(preview);
         }
       }
       const generatedFile = {

@@ -1,9 +1,8 @@
 ---
-import "../styles/fonts.css";
 import "../styles/global.css";
-import ibmPlexSerifRegularUrl from "../assets/fonts/ibm-plex-serif/ibm-plex-serif-regular.woff2";
-import ibmPlexSerifSemiBoldUrl from "../assets/fonts/ibm-plex-serif/ibm-plex-serif-semibold.woff2";
+import { Font } from "astro:assets";
 import { ClientRouter } from "astro:transitions";
+import appearanceBootScript from "../scripts/appearance-boot.js?raw";
 import { APPEARANCE_COOKIE_NAME, readRequestAppearance } from "../lib/appearance";
 import type { Locale } from "../lib/i18n";
 import { routePatternUsesLearnerShell } from "../lib/routes";
@@ -48,74 +47,29 @@ const preloadAcademicFonts = appearance.appearanceTheme === "academic";
     />
     <script
       is:inline
-      define:vars={{
-        appearanceCookieName: APPEARANCE_COOKIE_NAME,
+      data-appearance-config={JSON.stringify({
+        cookieName: APPEARANCE_COOKIE_NAME,
         appearances: APPEARANCE_VALUES,
         defaultAppearance: DEFAULT_APPEARANCE,
         themes: THEMES,
-      }}
-    >
-      const readAppearance = () => {
-        const match = document.cookie.match(
-          new RegExp(`(?:^|; )${appearanceCookieName}=([^;]*)`),
-        );
-        const value = match ? decodeURIComponent(match[1] ?? "") : "";
-        return Object.hasOwn(appearances, value) ? appearances[value] : defaultAppearance;
-      };
-
-      const applyAppearance = (root) => {
-        const { appearanceTheme, colorMode } = readAppearance();
-        root.dataset.appearanceTheme = appearanceTheme;
-        root.dataset.astryxTheme = themes[appearanceTheme].astryxThemeName;
-        if (colorMode === "system") {
-          delete root.dataset.colorMode;
-          root.removeAttribute("data-theme");
-        } else {
-          root.dataset.colorMode = colorMode;
-          root.setAttribute("data-theme", colorMode);
-        }
-        const stylesheet = root.ownerDocument.querySelector("link[data-appearance-stylesheet]");
-        const href = themes[appearanceTheme].stylesheet;
-        if (stylesheet && stylesheet.getAttribute("href") !== href) {
-          stylesheet.setAttribute("href", href);
-        }
-      };
-
-      applyAppearance(document.documentElement);
-
-      // ClientRouter swaps the server-rendered <html> attributes as well as the
-      // page body. Apply the learner's preference to the incoming document so
-      // its defaults never replace the active appearance for one frame.
-      document.addEventListener("astro:before-swap", (event) => {
-        applyAppearance(event.newDocument.documentElement);
-      });
-    </script>
+      })}
+      set:html={appearanceBootScript}
+    />
     <!-- Deferred until the app-wide keyboard shortcut policy is finalized. -->
     <!-- <script src="../scripts/keybindings.ts" /> -->
     <meta name="description" content={description} />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    {
-      preloadAcademicFonts ? (
-        <>
-          {/* Academic reading text (400) and headings (600) render above the fold. */}
-          <link
-            rel="preload"
-            as="font"
-            type="font/woff2"
-            href={ibmPlexSerifRegularUrl}
-            crossorigin
-          />
-          <link
-            rel="preload"
-            as="font"
-            type="font/woff2"
-            href={ibmPlexSerifSemiBoldUrl}
-            crossorigin
-          />
-        </>
-      ) : null
-    }
+    {/* Academic reading text (400) and headings (600) render above the fold. */}
+    <Font
+      cssVariable="--font-ibm-plex-serif"
+      preload={preloadAcademicFonts
+        ? [
+            { weight: 400, style: "normal" },
+            { weight: 600, style: "normal" },
+          ]
+        : false}
+    />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="generator" content={Astro.generator} />
     <title>{title}</title>

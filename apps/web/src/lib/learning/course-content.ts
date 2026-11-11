@@ -38,12 +38,12 @@ export async function loadCourseContentPageData<Kind extends CourseEntryKind>(
   const entry = await getPublishedCourseEntry(getEntryId(page.course));
   if (!entry || !isCourseEntryOfKind(entry, kind)) return null;
 
-  const { Content, headings, remarkPluginFrontmatter } = await render(entry);
+  const { Content, headings } = await render(entry);
   return {
     page,
     entry,
     Content,
     files: getCourseAssignmentFiles(entry.id),
-    outline: buildOutlineSections(headings, remarkPluginFrontmatter.activityOutline),
+    outline: buildOutlineSections(headings),
   };
 }

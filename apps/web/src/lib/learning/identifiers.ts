@@ -114,3 +114,13 @@ export function parseCourseDefinitionReleaseId(value: string): CourseDefinitionR
   }
   return value;
 }
+
+/** A published assignment key. Kept zod-free so browser islands can check it cheaply. */
+export function isAssignmentKey(value: string): boolean {
+  return /^[a-z][a-z0-9_-]{2,127}$/.test(value);
+}
+
+/** One answer subpart of an assignment. */
+export function isSubpartKey(value: string): boolean {
+  return /^[a-z][a-z0-9_-]{0,63}$/.test(value);
+}

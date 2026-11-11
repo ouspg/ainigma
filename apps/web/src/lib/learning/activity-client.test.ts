@@ -68,12 +68,15 @@ describe("learner activity browser API", () => {
       ),
     );
 
-    await expect(loadActivityFeed()).resolves.toMatchObject([
-      { eventId: 42, kind: "artifact_ready", isCleared: false },
-      { eventId: 43, kind: "repository_ready", isCleared: false },
-      { eventId: 44, kind: "course_access_granted", isCleared: false },
-      { eventId: 45, kind: "assignment_completed", isCleared: false },
-    ]);
+    await expect(loadActivityFeed()).resolves.toMatchObject({
+      status: "ok",
+      value: [
+        { eventId: 42, kind: "artifact_ready", isCleared: false },
+        { eventId: 43, kind: "repository_ready", isCleared: false },
+        { eventId: 44, kind: "course_access_granted", isCleared: false },
+        { eventId: 45, kind: "assignment_completed", isCleared: false },
+      ],
+    });
   });
 
   it("rejects malformed endpoint data", async () => {
@@ -82,14 +85,14 @@ describe("learner activity browser API", () => {
       vi.fn().mockResolvedValue(jsonResponse({ activity: [{ eventId: "42" }] })),
     );
 
-    await expect(loadActivityFeed()).rejects.toThrow("invalid event");
+    await expect(loadActivityFeed()).resolves.toEqual({ status: "unavailable" });
   });
 
   it("posts a bounded clear cursor and validates the response", async () => {
     const fetch = vi.fn().mockResolvedValue(jsonResponse({ clearedThroughEventId: 42 }));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(clearActivityFeed(42)).resolves.toBe(42);
+    await expect(clearActivityFeed(42)).resolves.toEqual({ status: "ok", value: 42 });
     expect(fetch).toHaveBeenCalledWith(
       "/api/activity/clear",
       expect.objectContaining({ method: "POST", body: '{"eventId":42}' }),
@@ -111,7 +114,25 @@ describe("learner activity browser API", () => {
     );
 
     await expect(loadActivityRealtimeSession()).resolves.toMatchObject({
-      topic: "user:50000000-0000-0000-0000-000000000001",
+      status: "ok",
+      value: { topic: "user:50000000-0000-0000-0000-000000000001" },
     });
+  });
+
+  it("refuses a Realtime session for another channel or a non-HTTP endpoint", async () => {
+    const session = {
+      accessToken: "header.payload.signature",
+      expiresAt: 2_000_000_000,
+      publishableKey: "publishable-key",
+      realtimeUrl: "https://example.supabase.co/realtime/v1",
+      topic: "user:50000000-0000-0000-0000-000000000001",
+    };
+    for (const invalid of [
+      { ...session, topic: "public:announcements" },
+      { ...session, realtimeUrl: "javascript:alert(1)" },
+    ]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(invalid)));
+      await expect(loadActivityRealtimeSession()).resolves.toEqual({ status: "unavailable" });
+    }
   });
 });

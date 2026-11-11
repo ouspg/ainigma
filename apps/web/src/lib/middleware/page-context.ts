@@ -9,7 +9,7 @@ import { loadLearningSnapshot } from "../learning/repository";
 import { safeNextPath, signInPath } from "../auth/redirects";
 import { loadVerifiedUserId, requestHasSupabaseAuthCookie } from "../auth/viewer";
 import { isSessionInvalidatingError } from "../auth/session-errors";
-import { logOperationError } from "../observability/request-tracing";
+import { logEvent, logOperationError } from "../observability/log";
 import { routes, type AppPageRouteMatch } from "../routes";
 import { getServerSupabaseClient } from "../supabase/server";
 import { requestPipelineState, type ViewerLoadState } from "./request-state";
@@ -27,14 +27,11 @@ type RouteContextController =
     };
 
 function rewriteToStatus(context: APIContext, status: 404 | 503): Promise<Response> {
-  return context.rewrite(new URL(routes.status.path({ code: String(status) }), context.url));
+  return context.rewrite(new URL(routes.status.path({ status }), context.url));
 }
 
 async function invalidateSessionAndRedirect(context: APIContext): Promise<Response> {
-  console.warn("[ainigma supabase]", {
-    event: "supabase.session.invalidated",
-    trace_id: context.locals.traceId,
-  });
+  logEvent(context, "warn", "supabase.session.invalidated");
   const { error } = await getServerSupabaseClient(context).auth.signOut({ scope: "local" });
   if (error) {
     logOperationError(context, "supabase.session.sign_out.error", error);

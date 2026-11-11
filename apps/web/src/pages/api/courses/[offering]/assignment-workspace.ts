@@ -9,7 +9,7 @@ import {
   rotateChallengeTicket,
 } from "../../../../lib/assignment-workspace/repository";
 import { assignmentWorkspaceMutationSchema } from "../../../../lib/assignment-workspace/contract";
-import { assignmentKeySchema } from "../../../../lib/challenges/submission";
+import { assignmentKeySchema } from "../../../../lib/learning/identifier-schemas";
 import { jsonResponse, mapRpcError, requireEndpointRequest } from "../../../../lib/http/endpoint";
 import { readBoundedJson } from "../../../../lib/http/request-body";
 import {
@@ -18,8 +18,6 @@ import {
 } from "../../../../lib/progress/assignment-progress";
 import { routes } from "../../../../lib/routes";
 import type { CourseRouteKey } from "../../../../lib/learning/identifiers";
-
-export const prerender = false;
 
 type WorkspaceSupabaseClient = Parameters<typeof loadAssignmentWorkspaceStatus>[0];
 type AssignmentProgress = Awaited<ReturnType<typeof loadAssignmentProgress>>;
@@ -74,7 +72,7 @@ export const GET: APIRoute = async (context) => {
   const authorized = requireEndpointRequest(context, "courseAssignmentWorkspace");
   const { courseRouteKey } = authorized.params;
   const assignmentKey = assignmentKeySchema.safeParse(
-    new URL(context.request.url).searchParams.get("assignmentKey"),
+    context.url.searchParams.get("assignmentKey"),
   );
   if (!assignmentKey.success) {
     return jsonResponse({ error: "invalid_assignment_workspace_request" }, 400);

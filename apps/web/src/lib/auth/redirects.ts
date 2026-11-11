@@ -1,4 +1,4 @@
-import { safeProtocolCode } from "../observability/request-tracing";
+import { logEvent, safeProtocolCode } from "../observability/log";
 import type { APIContext } from "astro";
 import type { Locale } from "../i18n";
 import { localizedPath, routes, type AppPath } from "../routes";
@@ -45,9 +45,7 @@ export function redirectAuthFailure(
   locale: Locale,
   status: 302 | 303 = 302,
 ): Response {
-  console.warn("[ainigma auth]", {
-    event: "auth.failure",
-    trace_id: context.locals.traceId,
+  logEvent(context, "warn", "auth.failure", {
     failure_kind: failure.kind,
     auth_code: "code" in failure ? safeProtocolCode(failure.code) : undefined,
     oauth_error: "error" in failure ? safeProtocolCode(failure.error) : undefined,

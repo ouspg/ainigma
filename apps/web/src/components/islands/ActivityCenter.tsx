@@ -84,19 +84,14 @@ function ActivityCenterContent({ activities, courses, locale }: Props) {
       try {
         do {
           refreshQueued = false;
-          try {
-            const snapshots = await loadActivityFeed();
-            if (!cancelled) {
-              setCurrentActivities(buildLearnerActivity(snapshots, courses));
-              setActivityError(null);
-            }
-          } catch (error) {
-            if (!cancelled) {
-              console.error("[ainigma activity] refresh failed", error);
-              setActivityError(copy.syncError);
-            }
+          const feed = await loadActivityFeed();
+          if (cancelled) break;
+          if (feed.status !== "ok") {
+            setActivityError(copy.syncError);
             break;
           }
+          setCurrentActivities(buildLearnerActivity(feed.value, courses));
+          setActivityError(null);
         } while (refreshQueued && !cancelled);
       } finally {
         refreshRunning = false;
@@ -104,8 +99,13 @@ function ActivityCenterContent({ activities, courses, locale }: Props) {
     };
 
     const subscribe = async () => {
-      let session = await loadActivityRealtimeSession();
+      const initial = await loadActivityRealtimeSession();
       if (cancelled) return;
+      if (initial.status !== "ok") {
+        setActivityError(copy.syncError);
+        return;
+      }
+      let session = initial.value;
 
       const initialTopic = session.topic;
       realtime = new RealtimeClient(session.realtimeUrl, {
@@ -114,8 +114,8 @@ function ActivityCenterContent({ activities, courses, locale }: Props) {
         accessToken: async () => {
           if (session.expiresAt * 1000 <= Date.now() + 60_000) {
             const refreshed = await loadActivityRealtimeSession();
-            if (refreshed.topic !== initialTopic) return null;
-            session = refreshed;
+            if (refreshed.status !== "ok" || refreshed.value.topic !== initialTopic) return null;
+            session = refreshed.value;
           }
           return session.accessToken;
         },
@@ -181,17 +181,16 @@ function ActivityCenterContent({ activities, courses, locale }: Props) {
     if (throughEventId === 0) return;
 
     setActivityError(null);
-    try {
-      const clearedThroughEventId = await clearActivityFeed(throughEventId);
-      setCurrentActivities((current) =>
-        current.map((activity) =>
-          activity.eventId <= clearedThroughEventId ? { ...activity, isCleared: true } : activity,
-        ),
-      );
-    } catch (error) {
-      console.error("[ainigma activity] clear failed", error);
+    const cleared = await clearActivityFeed(throughEventId);
+    if (cleared.status !== "ok") {
       setActivityError(copy.clearError);
+      return;
     }
+    setCurrentActivities((current) =>
+      current.map((activity) =>
+        activity.eventId <= cleared.value ? { ...activity, isCleared: true } : activity,
+      ),
+    );
   };
 
   return (

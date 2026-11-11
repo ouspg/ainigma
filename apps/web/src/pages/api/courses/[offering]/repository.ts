@@ -8,8 +8,6 @@ import {
 import { requestMyCourseRepository } from "../../../../lib/learning/course-repository";
 import { routes } from "../../../../lib/routes";
 
-export const prerender = false;
-
 export const POST: APIRoute = async (context) => {
   const { redirect, request } = context;
   const authenticated = requireEndpointRequest(context, "courseRepository");

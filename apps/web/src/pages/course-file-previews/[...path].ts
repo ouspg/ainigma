@@ -5,10 +5,10 @@ import {
   findCourseFilePreview,
 } from "../../lib/learning/course-assets";
 import { courseFilePreviewUrl } from "../../lib/learning/course-asset-path";
+import { logOperationError } from "../../lib/observability/log";
 
-export const prerender = false;
-
-export const GET: APIRoute = async ({ params }) => {
+export const GET: APIRoute = async (context) => {
+  const { params } = context;
   let loader: (() => Promise<string>) | undefined;
   try {
     loader = params.path ? findCourseFilePreview(courseFilePreviewUrl(params.path)) : undefined;
@@ -24,7 +24,7 @@ export const GET: APIRoute = async ({ params }) => {
       headers: courseFilePreviewResponseHeaders(sizeBytes),
     });
   } catch (error) {
-    console.error("[ainigma course file previews] generated preview failed", error);
+    logOperationError(context, "course_file_previews.load.error", error);
     return courseAssetErrorResponse(500);
   }
 };

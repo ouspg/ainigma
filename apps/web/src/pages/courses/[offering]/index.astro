@@ -13,8 +13,7 @@ import {
   requireRouteContext,
 } from "../../../lib/middleware/request-state";
 import { PublicRpcError } from "../../../lib/supabase/rpc";
-
-export const prerender = false;
+import { logOperationError } from "../../../lib/observability/log";
 
 const routeContext = requireRouteContext(Astro.locals.routeContext, "course");
 const content = await loadCourseOverviewContent(routeContext, Astro.currentLocale);
@@ -32,11 +31,7 @@ if (accessState === "accepted" && course.learner) {
     if (error instanceof PublicRpcError && error.rpcCode === "PT404") {
       repository = { offeringKey: course.offeringKey, state: "unavailable" };
     } else {
-      console.error("[ainigma repository]", {
-        event: "course.repository.load.error",
-        trace_id: Astro.locals.traceId,
-        error,
-      });
+      logOperationError(Astro, "course.repository.load.error", error);
       repository = { state: "load_error" };
     }
   }

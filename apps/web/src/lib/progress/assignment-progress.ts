@@ -41,7 +41,7 @@ export interface SubmitAssignmentAnswerInput {
   assignmentId: string;
   answer: string;
   idempotencyKey: string;
-  subpartKey: string | null;
+  subpartKey: string;
 }
 
 export interface ExactFraction {
@@ -62,23 +62,6 @@ export interface AssignmentSubmissionResult {
 
 const exactFractionComponentSchema = z.string().regex(/^(0|[1-9]\d*)$/);
 const exactFractionDenominatorSchema = z.string().regex(/^[1-9]\d*$/);
-
-export interface SetAssignmentBookmarkInput {
-  courseRouteKey: CourseRouteKey;
-  assignmentKey: string;
-  assignmentVersion: string;
-  subpartKey: string;
-  completed: boolean;
-}
-
-export interface AssignmentBookmarkResult {
-  offeringKey: string;
-  assignmentKey: string;
-  assignmentVersion: string;
-  subpartKey: string;
-  completed: boolean;
-  updatedAt: string;
-}
 
 const assignmentProgressRowsSchema = z.array(
   z.object({
@@ -120,17 +103,6 @@ const assignmentSubmissionRowsSchema = z.array(
     attempt_number: z.number().int().positive(),
     generation_id: z.uuid(),
     submitted_at: z.string(),
-  }),
-);
-
-const assignmentBookmarkRowsSchema = z.array(
-  z.object({
-    offering_key: z.string().min(1),
-    assignment_key: z.string().min(1),
-    assignment_version: z.string().min(1),
-    subpart_key: z.string().min(1),
-    completed: z.boolean(),
-    updated_at: z.string(),
   }),
 );
 
@@ -193,20 +165,12 @@ export async function submitAssignmentAnswer(
   supabase: SupabaseClient<Database>,
   input: SubmitAssignmentAnswerInput,
 ): Promise<AssignmentSubmissionResult> {
-  const args =
-    input.subpartKey === null
-      ? {
-          p_assignment_id: input.assignmentId,
-          p_answer: input.answer,
-          p_idempotency_key: input.idempotencyKey,
-        }
-      : {
-          p_assignment_id: input.assignmentId,
-          p_answer: input.answer,
-          p_idempotency_key: input.idempotencyKey,
-          p_subpart_key: input.subpartKey,
-        };
-  const { data, error } = await supabase.rpc("submit_assignment_answer", args);
+  const { data, error } = await supabase.rpc("submit_assignment_answer", {
+    p_assignment_id: input.assignmentId,
+    p_answer: input.answer,
+    p_idempotency_key: input.idempotencyKey,
+    p_subpart_key: input.subpartKey,
+  });
   if (error) throwRpcError("The assignment service is unavailable.", error);
 
   const row = firstRow(assignmentSubmissionRowsSchema.parse(data), "submission rows");
@@ -222,29 +186,5 @@ export async function submitAssignmentAnswer(
     attemptNumber: row.attempt_number,
     generationId: row.generation_id,
     submittedAt: row.submitted_at,
-  };
-}
-
-export async function setAssignmentBookmark(
-  supabase: SupabaseClient<Database>,
-  input: SetAssignmentBookmarkInput,
-): Promise<AssignmentBookmarkResult> {
-  const { data, error } = await supabase.rpc("set_my_assignment_bookmark", {
-    p_course_route_key: input.courseRouteKey,
-    p_assignment_key: input.assignmentKey,
-    p_assignment_version: input.assignmentVersion,
-    p_subpart_key: input.subpartKey,
-    p_completed: input.completed,
-  });
-  if (error) throwRpcError("The assignment service is unavailable.", error);
-
-  const row = firstRow(assignmentBookmarkRowsSchema.parse(data), "bookmark rows");
-  return {
-    offeringKey: row.offering_key,
-    assignmentKey: row.assignment_key,
-    assignmentVersion: row.assignment_version,
-    subpartKey: row.subpart_key,
-    completed: row.completed,
-    updatedAt: row.updated_at,
   };
 }

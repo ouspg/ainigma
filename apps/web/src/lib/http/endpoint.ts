@@ -1,7 +1,7 @@
 import type { APIContext } from "astro";
 import { isProfileProvisioningError } from "../auth/session-errors";
 import { requestPipelineState, type EndpointRequest } from "../middleware/request-state";
-import { logOperationError } from "../observability/request-tracing";
+import { logEvent, logOperationError, safeProtocolCode } from "../observability/log";
 import type { AppEndpointRouteMatch, AppPath } from "../routes";
 import { rpcError } from "../supabase/rpc";
 
@@ -62,10 +62,8 @@ export function mapRpcError(
       : 503;
   if (status === 503) logOperationError(context, "supabase.rpc.unavailable", error);
   if (status === 429) {
-    console.warn("[ainigma supabase]", {
-      event: "supabase.rpc.rate_limited",
-      trace_id: context.locals.traceId,
-      rpc_code: failure?.code,
+    logEvent(context, "warn", "supabase.rpc.rate_limited", {
+      rpc_code: safeProtocolCode(failure?.code),
     });
   }
   return jsonResponse({ error: failure && status !== 503 ? failure.message : unavailable }, status);

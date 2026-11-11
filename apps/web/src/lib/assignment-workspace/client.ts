@@ -1,6 +1,7 @@
 import type { z } from "astro/zod";
 import type { CourseRouteKey } from "../learning/identifiers";
-import { withFetchTimeout, type Fetcher } from "../http/fetch-timeout";
+import type { Fetcher } from "../http/fetch-timeout";
+import { requestJson, type RequestOutcome } from "../http/json-request";
 import { routes } from "../routes";
 import {
   assignmentWorkspaceResponseSchema,
@@ -11,62 +12,37 @@ import {
   type ChallengeTicket,
 } from "./contract";
 
-type ConnectionFetcher = Fetcher;
+export type InstanceAction = "stop" | "restart";
 
-/**
- * Outcome of a workspace mutation. Requests that the database throttles through
- * `private.consume_assignment_request_limit` answer 429, which is a wait rather than a
- * broken workspace, so callers can say what happened instead of failing silently.
- */
-export type WorkspaceMutationOutcome<T> =
-  | { readonly status: "ok"; readonly value: T }
-  | { readonly status: "rate_limited" }
-  | { readonly status: "unavailable" };
+const ticketSchema = challengeTicketResponseSchema.transform(({ ticket }) => ticket);
 
-async function parseMutation<T>(
-  response: Response,
+function parseWith<T>(schema: z.ZodType<T>): (body: unknown) => T {
+  return (body) => schema.parse(body);
+}
+
+function mutate<T>(
+  courseRouteKey: CourseRouteKey,
   schema: z.ZodType<T>,
-): Promise<WorkspaceMutationOutcome<T>> {
-  if (response.status === 429) return { status: "rate_limited" };
-  if (!response.ok) return { status: "unavailable" };
-  try {
-    const parsed = schema.safeParse(await response.json());
-    return parsed.success ? { status: "ok", value: parsed.data } : { status: "unavailable" };
-  } catch {
-    return { status: "unavailable" };
-  }
+  body: Readonly<Record<string, unknown>>,
+  fetcher?: Fetcher,
+): Promise<RequestOutcome<T>> {
+  return requestJson(routes.courseAssignmentWorkspace.path({ courseRouteKey }), parseWith(schema), {
+    body,
+    ...(fetcher ? { fetcher } : {}),
+  });
 }
 
-async function parseResponse<T>(response: Response, schema: z.ZodType<T>): Promise<T | null> {
-  if (!response.ok) return null;
-  try {
-    const parsed = schema.safeParse(await response.json());
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function loadAssignmentWorkspace(
+export function loadAssignmentWorkspace(
   courseRouteKey: CourseRouteKey,
   assignmentKey: string,
-  fetcher: ConnectionFetcher = globalThis.fetch,
-): Promise<AssignmentWorkspaceResponse | null> {
-  try {
-    const endpoint = routes.courseAssignmentWorkspace.path({ courseRouteKey });
-    const response = await withFetchTimeout(fetcher, 15_000)(
-      `${endpoint}?assignmentKey=${encodeURIComponent(assignmentKey)}`,
-      {
-        credentials: "same-origin",
-        headers: { Accept: "application/json" },
-        method: "GET",
-      },
-    );
-    const result = await parseResponse(response, assignmentWorkspaceResponseSchema);
-    return result ?? null;
-  } catch {
-    return null;
-  }
+  fetcher?: Fetcher,
+): Promise<RequestOutcome<AssignmentWorkspaceResponse>> {
+  const endpoint = routes.courseAssignmentWorkspace.path({ courseRouteKey });
+  return requestJson(
+    `${endpoint}?assignmentKey=${encodeURIComponent(assignmentKey)}`,
+    parseWith(assignmentWorkspaceResponseSchema),
+    fetcher ? { fetcher } : {},
+  );
 }
 
 export function createWorkspaceIdempotencyKey(): string {
@@ -77,129 +53,69 @@ export function createWorkspaceAnswerIdempotencyKey(): string {
   return `answer-${globalThis.crypto.randomUUID()}`;
 }
 
-export async function submitAssignmentWorkspaceAnswer(
+export function submitAssignmentWorkspaceAnswer(
   courseRouteKey: CourseRouteKey,
   assignmentKey: string,
   subpartKey: string,
   value: string,
   idempotencyKey: string,
-  fetcher: ConnectionFetcher = globalThis.fetch,
-): Promise<WorkspaceMutationOutcome<AssignmentWorkspaceAnswerResponse>> {
-  try {
-    const response = await withFetchTimeout(fetcher, 15_000)(
-      routes.courseAssignmentWorkspace.path({ courseRouteKey }),
-      {
-        body: JSON.stringify({
-          action: "submit_answer",
-          assignmentKey,
-          subpartKey,
-          value,
-          idempotencyKey,
-        }),
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        method: "POST",
-      },
-    );
-    return parseMutation(response, assignmentWorkspaceAnswerResponseSchema);
-  } catch {
-    return { status: "unavailable" };
-  }
+  fetcher?: Fetcher,
+): Promise<RequestOutcome<AssignmentWorkspaceAnswerResponse>> {
+  return mutate(
+    courseRouteKey,
+    assignmentWorkspaceAnswerResponseSchema,
+    { action: "submit_answer", assignmentKey, subpartKey, value, idempotencyKey },
+    fetcher,
+  );
 }
 
-export async function startAssignmentWorkspace(
+export function startAssignmentWorkspace(
   courseRouteKey: CourseRouteKey,
   assignmentKey: string,
   idempotencyKey: string,
-  fetcher: ConnectionFetcher = globalThis.fetch,
-): Promise<WorkspaceMutationOutcome<AssignmentWorkspaceResponse>> {
-  try {
-    const response = await withFetchTimeout(fetcher, 15_000)(
-      routes.courseAssignmentWorkspace.path({ courseRouteKey }),
-      {
-        body: JSON.stringify({
-          action: "start",
-          assignmentKey,
-          idempotencyKey,
-        }),
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        method: "POST",
-      },
-    );
-    return parseMutation(response, assignmentWorkspaceResponseSchema);
-  } catch {
-    return { status: "unavailable" };
-  }
+  fetcher?: Fetcher,
+): Promise<RequestOutcome<AssignmentWorkspaceResponse>> {
+  return mutate(
+    courseRouteKey,
+    assignmentWorkspaceResponseSchema,
+    { action: "start", assignmentKey, idempotencyKey },
+    fetcher,
+  );
 }
 
-export async function controlAssignmentInstance(
+export function controlAssignmentInstance(
   courseRouteKey: CourseRouteKey,
   assignmentKey: string,
-  action: "stop" | "restart",
+  action: InstanceAction,
   instanceId: string,
   idempotencyKey: string,
-  fetcher: ConnectionFetcher = globalThis.fetch,
-): Promise<AssignmentWorkspaceResponse | null> {
-  try {
-    const response = await withFetchTimeout(fetcher, 15_000)(
-      routes.courseAssignmentWorkspace.path({ courseRouteKey }),
-      {
-        body: JSON.stringify({
-          action,
-          assignmentKey,
-          instanceId,
-          idempotencyKey,
-        }),
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        method: "POST",
-      },
-    );
-    return parseResponse(response, assignmentWorkspaceResponseSchema);
-  } catch {
-    return null;
-  }
-}
-
-async function ticketMutation(
-  courseRouteKey: CourseRouteKey,
-  body: Readonly<Record<string, unknown>>,
-  fetcher: ConnectionFetcher,
-): Promise<ChallengeTicket | null> {
-  try {
-    const response = await withFetchTimeout(fetcher, 15_000)(
-      routes.courseAssignmentWorkspace.path({ courseRouteKey }),
-      {
-        body: JSON.stringify(body),
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        method: "POST",
-      },
-    );
-    const result = await parseResponse(response, challengeTicketResponseSchema);
-    return result?.ticket ?? null;
-  } catch {
-    return null;
-  }
+  fetcher?: Fetcher,
+): Promise<RequestOutcome<AssignmentWorkspaceResponse>> {
+  return mutate(
+    courseRouteKey,
+    assignmentWorkspaceResponseSchema,
+    { action, assignmentKey, instanceId, idempotencyKey },
+    fetcher,
+  );
 }
 
 export function revealChallengeTicket(
   courseRouteKey: CourseRouteKey,
   assignmentKey: string,
-  fetcher: ConnectionFetcher = globalThis.fetch,
-): Promise<ChallengeTicket | null> {
-  return ticketMutation(courseRouteKey, { action: "reveal", assignmentKey }, fetcher);
+  fetcher?: Fetcher,
+): Promise<RequestOutcome<ChallengeTicket>> {
+  return mutate(courseRouteKey, ticketSchema, { action: "reveal", assignmentKey }, fetcher);
 }
 
 export function rotateChallengeTicket(
   courseRouteKey: CourseRouteKey,
   assignmentKey: string,
   expectedGeneration: number,
-  fetcher: ConnectionFetcher = globalThis.fetch,
-): Promise<ChallengeTicket | null> {
-  return ticketMutation(
+  fetcher?: Fetcher,
+): Promise<RequestOutcome<ChallengeTicket>> {
+  return mutate(
     courseRouteKey,
+    ticketSchema,
     { action: "rotate", assignmentKey, expectedGeneration },
     fetcher,
   );

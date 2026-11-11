@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
@@ -77,8 +77,8 @@ describe("application route contract", () => {
     expect(localizedPath("fi", routes.course.path({ courseRouteKey }))).toBe(
       "/fi/courses/security-fundamentals-spring-2026/",
     );
-    expect(routes.courseChallenge.path({ courseRouteKey })).toBe(
-      "/api/courses/security-fundamentals-spring-2026/challenge",
+    expect(routes.courseAssignmentWorkspace.path({ courseRouteKey })).toBe(
+      "/api/courses/security-fundamentals-spring-2026/assignment-workspace",
     );
     expect(routes.courseAssignmentWorkspace.path({ courseRouteKey })).toBe(
       "/api/courses/security-fundamentals-spring-2026/assignment-workspace",
@@ -130,14 +130,34 @@ describe("application route contract", () => {
     ).toMatchObject({
       id: "courseWeekContent",
       profile: "publicCourse",
-      params: { content: "readings/part-1", courseRouteKey, week: "week-04" },
+      params: { location: { kind: "reading", slug: "part-1" }, courseRouteKey, week: "week-04" },
     });
+  });
+
+  it("rejects route input the registry cannot parse before any page runs", () => {
+    expect(
+      resolveAppRoute(
+        routes.courseWeekContent.pattern,
+        { offering: courseRouteKey, week: "week-04", content: "readings/nested/part" },
+        "GET",
+      ).status,
+    ).toBe("invalidParams");
+    expect(
+      matchedRoute(resolveAppRoute(routes.status.pattern, { code: "503" }, "GET")),
+    ).toMatchObject({ id: "status", params: { status: 503 } });
+    expect(resolveAppRoute(routes.status.pattern, { code: "418" }, "GET").status).toBe(
+      "invalidParams",
+    );
   });
 
   it("assigns endpoint policy per method and rejects unsupported methods", () => {
     expect(
       matchedRoute(
-        resolveAppRoute(routes.courseChallenge.pattern, { offering: courseRouteKey }, "GET"),
+        resolveAppRoute(
+          routes.courseAssignmentWorkspace.pattern,
+          { offering: courseRouteKey },
+          "GET",
+        ),
       ),
     ).toMatchObject({
       method: "GET",
@@ -147,7 +167,11 @@ describe("application route contract", () => {
     });
     expect(
       matchedRoute(
-        resolveAppRoute(routes.courseChallenge.pattern, { offering: courseRouteKey }, "POST"),
+        resolveAppRoute(
+          routes.courseAssignmentWorkspace.pattern,
+          { offering: courseRouteKey },
+          "POST",
+        ),
       ),
     ).toMatchObject({
       method: "POST",
@@ -182,12 +206,16 @@ describe("application route contract", () => {
     });
 
     expect(
-      resolveAppRoute(routes.courseChallenge.pattern, { offering: courseRouteKey }, "DELETE"),
+      resolveAppRoute(
+        routes.courseAssignmentWorkspace.pattern,
+        { offering: courseRouteKey },
+        "DELETE",
+      ),
     ).toEqual({
       status: "methodNotAllowed",
-      id: "courseChallenge",
+      id: "courseAssignmentWorkspace",
       allowedMethods: ["GET", "HEAD", "POST"],
-      pattern: routes.courseChallenge.pattern,
+      pattern: routes.courseAssignmentWorkspace.pattern,
     });
   });
 
@@ -213,7 +241,7 @@ describe("application route contract", () => {
     expect(routePatternUsesLearnerShell(routes.announcements.pattern)).toBe(true);
     expect(routePatternUsesLearnerShell(routes.course.pattern)).toBe(true);
     expect(routePatternUsesLearnerShell(routes.login.pattern)).toBe(false);
-    expect(routePatternUsesLearnerShell(routes.courseChallenge.pattern)).toBe(false);
+    expect(routePatternUsesLearnerShell(routes.courseAssignmentWorkspace.pattern)).toBe(false);
   });
 
   it("registers every source page exactly once plus the explicit development route", () => {
@@ -233,5 +261,19 @@ describe("application route contract", () => {
       pattern: "/auth/local",
       methods: { POST: { profile: "authProtocol" } },
     });
+  });
+
+  it("prerenders the static public pages and never a page that varies per request", () => {
+    for (const file of collectPageFiles(pagesDirectory)) {
+      const { pattern } = sourceRoute(file);
+      const route = Object.values(routes).find((candidate) => candidate.pattern === pattern);
+      const cache = route?.kind === "page" ? route.cache : undefined;
+      const prerendered = /^export const prerender = true;$/m.test(readFileSync(file, "utf8"));
+      // A build-time page cannot vary per request, so only a public page policy may prerender.
+      if (prerendered) expect({ pattern, cache }).toEqual({ pattern, cache: "public" });
+      if (route?.kind === "page" && route.profile === "staticPublic") {
+        expect({ pattern, prerendered }).toEqual({ pattern, prerendered: true });
+      }
+    }
   });
 });

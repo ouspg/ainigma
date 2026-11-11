@@ -61,12 +61,6 @@ select private.publish_assignment_release(
       'group_key', 'week-one',
       'subparts', jsonb_build_array(
         jsonb_build_object(
-          'subpart_key', 'unusual-exchange',
-          'subpart_type', 'bookmark',
-          'weight', 0,
-          'is_required', true
-        ),
-        jsonb_build_object(
           'subpart_key', 'application-protocol',
           'subpart_type', 'learner_answer',
           'weight', 1,

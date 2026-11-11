@@ -1,14 +1,11 @@
 ---
-import ErrorPage, { type ErrorStatus } from "../../components/pages/ErrorPage.astro";
+import ErrorPage from "../../components/pages/ErrorPage.astro";
 import PublicLayout from "../../components/layout/PublicLayout.astro";
 import { getLocale, getMessages } from "../../lib/i18n";
+import { requirePageParams } from "../../lib/middleware/request-state";
 import { routes } from "../../lib/routes";
 
-export const prerender = false;
-
-const code = Astro.params.code;
-const status: ErrorStatus =
-  code === "403" ? 403 : code === "500" ? 500 : code === "503" ? 503 : 404;
+const { status } = requirePageParams(Astro, "status");
 Astro.response.status = status;
 const locale = getLocale(Astro.currentLocale);
 const messages = getMessages(locale);
@@ -25,7 +22,7 @@ const title =
 <PublicLayout
   title={`${title} | Ainigma`}
   description={title}
-  currentPath={routes.status.path({ code: String(status) })}
+  currentPath={routes.status.path({ status })}
   {locale}
 >
   <ErrorPage {status} {locale} />

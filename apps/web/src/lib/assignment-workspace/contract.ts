@@ -1,13 +1,15 @@
 import { z } from "astro/zod";
 import type { Database } from "@ainigma/supabase-types/public";
-import {
-  answerSchema,
-  assignmentKeySchema,
-  idempotencyKeySchema,
-  subpartKeySchema,
-} from "../challenges/submission";
+import { assignmentKeySchema, subpartKeySchema } from "../learning/identifier-schemas";
 import { exhaustiveStringEnumSchema } from "../supabase/rpc-contract";
 import { assignmentProgressSchema } from "../progress/assignment-progress-contract";
+
+const utf8 = new TextEncoder();
+const idempotencyKeySchema = z.string().regex(/^\S{8,128}$/);
+const answerSchema = z
+  .string()
+  .max(65_536)
+  .refine((value) => utf8.encode(value).byteLength <= 65_536, "Answer exceeds 65536 bytes");
 
 type AssignmentWorkspaceState = Database["public"]["Enums"]["assignment_workspace_state"];
 type ChallengeInstanceState =

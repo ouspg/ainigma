@@ -1,13 +1,15 @@
-import { isCourseOfferingKey, isCourseDefinitionKey } from "./identifiers";
-import type { LearningActivitySnapshot } from "./repository";
+import { requestJson, type RequestOutcome } from "../http/json-request";
 import { routes } from "../routes";
+import { isAssignmentKey, isCourseDefinitionKey, isCourseOfferingKey } from "./identifiers";
+import type { LearningActivitySnapshot } from "./repository";
 
+// ActivityCenter hydrates on every learner page, so these guards are hand-written
+// rather than zod schemas: zod would add about 25 KB gzip to each of those pages.
 const assignmentActivityKinds = new Set([
   "artifact_ready",
   "instance_ready",
   "assignment_completed",
 ]);
-const assignmentKeyPattern = /^[a-z][a-z0-9_-]{2,127}$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const userTopicPattern = /^user:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -19,6 +21,10 @@ export interface ActivityRealtimeSession {
   readonly topic: string;
 }
 
+function invalid(): never {
+  throw new Error("Activity endpoint returned an invalid response.");
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -28,7 +34,7 @@ function isPositiveSafeInteger(value: unknown): value is number {
 }
 
 function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
-  if (!isRecord(value)) throw new Error("Activity endpoint returned an invalid event.");
+  if (!isRecord(value)) return invalid();
   const {
     assignmentId,
     assignmentKey,
@@ -39,7 +45,6 @@ function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
     offeringKey,
     courseDefinitionKey,
   } = value;
-
   if (
     !isPositiveSafeInteger(eventId) ||
     typeof offeringKey !== "string" ||
@@ -51,116 +56,81 @@ function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
     !Number.isFinite(Date.parse(occurredAt)) ||
     typeof isCleared !== "boolean"
   ) {
-    throw new Error("Activity endpoint returned an invalid event.");
+    return invalid();
   }
+  const base = { eventId, offeringKey, courseDefinitionKey, occurredAt, isCleared };
 
   if (kind === "repository_ready" || kind === "course_access_granted") {
-    if (assignmentId !== null || assignmentKey !== null) {
-      throw new Error("Activity endpoint returned an invalid event.");
-    }
-    return {
-      eventId,
-      offeringKey,
-      courseDefinitionKey,
-      assignmentId: null,
-      assignmentKey: null,
-      kind,
-      occurredAt,
-      isCleared,
-    };
+    if (assignmentId !== null || assignmentKey !== null) return invalid();
+    return { ...base, assignmentId: null, assignmentKey: null, kind };
   }
-
   if (
     !assignmentActivityKinds.has(kind) ||
     typeof assignmentId !== "string" ||
     !uuidPattern.test(assignmentId) ||
     typeof assignmentKey !== "string" ||
-    !assignmentKeyPattern.test(assignmentKey)
+    !isAssignmentKey(assignmentKey)
   ) {
-    throw new Error("Activity endpoint returned an invalid event.");
+    return invalid();
   }
-
   return {
-    eventId,
-    offeringKey,
-    courseDefinitionKey,
+    ...base,
     assignmentId,
     assignmentKey,
     kind: kind as "artifact_ready" | "instance_ready" | "assignment_completed",
-    occurredAt,
-    isCleared,
   };
 }
 
-async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
-  const headers = new Headers(init?.headers);
-  headers.set("Accept", "application/json");
-  const response = await fetch(path, {
-    ...init,
-    credentials: "same-origin",
-    headers,
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) throw new Error(`Activity endpoint failed with status ${response.status}.`);
-  return response.json() as Promise<unknown>;
+function parseActivityFeed(body: unknown): LearningActivitySnapshot[] {
+  return isRecord(body) && Array.isArray(body.activity)
+    ? body.activity.map(parseActivitySnapshot)
+    : invalid();
 }
 
-function jsonPost(body: Readonly<Record<string, unknown>>): RequestInit {
-  return {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  };
+function parseClearedThrough(body: unknown): number {
+  return isRecord(body) && isPositiveSafeInteger(body.clearedThroughEventId)
+    ? body.clearedThroughEventId
+    : invalid();
 }
 
-export async function loadActivityFeed(): Promise<LearningActivitySnapshot[]> {
-  const data = await requestJson(routes.activityFeed.path());
-  if (!isRecord(data) || !Array.isArray(data.activity)) {
-    throw new Error("Activity endpoint returned an invalid response.");
-  }
-  return data.activity.map(parseActivitySnapshot);
-}
-
-export async function clearActivityFeed(throughEventId: number): Promise<number> {
-  if (!isPositiveSafeInteger(throughEventId)) throw new Error("Invalid activity cursor.");
-  const data = await requestJson(
-    routes.activityClear.path(),
-    jsonPost({ eventId: throughEventId }),
-  );
-  if (!isRecord(data) || !isPositiveSafeInteger(data.clearedThroughEventId)) {
-    throw new Error("Activity clear endpoint returned an invalid response.");
-  }
-  return data.clearedThroughEventId;
-}
-
-export async function loadActivityRealtimeSession(): Promise<ActivityRealtimeSession> {
-  const data = await requestJson(routes.activityRealtimeSession.path(), jsonPost({}));
+function parseRealtimeSession(body: unknown): ActivityRealtimeSession {
   if (
-    !isRecord(data) ||
-    typeof data.accessToken !== "string" ||
-    data.accessToken.length === 0 ||
-    typeof data.expiresAt !== "number" ||
-    !Number.isSafeInteger(data.expiresAt) ||
-    data.expiresAt < 0 ||
-    typeof data.publishableKey !== "string" ||
-    data.publishableKey.length === 0 ||
-    typeof data.realtimeUrl !== "string" ||
-    typeof data.topic !== "string" ||
-    !userTopicPattern.test(data.topic)
+    !isRecord(body) ||
+    typeof body.accessToken !== "string" ||
+    body.accessToken.length === 0 ||
+    typeof body.expiresAt !== "number" ||
+    !Number.isSafeInteger(body.expiresAt) ||
+    body.expiresAt < 0 ||
+    typeof body.publishableKey !== "string" ||
+    body.publishableKey.length === 0 ||
+    typeof body.realtimeUrl !== "string" ||
+    typeof body.topic !== "string" ||
+    !userTopicPattern.test(body.topic)
   ) {
-    throw new Error("Realtime session endpoint returned an invalid response.");
+    return invalid();
   }
-
-  const realtimeUrl = new URL(data.realtimeUrl);
-  if (!new Set(["http:", "https:"]).has(realtimeUrl.protocol)) {
-    throw new Error("Realtime session endpoint returned an invalid URL.");
-  }
-
+  const realtimeUrl = new URL(body.realtimeUrl);
+  if (realtimeUrl.protocol !== "http:" && realtimeUrl.protocol !== "https:") return invalid();
   return {
-    accessToken: data.accessToken,
-    expiresAt: data.expiresAt,
-    publishableKey: data.publishableKey,
+    accessToken: body.accessToken,
+    expiresAt: body.expiresAt,
+    publishableKey: body.publishableKey,
     realtimeUrl: realtimeUrl.href,
-    topic: data.topic,
+    topic: body.topic,
   };
+}
+
+export function loadActivityFeed(): Promise<RequestOutcome<LearningActivitySnapshot[]>> {
+  return requestJson(routes.activityFeed.path(), parseActivityFeed);
+}
+
+/** Resolves to the event ID the server cleared through. */
+export function clearActivityFeed(throughEventId: number): Promise<RequestOutcome<number>> {
+  return requestJson(routes.activityClear.path(), parseClearedThrough, {
+    body: { eventId: throughEventId },
+  });
+}
+
+export function loadActivityRealtimeSession(): Promise<RequestOutcome<ActivityRealtimeSession>> {
+  return requestJson(routes.activityRealtimeSession.path(), parseRealtimeSession, { body: {} });
 }

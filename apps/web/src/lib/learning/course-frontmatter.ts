@@ -1,6 +1,6 @@
 import { z } from "astro/zod";
 import type { ExternalUrl } from "../external-links";
-import { assignmentKeySchema } from "../challenges/submission.ts";
+import { assignmentKeySchema } from "./identifier-schemas.ts";
 import { courseToneSchema } from "./course-grammar.ts";
 import { courseDefinitionKeySchema } from "./identifier-schemas.ts";
 

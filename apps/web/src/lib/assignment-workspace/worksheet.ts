@@ -1,5 +1,5 @@
 import { z } from "astro/zod";
-import { subpartKeySchema } from "../challenges/submission";
+import { subpartKeySchema } from "../learning/identifier-schemas";
 import type { AssignmentWorkspaceResponse } from "./contract";
 
 const text = z.string().trim().min(1);

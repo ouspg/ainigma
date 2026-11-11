@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import type {
-  AssignmentWorkspaceAnswerResponse,
-  AssignmentWorkspaceResponse,
-} from "../../lib/assignment-workspace/contract";
-import { getMessages } from "../../lib/i18n";
+import type { AssignmentWorkspaceAnswerResponse, AssignmentWorkspaceResponse } from "./contract";
+import { getMessages } from "../i18n";
 import {
   assignmentWorkspaceDisplayState,
   assignmentWorkspaceSubmissionFeedback,
-  bannerAnnouncement,
-} from "./AssignmentWorkspaceIsland";
+  completedSubparts,
+  formatRefillRate,
+} from "./display";
 
 const copy = getMessages("en").assignmentWorkspace;
 const response = {
@@ -184,18 +182,29 @@ describe("assignment submission confirmation", () => {
   });
 });
 
-describe("assignment banner announcements", () => {
-  it("leaves a banner present on load to the page reading", () => {
-    expect(bannerAnnouncement(undefined, "Task completed")).toBeNull();
+describe("assignment workspace completion and formatting", () => {
+  it("adds a confirmed correct verdict only for the current generation", () => {
+    const generationId = response.workspace.generationId;
+    const verdict = (subpartKey: string, forGeneration: string) => ({
+      subpartKey,
+      generationId: forGeneration,
+      verdict: "correct" as const,
+    });
+    expect(
+      completedSubparts(
+        [
+          { subpartKey: "answer", completed: true },
+          { subpartKey: "bonus", completed: false },
+        ],
+        [verdict("answer", generationId), verdict("bonus", "70000000-0000-4000-8000-000000000009")],
+        generationId,
+      ),
+    ).toEqual(["answer"]);
   });
 
-  it("announces a banner that appears or changes after load", () => {
-    expect(bannerAnnouncement(null, "Flag accepted")).toBe("Flag accepted");
-    expect(bannerAnnouncement("Part completed", "Task completed")).toBe("Task completed");
-  });
-
-  it("does not repeat an unchanged banner or announce its removal", () => {
-    expect(bannerAnnouncement("Flag accepted", "Flag accepted")).toBeNull();
-    expect(bannerAnnouncement("Flag accepted", null)).toBeNull();
+  it("states the refill rate in lowest terms", () => {
+    expect(formatRefillRate(3, 6, 60, "{burst} now, {tokens} per {seconds} s")).toBe(
+      "3 now, 1 per 10 s",
+    );
   });
 });

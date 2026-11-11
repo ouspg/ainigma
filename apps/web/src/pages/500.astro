@@ -4,6 +4,8 @@ import PublicLayout from "../components/layout/PublicLayout.astro";
 import { getLocale, getMessages } from "../lib/i18n";
 import { routes } from "../lib/routes";
 
+export const prerender = true;
+
 Astro.response.status = 500;
 const locale = getLocale(Astro.currentLocale);
 const title = getMessages(locale).errors.serverErrorTitle;
@@ -12,7 +14,7 @@ const title = getMessages(locale).errors.serverErrorTitle;
 <PublicLayout
   title={`${title} | Ainigma`}
   description={title}
-  currentPath={routes.status.path({ code: "500" })}
+  currentPath={routes.status.path({ status: 500 })}
   {locale}
 >
   <ErrorPage status={500} {locale} />

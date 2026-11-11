@@ -104,7 +104,8 @@ personas:
 
 The picker does not accept arbitrary user IDs or email addresses. The server maps the fixed persona
 key to a seeded user, asks Supabase Auth Admin for a one-time magic-link token, and immediately
-redeems it through `/auth/callback`. The Admin key stays server-side. Resetting the local database
+redeems it in that development-only route; the production `/auth/callback` accepts only the OAuth
+code flow. The Admin key stays server-side. Resetting the local database
 recreates all seven personas and the two base test courses:
 
 ```sh

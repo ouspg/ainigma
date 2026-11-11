@@ -3,6 +3,7 @@ import { defineMiddleware } from "astro:middleware";
 import { applyRouteResponseCachePolicy, markPrivateNoStore } from "../http/response-cache";
 import { jsonResponse } from "../http/endpoint";
 import { courseAssetErrorResponse } from "../learning/course-assets";
+import { logEvent } from "../observability/log";
 import {
   addTraceHeaders,
   logRequestComplete,
@@ -33,7 +34,7 @@ function routeTraceName(resolution: AppRouteResolution): string {
 }
 
 function rewriteToNotFound(context: APIContext) {
-  return context.rewrite(new URL(routes.status.path({ code: "404" }), context.url));
+  return context.rewrite(new URL(routes.status.path({ status: 404 }), context.url));
 }
 
 function finalizeResponse(state: RequestPipelineState, response: Response): Response {
@@ -93,11 +94,7 @@ export const applyResponsePolicy = defineMiddleware(async (context, next) => {
       response = await next();
       break;
     case "unregistered":
-      console.error("[ainigma routing]", {
-        event: "route.unregistered",
-        route_pattern: route.pattern,
-        trace_id: context.locals.traceId,
-      });
+      logEvent(context, "error", "route.unregistered", { route_pattern: route.pattern });
       response = new Response("Internal Server Error", { status: 500 });
       break;
     case "methodNotAllowed":

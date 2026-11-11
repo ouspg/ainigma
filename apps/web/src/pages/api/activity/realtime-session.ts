@@ -2,9 +2,7 @@ import type { APIRoute } from "astro";
 import { jsonResponse, requireEndpointRequest } from "../../../lib/http/endpoint";
 import { readBoundedJson } from "../../../lib/http/request-body";
 import { getSupabasePublicConfig } from "../../../lib/supabase/config";
-import { logOperationError } from "../../../lib/observability/request-tracing";
-
-export const prerender = false;
+import { logOperationError } from "../../../lib/observability/log";
 
 export const POST: APIRoute = async (context) => {
   const body = await readBoundedJson(context.request, 64);

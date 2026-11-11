@@ -8,7 +8,7 @@ import type {
 import type { StudentProfile } from "../learning/types";
 import type { LearningSnapshot } from "../learning/repository";
 import type { RequestTrace } from "../observability/request-tracing";
-import type { AppEndpointRouteMatch, AppRouteResolution } from "../routes";
+import type { AppEndpointRouteMatch, AppPageRouteMatch, AppRouteResolution } from "../routes";
 import type { Database } from "@ainigma/supabase-types/public";
 
 type ServerSupabaseClient = SupabaseClient<Database>;
@@ -141,4 +141,22 @@ export function requestPipelineState(context: Pick<APIContext, "locals">): Reque
   const state = context.locals.requestPipeline;
   if (!state) throw new Error("Request pipeline state was read before route resolution");
   return state;
+}
+
+type PageParams<Id extends AppPageRouteMatch["id"]> = Extract<
+  AppPageRouteMatch,
+  { readonly id: Id }
+>["params"];
+
+/** The registry-parsed parameters of the page route this pipeline pass matched. */
+export function requirePageParams<Id extends AppPageRouteMatch["id"]>(
+  context: Pick<APIContext, "locals">,
+  id: Id,
+): PageParams<Id> {
+  const { route } = requestPipelineState(context);
+  if (route.status === "matched" && route.route.kind === "page" && route.route.id === id) {
+    // The id check above selects exactly the match whose params PageParams<Id> names.
+    return route.route.params as PageParams<Id>;
+  }
+  throw new Error(`Expected the matched ${id} page route`);
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,17 +11,17 @@ const budgetFile = join(webRoot, "baselines/client-bundles.json");
 
 const componentEntries = {
   ActivityCenter: "/src/components/islands/ActivityCenter.tsx",
+  AssignmentPageStatusIsland: "/src/components/islands/AssignmentPageStatusIsland.tsx",
+  AssignmentWorkspaceIsland: "/src/components/islands/AssignmentWorkspaceIsland.tsx",
   DashboardAssignments: "/src/components/islands/DashboardAssignments.tsx",
-  FlagChallengeIsland: "/src/components/islands/FlagChallengeIsland.tsx",
   LearningNavigation: "/src/components/shell/LearningNavigation.tsx",
   MobileNavToggle: "/src/components/shell/MobileNavToggle.tsx",
-  MultipartLabIsland: "/src/components/islands/MultipartLabIsland.tsx",
 };
 
 // This measures external hydrated module graphs, not native inline scripts in
 // rendered HTML. Authenticated SSR output needs a live session, so these route
 // variants state their client islands explicitly. `initialEntries` hydrate on
-// load; `deferredEntries` hydrate later (currently ActivityCenter via client:idle).
+// load (client:load); `deferredEntries` hydrate later (client:idle or client:visible).
 const profiles = [
   {
     id: "about",
@@ -46,20 +47,15 @@ const profiles = [
   {
     id: "authenticatedDesk",
     route: "/desk/ (authenticated)",
-    initialEntries: ["LearningNavigation", "MobileNavToggle", "DashboardAssignments"],
-    deferredEntries: ["ActivityCenter"],
+    initialEntries: ["LearningNavigation", "MobileNavToggle"],
+    deferredEntries: ["ActivityCenter", "DashboardAssignments"],
     clientRouter: true,
   },
   {
-    id: "challengePage",
-    route: "/courses/test-course-a-local/week-01/packet-traces/ (authenticated)",
-    initialEntries: [
-      "LearningNavigation",
-      "MobileNavToggle",
-      "MultipartLabIsland",
-      "FlagChallengeIsland",
-    ],
-    deferredEntries: ["ActivityCenter"],
+    id: "assignmentPage",
+    route: "/courses/test-course-a-test-course-a-local/week-01/packet-traces/ (authenticated)",
+    initialEntries: ["LearningNavigation", "MobileNavToggle"],
+    deferredEntries: ["ActivityCenter", "AssignmentPageStatusIsland", "AssignmentWorkspaceIsland"],
     clientRouter: true,
   },
 ];
@@ -206,7 +202,21 @@ function routeGraph(manifest, profile) {
   return { initial, deferred: complete.difference(initial) };
 }
 
-function assertStaticPagesHaveNoIslands() {
+// A CSP blocks an inline script whose hash it lacks, and the page breaks silently,
+// so every inline script on the prerendered pages must be listed by their policy.
+function assertInlineScriptsAreAllowed(relativePath, html) {
+  const policy = html.match(/<meta http-equiv="content-security-policy" content="([^"]*)"/)?.[1];
+  if (!policy) fail(`Static page ${relativePath} has no Content-Security-Policy.`);
+  const allowed = new Set(policy.match(/'sha256-[^']+'/g)?.map((source) => source.slice(1, -1)));
+  for (const [, body] of html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)) {
+    const hash = `sha256-${createHash("sha256").update(body).digest("base64")}`;
+    if (!allowed.has(hash)) {
+      fail(`Static page ${relativePath} has an inline script its CSP does not allow.`);
+    }
+  }
+}
+
+function assertStaticPages() {
   for (const relativePath of staticPagesWithoutIslands) {
     const file = join(webRoot, "dist/client", relativePath);
     if (!existsSync(file)) fail(`Missing prerendered page ${file}.`);
@@ -217,6 +227,7 @@ function assertStaticPagesHaveNoIslands() {
     if (!html.includes("data-appearance-menu")) {
       fail(`Static page ${relativePath} is missing the server-rendered appearance control.`);
     }
+    assertInlineScriptsAreAllowed(relativePath, html);
   }
 }
 
@@ -224,7 +235,7 @@ function createReport() {
   if (!existsSync(clientDirectory) || readdirSync(clientDirectory).length === 0) {
     fail(`Missing production client assets in ${clientDirectory}.`);
   }
-  assertStaticPagesHaveNoIslands();
+  assertStaticPages();
   const manifest = readBuildManifest();
   return {
     profiles: Object.fromEntries(
@@ -290,11 +301,35 @@ function checkBudgets(report, budgets) {
   }
 }
 
-const report = createReport();
-const mode = process.argv[2] ?? "--print";
+// `--write` only tightens an existing budget. Raising one needs `--allow-growth`, so
+// growth is always a visible decision in review. New profiles start at their size.
+function ratchetBudgets(report, previous, allowGrowth) {
+  const next = budgetsFrom(report);
+  if (allowGrowth || !previous) return next;
+  for (const [id, budget] of Object.entries(next.profiles)) {
+    const prior = previous.profiles?.[id];
+    if (!prior) continue;
+    for (const phase of ["Initial", "Deferred"]) {
+      const key = `max${phase}GzipBytes`;
+      const actual = report.profiles[id][phase.toLowerCase()].gzipBytes;
+      if (actual > prior[key]) {
+        throw new Error(
+          `${id} ${phase.toLowerCase()} client code is ${actual} gzip bytes, over its budget of ${prior[key]}. Rerun with --allow-growth if the growth is intended.`,
+        );
+      }
+      budget[key] = Math.min(budget[key], prior[key]);
+    }
+  }
+  return next;
+}
 
-if (mode === "--write") {
-  writeFileSync(budgetFile, `${JSON.stringify(budgetsFrom(report), null, 2)}\n`);
+const report = createReport();
+const [mode = "--print", option] = process.argv.slice(2);
+
+if (mode === "--write" && (option === undefined || option === "--allow-growth")) {
+  const previous = existsSync(budgetFile) ? JSON.parse(readFileSync(budgetFile, "utf8")) : null;
+  const budgets = ratchetBudgets(report, previous, option === "--allow-growth");
+  writeFileSync(budgetFile, `${JSON.stringify(budgets, null, 2)}\n`);
   console.log(`wrote ${budgetFile}`);
 } else if (mode === "--check") {
   if (!existsSync(budgetFile)) fail(`Missing ${budgetFile}.`);
@@ -303,5 +338,5 @@ if (mode === "--write") {
 } else if (mode === "--print") {
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 } else {
-  throw new Error("Usage: client-bundle-baseline.mjs [--print|--check|--write]");
+  throw new Error("Usage: client-bundle-baseline.mjs [--print|--check|--write [--allow-growth]]");
 }

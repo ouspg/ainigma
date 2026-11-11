@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { useAnnounce, type AnnouncePoliteness } from "@astryxdesign/core/hooks";
-import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
-import { Table, TableBody, TableCell, TableRow } from "@astryxdesign/core/Table";
-import { Heading, Text } from "@astryxdesign/core/Text";
+import { Text } from "@astryxdesign/core/Text";
 import {
   controlAssignmentInstance,
   createWorkspaceIdempotencyKey,
@@ -13,235 +11,52 @@ import {
   revealChallengeTicket,
   rotateChallengeTicket,
   startAssignmentWorkspace,
+  type InstanceAction,
 } from "../../lib/assignment-workspace/client";
-import { challengeConnectionExamples } from "../../lib/assignment-workspace/examples";
-import { announceAssignmentWorkspaceChanged } from "../../lib/assignment-workspace/events";
 import type {
   AssignmentWorkspaceAnswerResponse,
   AssignmentWorkspaceResponse,
-  AssignmentWorkspaceStatus,
-  ChallengeTicket,
 } from "../../lib/assignment-workspace/contract";
-import { getMessages, type Locale } from "../../lib/i18n";
-import type { CourseRouteKey } from "../../lib/learning/identifiers";
-import AssignmentIsland from "./AssignmentIsland";
-import AssignmentAnswerForm, { type AnswerAvailability } from "./AssignmentAnswerForm";
-import AssignmentWorksheet from "./AssignmentWorksheet";
+import {
+  assignmentWorkspaceDisplayState,
+  assignmentWorkspaceSubmissionFeedback,
+  completedSubparts,
+  failureMessage,
+  formatCopy,
+  startLabel,
+  type AnswerKind,
+} from "../../lib/assignment-workspace/display";
+import { announceAssignmentWorkspaceChanged } from "../../lib/assignment-workspace/events";
 import {
   worksheetMatchesAnswers,
   type AssignmentWorksheetDefinition,
 } from "../../lib/assignment-workspace/worksheet";
+import {
+  initialWorkspaceState,
+  workspaceReducer,
+} from "../../lib/assignment-workspace/workspace-state";
+import type { RequestOutcome } from "../../lib/http/json-request";
+import { getMessages, type Locale } from "../../lib/i18n";
+import type { CourseRouteKey } from "../../lib/learning/identifiers";
+import AssignmentAnswerForm, { type AnswerAvailability } from "./AssignmentAnswerForm";
+import AssignmentIsland from "./AssignmentIsland";
+import AssignmentWorksheet from "./AssignmentWorksheet";
+import ChallengeTicketPanel from "./workspace/ChallengeTicketPanel";
+import ConnectionExamples from "./workspace/ConnectionExamples";
+import ConnectionLimits from "./workspace/ConnectionLimits";
+import WorkspaceDownloads from "./workspace/WorkspaceDownloads";
+import { useAnnounceWhenShown } from "./workspace/useAnnounceWhenShown";
+import { useWorkspacePolling } from "./workspace/useWorkspacePolling";
 
 interface Props {
   assignmentKey: string;
-  answerKind: "answer" | "flag";
+  answerKind: AnswerKind;
   locale: Locale;
   courseRouteKey: CourseRouteKey;
   worksheet?: AssignmentWorksheetDefinition;
 }
 
-const pollingStates = new Set<AssignmentWorkspaceStatus["state"]>([
-  "building",
-  "waiting_for_capacity",
-  "provisioning",
-  "stopping",
-]);
-
-function formatBytes(value: number): string {
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${Math.floor(value / 1024)} KiB`;
-  return `${Math.floor(value / (1024 * 1024))} MiB`;
-}
-
-function connectionErrorRows(
-  copy: ReturnType<typeof getMessages>["assignmentWorkspace"],
-): readonly { code: string; description: string }[] {
-  const { connectionErrors } = copy;
-  return [
-    connectionErrors.unauthorized,
-    connectionErrors.restricted,
-    connectionErrors.busy,
-    connectionErrors.unavailable,
-  ];
-}
-
-function workspaceLabel(
-  workspace: AssignmentWorkspaceStatus | null,
-  hasError: boolean,
-  copy: ReturnType<typeof getMessages>["assignmentWorkspace"],
-): string {
-  if (hasError) return copy.state.unavailable;
-  if (!workspace) return copy.state.loading;
-  switch (workspace.state) {
-    case "not_started":
-      return copy.state.notStarted;
-    case "building":
-      return workspace.hasInstance ? copy.state.preparingLabFiles : copy.state.preparingFiles;
-    case "waiting_for_capacity":
-      return copy.state.waitingForCapacity;
-    case "provisioning":
-      return copy.state.startingEnvironment;
-    case "ready":
-      return workspace.hasInstance ? copy.state.labReady : copy.state.filesReady;
-    case "stopping":
-      return copy.state.stopping;
-    case "stopped":
-      return copy.state.stopped;
-    case "failed":
-      return copy.state.failed;
-  }
-}
-
-export function assignmentWorkspaceDisplayState(
-  response: AssignmentWorkspaceResponse | null,
-  hasError: boolean,
-  isLoading: boolean,
-  copy: ReturnType<typeof getMessages>["assignmentWorkspace"],
-) {
-  const workspace = response?.workspace ?? null;
-  const isCompleted = !hasError && response?.progress.status === "completed";
-  const isWorkspaceReady = !hasError && workspace?.state === "ready";
-  return {
-    isCompleted,
-    isWorkspaceReady,
-    showAnswerForms:
-      isWorkspaceReady &&
-      workspace?.generationId != null &&
-      (response?.answers.length ?? 0) > 0 &&
-      (!isCompleted || response?.answers.some((answer) => !answer.completed) === true),
-    label: isCompleted
-      ? copy.state.completed
-      : isLoading
-        ? copy.state.loading
-        : workspaceLabel(workspace, hasError, copy),
-    canStart:
-      !hasError &&
-      !isCompleted &&
-      response?.progress.generationLocked !== true &&
-      (workspace?.state === "not_started" ||
-        workspace?.state === "stopped" ||
-        workspace?.state === "failed"),
-    statusVariant:
-      isCompleted || isWorkspaceReady
-        ? ("success" as const)
-        : hasError || workspace?.state === "failed"
-          ? ("error" as const)
-          : ("neutral" as const),
-  };
-}
-
-export function assignmentWorkspaceSubmissionFeedback(
-  response: AssignmentWorkspaceResponse | null,
-  submission: AssignmentWorkspaceAnswerResponse | null,
-  answerKind: Props["answerKind"],
-  copy: ReturnType<typeof getMessages>["assignmentWorkspace"],
-): { title: string; description?: string } | null {
-  const isCompleted = response?.progress.status === "completed";
-  if (
-    submission?.verdict === "correct" &&
-    submission.generationId === response?.workspace.generationId &&
-    response.answers.some((answer) => answer.subpartKey === submission.subpartKey)
-  ) {
-    return {
-      title: answerKind === "flag" ? copy.answer.correctFlag : copy.answer.correctAnswer,
-      description: isCompleted ? copy.answer.taskCompleted : copy.answer.partCompleted,
-    };
-  }
-  return isCompleted ? { title: copy.answer.taskCompleted } : null;
-}
-
-function failureMessage(
-  code: string | null,
-  hasInstance: boolean,
-  copy: ReturnType<typeof getMessages>["assignmentWorkspace"],
-): string {
-  switch (code) {
-    case "artifact_build_failed":
-      return hasInstance ? copy.failure.labFiles : copy.failure.assignmentFiles;
-    case "instance_provision_failed":
-      return copy.failure.environment;
-    default:
-      return hasInstance ? copy.failure.lab : copy.failure.assignmentFiles;
-  }
-}
-
-function formatCopy(template: string, values: Readonly<Record<string, string | number>>): string {
-  return template.replace(/\{([^}]+)\}/g, (_, key: string) => String(values[key] ?? ""));
-}
-
-function formatRefillRate(
-  burst: number,
-  tokens: number,
-  seconds: number,
-  template: string,
-): string {
-  let divisor = tokens;
-  let remainder = seconds;
-  while (remainder !== 0) {
-    [divisor, remainder] = [remainder, divisor % remainder];
-  }
-  return formatCopy(template, {
-    burst,
-    tokens: tokens / divisor,
-    seconds: seconds / divisor,
-  });
-}
-
-function formatTimestamp(value: string, locale: Locale): string {
-  return new Intl.DateTimeFormat(locale === "fi" ? "fi-FI" : "en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
-
-function connectionOutcomeLabel(
-  outcome: string,
-  copy: ReturnType<typeof getMessages>["assignmentWorkspace"],
-): string {
-  return outcome in copy.outcome
-    ? copy.outcome[outcome as keyof typeof copy.outcome]
-    : copy.outcome.other;
-}
-
-/**
- * The message to announce when a banner's message moves from `previous` to `next`.
- * `previous` is undefined on the first render: content present on load is read
- * with the page, so only a later appearance or change is announced.
- */
-export function bannerAnnouncement(
-  previous: string | null | undefined,
-  next: string | null,
-): string | null {
-  return previous !== undefined && next !== previous ? next : null;
-}
-
-/** Astryx Banners carry no live-region role, so asynchronous outcomes are spoken here. */
-function useAnnounceWhenShown(message: string | null, politeness: AnnouncePoliteness): void {
-  const announce = useAnnounce({ hasReplace: true });
-  const previous = useRef<string | null | undefined>(undefined);
-  useEffect(() => {
-    const announcement = bannerAnnouncement(previous.current, message);
-    previous.current = message;
-    if (announcement) announce(announcement, politeness);
-  }, [announce, message, politeness]);
-}
-
-function Detail({ label, value }: { label: string; value: string }) {
-  return (
-    <HStack gap={3} vAlign="start">
-      <StackItem size="fill">
-        <Text type="supporting" color="secondary">
-          {label}
-        </Text>
-      </StackItem>
-      <StackItem size="static">
-        <Text type="supporting" weight="medium">
-          {value}
-        </Text>
-      </StackItem>
-    </HStack>
-  );
-}
+type WorkspaceOutcome = RequestOutcome<AssignmentWorkspaceResponse>;
 
 export default function AssignmentWorkspaceIsland({
   assignmentKey,
@@ -251,42 +66,32 @@ export default function AssignmentWorkspaceIsland({
   worksheet,
 }: Props) {
   const copy = getMessages(locale).assignmentWorkspace;
-  const [response, setResponse] = useState<AssignmentWorkspaceResponse | null>(null);
+  const [{ response, isUnavailable, request, confirmation, ticket }, dispatch] = useReducer(
+    workspaceReducer,
+    initialWorkspaceState,
+  );
   // Confirmed verdicts survive form removal and overlapping workspace refreshes.
   const [submissions, setSubmissions] = useState<AssignmentWorkspaceAnswerResponse[]>([]);
-  const lastSubmission = submissions.at(-1) ?? null;
-  const [ticket, setTicket] = useState<ChallengeTicket | null>(null);
-  const [hasError, setHasError] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isStarting, setIsStarting] = useState(false);
-  const [isControlling, setIsControlling] = useState(false);
-  const [confirmControl, setConfirmControl] = useState<{
-    action: "stop" | "restart";
-    instanceId: string;
-  } | null>(null);
-  const [isTicketLoading, setIsTicketLoading] = useState(false);
-  const [rotationPending, setRotationPending] = useState(false);
   const [notice, setNotice] = useState("");
-  const [pollRevision, setPollRevision] = useState(0);
-  const pollAttempt = useRef(0);
-  const polledState = useRef<AssignmentWorkspaceStatus["state"] | null>(null);
+  // A retried start or instance control reuses its key until the server confirms it.
   const startIdempotencyKey = useRef<string | null>(null);
   const controlRequest = useRef<{
-    action: "stop" | "restart";
+    action: InstanceAction;
     instanceId: string;
     idempotencyKey: string;
   } | null>(null);
 
   const workspace = response?.workspace ?? null;
   const currentGenerationId = workspace?.generationId;
-  const downloads = response?.downloads ?? [];
   const answers = response?.answers ?? [];
+  const downloads = response?.downloads ?? [];
   const status = response?.connection ?? null;
+  const isIdle = request.kind === "idle";
   const { isCompleted, isWorkspaceReady, showAnswerForms, label, canStart, statusVariant } =
-    assignmentWorkspaceDisplayState(response, hasError, isLoading, copy);
+    assignmentWorkspaceDisplayState(response, isUnavailable, request.kind === "refreshing", copy);
   const submissionFeedback = assignmentWorkspaceSubmissionFeedback(
     response,
-    lastSubmission,
+    submissions.at(-1) ?? null,
     answerKind,
     copy,
   );
@@ -299,157 +104,70 @@ export default function AssignmentWorkspaceIsland({
     "polite",
   );
   useAnnounceWhenShown(showWorksheetMismatch ? copy.worksheet.mismatch : null, "assertive");
-  const completedSubparts = answers
-    .filter((answer) => answer.completed)
-    .map((answer) => answer.subpartKey);
-  for (const submission of submissions) {
-    if (
-      submission.verdict === "correct" &&
-      submission.generationId === currentGenerationId &&
-      !completedSubparts.includes(submission.subpartKey)
-    ) {
-      completedSubparts.push(submission.subpartKey);
-    }
-  }
-  const answerAvailability: AnswerAvailability = hasError
+  const completed = completedSubparts(answers, submissions, currentGenerationId);
+  const answerAvailability: AnswerAvailability = isUnavailable
     ? { state: "disabled", reason: copy.statusUnavailable }
     : !isWorkspaceReady || !currentGenerationId
       ? { state: "disabled", reason: copy.worksheet.prepareFirst }
       : !worksheetMatches
         ? { state: "disabled", reason: copy.worksheet.mismatch }
         : { state: "ready", generationId: currentGenerationId };
+  const connection =
+    status &&
+    !isUnavailable &&
+    !isCompleted &&
+    workspace?.state === "ready" &&
+    workspace.hasInstance &&
+    status.challengeEnabled &&
+    status.instanceState === "ready" &&
+    status.connectionHost !== null &&
+    status.connectionPort !== null
+      ? { host: status.connectionHost, port: status.connectionPort }
+      : null;
 
-  const applyWorkspace = useCallback((result: AssignmentWorkspaceResponse | null) => {
-    setHasError(result === null);
-    if (result) {
-      setResponse(result);
-      if (
-        result.workspace.state !== "not_started" &&
-        result.workspace.state !== "stopped" &&
-        result.workspace.state !== "failed"
-      ) {
-        startIdempotencyKey.current = null;
-      }
-      if (controlRequest.current?.instanceId !== result.workspace.instanceId) {
-        controlRequest.current = null;
-      }
-      setConfirmControl((current) =>
-        current && current.instanceId === result.workspace.instanceId ? current : null,
-      );
+  const load = useCallback(
+    () => loadAssignmentWorkspace(courseRouteKey, assignmentKey),
+    [assignmentKey, courseRouteKey],
+  );
+
+  /** Loads apply every outcome; mutations apply only a confirmed workspace, then reload. */
+  const applyOutcome = useCallback((outcome: WorkspaceOutcome) => {
+    if (outcome.status === "unavailable") dispatch({ type: "unavailable" });
+    if (outcome.status !== "ok") return;
+    const { state, instanceId } = outcome.value.workspace;
+    if (state !== "not_started" && state !== "stopped" && state !== "failed") {
+      startIdempotencyKey.current = null;
     }
+    if (controlRequest.current?.instanceId !== instanceId) controlRequest.current = null;
+    dispatch({ type: "loaded", response: outcome.value });
   }, []);
 
-  const refresh = useCallback(
-    async (showLoading = true) => {
-      if (showLoading) setIsLoading(true);
-      const result = await loadAssignmentWorkspace(courseRouteKey, assignmentKey);
-      applyWorkspace(result);
-      if (showLoading) setIsLoading(false);
-      return result;
-    },
-    [applyWorkspace, assignmentKey, courseRouteKey],
-  );
+  const reload = useCallback(async () => applyOutcome(await load()), [applyOutcome, load]);
 
   useEffect(() => {
     let active = true;
-    void loadAssignmentWorkspace(courseRouteKey, assignmentKey).then((result) => {
+    void load().then((outcome) => {
       if (!active) return;
-      applyWorkspace(result);
-      setIsLoading(false);
+      applyOutcome(outcome);
+      dispatch({ type: "requestFinished" });
     });
     return () => {
       active = false;
     };
-  }, [applyWorkspace, assignmentKey, courseRouteKey]);
+  }, [applyOutcome, load]);
 
-  useEffect(() => {
-    const state = workspace?.state ?? null;
-    if (!state || !pollingStates.has(state)) {
-      pollAttempt.current = 0;
-      polledState.current = state;
-      return;
-    }
-    if (polledState.current !== state) {
-      pollAttempt.current = 0;
-      polledState.current = state;
-    }
+  useWorkspacePolling(workspace?.state ?? null, load, applyOutcome);
 
-    let active = true;
-    const delay = Math.min(2_000 * 2 ** pollAttempt.current, 10_000);
-    const timeout = globalThis.setTimeout(() => {
-      void loadAssignmentWorkspace(courseRouteKey, assignmentKey).then((result) => {
-        if (!active) return;
-        pollAttempt.current += 1;
-        applyWorkspace(result);
-        setPollRevision((value) => value + 1);
-      });
-    }, delay);
-    return () => {
-      active = false;
-      globalThis.clearTimeout(timeout);
-    };
-  }, [applyWorkspace, assignmentKey, workspace?.state, courseRouteKey, pollRevision]);
-
-  useEffect(() => {
-    if (workspace?.state !== "ready" || !workspace.hasInstance) {
-      setTicket(null);
-      setRotationPending(false);
-    }
-    if (workspace?.state !== "ready" && workspace?.state !== "provisioning") {
-      setConfirmControl(null);
-    }
-  }, [workspace?.hasInstance, workspace?.state]);
-
-  const isConnectionReady =
-    !hasError &&
-    !isCompleted &&
-    workspace?.state === "ready" &&
-    workspace.hasInstance &&
-    status?.challengeEnabled === true &&
-    status.instanceState === "ready" &&
-    status.connectionHost !== null &&
-    status.connectionPort !== null;
-  const examples = useMemo(
-    () =>
-      isConnectionReady && status.connectionHost && status.connectionPort
-        ? challengeConnectionExamples(status.connectionHost, status.connectionPort)
-        : [],
-    [isConnectionReady, status],
-  );
-
-  const control = async (action: "stop" | "restart") => {
-    const instanceId = workspace?.instanceId;
-    if (!instanceId || isControlling) return;
-    const request = controlRequest.current;
-    const idempotencyKey =
-      request?.action === action && request.instanceId === instanceId
-        ? request.idempotencyKey
-        : createWorkspaceIdempotencyKey();
-    controlRequest.current = { action, instanceId, idempotencyKey };
-    setIsControlling(true);
-    setNotice("");
-    const result = await controlAssignmentInstance(
-      courseRouteKey,
-      assignmentKey,
-      action,
-      instanceId,
-      idempotencyKey,
-    );
-    if (result) {
-      applyWorkspace(result);
-      setTicket(null);
-      announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
-    } else {
-      setNotice(action === "stop" ? copy.stopUnconfirmed : copy.restartUnconfirmed);
-      await refresh(false);
-    }
-    setConfirmControl(null);
-    setIsControlling(false);
+  const refresh = async () => {
+    dispatch({ type: "requested", request: { kind: "refreshing" } });
+    await reload();
+    dispatch({ type: "requestFinished" });
   };
 
   const start = async () => {
+    if (!isIdle) return;
     startIdempotencyKey.current ??= createWorkspaceIdempotencyKey();
-    setIsStarting(true);
+    dispatch({ type: "requested", request: { kind: "starting" } });
     setNotice("");
     const outcome = await startAssignmentWorkspace(
       courseRouteKey,
@@ -457,65 +175,103 @@ export default function AssignmentWorkspaceIsland({
       startIdempotencyKey.current,
     );
     if (outcome.status === "ok") {
-      applyWorkspace(outcome.value);
+      applyOutcome(outcome);
       announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
     } else {
-      if (outcome.status === "unavailable") applyWorkspace(null);
       setNotice(outcome.status === "rate_limited" ? copy.startRateLimited : copy.startUnconfirmed);
-      await refresh(false);
+      await reload();
     }
-    setIsStarting(false);
+    dispatch({ type: "requestFinished" });
   };
 
-  const reveal = async () => {
-    if (ticket) {
-      setTicket(null);
+  const control = async (action: InstanceAction, instanceId: string) => {
+    if (!isIdle) return;
+    const previous = controlRequest.current;
+    const idempotencyKey =
+      previous?.action === action && previous.instanceId === instanceId
+        ? previous.idempotencyKey
+        : createWorkspaceIdempotencyKey();
+    controlRequest.current = { action, instanceId, idempotencyKey };
+    dispatch({ type: "requested", request: { kind: "controlling", action } });
+    setNotice("");
+    const outcome = await controlAssignmentInstance(
+      courseRouteKey,
+      assignmentKey,
+      action,
+      instanceId,
+      idempotencyKey,
+    );
+    if (outcome.status === "ok") {
+      applyOutcome(outcome);
+      dispatch({ type: "ticketHidden" });
+      announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
+    } else {
+      setNotice(action === "stop" ? copy.stopUnconfirmed : copy.restartUnconfirmed);
+      await reload();
+    }
+    dispatch({ type: "confirmationCancelled" });
+    dispatch({ type: "requestFinished" });
+  };
+
+  /** Stop and restart act on the second click, for the instance the first click saw. */
+  const requestControl = (action: InstanceAction, instanceId: string) => {
+    if (confirmation?.action === action && confirmation.instanceId === instanceId) {
+      void control(action, instanceId);
+    } else {
+      dispatch({ type: "confirming", action, instanceId });
+    }
+  };
+
+  const toggleTicket = async () => {
+    if (ticket.kind === "shown") {
+      dispatch({ type: "ticketHidden" });
       setNotice("");
-      setRotationPending(false);
       return;
     }
-    setIsTicketLoading(true);
-    const revealed = await revealChallengeTicket(courseRouteKey, assignmentKey);
-    setTicket(revealed);
-    setNotice(revealed ? copy.ticketRevealed : copy.ticketUnavailable);
-    setIsTicketLoading(false);
+    if (ticket.kind === "revealing") return;
+    dispatch({ type: "ticketRequested" });
+    const outcome = await revealChallengeTicket(courseRouteKey, assignmentKey);
+    if (outcome.status === "ok") {
+      dispatch({ type: "ticketShown", ticket: outcome.value });
+      setNotice(copy.ticketRevealed);
+    } else {
+      dispatch({ type: "ticketHidden" });
+      setNotice(copy.ticketUnavailable);
+    }
   };
 
   const copyTicket = async () => {
-    if (!ticket) return;
+    if (ticket.kind !== "shown") return;
     try {
-      await navigator.clipboard.writeText(ticket.ticket);
+      await navigator.clipboard.writeText(ticket.ticket.ticket);
       setNotice(copy.ticketCopied);
     } catch {
       setNotice(copy.copyBlocked);
     }
   };
 
-  const rotate = async () => {
-    if (!ticket) return;
-    if (!rotationPending) {
-      setRotationPending(true);
+  const rotateTicket = async () => {
+    if (ticket.kind !== "shown" || ticket.rotation === "rotating") return;
+    if (ticket.rotation === "idle") {
+      dispatch({ type: "rotation", rotation: "confirming" });
       setNotice(copy.confirmRotation);
       return;
     }
-    setIsTicketLoading(true);
-    const rotated = await rotateChallengeTicket(courseRouteKey, assignmentKey, ticket.generation);
-    setTicket(rotated);
-    setRotationPending(false);
-    setNotice(rotated ? copy.ticketRotated : copy.rotationFailed);
-    setIsTicketLoading(false);
+    dispatch({ type: "rotation", rotation: "rotating" });
+    const outcome = await rotateChallengeTicket(
+      courseRouteKey,
+      assignmentKey,
+      ticket.ticket.generation,
+    );
+    if (outcome.status === "ok") {
+      dispatch({ type: "ticketShown", ticket: outcome.value });
+      setNotice(copy.ticketRotated);
+    } else {
+      dispatch({ type: "ticketHidden" });
+      setNotice(copy.rotationFailed);
+    }
   };
 
-  const startLabel =
-    workspace?.state === "stopped"
-      ? workspace.hasInstance
-        ? copy.restartLab
-        : copy.prepareNewFiles
-      : workspace?.state === "failed"
-        ? copy.retry
-        : workspace?.hasInstance
-          ? copy.startLab
-          : copy.prepareFiles;
   const onAnswerSubmitted = (result?: AssignmentWorkspaceAnswerResponse) => {
     if (result) {
       setSubmissions((current) => [
@@ -528,8 +284,17 @@ export default function AssignmentWorkspaceIsland({
       ]);
     }
     announceAssignmentWorkspaceChanged(courseRouteKey, assignmentKey);
-    void refresh(false);
+    void reload();
   };
+
+  const controllableInstanceId =
+    !isUnavailable && (workspace?.state === "ready" || workspace?.state === "provisioning")
+      ? workspace.instanceId
+      : null;
+  const isConfirming = (action: InstanceAction) =>
+    confirmation?.action === action && confirmation.instanceId === controllableInstanceId;
+  const isControlling = request.kind === "controlling";
+
   return (
     <AssignmentIsland
       title={worksheet?.title ?? (workspace?.hasInstance ? copy.labTitle : copy.filesTitle)}
@@ -559,7 +324,7 @@ export default function AssignmentWorkspaceIsland({
         )}
 
         <VStack gap={3}>
-          {isCompleted ? null : hasError ? (
+          {isCompleted ? null : isUnavailable ? (
             <Text type="body" color="secondary">
               {copy.statusUnavailable}
             </Text>
@@ -570,9 +335,7 @@ export default function AssignmentWorkspaceIsland({
               </Text>
               {workspace.supportReference && (
                 <Text type="supporting" color="secondary">
-                  {formatCopy(copy.supportReference, {
-                    reference: workspace.supportReference,
-                  })}
+                  {formatCopy(copy.supportReference, { reference: workspace.supportReference })}
                 </Text>
               )}
             </VStack>
@@ -595,171 +358,84 @@ export default function AssignmentWorkspaceIsland({
           ) : null}
 
           {workspace?.hasInstance && status && !isCompleted && (
-            <VStack gap={2}>
-              <Detail
-                label={copy.destination}
-                value={
-                  isConnectionReady
-                    ? `${status.connectionHost}:${status.connectionPort}`
-                    : copy.destinationWhenReady
-                }
-              />
-              <Detail
-                label={copy.sessionLimits}
-                value={formatCopy(copy.sessionLimitsValue, {
-                  concurrent: status.maxConcurrentSessions,
-                  duration: status.sessionDurationSeconds,
-                  idle: status.idleTimeoutSeconds,
-                })}
-              />
-              <Detail
-                label={copy.byteLimits}
-                value={formatCopy(copy.byteLimitsValue, {
-                  input: formatBytes(status.maxInputBytes),
-                  output: formatBytes(status.maxOutputBytes),
-                })}
-              />
-              <Detail
-                label={copy.admissions}
-                value={
-                  status.retryAt
-                    ? formatCopy(copy.admissionsRetry, {
-                        time: formatTimestamp(status.retryAt, locale),
-                        hour: status.rollingHourLimit,
-                      })
-                    : formatCopy(copy.admissionsValue, {
-                        remaining: status.remainingAdmissions,
-                        hour: status.rollingHourLimit,
-                      })
-                }
-              />
-              <Detail
-                label={copy.refillRate}
-                value={formatRefillRate(
-                  status.bucketCapacity,
-                  status.refillTokens,
-                  status.refillPeriodSeconds,
-                  copy.refillRateValue,
-                )}
-              />
-              {status.lastOutcome && (
-                <Detail
-                  label={copy.lastConnection}
-                  value={`${connectionOutcomeLabel(status.lastOutcome, copy)}${status.lastOutcomeAt ? ` · ${formatTimestamp(status.lastOutcomeAt, locale)}` : ""}`}
-                />
-              )}
-            </VStack>
+            <ConnectionLimits
+              status={status}
+              isConnectionReady={connection !== null}
+              copy={copy}
+              locale={locale}
+            />
           )}
 
-          {workspace?.state === "ready" &&
-            workspace.hasInstance &&
-            !isCompleted &&
-            !isConnectionReady && (
-              <Text type="supporting" color="secondary">
-                {copy.connectionDetailsUnavailable}
-              </Text>
-            )}
+          {workspace?.state === "ready" && workspace.hasInstance && !isCompleted && !connection && (
+            <Text type="supporting" color="secondary">
+              {copy.connectionDetailsUnavailable}
+            </Text>
+          )}
 
           <HStack gap={3} wrap="wrap">
             {canStart && (
               <Button
-                isDisabled={isControlling}
-                isLoading={isStarting || isControlling}
-                label={startLabel}
+                isDisabled={!isIdle}
+                isLoading={request.kind === "starting"}
+                label={startLabel(workspace, copy)}
                 onClick={() => void start()}
                 size="sm"
               />
             )}
-            {!hasError &&
-              (workspace?.state === "ready" || workspace?.state === "provisioning") &&
-              workspace.instanceId && (
-                <>
-                  {!isCompleted &&
-                    workspace.state === "ready" &&
-                    response?.progress.generationLocked !== true && (
-                      <Button
-                        isDisabled={isControlling}
-                        isLoading={isControlling && confirmControl?.action === "restart"}
-                        label={
-                          confirmControl?.action === "restart" &&
-                          confirmControl.instanceId === workspace.instanceId
-                            ? copy.confirmRestart
-                            : copy.restartLab
-                        }
-                        onClick={() => {
-                          if (
-                            confirmControl?.action === "restart" &&
-                            confirmControl.instanceId === workspace.instanceId
-                          ) {
-                            void control("restart");
-                          } else {
-                            setConfirmControl({
-                              action: "restart",
-                              instanceId: workspace.instanceId!,
-                            });
-                          }
-                        }}
-                        size="sm"
-                        variant="secondary"
-                      />
-                    )}
-                  <Button
-                    isDisabled={isControlling}
-                    isLoading={isControlling && confirmControl?.action === "stop"}
-                    label={
-                      confirmControl?.action === "stop" &&
-                      confirmControl.instanceId === workspace.instanceId
-                        ? copy.confirmStop
-                        : copy.stopLab
-                    }
-                    onClick={() => {
-                      if (
-                        confirmControl?.action === "stop" &&
-                        confirmControl.instanceId === workspace.instanceId
-                      ) {
-                        void control("stop");
-                      } else {
-                        setConfirmControl({
-                          action: "stop",
-                          instanceId: workspace.instanceId!,
-                        });
-                      }
-                    }}
-                    size="sm"
-                    variant={confirmControl?.action === "stop" ? "destructive" : "secondary"}
-                  />
-                  {confirmControl && (
+            {controllableInstanceId && (
+              <>
+                {!isCompleted &&
+                  workspace?.state === "ready" &&
+                  response?.progress.generationLocked !== true && (
                     <Button
-                      isDisabled={isControlling}
-                      label={copy.cancelControl}
-                      onClick={() => setConfirmControl(null)}
+                      isDisabled={!isIdle}
+                      isLoading={isControlling && request.action === "restart"}
+                      label={isConfirming("restart") ? copy.confirmRestart : copy.restartLab}
+                      onClick={() => requestControl("restart", controllableInstanceId)}
                       size="sm"
-                      variant="ghost"
+                      variant="secondary"
                     />
                   )}
-                </>
-              )}
+                <Button
+                  isDisabled={!isIdle}
+                  isLoading={isControlling && request.action === "stop"}
+                  label={isConfirming("stop") ? copy.confirmStop : copy.stopLab}
+                  onClick={() => requestControl("stop", controllableInstanceId)}
+                  size="sm"
+                  variant={confirmation?.action === "stop" ? "destructive" : "secondary"}
+                />
+                {confirmation && (
+                  <Button
+                    isDisabled={!isIdle}
+                    label={copy.cancelControl}
+                    onClick={() => dispatch({ type: "confirmationCancelled" })}
+                    size="sm"
+                    variant="ghost"
+                  />
+                )}
+              </>
+            )}
             <Button
-              isDisabled={isControlling}
-              isLoading={isLoading}
+              isDisabled={!isIdle}
+              isLoading={request.kind === "refreshing"}
               label={copy.refreshStatus}
               onClick={() => void refresh()}
               size="sm"
               variant="secondary"
             />
-            {isConnectionReady && (
+            {connection && (
               <Button
-                isLoading={isTicketLoading}
-                label={ticket ? copy.hideTicket : copy.revealTicket}
-                onClick={() => void reveal()}
+                isLoading={ticket.kind === "revealing"}
+                label={ticket.kind === "shown" ? copy.hideTicket : copy.revealTicket}
+                onClick={() => void toggleTicket()}
                 size="sm"
                 variant="secondary"
               />
             )}
           </HStack>
-          {confirmControl && (
+          {confirmation && (
             <Text type="supporting" color="secondary">
-              {confirmControl.action === "stop"
+              {confirmation.action === "stop"
                 ? copy.confirmStopMessage
                 : copy.confirmRestartMessage}
             </Text>
@@ -772,35 +448,7 @@ export default function AssignmentWorkspaceIsland({
         </VStack>
 
         {isWorkspaceReady && downloads.length > 0 && (
-          <VStack gap={3}>
-            <Heading level={4}>{copy.generatedFiles}</Heading>
-            {downloads.map((download) => (
-              <HStack gap={3} key={download.outputId} vAlign="center">
-                <StackItem size="fill">
-                  <VStack gap={0.5}>
-                    <Text type="body" weight="medium">
-                      {download.downloadName}
-                    </Text>
-                    <Text type="supporting" color="secondary">
-                      {download.mediaType} · {formatBytes(download.sizeBytes)}
-                    </Text>
-                  </VStack>
-                </StackItem>
-                <StackItem size="static">
-                  <Button
-                    href={download.href}
-                    label={formatCopy(copy.downloadFile, {
-                      filename: download.downloadName,
-                    })}
-                    size="sm"
-                    variant="secondary"
-                  >
-                    {copy.downloadButton}
-                  </Button>
-                </StackItem>
-              </HStack>
-            ))}
-          </VStack>
+          <WorkspaceDownloads downloads={downloads} copy={copy} />
         )}
 
         {worksheet && (
@@ -809,7 +457,9 @@ export default function AssignmentWorkspaceIsland({
             <AssignmentWorksheet
               worksheet={worksheet}
               locale={locale}
-              {...(response && !hasError && worksheetMatches ? { completedSubparts } : {})}
+              {...(response && !isUnavailable && worksheetMatches
+                ? { completedSubparts: completed }
+                : {})}
               renderAnswer={(question) => (
                 <AssignmentAnswerForm
                   key={`${currentGenerationId}:${question.subpartKey}`}
@@ -819,7 +469,7 @@ export default function AssignmentWorkspaceIsland({
                   subpartKey={question.subpartKey}
                   label={question.question}
                   buttonLabel={copy.worksheet.checkAnswer}
-                  completed={completedSubparts.includes(question.subpartKey)}
+                  completed={completed.includes(question.subpartKey)}
                   question={question}
                   copy={copy.answer}
                   onSubmitted={onAnswerSubmitted}
@@ -832,7 +482,8 @@ export default function AssignmentWorkspaceIsland({
         {!worksheet && showAnswerForms && currentGenerationId && (
           <VStack gap={3}>
             {answers.map((answer) => {
-              const label = answerKind === "flag" ? copy.answer.flagLabel : copy.answer.answerLabel;
+              const answerLabel =
+                answerKind === "flag" ? copy.answer.flagLabel : copy.answer.answerLabel;
               return (
                 <AssignmentAnswerForm
                   key={`${currentGenerationId}:${answer.subpartKey}`}
@@ -842,16 +493,16 @@ export default function AssignmentWorkspaceIsland({
                   subpartKey={answer.subpartKey}
                   label={
                     answers.length === 1
-                      ? label
+                      ? answerLabel
                       : formatCopy(copy.answer.stageLabel, {
-                          label,
+                          label: answerLabel,
                           stage: answer.subpartKey,
                         })
                   }
                   buttonLabel={
                     answerKind === "flag" ? copy.answer.submitFlag : copy.answer.submitAnswer
                   }
-                  completed={completedSubparts.includes(answer.subpartKey)}
+                  completed={completed.includes(answer.subpartKey)}
                   copy={copy.answer}
                   onSubmitted={onAnswerSubmitted}
                 />
@@ -866,39 +517,18 @@ export default function AssignmentWorkspaceIsland({
           </Text>
         )}
 
-        {ticket && isConnectionReady && (
-          <VStack gap={3}>
-            <Heading level={4}>{copy.accountTicket}</Heading>
-            <Text type="code" className="challenge-ticket-value">
-              {ticket.ticket}
-            </Text>
-            <HStack gap={3} wrap="wrap">
-              <Button label={copy.copyTicket} onClick={() => void copyTicket()} size="sm" />
-              <Button
-                isLoading={isTicketLoading}
-                label={rotationPending ? copy.confirmRotationButton : copy.rotateTicket}
-                onClick={() => void rotate()}
-                size="sm"
-                variant={rotationPending ? "destructive" : "secondary"}
-              />
-              {rotationPending && (
-                <Button
-                  label={copy.cancelRotation}
-                  onClick={() => {
-                    setRotationPending(false);
-                    setNotice("");
-                  }}
-                  size="sm"
-                  variant="ghost"
-                />
-              )}
-            </HStack>
-            <Text type="supporting" color="secondary">
-              {formatCopy(copy.ticketGeneration, {
-                generation: ticket.generation,
-              })}
-            </Text>
-          </VStack>
+        {ticket.kind === "shown" && connection && (
+          <ChallengeTicketPanel
+            ticket={ticket.ticket}
+            rotation={ticket.rotation}
+            copy={copy}
+            onCopy={() => void copyTicket()}
+            onRotate={() => void rotateTicket()}
+            onCancelRotation={() => {
+              dispatch({ type: "rotation", rotation: "idle" });
+              setNotice("");
+            }}
+          />
         )}
 
         {notice && (
@@ -907,47 +537,8 @@ export default function AssignmentWorkspaceIsland({
           </Text>
         )}
 
-        {isConnectionReady && (
-          <VStack gap={4}>
-            <Heading level={4}>{copy.connectionExamples}</Heading>
-            <Text type="supporting" color="secondary">
-              {copy.connectionExamplesIntro}
-            </Text>
-            {examples.map((example) => (
-              <VStack gap={2} key={example.label}>
-                <Text type="body" weight="medium">
-                  {example.label}
-                </Text>
-                <pre className="challenge-connection-command">
-                  <code>{example.command}</code>
-                </pre>
-                <Text type="supporting" color="secondary">
-                  {copy.connectionExampleNotes[example.note]}
-                </Text>
-              </VStack>
-            ))}
-            <VStack gap={2}>
-              <Heading level={5}>{copy.connectionErrorsHeading}</Heading>
-              <Table className="challenge-connection-errors" density="compact" dividers="rows">
-                <TableBody>
-                  {connectionErrorRows(copy).map((error) => (
-                    <TableRow key={error.code}>
-                      <TableCell>
-                        <Text size="xsm" type="code">
-                          {error.code}
-                        </Text>
-                      </TableCell>
-                      <TableCell>
-                        <Text color="secondary" size="xsm">
-                          {error.description}
-                        </Text>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </VStack>
-          </VStack>
+        {connection && (
+          <ConnectionExamples host={connection.host} port={connection.port} copy={copy} />
         )}
       </VStack>
     </AssignmentIsland>

@@ -1,4 +1,4 @@
-import { safeProtocolCode } from "../observability/request-tracing";
+import { safeProtocolCode } from "../observability/log";
 import { AuthApiError } from "@supabase/supabase-js";
 import { describe, expect, it } from "vite-plus/test";
 import {

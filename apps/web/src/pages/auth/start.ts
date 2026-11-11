@@ -7,11 +7,8 @@ import { readBoundedForm } from "../../lib/http/request-body";
 import { getSupabasePublicConfig } from "../../lib/supabase/config";
 import { getServerSupabaseClient } from "../../lib/supabase/server";
 
-export const prerender = false;
-
 export const POST: APIRoute = async (context) => {
-  const { redirect, request } = context;
-  const requestUrl = new URL(request.url);
+  const { redirect, request, url } = context;
   const body = await readBoundedForm(request);
   if ("response" in body) return body.response;
   const formData = body.data;
@@ -19,7 +16,7 @@ export const POST: APIRoute = async (context) => {
   const next = safeNextPath(typeof submittedNext === "string" ? submittedNext : null);
   const submittedLocale = formData.get("locale");
   const locale = getLocale(typeof submittedLocale === "string" ? submittedLocale : undefined);
-  const callbackUrl = new URL(routes.authCallback.path(), requestUrl.origin);
+  const callbackUrl = new URL(routes.authCallback.path(), url.origin);
   callbackUrl.searchParams.set("next", next);
   callbackUrl.searchParams.set("locale", locale);
 

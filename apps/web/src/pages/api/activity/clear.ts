@@ -2,9 +2,7 @@ import type { APIRoute } from "astro";
 import { jsonResponse, requireEndpointRequest } from "../../../lib/http/endpoint";
 import { readBoundedJson } from "../../../lib/http/request-body";
 import { clearLearnerActivity } from "../../../lib/learning/repository";
-import { logOperationError } from "../../../lib/observability/request-tracing";
-
-export const prerender = false;
+import { logOperationError } from "../../../lib/observability/log";
 
 function clearThroughEventId(value: unknown): number | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;

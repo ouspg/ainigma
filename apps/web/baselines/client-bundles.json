@@ -19,13 +19,13 @@
     },
     "authenticatedDesk": {
       "route": "/desk/ (authenticated)",
-      "maxInitialGzipBytes": 331776,
-      "maxDeferredGzipBytes": 93184
+      "maxInitialGzipBytes": 271360,
+      "maxDeferredGzipBytes": 151552
     },
-    "challengePage": {
-      "route": "/courses/test-course-a-local/week-01/packet-traces/ (authenticated)",
-      "maxInitialGzipBytes": 325632,
-      "maxDeferredGzipBytes": 104448
+    "assignmentPage": {
+      "route": "/courses/test-course-a-test-course-a-local/week-01/packet-traces/ (authenticated)",
+      "maxInitialGzipBytes": 271360,
+      "maxDeferredGzipBytes": 189440
     }
   }
 }

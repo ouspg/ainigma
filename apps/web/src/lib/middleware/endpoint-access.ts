@@ -2,7 +2,7 @@ import { defineMiddleware } from "astro:middleware";
 import { loadCourseMembership } from "../learning/course-access";
 import { loadVerifiedUserId } from "../auth/viewer";
 import { jsonResponse, mapRpcError, requestMediaType } from "../http/endpoint";
-import { logOperationError } from "../observability/request-tracing";
+import { logOperationError } from "../observability/log";
 import { getServerSupabaseClient } from "../supabase/server";
 import { requestPipelineState } from "./request-state";
 

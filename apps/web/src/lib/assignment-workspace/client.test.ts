@@ -80,15 +80,18 @@ describe("assignment workspace client", () => {
       "/api/courses/test-course-a-local/assignment-workspace?assignmentKey=packet-triage",
     );
     expect(result).toEqual({
-      workspace,
-      progress: {
-        status: "in-progress",
-        effectiveDeadline: null,
-        generationLocked: false,
+      status: "ok",
+      value: {
+        workspace,
+        progress: {
+          status: "in-progress",
+          effectiveDeadline: null,
+          generationLocked: false,
+        },
+        downloads: [],
+        answers: [{ subpartKey: "answer", completed: false }],
+        connection: status,
       },
-      downloads: [],
-      answers: [{ subpartKey: "answer", completed: false }],
-      connection: status,
     });
   });
 
@@ -161,12 +164,13 @@ describe("assignment workspace client", () => {
         connection: null,
       }),
     );
-    expect(result?.progress).toEqual({
-      status: "completed",
-      effectiveDeadline: null,
-      generationLocked: true,
+    expect(result).toMatchObject({
+      status: "ok",
+      value: {
+        progress: { status: "completed", effectiveDeadline: null, generationLocked: true },
+        workspace: { state: "stopped" },
+      },
     });
-    expect(result?.workspace.state).toBe("stopped");
   });
 
   it("submits one published answer subpart without a client-supplied assignment ID", async () => {
@@ -224,11 +228,15 @@ describe("assignment workspace client", () => {
       bodies.push(JSON.parse(init.body));
       return jsonResponse({ ticket });
     };
-    await expect(revealChallengeTicket(courseRouteKey, assignmentKey, fetcher)).resolves.toEqual(
-      ticket,
-    );
+    await expect(revealChallengeTicket(courseRouteKey, assignmentKey, fetcher)).resolves.toEqual({
+      status: "ok",
+      value: ticket,
+    });
     await expect(rotateChallengeTicket(courseRouteKey, assignmentKey, 4, fetcher)).resolves.toEqual(
-      ticket,
+      {
+        status: "ok",
+        value: ticket,
+      },
     );
     expect(bodies).toEqual([
       { action: "reveal", assignmentKey },

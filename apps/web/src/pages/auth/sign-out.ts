@@ -2,11 +2,9 @@ import type { APIRoute } from "astro";
 import { safeInternalPath } from "../../lib/auth/redirects";
 import { jsonResponse, requestMediaType } from "../../lib/http/endpoint";
 import { readBoundedForm } from "../../lib/http/request-body";
-import { logOperationError } from "../../lib/observability/request-tracing";
+import { logOperationError } from "../../lib/observability/log";
 import { routes } from "../../lib/routes";
 import { getServerSupabaseClient } from "../../lib/supabase/server";
-
-export const prerender = false;
 
 export const POST: APIRoute = async (context) => {
   const { request } = context;

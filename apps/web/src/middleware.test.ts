@@ -121,14 +121,14 @@ describe("ordered request middleware", () => {
     };
     dependencies.loadCourseMembership.mockResolvedValue(membership);
     const context = createContext({
-      path: `/api/courses/${offeringKey}/challenge`,
-      pattern: routes.courseChallenge.pattern,
+      path: `/api/courses/${offeringKey}/assignment-workspace`,
+      pattern: routes.courseAssignmentWorkspace.pattern,
       params: { offering: offeringKey },
     });
     const response = await run(
       context,
       vi.fn(async () => {
-        const endpoint = requireEndpointRequest(context, "courseChallenge");
+        const endpoint = requireEndpointRequest(context, "courseAssignmentWorkspace");
         expect(endpoint.userId).toBe("user-1");
         expect(endpoint.params.courseRouteKey).toBe(offeringKey);
         expect(endpoint.membership).toBe(membership);
@@ -162,8 +162,8 @@ describe("ordered request middleware", () => {
     const next = vi.fn(async () => new Response("unguarded handler"));
     const response = await run(
       createContext({
-        path: `/api/courses/${offeringKey}/challenge`,
-        pattern: routes.courseChallenge.pattern,
+        path: `/api/courses/${offeringKey}/assignment-workspace`,
+        pattern: routes.courseAssignmentWorkspace.pattern,
         params: { offering: offeringKey },
       }),
       next,
@@ -177,8 +177,8 @@ describe("ordered request middleware", () => {
     const next = vi.fn(async () => new Response("unguarded handler"));
     const response = await run(
       createContext({
-        path: "/api/courses/invalid%20key/challenge",
-        pattern: routes.courseChallenge.pattern,
+        path: "/api/courses/invalid%20key/assignment-workspace",
+        pattern: routes.courseAssignmentWorkspace.pattern,
         params: { offering: "invalid key" },
       }),
       next,
@@ -220,8 +220,8 @@ describe("ordered request middleware", () => {
     const publicResponse = await run(publicContext);
     const endpointResponse = await run(
       createContext({
-        path: `/api/courses/${offeringKey}/challenge`,
-        pattern: routes.courseChallenge.pattern,
+        path: `/api/courses/${offeringKey}/assignment-workspace`,
+        pattern: routes.courseAssignmentWorkspace.pattern,
         params: { offering: offeringKey },
       }),
     );
@@ -297,8 +297,8 @@ describe("ordered request middleware", () => {
     const next = vi.fn(async () => new Response("unexpected"));
     const response = await run(
       createContext({
-        path: `/api/courses/${offeringKey}/challenge`,
-        pattern: routes.courseChallenge.pattern,
+        path: `/api/courses/${offeringKey}/assignment-workspace`,
+        pattern: routes.courseAssignmentWorkspace.pattern,
         params: { offering: offeringKey },
         method: "DELETE",
       }),
@@ -344,7 +344,7 @@ describe("ordered request middleware", () => {
     expect(response.headers.get("X-Request-ID")).toBe(traceId);
     expect(next).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledWith(
-      "[ainigma routing]",
+      "[ainigma]",
       expect.objectContaining({ event: "route.unregistered", route_pattern: "/new-page" }),
     );
     expect(traceEvents(info)).toEqual([
@@ -357,8 +357,8 @@ describe("ordered request middleware", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
     const response = await run(
       createContext({
-        path: `/api/courses/${offeringKey}/challenge`,
-        pattern: routes.courseChallenge.pattern,
+        path: `/api/courses/${offeringKey}/assignment-workspace`,
+        pattern: routes.courseAssignmentWorkspace.pattern,
         params: { offering: offeringKey },
       }),
     );
@@ -366,8 +366,8 @@ describe("ordered request middleware", () => {
     expect(response.headers.get("X-Request-ID")).toBe(traceId);
     expect(response.headers.get("Server-Timing")).toMatch(/^app;dur=/);
     expect(traceEvents(info)).toEqual([
-      expect.objectContaining({ event: "request.start", route: "courseChallenge" }),
-      expect.objectContaining({ event: "request.complete", route: "courseChallenge" }),
+      expect.objectContaining({ event: "request.start", route: "courseAssignmentWorkspace" }),
+      expect.objectContaining({ event: "request.complete", route: "courseAssignmentWorkspace" }),
     ]);
   });
 

@@ -3,8 +3,6 @@ import CourseReadingPage from "../../../components/layout/CourseReadingPage.astr
 import { loadCoursePageReadingContent } from "../../../lib/learning/course-reading-page";
 import { requireRouteContext } from "../../../lib/middleware/request-state";
 
-export const prerender = false;
-
 const routeContext = requireRouteContext(Astro.locals.routeContext, "course");
 const content = await loadCoursePageReadingContent(routeContext, "materials", Astro.currentLocale);
 if (!content) return new Response("Not found", { status: 404 });

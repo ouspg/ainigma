@@ -15,8 +15,7 @@ assignmentLinks:
     anchor: submit-the-finding
 ---
 
-import MultipartLab from "@course-components/MultipartLab.astro";
-import FlagChallenge from "@course-components/FlagChallenge.astro";
+import AssignmentWorkspace from "@course-components/AssignmentWorkspace.astro";
 
 ## Investigation brief
 
@@ -49,13 +48,33 @@ The baseline TTL is `64`. Preserve the difference as a positive integer for the 
 
 Use the checkpoints below to keep observation separate from interpretation.
 
-<MultipartLab assignmentKey="packet-triage" />
+<AssignmentWorkspace
+  assignmentKey="packet-triage"
+  worksheet={{
+    title: "Packet triage",
+    description:
+      "Compare packet 18 with the baseline and note the TTL difference before you name the protocol.",
+    sections: [
+      {
+        title: "Identify the application protocol",
+        questions: [
+          {
+            subpartKey: "application-protocol",
+            question: "Which application protocol carries the anomaly?",
+            description: "Give the common protocol name, not the port number.",
+            placeholder: "Protocol name",
+          },
+        ],
+      },
+    ],
+  }}
+/>
 
 ## Submit the finding
 
 Build the flag from the TTL difference using the form `AINIGMA{TTL-00}`. Capitalization matters in the final submission.
 
-<FlagChallenge assignmentKey="investigation-flag" />
+<AssignmentWorkspace assignmentKey="investigation-flag" answerKind="flag" />
 
 ## Wrap-up
 

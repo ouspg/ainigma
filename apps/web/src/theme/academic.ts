@@ -16,7 +16,9 @@ export const academicTheme = createTheme({
   name: "ainigma-academic",
   extends: neutralTheme,
   colors: academicColors,
-  typography: academicTypography,
+  // astro.config.mjs loads this family through the Fonts API, which exposes it with its
+  // fallbacks as one variable; the shared token keeps the plain name for the docs site.
+  typography: { ...academicTypography, heading: { family: "var(--font-ibm-plex-serif)" } },
   radii: academicRadii,
   shadows: academicShadows,
   components: {

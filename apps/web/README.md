@@ -88,8 +88,9 @@ For local front-end development, set `PUBLIC_AUTH_MODE=local` in `apps/web/.env.
 page then shows the seven personas defined by `supabase/dev-personas.json`, covering empty, pending,
 single-course, multi-course, instructor, and owner states. Choosing one posts to the loopback-only
 `/auth/local` endpoint, which uses the server-only
-Supabase Auth Admin key to generate a one-time magic-link token and sends it through the same
-`/auth/callback` cookie exchange used by GitHub. This tests the real Supabase session, middleware,
+Supabase Auth Admin key to generate a one-time magic-link token and redeems it in that same
+development-only route, writing the same httpOnly session cookies as the GitHub callback. The
+production `/auth/callback` accepts only the OAuth code flow. This tests the real Supabase session, middleware,
 RLS, and RPC path without adding product email/password authentication. It does not replace a real
 GitHub OAuth test. The endpoint and picker are injected/loaded only during `astro dev`; they are not
 part of the production route manifest or production client bundle.
@@ -117,7 +118,8 @@ symlinks, renders only explicitly marked small text files for previews, and comp
 allowlisted download URLs into the server manifest. The Astro `/course-assets/[...path]` endpoint
 looks up only those generated URLs and streams the corresponding authored file; it never searches a
 directory based on request input. Production config supplies the read-only course source root via
-`AINIGMA_COURSE_ASSET_ROOT`.
+`AINIGMA_COURSE_ASSET_ROOT`, which must be an absolute path; without it the endpoint answers 500
+rather than guessing a directory from the working directory.
 
 The endpoint owns the download policy (`application/octet-stream`, attachment disposition,
 `nosniff`, restrictive CSP, same-origin resource policy, and bounded caching). Nginx keeps the
@@ -171,9 +173,14 @@ Assignments without a worksheet keep the standard submission form.
 
 ## Routes and access policy
 
-`src/lib/routes.ts` is the review surface for application routes. Each typed contract co-locates
-its Astro route pattern, canonical path builder, validated parameters, page or endpoint kind,
-access/cache/shell profile, and endpoint methods. Middleware resolves Astro's selected
+`src/lib/routes/registry.ts` is the review surface for application routes. Each typed contract
+co-locates its Astro route pattern, canonical path builder, validated parameters, page or endpoint
+kind, access/cache/shell profile, and endpoint methods. Pages and endpoints read those parsed
+parameters (`requirePageParams`, `requireEndpointRequest`) instead of `Astro.params`. The policy
+vocabulary lives in `policy.ts`, the resolver in `resolve.ts`, and localized links in `paths.ts`.
+Pages render per request (`output: "server"`); only the static public pages opt in with
+`export const prerender = true`, and a route test fails if a page whose policy is private
+prerenders or a static public page stops prerendering. Middleware resolves Astro's selected
 `context.routePattern` in O(1) and never authorizes by reparsing the request pathname. A filesystem
 test rejects missing, duplicate, or wrongly classified route registrations; only the explicit Astro
 image and server-island patterns bypass application policy. Components and data adapters must use
@@ -190,6 +197,16 @@ duplicated in access logic. This is a rendering boundary, not the database autho
 every read or mutation must still be constrained by Postgres grants, RLS, or a narrowly granted RPC.
 Rendered pages receive one discriminated `routeContext` value, so anonymous, authenticated learner,
 and course data cannot be assembled from unrelated optional fields.
+
+Production HTML carries a Content-Security-Policy from `security.csp` in `astro.config.mjs`, the
+one place its allowances live. Astro hashes every inline script it emits; the inline appearance
+script is `src/scripts/appearance-boot.js`, hashed from that file, so edit it there. Styles allow
+inline because Shiki and Astryx write style attributes, and the only cross-origin connection is the
+Realtime socket to `PUBLIC_SUPABASE_URL`. `astro dev` sends no policy, so check CSP changes on a
+production build; the postbuild check fails if a prerendered page has an inline script its policy
+does not allow. The edge keeps framing (`X-Frame-Options`) and the other response-wide headers.
+Server logs go through `logEvent` in `lib/observability/log.ts`, which attaches the trace ID and
+accepts only scalar fields; errors pass through `errorFields`.
 
 Endpoint policies enforce authentication, narrow course membership, mutation origin, and body media
 type in `lib/middleware/endpoint-access.ts`. Handlers consume the typed request context through
@@ -221,17 +238,20 @@ The shell supports light and dark modes, a resizable desktop course rail, a mobi
 and a reading outline that disappears when space is constrained.
 
 Production builds verify the checked-in raw and gzip client-JavaScript snapshot for representative
-public, authenticated, and challenge routes. `vp run bundle:baseline` reruns that check; use
-`vp run bundle:baseline:update` only after inspecting an intentional bundle change.
+public, authenticated, and assignment routes. `vp run bundle:baseline` reruns that check.
+`vp run bundle:baseline:update` only tightens budgets to the measured size plus 10 %; to raise one
+after inspecting an intentional bundle change, run
+`node scripts/client-bundle-baseline.mjs --write --allow-growth`.
 The reported zero-byte profiles mean no external hydrated module graph; they do not mean the HTML
 contains zero JavaScript. Static pages retain a small native inline appearance script.
-`src/behavior-baseline.test.ts` similarly locks down route, authentication, cache, and same-origin
-behavior while the remaining middleware phases are refactored.
+`src/behavior/` (`pages`, `endpoints` and `auth` tests over one shared `harness.ts`) similarly locks
+down route, authentication, cache, and same-origin behavior while the remaining middleware phases
+are refactored.
 
 From `apps/web`, run `vp run build` followed by `vp run test:auth` to verify real local Supabase
 session rotation and the built Astro request pipeline. The seeded local Supabase stack must already
-be running. These tests authenticate a seeded persona through a real magic-link callback and clean
-up only their new session; they do not start a server or reset data. The Astro test checks activity
+be running. These tests sign a seeded persona in with a one-time magic-link token, store the
+session as @supabase/ssr cookies, and clean up only their new session; they do not start a server or reset data. The Astro test checks activity
 reuse, refreshed cookies through a rewrite, endpoint protection and sign-out. On PostgREST 16.2 it
 also reports the known `JWT issued at future` error, verifies the private 503 preserves the session,
 and allows at most two new GET requests after that exact error. Other failures fail the test. This

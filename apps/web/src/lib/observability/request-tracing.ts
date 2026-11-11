@@ -1,31 +1,5 @@
 import type { APIContext } from "astro";
-import { rpcError } from "../supabase/rpc";
-
-/** Bounded protocol identifiers exclude free text, URLs, and token encodings. */
-export function safeProtocolCode(value: string | null | undefined): string | undefined {
-  return value && /^[a-z][a-z0-9_]{0,63}$/i.test(value) ? value : undefined;
-}
-
-function safeErrorFields(error: unknown) {
-  const failure = rpcError(error);
-  return {
-    error_type: error instanceof Error ? safeProtocolCode(error.name) : "RpcError",
-    rpc_code: safeProtocolCode(failure?.code),
-    rpc_message: safeProtocolCode(failure?.message),
-  };
-}
-
-export function logOperationError(
-  context: Pick<APIContext, "locals">,
-  event: string,
-  error: unknown,
-): void {
-  console.error("[ainigma supabase]", {
-    event,
-    trace_id: context.locals.traceId,
-    ...safeErrorFields(error),
-  });
-}
+import { errorFields, logEvent } from "./log";
 
 const TRACEPARENT_PATTERN = /^00-([\da-f]{32})-([\da-f]{16})-[\da-f]{2}$/i;
 
@@ -59,12 +33,10 @@ export function addTraceHeaders(response: Response, trace: RequestTrace): Respon
 }
 
 export function logRequestStart(context: APIContext, trace: RequestTrace, route: string): void {
-  console.info("[ainigma trace]", {
-    event: "request.start",
-    trace_id: trace.traceId,
+  logEvent(context, "info", "request.start", {
     span_id: trace.spanId,
     http_request_method: context.request.method,
-    url_path: new URL(context.request.url).pathname,
+    url_path: context.url.pathname,
     route,
   });
 }
@@ -75,9 +47,7 @@ export function logRequestComplete(
   route: string,
   status: number,
 ): void {
-  console.info("[ainigma trace]", {
-    event: "request.complete",
-    trace_id: trace.traceId,
+  logEvent(context, "info", "request.complete", {
     span_id: trace.spanId,
     http_request_method: context.request.method,
     route,
@@ -92,13 +62,11 @@ export function logRequestError(
   route: string,
   error: unknown,
 ): void {
-  console.error("[ainigma trace]", {
-    event: "request.error",
-    trace_id: trace.traceId,
+  logEvent(context, "error", "request.error", {
     span_id: trace.spanId,
     http_request_method: context.request.method,
     route,
     http_server_request_duration_ms: requestDurationMs(trace),
-    ...safeErrorFields(error),
+    ...errorFields(error),
   });
 }

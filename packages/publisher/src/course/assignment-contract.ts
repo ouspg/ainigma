@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
+import type { Database } from "@ainigma/supabase-types/private";
 
 import {
   assignmentGroupKeySchema,
@@ -9,6 +10,14 @@ import {
 } from "../domain/bootstrap-assignment.ts";
 import { courseDefinitionKeySchema } from "../domain/course-identifiers.ts";
 import { err, ok, type Result } from "../domain/result.ts";
+
+type AssignmentEnums = Database["private"]["Enums"];
+// New backends require an explicit publisher support declaration.
+const assignmentBackends = {
+  static: "static",
+  artifact: "artifact",
+  instance: "instance",
+} satisfies { [Backend in AssignmentEnums["assignment_backend"]]: Backend };
 
 const subpartKeySchema = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const capabilitySchema = z.string().regex(/^[a-z][a-z0-9:_-]{0,63}$/);
@@ -68,17 +77,24 @@ const buildSchema = z.strictObject({
   parameters: z.record(parameterKeySchema, parameterValueSchema).optional(),
   output: z.array(outputSchema).max(64).optional(),
 });
-const stageSchema = z.strictObject({
+const stageFields = {
   id: subpartKeySchema,
   weight: z.number().int().min(1).max(1_000_000).default(1),
   required: z.boolean().default(true),
-  flag: z.strictObject({ kind: z.literal("pure_random") }),
-});
+};
+const stageSchema = z.union([
+  z.strictObject({ ...stageFields, flag: z.strictObject({ kind: z.literal("pure_random") }) }),
+  z.strictObject({
+    ...stageFields,
+    answer: z.strictObject({ kind: z.literal("builder") }),
+    allow_generated_answer_reuse: z.boolean().default(false),
+  }),
+]);
 const assignmentSchema = z.strictObject({
   id: assignmentKeySchema,
   name: nameSchema,
   version: assignmentVersionSchema.optional(),
-  backend: z.enum(["static", "artifact", "instance"]),
+  backend: z.enum(assignmentBackends),
   points: z.union([z.number().int().safe().nonnegative(), z.string()]),
   required_capabilities: z.array(capabilitySchema).max(32).default([]),
   required_labels: z
@@ -109,7 +125,7 @@ const contractSchema = z.strictObject({
 export interface PublishedAssignment {
   readonly assignment_key: string;
   readonly assignment_version: string;
-  readonly backend: "static" | "artifact" | "instance";
+  readonly backend: AssignmentEnums["assignment_backend"];
   readonly group_key: string;
   readonly points: Readonly<{ numerator: number; denominator: number }>;
   readonly required_capabilities: readonly string[];
@@ -117,13 +133,14 @@ export interface PublishedAssignment {
   readonly content_digest: string;
   readonly subparts: readonly Readonly<{
     subpart_key: string;
-    subpart_type: "learner_answer";
+    subpart_type: AssignmentEnums["assignment_subpart_type"] & "learner_answer";
     weight: number;
     is_required: boolean;
-    grading_mode: "automatic";
-    normalizer: "exact-v1";
-    verifier_kind: "generated";
+    grading_mode: AssignmentEnums["assignment_grading_mode"] & "automatic";
+    normalizer: AssignmentEnums["assignment_normalizer"] & "exact-v1";
+    verifier_kind: AssignmentEnums["assignment_verifier_kind"] & "generated";
     max_answer_bytes: number;
+    allow_generated_answer_reuse: boolean;
   }>[];
 }
 
@@ -141,7 +158,7 @@ function gcd(left: number, right: number): number {
 
 function pointsFraction(
   value: number | string,
-): Result<{ numerator: number; denominator: number }, AssignmentContractFailure> {
+): Result<PublishedAssignment["points"], AssignmentContractFailure> {
   const parts =
     typeof value === "number"
       ? [value, 1]
@@ -225,7 +242,7 @@ export function parseAssignmentContract(
       }
       if (points.value.numerator > 0 && assignment.stages.length === 0) {
         return err({
-          message: `${assignment.id}: a scored assignment requires a generated flag stage.`,
+          message: `${assignment.id}: a scored assignment requires a generated answer stage.`,
         });
       }
       const stageKeys = assignment.stages.map((stage) => stage.id);
@@ -233,7 +250,7 @@ export function parseAssignmentContract(
         return err({ message: `${assignment.id}: duplicate stage id.` });
       if (points.value.numerator > 0 && !assignment.stages.some((stage) => stage.required)) {
         return err({
-          message: `${assignment.id}: a scored assignment requires a required flag stage.`,
+          message: `${assignment.id}: a scored assignment requires a required answer stage.`,
         });
       }
       if (
@@ -249,9 +266,7 @@ export function parseAssignmentContract(
       const outputPaths = outputs.map((output) => Object.values(output.kind)[0]);
       if (new Set(outputPaths).size !== outputPaths.length)
         return err({ message: `${assignment.id}: duplicate output path.` });
-      const outputKeys = outputs.flatMap((output) =>
-        output.key === undefined ? [] : [output.key],
-      );
+      const outputKeys = outputs.flatMap(({ key }) => (key === undefined ? [] : [key]));
       if (new Set(outputKeys).size !== outputKeys.length)
         return err({ message: `${assignment.id}: duplicate output key.` });
       const downloadNames = outputs.flatMap((output) =>
@@ -283,9 +298,6 @@ export function parseAssignmentContract(
           message: `${assignment.id}: build outputs do not match ${assignment.backend} backend.`,
         });
       }
-      const contentDigest = createHash("sha256")
-        .update(stableJson({ category: category.group_key, assignment }))
-        .digest("hex");
       assignments.push({
         assignment_key: assignment.id,
         assignment_version: assignment.version ?? parsed.data.version,
@@ -294,7 +306,9 @@ export function parseAssignmentContract(
         points: points.value,
         required_capabilities: assignment.required_capabilities,
         required_labels: assignment.required_labels,
-        content_digest: contentDigest,
+        content_digest: createHash("sha256")
+          .update(stableJson({ category: category.group_key, assignment }))
+          .digest("hex"),
         subparts: assignment.stages.map((stage) => ({
           subpart_key: stage.id,
           subpart_type: "learner_answer",
@@ -304,6 +318,8 @@ export function parseAssignmentContract(
           normalizer: "exact-v1",
           verifier_kind: "generated",
           max_answer_bytes: 128,
+          allow_generated_answer_reuse:
+            "answer" in stage ? stage.allow_generated_answer_reuse : false,
         })),
       });
     }

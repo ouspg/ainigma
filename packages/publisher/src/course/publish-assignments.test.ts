@@ -68,7 +68,7 @@ describe("course publish-assignments", () => {
     ]);
     expect(parameters[6]).toBeNull();
     const assignments = JSON.parse(parameters[5] as string) as Record<string, unknown>[];
-    expect(assignments).toHaveLength(5);
+    expect(assignments).toHaveLength(6);
     expect(assignments[0]).toMatchObject({
       assignment_key: "shellcoding-lab3-task-1",
       group_key: "week-03",
@@ -78,6 +78,16 @@ describe("course publish-assignments", () => {
     expect(assignments[4]).toMatchObject({
       assignment_key: "week4-malware-task-1",
       backend: "artifact",
+    });
+    const task2 = assignments[5];
+    expect(task2).toMatchObject({
+      assignment_key: "week4-malware-task-2",
+      backend: "artifact",
+    });
+    if (!task2) throw new Error("Task 2 is missing from publication");
+    expect((task2["subparts"] as Record<string, unknown>[])[0]).toMatchObject({
+      subpart_key: "malicious_pdf",
+      allow_generated_answer_reuse: true,
     });
   });
 
@@ -91,7 +101,7 @@ describe("course publish-assignments", () => {
         environment: {},
         database: async (received, parsed) => {
           expect(received).toEqual(request);
-          expect(parsed.assignments).toHaveLength(5);
+          expect(parsed.assignments).toHaveLength(6);
           return ok(
             bootstrapAssignmentResultSchema.parse({
               course_definition_release_id: "60000000-0000-0000-0000-000000000001",
@@ -104,7 +114,7 @@ describe("course publish-assignments", () => {
     expect(status).toBe(0);
     expect(err).toEqual([]);
     expect(JSON.parse(out.join("") as string)).toMatchObject({
-      assignment_count: 5,
+      assignment_count: 6,
       newly_published_assignment_count: 0,
     });
   });

@@ -18,12 +18,12 @@
   },
   "dependencies": {
     "@ainigma/supabase-types": "^0.0.1",
-    "@optique/core": "^1.3.0",
-    "@optique/run": "^1.3.0",
-    "@optique/zod": "^1.3.0",
-    "pg": "^8.23.0",
-    "smol-toml": "^1.9.0",
-    "zod": "^4.6.5"
+    "@optique/core": "^1.3.6",
+    "@optique/run": "^1.3.6",
+    "@optique/zod": "^1.3.6",
+    "pg": "^8.23.1",
+    "smol-toml": "^1.9.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",

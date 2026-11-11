@@ -24,10 +24,11 @@ manufacture completed state.
 builder. It reads the same schema-version-2 contract as the worker, registers
 the generated-verifier subparts and exact points, and atomically publishes all
 assignments into one offering. The bundled contract has four Week 3 instance
-assignments and the Week 4 download assignment. A new assignment needs a TOML
-entry and its build assets, not a publisher code branch. Currently, only
-`pure_random` generated flags can be published as scored stages. Static and
-unscored read-only assignments may omit stages.
+assignments and both Week 4 download assignments. A new assignment needs a TOML
+entry and its build assets, not a publisher code branch. Scored stages can use
+legacy `pure_random` flags or private answers returned by a seeded builder;
+repeatable generated indicators must opt into `allow_generated_answer_reuse`.
+Static and unscored read-only assignments may omit stages.
 
 ## Offering database authentication
 
@@ -166,21 +167,21 @@ or assets change. For later releases, pass the previous
 safe. `--deadline` optionally initializes new assignment groups' deadlines.
 Existing group deadlines are staff-managed and are not overwritten by a retry.
 
-For the local sample database, first reset the base fixtures and then seed the
-course independently:
+For an existing local sample database with the current schema, seed the course
+independently; no database reset is needed:
 
 ```sh
-vp run supabase:reset_db
 vp run supabase:seed:software-hardware-security
 ```
 
 This creates the `local` offering, whose learner route is
 `software-hardware-security-local`, adds the seeded learner and instructor to
-their course roles under the seeded owner, and publishes the five assignment
-records from the worker contract against fake local release metadata. To
-replace that sample release with a worker-compatible release, use the publisher
-command above with the actual immutable course source commit and bundle that
-the local workers will run.
+their course roles under the seeded owner, and publishes the six assignment
+records from the worker contract against fake local release metadata. The
+Week 4 release leaves existing Week 3 assignment rows on their original
+`1.0.1` release. To replace the sample release with a worker-compatible release,
+use the publisher command above with the actual immutable course source commit
+and bundle that the local workers will run.
 
 Worker-host registration and assignment support remain separate operator
 steps. Both the artifact-builder and instance worker must advertise the

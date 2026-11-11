@@ -13,6 +13,12 @@ const source = readFileSync(
   ),
   "utf8",
 );
+const localSeed = readFileSync(
+  fileURLToPath(
+    new URL("../../../../supabase/course-seeds/software-hardware-security.sql", import.meta.url),
+  ),
+  "utf8",
+);
 const week3Pages = [
   "task-1-buffer-overflows.mdx",
   "task-2-arbitrary-code-execution.mdx",
@@ -27,11 +33,19 @@ const week3Pages = [
 );
 
 describe("TOML assignment publication", () => {
-  it("publishes all shellcoding targets and the Week 4 artifact with exact points", () => {
+  it("publishes the shellcoding targets and both Week 4 artifacts with exact points", () => {
     const result = parseAssignmentContract(source);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.courseDefinitionKey).toBe("software-hardware-security");
+    expect(result.value.assignments.map(({ assignment_version }) => assignment_version)).toEqual([
+      "1.0.1",
+      "1.0.1",
+      "1.0.1",
+      "1.0.1",
+      "1.0.2",
+      "1.0.2",
+    ]);
     expect(
       result.value.assignments.map(({ assignment_key, backend, points }) => ({
         assignment_key,
@@ -64,8 +78,13 @@ describe("TOML assignment publication", () => {
         backend: "artifact",
         points: { numerator: 1, denominator: 1 },
       },
+      {
+        assignment_key: "week4-malware-task-2",
+        backend: "artifact",
+        points: { numerator: 1, denominator: 1 },
+      },
     ]);
-    for (const assignment of result.value.assignments) {
+    for (const assignment of result.value.assignments.slice(0, 5)) {
       expect(assignment.subparts).toEqual([
         {
           subpart_key: "answer",
@@ -76,13 +95,53 @@ describe("TOML assignment publication", () => {
           normalizer: "exact-v1",
           verifier_kind: "generated",
           max_answer_bytes: 128,
+          allow_generated_answer_reuse: false,
         },
       ]);
       expect(assignment.content_digest).toMatch(/^[0-9a-f]{64}$/);
     }
+    const task2 = result.value.assignments[5];
+    expect(task2?.subparts.map((part) => part.subpart_key)).toEqual([
+      "malicious_pdf",
+      "pdf_auto_execution_key",
+      "pdf_action_type",
+      "pdf_decoded_message",
+      "pdf_javascript_method",
+      "pdf_target",
+      "malicious_doc",
+      "macro_entrypoint",
+      "interpreter",
+      "powershell_option",
+      "written_filename",
+      "executed_program",
+    ]);
+    expect(
+      task2?.subparts
+        .filter((part) => !part.allow_generated_answer_reuse)
+        .map((part) => part.subpart_key),
+    ).toEqual(["pdf_decoded_message"]);
+    expect(task2?.content_digest).toMatch(/^[0-9a-f]{64}$/);
     expect(result.value.assignments[3]?.required_labels).toEqual({
       "isolation.profile": "setuid-exercise",
     });
+  });
+
+  it("keeps every Week 4 document question aligned with its graded subpart", () => {
+    const result = parseAssignmentContract(source);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const worksheet = readFileSync(
+      new URL(
+        "../../../../courses/software-hardware-security/week-04/task-2-malicious-documents.mdx",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect([...worksheet.matchAll(/subpartKey: "([^"]+)"/g)].map((match) => match[1])).toEqual(
+      result.value.assignments
+        .find((assignment) => assignment.assignment_key === "week4-malware-task-2")
+        ?.subparts.map((part) => part.subpart_key),
+    );
   });
 
   it("keeps published Week 3 assignment keys aligned with the learner workspaces", () => {
@@ -108,6 +167,40 @@ describe("TOML assignment publication", () => {
     );
   });
 
+  it("keeps the local database seed aligned with parser-derived versions and digests", () => {
+    const result = parseAssignmentContract(source);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    for (const assignment of result.value.assignments) {
+      const marker = `'assignment_key', '${assignment.assignment_key}',`;
+      const start = localSeed.lastIndexOf(marker);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const next = localSeed.indexOf("\n    jsonb_build_object(", start + marker.length);
+      const block = localSeed.slice(start, next < 0 ? undefined : next);
+      expect(block).toContain(`'assignment_version', '${assignment.assignment_version}'`);
+      expect(block).toContain(`'content_digest', '${assignment.content_digest}'`);
+    }
+  });
+
+  it("keeps the published Week 3 contracts unchanged while the new release contains only Week 4", () => {
+    const result = parseAssignmentContract(source);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(
+      result.value.assignments
+        .slice(0, 4)
+        .map(({ assignment_version, content_digest }) => [assignment_version, content_digest]),
+    ).toEqual([
+      ["1.0.1", "fc3b9a3119cfe620987dd0fe2610be00e6bf4bc26f25f7e71fdeef93d4fb1160"],
+      ["1.0.1", "4be5f9ef384b628b49313d4b5bfd9b413c92c9f3cb9cf538d33ef42e1aa13a84"],
+      ["1.0.1", "c71d7dd93946a817ca330bef44fd7fc3891818a291ebb7a36dbf7f1e401ade0e"],
+      ["1.0.1", "ff526f7b8360af1246bc2c5ad7103aecccc2c4206fbcf68a9e505e395bfdcdf7"],
+    ]);
+    const week4Publication = localSeed.slice(localSeed.indexOf("-- Publish only Week 4"));
+    expect(week4Publication).not.toContain("shellcoding-lab3-task-");
+    expect(week4Publication).toContain("'60000000-0000-0000-0000-000000000004'");
+  });
+
   it("rejects missing, noncanonical, or ambiguous grading inputs", () => {
     expect(parseAssignmentContract(source.replace("points = 1\n", "")).ok).toBe(false);
     expect(parseAssignmentContract(source.replace('points = "1/2"', 'points = "2/4"')).ok).toBe(
@@ -124,8 +217,24 @@ describe("TOML assignment publication", () => {
     expect(
       parseAssignmentContract(
         source.replace(
-          'stages = [{ id = "answer", flag = { kind = "pure_random" } }]',
-          'stages = [{ id = "answer", required = false, flag = { kind = "pure_random" } }]',
+          'stages = [{ id = "answer", answer = { kind = "builder" } }]',
+          'stages = [{ id = "answer", required = false, answer = { kind = "builder" } }]',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseAssignmentContract(
+        source.replace(
+          'stages = [{ id = "answer", answer = { kind = "builder" } }]',
+          'stages = [{ id = "answer", flag = { kind = "pure_random" }, answer = { kind = "builder" } }]',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseAssignmentContract(
+        source.replace(
+          'stages = [{ id = "answer", answer = { kind = "builder" } }]',
+          'stages = [{ id = "answer", flag = { kind = "pure_random" }, allow_generated_answer_reuse = true }]',
         ),
       ).ok,
     ).toBe(false);

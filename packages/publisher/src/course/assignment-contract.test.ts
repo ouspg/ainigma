@@ -6,10 +6,7 @@ import { parseAssignmentContract } from "./assignment-contract.ts";
 
 const source = readFileSync(
   fileURLToPath(
-    new URL(
-      "../../../../crates/ainigma-artifact-builder/contract/software_hardware_security.toml",
-      import.meta.url,
-    ),
+    new URL("../../../../courses/software-hardware-security/course.toml", import.meta.url),
   ),
   "utf8",
 );

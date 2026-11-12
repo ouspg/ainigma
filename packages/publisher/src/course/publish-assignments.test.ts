@@ -15,10 +15,7 @@ import {
 } from "./publish-assignments.ts";
 
 const contractFile = fileURLToPath(
-  new URL(
-    "../../../../crates/ainigma-artifact-builder/contract/software_hardware_security.toml",
-    import.meta.url,
-  ),
+  new URL("../../../../courses/software-hardware-security/course.toml", import.meta.url),
 );
 const contract = parseAssignmentContract(readFileSync(contractFile, "utf8"));
 if (!contract.ok) throw new Error(contract.error.message);

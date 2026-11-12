@@ -151,7 +151,7 @@ exists and its matching source bundle is deployed to the worker:
 
 ```sh
 vp -C packages/publisher run ainigma course publish-assignments \
-  --contract crates/ainigma-artifact-builder/contract/software_hardware_security.toml \
+  --contract courses/software-hardware-security/course.toml \
   --offering autumn-2026 \
   --source-commit 0123456789abcdef0123456789abcdef01234567 \
   --source-digest 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \

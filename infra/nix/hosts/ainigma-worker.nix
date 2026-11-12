@@ -24,10 +24,10 @@ in
   # through the front host's port-22 OpenStack security-group rule.
   networking.firewall.allowedTCPPorts = [ 22 ];
 
-  # Suspended until crates/ainigma-artifact-builder/assignments can be committed:
-  # without those sources the production worker configuration cannot be evaluated
-  # from the Git flake source, so every nixos-upgrade run would fail. Remove this
-  # override to resume automatic upgrades.
+  # Suspended until the private course build repository is a flake input
+  # (`artifactBuilderSource` in flake.nix): without it the production worker
+  # configuration cannot be evaluated, so every nixos-upgrade run would fail.
+  # Remove this override to resume automatic upgrades.
   system.autoUpgrade.enable = lib.mkForce false;
 
   # The ingress and sandbox worker have separate database identities.

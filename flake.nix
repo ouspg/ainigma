@@ -173,15 +173,6 @@
           pkgs = stablePackages.${workerSystem};
         }
       );
-      artifactBuilderSources = nixpkgs.lib.genAttrs linuxSystems (
-        workerSystem:
-        stablePackages.${workerSystem}.runCommand "ainigma-assignment-source" {
-          src = ./crates/ainigma-artifact-builder/assignments;
-        } ''
-          mkdir -p "$out/crates/ainigma-artifact-builder"
-          ln -s "$src" "$out/crates/ainigma-artifact-builder/assignments"
-        ''
-      );
       supabaseStateDirectory = "/var/lib/ainigma/supabase";
       supabaseDockerPackages = nixpkgs.lib.genAttrs linuxSystems (
         targetSystem:
@@ -197,7 +188,11 @@
         ingressWorkerPackage = crateWorkerOutputs.${system}.ingress-worker;
         sandboxWorkerPackage = crateWorkerOutputs.${system}.sandbox-worker;
         artifactBuilderPackage = crateWorkerOutputs.${system}.artifact-builder;
-        artifactBuilderSource = artifactBuilderSources.${system};
+        artifactBuilderContract = ./courses/software-hardware-security/course.toml;
+        # The course's build files live in a private repository. Add it as a
+        # `flake = false` input and pass it here; until then the artifact
+        # builder module refuses to evaluate.
+        artifactBuilderSource = null;
       };
       challengeWorkerModule =
         { pkgs, ... }:
@@ -241,10 +236,7 @@
         default = rustWorkspaces.${workerSystem}.devShell.overrideAttrs (old: {
           nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
             unstablePackages.${workerSystem}.fish
-            (stablePackages.${workerSystem}.python3.withPackages (pythonPackages: [
-              pythonPackages.olefile
-              pythonPackages.oletools
-            ]))
+            stablePackages.${workerSystem}.python3
           ];
           shellHook = (old.shellHook or "") + ''
             if [[ -z "$DATABASE_URL" ]]; then

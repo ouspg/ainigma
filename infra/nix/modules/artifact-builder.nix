@@ -3,6 +3,7 @@
   lib,
   pkgs,
   artifactBuilderPackage ? null,
+  artifactBuilderContract ? null,
   artifactBuilderSource ? null,
   ...
 }:
@@ -27,10 +28,7 @@ let
     pkgs.gnused
     pkgs.nix
     pkgs.systemd
-    (pkgs.python3.withPackages (pythonPackages: [
-      pythonPackages.olefile
-      pythonPackages.oletools
-    ]))
+    pkgs.python3
   ];
 in
 {
@@ -41,10 +39,15 @@ in
       default = artifactBuilderPackage;
       description = "Nix-built artifact builder executable.";
     };
+    contract = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = artifactBuilderContract;
+      description = "Course contract TOML that declares every assignment the builder accepts.";
+    };
     source = lib.mkOption {
-      type = lib.types.nullOr lib.types.package;
+      type = lib.types.nullOr lib.types.path;
       default = artifactBuilderSource;
-      description = "Immutable assignment build source with the published relative paths.";
+      description = "Immutable course build files: the root that the contract's task directories are relative to.";
     };
     sopsFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
@@ -63,8 +66,9 @@ in
         message = "ainigma.artifactBuilder requires the colocated Podman sandbox worker";
       }
       {
-        assertion = cfg.package != null && cfg.source != null && cfg.sopsFile != null;
-        message = "ainigma.artifactBuilder requires a package, immutable source, and SOPS file";
+        assertion =
+          cfg.package != null && cfg.contract != null && cfg.source != null && cfg.sopsFile != null;
+        message = "ainigma.artifactBuilder requires a package, course contract, immutable course build source, and SOPS file";
       }
     ];
 
@@ -122,10 +126,11 @@ in
       ];
       wants = [ "network-online.target" ];
       environment = {
-        # The immutable assignment source stays where Nix put it: podman can
+        # The immutable build files stay where Nix put them: podman can
         # read that store path, while a bind mount under /var/lib would exist
         # only in this unit's namespace and look like an empty directory to it.
         AINIGMA_PROJECT_ROOT = "${cfg.source}";
+        AINIGMA_COURSE_CONTRACT = "${cfg.contract}";
         # Podman's own temporary area. Its default /var/tmp is this unit's
         # private tmpfs, which podman cannot see.
         TMPDIR = podmanTmpDirectory;

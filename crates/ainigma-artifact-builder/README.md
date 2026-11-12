@@ -7,10 +7,35 @@ require a Rust recipe: publish its DB assignment, add a TOML entry and provide
 the entrypoint and task files. The entrypoint may call a Nix flake, Podman, a
 compiler, or other task-specific tools.
 
-The bundled [course contract](contract/software_hardware_security.toml) covers
-four shellcoding instances and the week 4 binary and document assignments. The example
-launcher in `examples/software_hardware_security.rs` only loads that contract
-and starts the reusable worker.
+The worker binary is course-agnostic. At startup it reads the contract named by
+`AINIGMA_COURSE_CONTRACT` and resolves each assignment's build directory under
+`AINIGMA_PROJECT_ROOT`; nothing about a course is compiled into it, so a
+contract or task change needs no Rust change. It refuses to start without a
+contract.
+
+## Where a course lives
+
+A course has a public part and a private part:
+
+- `courses/<course>/` in this repository holds the instructions and the course
+  contract, `course.toml`. The
+  [Software and Hardware Security contract](../../courses/software-hardware-security/course.toml)
+  covers four shellcoding instances and the week 4 binary and document
+  assignments.
+- `course-builds/<course>/` holds the build files: entrypoints, generators and
+  task flakes. They show how tasks are solved, so each course keeps them in its
+  own private repository, cloned into this checkout at that path. This
+  repository ignores `course-builds/`.
+
+The contract's `directory` values are relative to the build repository's root,
+which the worker receives as `AINIGMA_PROJECT_ROOT`. Task flakes resolve
+through Git, so stage or commit new build files before running them.
+
+The six published Software and Hardware Security assignments predate this
+split and keep `crates/ainigma-artifact-builder/assignments/...` as their
+`directory`, because that string is part of a published content digest. The
+course's build repository carries a symlink at that path back to its own root.
+New assignments name their task directory directly.
 
 ## Contract
 
@@ -72,8 +97,8 @@ The current web download view does not render instruction data yet.
 ## Entrypoint protocol
 
 The runner invokes `/bin/sh <entrypoint>` from the declared `directory`,
-relative to `AINIGMA_PROJECT_ROOT`. The published directory strings remain
-unchanged; their values are part of each assignment's content digest.
+relative to `AINIGMA_PROJECT_ROOT`. The directory strings are part of each
+assignment's content digest, so changing one requires a republish.
 For `builder = { shell = {} }`, the entrypoint defaults to `entrypoint.sh`.
 Entrypoint paths and output paths must be relative and cannot traverse upward.
 The build directory may itself be a symlink, as in `course.toml`; the resolved
@@ -129,13 +154,14 @@ answer key outside the student bundle. The PDF questions include recovering the
 decoded alert message; the Office questions trace the macro through its encoded
 command and written script to the launched program. The per-generation PDF
 message remains reuse-protected, unlike the bounded indicator pools.
-Its pinned runtime Python includes
-`olefile` and `oletools`. The ZIP is unencrypted because it is delivered through
+Its Python with `olefile` and `oletools` comes from the task's own `flake.nix`,
+which `build.sh` runs with `nix run`; neither the worker host nor the dev shell
+provides those packages. The ZIP is unencrypted because it is delivered through
 private Storage, not an antivirus-sensitive email gateway.
-The Nix worker receives only `crates/ainigma-artifact-builder/assignments` as
-source. A single symlink exposes that tree at its existing published relative
-path; there is no per-file packaging list. Commit the assignment files before a
-Git-flake deployment, since Git excludes untracked files.
+The deployed worker reads two immutable Nix store paths: the contract and the
+course's private build repository, pinned as a `flake = false` flake input.
+The NixOS module points `AINIGMA_COURSE_CONTRACT` and `AINIGMA_PROJECT_ROOT`
+at them; there is no per-file packaging list.
 
 For an instance assignment, the declared instance file must contain a full
 lowercase `sha256:<64 hex>` local Podman image ID. The entrypoint builds it in
@@ -153,11 +179,34 @@ An instance assignment queues the separate instance worker after commit; its
 downloads become visible when the instance becomes ready. Static assignments
 never enter this worker.
 
+The host supplies only general tools: a shell, coreutils, Nix, Podman and a
+plain `python3`. Anything an assignment needs beyond those belongs in a flake
+inside its own build directory, pinned by that directory's `flake.lock`, so
+adding a dependency never touches the worker's NixOS module.
+
 Entrypoints are trusted course code. They do not inherit `DATABASE_URL`, the
 Storage token or `FLAG_SALT`; sensitive task inputs are private files rather
 than command-line arguments. The runner stops the entrypoint's process group
 when the lease is lost or the job times out. Task code and its exact versions
 must be deployed alongside the matching published assignment version.
+
+## Generating one assignment locally
+
+`generate` builds a single assignment through the same entrypoint protocol and
+output checks as the worker, without a database, Storage or a registered host:
+
+```sh
+export AINIGMA_COURSE_CONTRACT="$PWD/courses/software-hardware-security/course.toml"
+export AINIGMA_PROJECT_ROOT="$PWD/course-builds/software-hardware-security"
+nix develop -c cargo run -p ainigma-artifact-builder -- \
+  generate week4-malware-task-2 /tmp/ainigma-generated
+```
+
+It derives the seed and flags from a throwaway secret created for that run, so
+its answers verify nothing. For that reason it prints them, along with each
+download's path and digest, and shows the entrypoint's standard error. The
+output directory is created if needed and each run adds a new generation
+directory to it. Shellcoding instances still need a Linux Podman host.
 
 ## Running and verification
 
@@ -201,19 +250,22 @@ export FLAG_SALT='<persistent secret of at least 32 bytes>'
 export SUPABASE_URL='https://supabase.example.invalid'
 export SUPABASE_PUBLISHABLE_KEY='<publishable key>'
 export AINIGMA_ARTIFACT_STORAGE_TOKEN='<scoped worker upload JWT>'
-nix develop -c cargo run -p ainigma-artifact-builder --example software_hardware_security
+export AINIGMA_COURSE_CONTRACT="$PWD/courses/software-hardware-security/course.toml"
+export AINIGMA_PROJECT_ROOT="$PWD/course-builds/software-hardware-security"
+nix develop -c cargo run -p ainigma-artifact-builder
 ```
 
-Set `AINIGMA_COURSE_CONTRACT` to another validated TOML file and
-`AINIGMA_PROJECT_ROOT` if task directories are relative to a different root.
+`AINIGMA_COURSE_CONTRACT` is required. `AINIGMA_PROJECT_ROOT` is the course's
+build repository and defaults to the current directory.
 `WORKDIR` selects the worker scratch root. `AINIGMA_ARTIFACT_BUILDER_ONCE=1`
 claims at most one job for testing. The shellcoding script accepts
 `EXTRA_PLATFORMS`; shellcoding instance builds still need a Linux Podman host.
 Both Week 4 artifact builds can run as host processes on macOS.
 
 Run `nix develop -c cargo test -p ainigma-artifact-builder --all-targets` for
-contract, entrypoint, output and lease-loss tests. Run the Python adapter
-unittests under `nix develop` for both Week 4 tasks. The disposable database
+contract, entrypoint, output and lease-loss tests. Run the Week 4
+Task 1 Python unittests under `nix develop`, and the Task 2 ones with its own
+toolchain, from its build directory: `nix run path:.#python -- -m unittest`. The disposable database
 and Storage flow is `vp run supabase:test:storage`; it runs the Rust worker on
 the host, analyzes the learner downloads, and grades every Task 2 subpart.
 Correct submissions do not consume the failed-attempt budget, so all 12 Task 2

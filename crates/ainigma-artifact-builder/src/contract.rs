@@ -717,7 +717,7 @@ fn invalid<T>(message: String) -> Result<T, ContractError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const VALID: &str = r#"
@@ -741,12 +741,46 @@ key = "binary"
 kind = { resource = "task.bin" }
 "#;
 
+    /// The published course contract kept beside its instructions. It is read
+    /// at test time because it lives outside this crate's packaged source.
+    pub(crate) fn repository_course_contract() -> AssignmentBuildContract {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../courses/software-hardware-security/course.toml"
+        );
+        AssignmentBuildContract::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
     #[test]
-    fn bundled_contract_accepts_publisher_metadata() {
-        let source = include_str!("../contract/software_hardware_security.toml");
-        let contract = AssignmentBuildContract::parse(source).unwrap();
-        assert_eq!(contract.assignments().len(), 6);
-        assert!(contract.assignment("shellcoding-lab3-task-3b").is_some());
+    fn repository_course_contract_keeps_published_assignments() {
+        // Pins only what is already published. Adding an assignment to the
+        // TOML must not need a change here.
+        let contract = repository_course_contract();
+        assert_eq!(
+            contract.course_definition_key(),
+            "software-hardware-security"
+        );
+        for key in [
+            "shellcoding-lab3-task-1",
+            "shellcoding-lab3-task-2",
+            "shellcoding-lab3-task-3a",
+            "shellcoding-lab3-task-3b",
+        ] {
+            let assignment = contract.assignment(key).unwrap();
+            assert_eq!(assignment.backend(), AssignmentBackend::Instance);
+            assert_eq!(assignment.version(), "1.0.1");
+            assert_eq!(assignment.stages().len(), 1);
+            assert_eq!(assignment.stages()[0].source(), AnswerSource::PureRandom);
+        }
+        let task1 = contract.assignment("week4-malware-task-1").unwrap();
+        assert_eq!(task1.backend(), AssignmentBackend::Artifact);
+        assert_eq!(task1.version(), "1.0.2");
+        assert_eq!(task1.stages()[0].source(), AnswerSource::Builder);
+        assert_eq!(task1.build().unwrap().outputs().len(), 3);
+        let task2 = contract.assignment("week4-malware-task-2").unwrap();
+        assert_eq!(task2.backend(), AssignmentBackend::Artifact);
+        assert_eq!(task2.version(), "1.0.2");
+        assert_eq!(task2.stages().len(), 12);
     }
 
     #[test]

@@ -3,15 +3,6 @@ name = "ainigma-artifact-builder"
 version = "0.1.0"
 edition = "2024"
 description = "Reusable durable assignment artifact-builder engine and output contract"
-autoexamples = false
-
-[[bin]]
-name = "ainigma-artifact-builder"
-path = "examples/software_hardware_security.rs"
-
-[[example]]
-name = "software_hardware_security"
-path = "examples/software_hardware_security.rs"
 
 [dependencies]
 hmac = "0.13"

@@ -43,6 +43,27 @@ const MAX_GENERATED_ANSWER_BYTES: usize = 128;
 enum StderrPolicy<'a> {
     RedactFlags(&'a [String]),
     SuppressUnknownAnswers,
+    Inherit { builder_answers: bool },
+}
+
+impl StderrPolicy<'_> {
+    fn builder_answers(&self) -> bool {
+        match self {
+            Self::RedactFlags(_) => false,
+            Self::SuppressUnknownAnswers => true,
+            Self::Inherit { builder_answers } => *builder_answers,
+        }
+    }
+}
+
+/// Who may see what an entrypoint prints to standard error.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EntrypointStderr {
+    /// A learner's build: captured and cleared of derived flags, or discarded
+    /// when the entrypoint itself produces the answers.
+    Private,
+    /// A local generation from a throwaway secret: passed through unchanged.
+    Inherit,
 }
 
 /// Reject duplicate JSON keys before any answer can become a verifier.
@@ -140,24 +161,24 @@ impl ConfiguredAssignmentBuild {
         Ok(())
     }
 
-    fn scratch(&self, cfg: &WorkerConfig, job: &Job) -> PathBuf {
+    fn scratch(&self, workdir: &Path, job: &Job) -> PathBuf {
         let scratch_id = hex(&derive_bytes(
             &self.secret,
             b"assignment-scratch-id-v1",
             &[job.generation_id.as_bytes(), job.lease_token.as_bytes()],
         ));
-        cfg.workdir
+        workdir
             .join(job.generation_id.simple().to_string())
             .join(scratch_id)
     }
 
-    fn create_scratch(&self, cfg: &WorkerConfig, job: &Job) -> Result<PathBuf, String> {
-        let parent = cfg.workdir.join(job.generation_id.simple().to_string());
+    fn create_scratch(&self, workdir: &Path, job: &Job) -> Result<PathBuf, String> {
+        let parent = workdir.join(job.generation_id.simple().to_string());
         fs::create_dir_all(&parent)
             .map_err(|error| format!("cannot create build directory: {error}"))?;
         fs::set_permissions(&parent, fs::Permissions::from_mode(0o700))
             .map_err(|error| error.to_string())?;
-        let scratch = self.scratch(cfg, job);
+        let scratch = self.scratch(workdir, job);
         fs::create_dir(&scratch)
             .map_err(|error| format!("cannot create fresh build scratch: {error}"))?;
         fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))
@@ -165,11 +186,15 @@ impl ConfiguredAssignmentBuild {
         scratch.canonicalize().map_err(|error| error.to_string())
     }
 
-    fn build_assignment(
+    /// Runs one assignment's entrypoint in a fresh scratch directory under
+    /// `workdir` and collects its declared outputs. The scratch directory is
+    /// left in place; the worker removes it in [`AssignmentBuild::cleanup`].
+    pub fn build_in(
         &self,
-        cfg: &WorkerConfig,
+        workdir: &Path,
         job: &Job,
         abort: &AtomicBool,
+        stderr: EntrypointStderr,
     ) -> Result<BuildOutput, String> {
         let assignment = self.assignment(job)?;
         let build = assignment
@@ -179,7 +204,7 @@ impl ConfiguredAssignmentBuild {
             return Err("build lease was lost".to_owned());
         }
 
-        let scratch = self.create_scratch(cfg, job)?;
+        let scratch = self.create_scratch(workdir, job)?;
         let outputs_dir = scratch.join("outputs");
         let flags_dir = scratch.join("flags");
         fs::create_dir(&outputs_dir).map_err(|error| error.to_string())?;
@@ -242,10 +267,14 @@ impl ConfiguredAssignmentBuild {
             &scratch,
             job,
             build.parameters(),
-            if has_builder_answers {
-                StderrPolicy::SuppressUnknownAnswers
-            } else {
-                StderrPolicy::RedactFlags(&redactions)
+            match stderr {
+                EntrypointStderr::Inherit => StderrPolicy::Inherit {
+                    builder_answers: has_builder_answers,
+                },
+                EntrypointStderr::Private if has_builder_answers => {
+                    StderrPolicy::SuppressUnknownAnswers
+                }
+                EntrypointStderr::Private => StderrPolicy::RedactFlags(&redactions),
             },
             abort,
         )?;
@@ -404,11 +433,11 @@ impl AssignmentBuild for ConfiguredAssignmentBuild {
         job: &Job,
         abort: &AtomicBool,
     ) -> Result<BuildOutput, String> {
-        self.build_assignment(cfg, job, abort)
+        self.build_in(&cfg.workdir, job, abort, EntrypointStderr::Private)
     }
 
     fn cleanup(&self, job: &Job, cfg: &WorkerConfig) {
-        let scratch = self.scratch(cfg, job);
+        let scratch = self.scratch(&cfg.workdir, job);
         if let Err(error) = fs::remove_dir_all(&scratch)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -431,10 +460,9 @@ fn run_entrypoint(
     stderr_policy: StderrPolicy<'_>,
     abort: &AtomicBool,
 ) -> Result<(), String> {
-    let has_builder_answers = matches!(stderr_policy, StderrPolicy::SuppressUnknownAnswers);
     let redactions = match stderr_policy {
         StderrPolicy::RedactFlags(flags) => flags,
-        StderrPolicy::SuppressUnknownAnswers => &[],
+        StderrPolicy::SuppressUnknownAnswers | StderrPolicy::Inherit { .. } => &[],
     };
     let mut command = Command::new("/bin/sh");
     command
@@ -450,12 +478,12 @@ fn run_entrypoint(
         .stdout(Stdio::null())
         // Generator-produced answers are not known until the entrypoint exits,
         // so its stderr cannot safely be logged or used as a terminal reason.
-        .stderr(if has_builder_answers {
-            Stdio::null()
-        } else {
-            Stdio::piped()
+        .stderr(match stderr_policy {
+            StderrPolicy::RedactFlags(_) => Stdio::piped(),
+            StderrPolicy::SuppressUnknownAnswers => Stdio::null(),
+            StderrPolicy::Inherit { .. } => Stdio::inherit(),
         });
-    if has_builder_answers {
+    if stderr_policy.builder_answers() {
         command.env("AINIGMA_ANSWERS_FILE", scratch.join("answers.json"));
     }
     // Pass only the host settings needed by Podman, Nix and the compiler. The
@@ -851,12 +879,9 @@ kind = { resource = "starter.txt" }
     }
 
     #[test]
-    fn bundled_worker_accepts_existing_week_three_jobs() {
+    fn repository_contract_accepts_existing_week_three_jobs() {
         let (root, _fixture_builder, _cfg, mut job) = fixture(ARTIFACT, "exit 0\n");
-        let contract = AssignmentBuildContract::parse(include_str!(
-            "../contract/software_hardware_security.toml"
-        ))
-        .unwrap();
+        let contract = crate::contract::tests::repository_course_contract();
         let builder = ConfiguredAssignmentBuild::new(
             contract,
             b"a persistent secret with at least thirty two bytes".to_vec(),
@@ -936,7 +961,7 @@ printf '{"port":1337}' > "$AINIGMA_OUTPUT_DIR/meta.json"
         );
         assert!(
             !builder
-                .scratch(&cfg, &job)
+                .scratch(&cfg.workdir, &job)
                 .to_string_lossy()
                 .contains(&job.lease_token.simple().to_string())
         );
@@ -1000,6 +1025,31 @@ printf 'student download' > "$AINIGMA_OUTPUT_DIR/starter.txt"
             .unwrap();
         assert_eq!(second.verifiers[0].expected_answer, first_answer);
         assert!(root.path().join("scratch").exists());
+    }
+
+    #[test]
+    fn local_generation_shows_stderr_and_still_collects_builder_answers() {
+        let (_root, builder, cfg, job) = fixture(
+            BUILDER_ARTIFACT,
+            r#"
+set -eu
+echo 'visible to the local operator' >&2
+printf '{"indicator":"local"}' > "$AINIGMA_ANSWERS_FILE"
+printf 'student download' > "$AINIGMA_OUTPUT_DIR/starter.txt"
+"#,
+        );
+        let output = builder
+            .build_in(
+                &cfg.workdir,
+                &job,
+                &AtomicBool::new(false),
+                EntrypointStderr::Inherit,
+            )
+            .unwrap();
+        assert_eq!(output.verifiers[0].subpart_key, "indicator");
+        assert_eq!(output.verifiers[0].expected_answer, "local");
+        assert!(output.verifiers[1].expected_answer.starts_with("flag{"));
+        assert_eq!(output.downloads.len(), 1);
     }
 
     #[test]

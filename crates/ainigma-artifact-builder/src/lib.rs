@@ -12,8 +12,8 @@
 //! input) is the strategy's contract, not the engine's.
 //!
 //! [`configured::ConfiguredAssignmentBuild`] executes validated TOML
-//! assignments through one shell-entrypoint protocol. The course example is
-//! only a worker launcher.
+//! assignments through one shell-entrypoint protocol. The worker binary loads
+//! that TOML at startup; no course is compiled into it.
 
 pub mod configured;
 pub mod contract;

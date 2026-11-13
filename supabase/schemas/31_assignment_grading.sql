@@ -336,7 +336,7 @@ create table private.assignment_submissions (
   profile_id uuid not null,
   assignment_id uuid not null,
   course_id uuid not null,
-  course_definition_key text not null,
+  course_definition_key private.course_definition_key not null,
   course_definition_release_id uuid not null,
   assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
@@ -536,7 +536,7 @@ create table private.assignment_grading_events (
   profile_id uuid not null,
   assignment_id uuid not null,
   course_id uuid not null,
-  course_definition_key text not null,
+  course_definition_key private.course_definition_key not null,
   course_definition_release_id uuid not null,
   assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
@@ -555,7 +555,7 @@ create table private.assignment_grading_events (
   review_completed boolean,
   feedback text,
   idempotency_key private.assignment_idempotency_key,
-  reason text,
+  reason private.reason_text,
   created_at timestamptz not null default clock_timestamp(),
   constraint assignment_grading_events_membership_fkey foreign key (
     course_id,
@@ -652,10 +652,6 @@ create table private.assignment_grading_events (
       and pg_catalog.char_length(feedback) <= 10000
       and pg_catalog.octet_length(feedback) <= 65536
     )
-  ),
-  constraint assignment_grading_events_reason_check check (
-    reason is null
-    or (reason = btrim(reason) and char_length(reason) between 1 and 2000)
   )
 );
 
@@ -818,7 +814,7 @@ create table private.assignment_subpart_progress (
   profile_id uuid not null,
   assignment_id uuid not null,
   course_id uuid not null,
-  course_definition_key text not null,
+  course_definition_key private.course_definition_key not null,
   course_definition_release_id uuid not null,
   assignment_definition_id uuid not null,
   assignment_version_id uuid not null,

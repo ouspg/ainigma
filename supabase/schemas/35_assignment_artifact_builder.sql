@@ -40,34 +40,10 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_artifact_build_claim';
   end if;
 
-  v_worker_host_id := private.current_worker_host_id();
+  v_host := private.require_worker_host('artifact_builder', p_process_generation);
+  v_worker_host_id := v_host.worker_host_id;
 
-  select host.*
-  into v_host
-  from private.worker_hosts as host
-  where host.worker_host_id = v_worker_host_id;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'worker_host_not_registered';
-  end if;
-
-  if v_host.status <> 'active' or v_host.worker_kind <> 'artifact_builder' then
-    raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  end if;
-
-  if v_host.current_process_generation <> p_process_generation then
-    raise sqlstate 'PT409' using message = 'worker_process_fenced';
-  end if;
-
-  select operation.*
-  into v_operation
-  from private.assignment_generation_operations as operation
-  where operation.operation_id = p_operation_id
-  for update;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'assignment_operation_not_found';
-  end if;
+  v_operation := private.lock_assignment_operation(p_operation_id);
 
   if v_operation.operation_kind <> 'build_assignment_artifact' then
     raise sqlstate 'PT403' using message = 'artifact_build_operation_required';
@@ -182,7 +158,6 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_worker_host_id uuid;
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
@@ -197,36 +172,13 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_artifact_build_renewal';
   end if;
 
-  v_worker_host_id := private.current_worker_host_id();
+  v_host := private.require_worker_host('artifact_builder');
 
-  select host.*
-  into v_host
-  from private.worker_hosts as host
-  where host.worker_host_id = v_worker_host_id;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'worker_host_not_registered';
-  end if;
-
-  if v_host.status <> 'active' or v_host.worker_kind <> 'artifact_builder' then
-    raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  end if;
-
-  select operation.*
-  into v_operation
-  from private.assignment_generation_operations as operation
-  where operation.operation_id = p_operation_id
-  for update;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'assignment_operation_not_found';
-  end if;
+  v_operation := private.lock_assignment_operation(p_operation_id);
 
   if v_operation.operation_kind <> 'build_assignment_artifact'
     or v_operation.status <> 'claimed'
-    or v_operation.worker_host_id <> v_worker_host_id
-    or v_operation.process_generation <> v_host.current_process_generation
-    or v_operation.lease_token <> p_lease_token
+    or not private.holds_worker_lease(v_host, v_operation, p_lease_token)
   then
     raise sqlstate 'PT409' using message = 'assignment_operation_lease_conflict';
   end if;
@@ -239,9 +191,7 @@ begin
   set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
   where operation.operation_id = v_operation.operation_id
     and operation.status = 'claimed'
-    and operation.worker_host_id = v_worker_host_id
-    and operation.process_generation = v_host.current_process_generation
-    and operation.lease_token = p_lease_token
+    and private.holds_worker_lease(v_host, operation, p_lease_token)
     and operation.lease_expires_at > clock_timestamp()
   returning operation.lease_expires_at into v_lease_expires_at;
 
@@ -266,7 +216,6 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_worker_host_id uuid;
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
@@ -289,36 +238,13 @@ begin
     raise sqlstate 'PT400' using message = 'generated_verifier_request_required';
   end if;
 
-  v_worker_host_id := private.current_worker_host_id();
+  v_host := private.require_worker_host('artifact_builder');
 
-  select host.*
-  into v_host
-  from private.worker_hosts as host
-  where host.worker_host_id = v_worker_host_id;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'worker_host_not_registered';
-  end if;
-
-  if v_host.status <> 'active' or v_host.worker_kind <> 'artifact_builder' then
-    raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  end if;
-
-  select operation.*
-  into v_operation
-  from private.assignment_generation_operations as operation
-  where operation.operation_id = p_operation_id
-  for update;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'assignment_operation_not_found';
-  end if;
+  v_operation := private.lock_assignment_operation(p_operation_id);
 
   if v_operation.operation_kind <> 'build_assignment_artifact'
     or v_operation.status <> 'claimed'
-    or v_operation.worker_host_id <> v_worker_host_id
-    or v_operation.process_generation <> v_host.current_process_generation
-    or v_operation.lease_token <> p_lease_token
+    or not private.holds_worker_lease(v_host, v_operation, p_lease_token)
   then
     raise sqlstate 'PT409' using message = 'assignment_operation_lease_conflict';
   end if;
@@ -542,35 +468,13 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_artifact_provenance';
   end if;
 
-  v_worker_host_id := private.current_worker_host_id();
+  v_host := private.require_worker_host('artifact_builder');
+  v_worker_host_id := v_host.worker_host_id;
 
-  select host.*
-  into v_host
-  from private.worker_hosts as host
-  where host.worker_host_id = v_worker_host_id;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'worker_host_not_registered';
-  end if;
-
-  if v_host.status <> 'active' or v_host.worker_kind <> 'artifact_builder' then
-    raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  end if;
-
-  select operation.*
-  into v_operation
-  from private.assignment_generation_operations as operation
-  where operation.operation_id = p_operation_id
-  for update;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'assignment_operation_not_found';
-  end if;
+  v_operation := private.lock_assignment_operation(p_operation_id);
 
   if v_operation.operation_kind <> 'build_assignment_artifact'
-    or v_operation.worker_host_id <> v_worker_host_id
-    or v_operation.process_generation <> v_host.current_process_generation
-    or v_operation.lease_token <> p_lease_token
+    or not private.holds_worker_lease(v_host, v_operation, p_lease_token)
   then
     raise sqlstate 'PT409' using message = 'assignment_operation_lease_conflict';
   end if;
@@ -804,7 +708,6 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_worker_host_id uuid;
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
@@ -823,35 +726,12 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_artifact_failure_reason';
   end if;
 
-  v_worker_host_id := private.current_worker_host_id();
+  v_host := private.require_worker_host('artifact_builder');
 
-  select host.*
-  into v_host
-  from private.worker_hosts as host
-  where host.worker_host_id = v_worker_host_id;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'worker_host_not_registered';
-  end if;
-
-  if v_host.status <> 'active' or v_host.worker_kind <> 'artifact_builder' then
-    raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  end if;
-
-  select operation.*
-  into v_operation
-  from private.assignment_generation_operations as operation
-  where operation.operation_id = p_operation_id
-  for update;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'assignment_operation_not_found';
-  end if;
+  v_operation := private.lock_assignment_operation(p_operation_id);
 
   if v_operation.operation_kind <> 'build_assignment_artifact'
-    or v_operation.worker_host_id <> v_worker_host_id
-    or v_operation.process_generation <> v_host.current_process_generation
-    or v_operation.lease_token <> p_lease_token
+    or not private.holds_worker_lease(v_host, v_operation, p_lease_token)
   then
     raise sqlstate 'PT409' using message = 'assignment_operation_lease_conflict';
   end if;

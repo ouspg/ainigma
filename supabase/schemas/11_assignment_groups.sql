@@ -45,7 +45,7 @@ create table private.assignment_group_deadline_events (
   effective_deadline timestamptz not null,
   actor_profile_id uuid not null references public.profiles (id) on delete restrict,
   idempotency_key private.assignment_idempotency_key not null,
-  reason text not null,
+  reason private.reason_text not null,
   created_at timestamptz not null default clock_timestamp(),
   constraint assignment_group_deadline_events_group_fkey foreign key (
     assignment_group_id,
@@ -55,9 +55,6 @@ create table private.assignment_group_deadline_events (
     course_id,
     target_profile_id
   ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_group_deadline_events_reason_check check (
-    reason = btrim(reason) and char_length(reason) between 1 and 2000
-  ),
   constraint assignment_group_deadline_events_target_check check (
     target_profile_id is null or target_profile_id <> actor_profile_id
   )

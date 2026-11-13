@@ -80,7 +80,7 @@ begin
   select course.id
   into v_course_id
   from public.courses as course
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
+  where course.route_key = p_course_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'course_not_found';
@@ -399,19 +399,7 @@ declare
   v_course_id uuid;
   v_limit integer;
 begin
-  select course.id
-  into v_course_id
-  from public.courses as course
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
-
-  if v_course_id is null
-    or not private.has_course_role(
-      v_course_id,
-      array['owner', 'instructor']::private.course_membership_role[]
-    )
-  then
-    raise sqlstate 'PT404' using message = 'course_not_found';
-  end if;
+  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
 
   v_limit := coalesce(p_limit, 50);
   if v_limit < 1 or v_limit > 100 then
@@ -535,19 +523,7 @@ declare
   v_course_id uuid;
   v_limit integer;
 begin
-  select course.id
-  into v_course_id
-  from public.courses as course
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
-
-  if v_course_id is null
-    or not private.has_course_role(
-      v_course_id,
-      array['owner', 'instructor']::private.course_membership_role[]
-    )
-  then
-    raise sqlstate 'PT404' using message = 'course_not_found';
-  end if;
+  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
 
   v_limit := coalesce(p_limit, 50);
   if v_limit < 1 or v_limit > 100 then
@@ -689,19 +665,7 @@ as $function$
 declare
   v_course_id uuid;
 begin
-  select course.id
-  into v_course_id
-  from public.courses as course
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
-
-  if v_course_id is null
-    or not private.has_course_role(
-      v_course_id,
-      array['owner', 'instructor']::private.course_membership_role[]
-    )
-  then
-    raise sqlstate 'PT404' using message = 'course_not_found';
-  end if;
+  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
 
   return query
   select detail.submission_id,

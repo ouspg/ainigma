@@ -1,22 +1,21 @@
 begin;
-\ir fixtures/seed_identities.sql
-create extension if not exists pgtap with schema extensions;
-grant usage on schema extensions to authenticated, ainigma_maintenance, ainigma_publisher;
-grant ainigma_maintenance, ainigma_publisher to postgres;
+\ir fixtures/toolkit.sql
 select extensions.no_plan();
 
-select set_config('ingress.profile_id', pg_temp.test_profile_id('memberCourseA')::text, true);
+-- Worker and endpoint identities this suite registers, generated so none is hard-coded.
+select t.remember(name, pg_catalog.gen_random_uuid()::text)
+from unnest(array[
+  'endpoint', 'endpoint_generation', 'ingress_worker_host', 'remote_endpoint', 'remote_endpoint_generation', 'stale_endpoint_generation'
+]) as name;
+
+select t.remember('profile_id', t.profile('memberCourseA')::text);
 
 select extensions.is(
-  private.ensure_learner_challenge_credential(current_setting('ingress.profile_id')::uuid),
-  1,
-  'the bounded credential backfill creates generation one for an active learner'
-);
+  private.ensure_learner_challenge_credential(t.id('profile_id')), 1,
+  'the bounded credential backfill creates generation one for an active learner');
 select extensions.is(
-  private.ensure_learner_challenge_credential(current_setting('ingress.profile_id')::uuid),
-  1,
-  'credential backfill is idempotent'
-);
+  private.ensure_learner_challenge_credential(t.id('profile_id')), 1,
+  'credential backfill is idempotent');
 select extensions.ok(
   (
     select credential.token ~ '^ain1_[A-Za-z0-9_-]{43}$'
@@ -32,208 +31,93 @@ select extensions.ok(
         'sha256'
       ) = credential.token_digest
     from private.learner_challenge_credentials as credential
-    where credential.profile_id = current_setting('ingress.profile_id')::uuid
+    where credential.profile_id = t.id('profile_id')
   ),
-  'canonical ticket text decodes to the secret used by the indexed digest'
-);
-
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select set_config('ingress.first_ticket', ticket, true)
-from public.get_my_challenge_ticket();
-select extensions.ok(
-  current_setting('ingress.first_ticket') ~ '^ain1_[A-Za-z0-9_-]{43}$',
-  'the learner can explicitly retrieve only their canonical ticket'
-);
-select set_config('ingress.rotated_ticket', ticket, true)
-from public.rotate_my_challenge_ticket(1);
-select extensions.ok(
-  current_setting('ingress.rotated_ticket') <> current_setting('ingress.first_ticket'),
-  'rotation replaces the credential secret'
-);
-select extensions.is(
-  (select generation from public.rotate_my_challenge_ticket(1)),
-  2,
-  'a retry of the immediately preceding rotation is idempotent'
-);
-select extensions.is(
-  (select ticket from public.rotate_my_challenge_ticket(1)),
-  current_setting('ingress.rotated_ticket'),
-  'an idempotent rotation retry returns the same ticket'
-);
-select extensions.throws_ok(
-  $$select * from public.rotate_my_challenge_ticket(3)$$,
-  'PT409',
+  'canonical ticket text decodes to the secret used by the indexed digest');
+select t.remember('first_ticket', result ->> 'ticket')
+from t.rows(
+  'memberCourseA',
+  $$select * from public.get_my_challenge_ticket()$$
+) as result;
+select t.is('memberCourseA',
+  $$select t.ref('first_ticket') ~ '^ain1_[A-Za-z0-9_-]{43}$'$$, true,
+  'the learner can explicitly retrieve only their canonical ticket');
+select t.remember('rotated_ticket', result ->> 'ticket')
+from t.rows(
+  'memberCourseA',
+  $$select * from public.rotate_my_challenge_ticket(1)$$
+) as result;
+select t.is('memberCourseA',
+  $$select t.ref('rotated_ticket') <> t.ref('first_ticket')$$, true,
+  'rotation replaces the credential secret');
+select t.is('memberCourseA',
+  $$select generation from public.rotate_my_challenge_ticket(1)$$, 2,
+  'a retry of the immediately preceding rotation is idempotent');
+select t.is('memberCourseA',
+  $$select ticket from public.rotate_my_challenge_ticket(1)$$, t.ref('rotated_ticket'),
+  'an idempotent rotation retry returns the same ticket');
+select t.denied('memberCourseA',
+  $$select * from public.rotate_my_challenge_ticket(3)$$, 'PT409',
   'challenge_ticket_generation_conflict',
-  'a future or stale non-predecessor generation fails closed'
-);
-select pg_temp.test_reset_authentication();
+  'a future or stale non-predecessor generation fails closed');
 
-select extensions.ok(
-  not pg_catalog.has_table_privilege(
-    'authenticated', 'private.learner_challenge_credentials', 'SELECT'
-  )
-  and not pg_catalog.has_table_privilege(
-    'ainigma_ingress', 'private.learner_challenge_credentials', 'SELECT'
-  ),
-  'browser and ingress roles cannot read credential rows directly'
-);
-select extensions.ok(
-  pg_catalog.has_function_privilege(
-    'authenticated', 'public.get_my_challenge_ticket()', 'EXECUTE'
-  )
-  and not pg_catalog.has_function_privilege(
-    'anon', 'public.get_my_challenge_ticket()', 'EXECUTE'
-  ),
-  'only authenticated browser callers receive the ticket RPC grant'
-);
-
-set local role ainigma_publisher;
-select set_config('ingress.version_id', private.register_assignment_version(
-  private.register_assignment_definition('test-course-a', 'ingress-contract'),
-  '1.0.0',
-  'instance',
-  1
-)::text, true);
-select private.register_assignment_version_subpart(
-  current_setting('ingress.version_id')::uuid,
-  'answer',
-  'learner_answer',
-  1,
-  true,
-  'trim-v1',
-  'generated',
-  128
-);
-select private.publish_course_release_assignments(
-  pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
-  '[{"assignment_key":"ingress-contract","assignment_version":"1.0.0"}]'
-);
-select private.publish_course_offering_assignments(
-  'test-course-a-test-course-a-local',
-  '[{"assignment_key":"ingress-contract","group_key":"ingress","submission_deadline":"2099-01-01T00:00:00Z"}]'
-);
-select pg_temp.test_reset_authentication();
-select set_config('ingress.assignment_id', pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'ingress-contract')::text, true);
-set local role ainigma_publisher;
-select extensions.is(
-  private.publish_assignment_ingress_policy(
-    current_setting('ingress.assignment_id')::uuid,
-    '{}'::jsonb
-  ),
-  private.publish_assignment_ingress_policy(
-    current_setting('ingress.assignment_id')::uuid,
-    '{}'::jsonb
-  ),
-  'republication reuses an identical immutable effective policy revision'
-);
-select extensions.throws_ok(
+select t.publish_assignment('ingress-contract');
+select t.remember('assignment_id', t.assignment_id('ingress-contract')::text);
+select t.is('ainigma_publisher',
+  $$select (private.publish_assignment_ingress_policy(t.id('assignment_id'), '{}'::jsonb)) is not distinct from (private.publish_assignment_ingress_policy(
+    t.id('assignment_id'), '{}'::jsonb
+  ))$$,
+  true, 'republication reuses an identical immutable effective policy revision');
+select t.denied('ainigma_publisher',
   format(
     'select private.publish_assignment_ingress_policy(%L::uuid, %L::jsonb)',
-    current_setting('ingress.assignment_id'),
+    t.ref('assignment_id'),
     '{"typo":1}'
   ),
-  'PT400',
-  'invalid_ingress_policy',
-  'policy publication rejects unknown fields'
-);
-select pg_temp.test_reset_authentication();
+  'PT400', 'invalid_ingress_policy', 'policy publication rejects unknown fields');
 
 create role ainigma_instance_ingress_pgtap login;
 grant ainigma_instance_worker to ainigma_instance_ingress_pgtap;
-select set_config('ingress.course_id', pg_temp.test_course_id('test-course-a', 'test-course-a-local')::text, true);
-set local role ainigma_maintenance;
-select extensions.is(
-  private.register_worker_host(
-    '72000000-0000-0000-0000-000000000001',
-    'ainigma_instance_ingress_pgtap',
-    'instance_worker',
-    'ingress-test-worker',
-    current_setting('ingress.course_id')::uuid
-  ),
-  '72000000-0000-0000-0000-000000000001'::uuid,
-  'new instance workers require and retain an explicit offering scope'
-);
-select extensions.throws_ok(
-  $$select private.register_worker_ingress_endpoint(
-    '72000000-0000-0000-0000-000000000101',
-    '72000000-0000-0000-0000-000000000001',
-    '72000000-0000-0000-0000-000000000201',
-    'remote_mtls',
-    null,
-    null,
-    'worker.example.invalid',
-    443,
-    'spiffe://ainigma/worker/test',
-    true
+select t.remember('course_id', t.course_id('a')::text);
+select t.is('ainigma_maintenance',
+  $$select private.register_worker_host(
+    t.id('ingress_worker_host'), 'ainigma_instance_ingress_pgtap', 'instance_worker',
+    'ingress-test-worker', t.id('course_id')
   )$$,
-  'PT400',
-  'invalid_ingress_endpoint',
-  'future remote routes cannot be enabled before mTLS transport exists'
-);
-select extensions.is(
-  private.register_worker_ingress_endpoint(
-    '72000000-0000-0000-0000-000000000102',
-    '72000000-0000-0000-0000-000000000001',
-    '72000000-0000-0000-0000-000000000202',
-    'local_unix',
-    '/run/ainigma-challenge/pgtap.sock',
-    621,
-    null,
-    null,
-    null,
-    false
-  ),
-  '72000000-0000-0000-0000-000000000102'::uuid,
-  'a local endpoint is registered disabled for staged rollout'
-);
-select extensions.is(
-  private.set_worker_ingress_endpoint_enabled(
-    '72000000-0000-0000-0000-000000000102',
-    '72000000-0000-0000-0000-000000000202',
-    true
-  ),
-  private.set_worker_ingress_endpoint_enabled(
-    '72000000-0000-0000-0000-000000000102',
-    '72000000-0000-0000-0000-000000000202',
-    true
-  ),
-  'endpoint enablement is generation-fenced and idempotent'
-);
-select pg_temp.test_reset_authentication();
+  t.id('ingress_worker_host'), 'new instance workers require and retain an explicit offering scope');
+select t.denied('ainigma_maintenance',
+  $$select private.register_worker_ingress_endpoint(
+    t.id('remote_endpoint'), t.id('ingress_worker_host'), t.id('remote_endpoint_generation'),
+    'remote_mtls', null, null, 'worker.example.invalid', 443, 'spiffe://ainigma/worker/test', true
+  )$$,
+  'PT400', 'invalid_ingress_endpoint',
+  'future remote routes cannot be enabled before mTLS transport exists');
+select t.is('ainigma_maintenance',
+  $$select private.register_worker_ingress_endpoint(
+    t.id('endpoint'), t.id('ingress_worker_host'), t.id('endpoint_generation'), 'local_unix',
+    '/run/ainigma-challenge/pgtap.sock', 621, null, null, null, false
+  )$$,
+  t.id('endpoint'), 'a local endpoint is registered disabled for staged rollout');
+select t.is('ainigma_maintenance',
+  $$select (private.set_worker_ingress_endpoint_enabled(
+    t.id('endpoint'), t.id('endpoint_generation'), true
+  )) is not distinct from (private.set_worker_ingress_endpoint_enabled(
+    t.id('endpoint'), t.id('endpoint_generation'), true
+  ))$$,
+  true, 'endpoint enablement is generation-fenced and idempotent');
 select extensions.ok(
   (
     select endpoint.enabled
     from private.worker_ingress_endpoints as endpoint
-    where endpoint.endpoint_id = '72000000-0000-0000-0000-000000000102'
+    where endpoint.endpoint_id = t.id('endpoint')
   ),
-  'the reviewed endpoint becomes eligible without replacing its identity'
-);
-set local role ainigma_maintenance;
-select extensions.throws_ok(
+  'the reviewed endpoint becomes eligible without replacing its identity');
+select t.denied('ainigma_maintenance',
   $$select private.set_worker_ingress_endpoint_enabled(
-    '72000000-0000-0000-0000-000000000102',
-    '72000000-0000-0000-0000-000000000299',
-    false
+    t.id('endpoint'), t.id('stale_endpoint_generation'), false
   )$$,
-  'PT409',
-  'ingress_endpoint_generation_conflict',
-  'a stale generation cannot disable a replacement endpoint'
-);
-select pg_temp.test_reset_authentication();
-
-select extensions.ok(
-  pg_catalog.has_function_privilege(
-    'ainigma_maintenance',
-    'private.set_worker_ingress_endpoint_enabled(uuid,uuid,boolean)',
-    'EXECUTE'
-  )
-  and not pg_catalog.has_function_privilege(
-    'authenticated',
-    'private.set_worker_ingress_endpoint_enabled(uuid,uuid,boolean)',
-    'EXECUTE'
-  ),
-  'only maintenance can change endpoint admission state'
-);
+  'PT409', 'ingress_endpoint_generation_conflict',
+  'a stale generation cannot disable a replacement endpoint');
 
 select extensions.is_empty(
   $$
@@ -249,8 +133,7 @@ select extensions.is_empty(
         or role_row.rolreplication
       )
   $$,
-  'the ingress capability role cannot log in and has no administrative bypasses'
-);
+  'the ingress capability role cannot log in and has no administrative bypasses');
 
 select * from extensions.finish();
 rollback;

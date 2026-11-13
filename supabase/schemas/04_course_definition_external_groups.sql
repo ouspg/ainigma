@@ -1,8 +1,8 @@
 -- The external group used for access to a course definition.
 -- A GitHub organization belongs to exactly one course definition.
 create table private.course_definition_external_groups (
-  course_definition_key text primary key,
-  provider_kind text not null,
+  course_definition_key private.course_definition_key primary key,
+  provider_kind private.external_provider_kind not null,
   provider_issuer private.external_provider_issuer not null,
   external_group_id private.external_provider_opaque_id not null,
   external_group_handle private.external_provider_group_handle not null,
@@ -13,21 +13,13 @@ create table private.course_definition_external_groups (
   -- retention. Expiry preserves approval history and permits a fresh request.
   invitation_retention_days integer not null default 7 check (invitation_retention_days between 1 and 365),
   created_at timestamptz not null default clock_timestamp(),
-  constraint course_definition_external_groups_definition_key_check check (
-    (course_definition_key::private.course_definition_key) is not null
-  ),
-  -- Keep the established text ABI for reconciliation/provisioning functions;
-  -- the domain cast still centralizes the provider-key format in one place.
-  constraint course_definition_external_groups_provider_kind_check check (
-    (provider_kind::private.external_provider_kind) is not null
-  ),
   constraint course_definition_external_groups_repository_target_unique unique (
     course_definition_key, external_group_id, external_group_handle
   )
 );
 
 create table private.course_definition_external_email_domains (
-  course_definition_key text not null references private.course_definition_external_groups (course_definition_key) on delete cascade,
+  course_definition_key private.course_definition_key not null references private.course_definition_external_groups (course_definition_key) on delete cascade,
   domain_suffix text not null,
   primary key (course_definition_key, domain_suffix),
   constraint course_definition_external_email_domains_suffix_check check (

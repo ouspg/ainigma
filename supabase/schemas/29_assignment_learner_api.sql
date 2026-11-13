@@ -394,7 +394,7 @@ declare
 begin
   v_actor_profile_id := private.current_profile_id();
   perform private.lock_assignment_execution(course.id, v_actor_profile_id, false)
-  from public.courses as course where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
+  from public.courses as course where course.route_key = p_course_route_key;
 
   if p_completed is null then
     raise sqlstate 'PT400' using message = 'bookmark_completion_required';
@@ -444,7 +444,7 @@ begin
    and membership.profile_id = v_actor_profile_id
    and membership.role = 'learner'
    and membership.status = 'active'
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
+  where course.route_key = p_course_route_key
   for update of course;
 
   if not found then
@@ -482,7 +482,7 @@ begin
   returning assignment_bookmarks.updated_at into v_updated_at;
 
   return query
-  select (select course.offering_key from public.courses as course where course.id = v_course_id),
+  select (select course.offering_key::text from public.courses as course where course.id = v_course_id),
          v_assignment_key::text,
          v_assignment_version::text,
          v_subpart_key::text,

@@ -2,8 +2,8 @@
 -- Offering identity remains separate from reusable course content and from cohort membership state.
 create table public.courses (
   id uuid primary key default gen_random_uuid(),
-  offering_key text not null,
-  course_definition_key text not null,
+  offering_key private.course_offering_key not null,
+  course_definition_key private.course_definition_key not null,
   -- A rolling offering may start before the first compiler release exists.
   -- Publication advances every non-archived offering, including from NULL.
   course_definition_release_id uuid,
@@ -13,15 +13,11 @@ create table public.courses (
   ends_at timestamptz,
   external_url text,
   membership_verification private.course_membership_verification not null default 'external_membership',
+  route_key text not null generated always as (course_definition_key || '-' || offering_key) stored
+    constraint courses_route_key_unique unique,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
-  constraint courses_offering_key_check check (
-    offering_key ~ '^[a-z][a-z0-9-]{2,127}$'
-  ),
   constraint courses_definition_offering_unique unique (course_definition_key, offering_key),
-  constraint courses_course_definition_key_check check (
-    (course_definition_key::private.course_definition_key) is not null
-  ),
   constraint courses_course_definition_external_group_fkey foreign key (
     course_definition_key
   ) references private.course_definition_external_groups (course_definition_key) on delete restrict,
@@ -55,8 +51,6 @@ comment on column public.courses.membership_verification is
 
 create index courses_course_definition_key_idx
   on public.courses (course_definition_key);
-create unique index courses_route_key_unique
-  on public.courses ((course_definition_key || '-' || offering_key));
 create index courses_course_definition_release_id_idx
   on public.courses (course_definition_release_id);
 

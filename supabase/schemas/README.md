@@ -37,7 +37,13 @@ These ordered files are the declarative source of truth for the application data
 - `41_learner_activity.sql` — durable assignment and repository readiness history, clear cursor, bounded RPCs, and private Broadcast signals.
 - `43_learning_workspace_api.sql` — bounded authenticated enrollment, progress, and announcement projection for the web app.
 - `30_cron_jobs.sql` — scheduled terminal-webhook retention.
-- `99_application_permissions.sql` — final ownership, grants, RLS policies, and table restrictions.
+- `98_permission_defaults.sql` — generated deny-by-default baseline: forced RLS and a
+  function-owner policy on every table, no PUBLIC or API-role access to any table, view or
+  function, and function ownership. Regenerate with `vp run supabase:permissions` after adding or
+  renaming a table, view or function; `vp run supabase:test` fails while it is stale. Mark a
+  function that must stay owned by `postgres` with `-- @owner postgres: <reason>` directly above it.
+- `99_application_permissions.sql` — the reviewed explicit grants and the policies for roles other
+  than the function owner.
 
 `roles.sql` and the first schema file enable `plpgsql.extra_errors = 'all'`. This makes ambiguous
 names, mismatched strict assignments, and similar compiler-detectable PL/pgSQL hazards fail both

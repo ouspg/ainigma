@@ -12,10 +12,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
+import {
+  cloneDatabase,
+  container,
+  committedPrefix,
+  committedScript,
+  psql as psqlIn,
+  run,
+  sqlWithIncludes,
+} from "./harness.mjs";
 
 const execFileAsync = promisify(execFile);
 
-const databaseContainer = process.env.SUPABASE_DB_CONTAINER || "supabase_db_supabase";
 const sourceStorageContainer =
   process.env.SUPABASE_STORAGE_CONTAINER || "supabase_storage_supabase";
 const sourceRestContainer = process.env.SUPABASE_REST_CONTAINER || "supabase_rest_supabase";
@@ -26,7 +34,7 @@ const restContainer = `ainigma-rest-test-${suffix}`;
 const storageVolume = `ainigma_storage_test_${suffix}`;
 const uploaderRole = "ainigma_artifact_storage_uploader";
 const e2eLogin = `ainigma_week4_${suffix}`;
-let databaseCreated = false;
+let clone;
 let containerCreated = false;
 let restContainerCreated = false;
 let volumeCreated = false;
@@ -34,58 +42,11 @@ let uploaderRoleExisted = false;
 let e2eLoginCreated = false;
 let storageProxy;
 
-function run(command, args, input = "", options = {}) {
-  const result = spawnSync(command, args, {
-    input,
-    encoding: "utf8",
-    maxBuffer: 128 * 1024 * 1024,
-    ...options,
-  });
-  if (result.status !== 0) {
-    throw new Error(result.stderr || result.stdout || `${command} failed`);
-  }
-  return result.stdout;
-}
-
-function docker(args, input = "") {
-  return run("docker", args, input);
-}
-
-function psql(query, target = database, user = "postgres") {
-  return docker(
-    [
-      "exec",
-      "-i",
-      databaseContainer,
-      "psql",
-      "-X",
-      "-qAt",
-      "-U",
-      user,
-      "-d",
-      target,
-      "-v",
-      "ON_ERROR_STOP=1",
-    ],
-    query,
-  );
-}
+const docker = (args, input = "") => run("docker", args, input);
+const psql = (query, target = database, user = "postgres") => psqlIn(query, target, user);
 
 function sqlFile(path) {
   return readFileSync(new URL(path, import.meta.url), "utf8");
-}
-
-function testFixture(path) {
-  const authContext = sqlFile("./fixtures/auth_context.sql");
-  const identities = sqlFile("./fixtures/seed_identities.sql").replace(
-    "\\ir auth_context.sql",
-    authContext,
-  );
-  return sqlFile(path)
-    .replace("\\ir fixtures/table_security.sql", sqlFile("./fixtures/table_security.sql"))
-    .replace("\\ir fixtures/assignment_catalog.sql", sqlFile("./fixtures/assignment_catalog.sql"))
-    .replace("\\ir fixtures/seed_identities.sql", identities)
-    .replace("\\ir ../tests/fixtures/seed_identities.sql", identities);
 }
 
 function base64url(value) {
@@ -178,32 +139,7 @@ try {
       "postgres",
       "supabase_admin",
     ).trim() === "t";
-  assert.equal(
-    psql(
-      `select count(*) from pg_database where datname='${database}';`,
-      "postgres",
-      "supabase_admin",
-    ).trim(),
-    "0",
-  );
-  psql(`create database ${database};`, "postgres", "supabase_admin");
-  databaseCreated = true;
-
-  const dump = docker([
-    "exec",
-    "-i",
-    databaseContainer,
-    "pg_dump",
-    "-U",
-    "supabase_admin",
-    "-d",
-    "postgres",
-    "--exclude-schema=cron",
-    "--exclude-extension=pg_cron",
-    "--no-publications",
-    "--no-subscriptions",
-  ]);
-  psql(dump, database, "supabase_admin");
+  clone = cloneDatabase(database);
   psql(
     `grant connect on database ${database} to postgres, supabase_storage_admin, authenticator;`,
     "postgres",
@@ -257,7 +193,7 @@ try {
   const seedArgs = [
     "exec",
     "-i",
-    databaseContainer,
+    container,
     "psql",
     "-X",
     "-qAt",
@@ -318,16 +254,14 @@ try {
     "./18_assignment_worker_delivery.test.sql",
     "./21_database_security_invariants.test.sql",
   ]) {
-    const output = psql(testFixture(test));
+    const output = psql(sqlWithIncludes(test));
     assert(!output.includes("not ok"), `${test} failed:\n${output}`);
   }
   console.log("PASS: focused SQL authorization and output-shape tests");
 
-  const delivery = testFixture("./18_assignment_worker_delivery.test.sql");
-  const marker = "-- STORAGE_E2E_BUILD_CLAIM_READY";
-  const boundary = delivery.indexOf(marker);
-  assert(boundary > 0, "Storage setup boundary must exist");
-  const setupOutput = psql(`${delivery.slice(0, boundary)}\ncommit;`);
+  const setupOutput = psql(
+    committedPrefix("./18_assignment_worker_delivery.test.sql", "-- STORAGE_E2E_BUILD_CLAIM_READY"),
+  );
   assert(!setupOutput.includes("not ok"), `Storage setup failed:\n${setupOutput}`);
 
   const context = JSON.parse(
@@ -597,22 +531,24 @@ try {
   response = await signObject(ownerToken);
   assert(!response.ok, "learner must not sign a combined download before instance readiness");
 
+  const instanceHost = randomUUID();
+  const instanceProcess = randomUUID();
   psql(`
     update private.worker_hosts
     set database_login_role='storage-e2e-builder-finished'
-    where worker_host_id='71000000-0000-0000-0000-000000000001';
+    where host_label='delivery-builder';
     insert into private.worker_hosts (
       worker_host_id, database_login_role, worker_kind, course_id, host_label
     ) values (
-      '72000000-0000-0000-0000-000000000001', 'postgres', 'instance_worker',
+      '${instanceHost}', 'postgres', 'instance_worker',
       '${context.course_id}', 'storage-e2e-instance-worker'
     );
     select private.register_worker_assignment_support(
-      '72000000-0000-0000-0000-000000000001', 'instance', '1.0.0'
+      '${instanceHost}', 'instance', '1.0.0'
     );
     begin;
     set local role ainigma_instance_worker;
-    select private.start_worker_process('72000000-0000-0000-0000-000000000101');
+    select private.start_worker_process('${instanceProcess}');
     commit;
   `);
   const provision = JSON.parse(
@@ -621,7 +557,7 @@ try {
       set local role ainigma_instance_worker;
       select row_to_json(work)
       from private.claim_next_assignment_work(
-        '72000000-0000-0000-0000-000000000101', 'provision_instance'
+        '${instanceProcess}', 'provision_instance'
       ) as work;
       commit;
     `),
@@ -697,7 +633,7 @@ try {
     "supabase_admin",
   );
   e2eLoginCreated = true;
-  const fixture = testFixture("../test-fixtures/week4_artifact_builder_e2e.sql").replaceAll(
+  const fixture = committedScript("../test-fixtures/week4_artifact_builder_e2e.sql").replaceAll(
     "ainigma_week4_e2e",
     e2eLogin,
   );
@@ -758,7 +694,7 @@ try {
   }
   console.log("PASS: learner requested both Week 4 artifact generations");
 
-  const databasePortMapping = docker(["port", databaseContainer, "5432/tcp"]).trim();
+  const databasePortMapping = docker(["port", container, "5432/tcp"]).trim();
   const databasePort = databasePortMapping.match(/:(\d+)$/)?.[1];
   assert(databasePort, `cannot determine host database port: ${databasePortMapping}`);
   const workerDatabaseUrl = new URL(sourceDatabaseUrl);
@@ -778,10 +714,12 @@ try {
     exp: tokenIssuedAt + 3600,
   });
   const projectRoot = new URL("../../", import.meta.url).pathname;
+  // The private build repository cloned into this checkout; see the builder README.
+  const courseBuildRoot = join(projectRoot, "course-builds/software-hardware-security");
   const workdir = mkdtempSync(join(tmpdir(), "ainigma-week4-artifact-e2e-"));
   try {
     const bundledContract = readFileSync(
-      join(projectRoot, "crates/ainigma-artifact-builder/contract/software_hardware_security.toml"),
+      join(projectRoot, "courses/software-hardware-security/course.toml"),
       "utf8",
     );
     const testContract = bundledContract.replace(
@@ -796,7 +734,7 @@ try {
       ...process.env,
       AINIGMA_ARTIFACT_BUILDER_ONCE: "1",
       AINIGMA_COURSE_CONTRACT: contractPath,
-      AINIGMA_PROJECT_ROOT: projectRoot,
+      AINIGMA_PROJECT_ROOT: courseBuildRoot,
       DATABASE_URL: workerDatabaseUrl.toString(),
       PEPPER_KEY_ID: week4.pepper_id,
       FLAG_SALT: randomBytes(32).toString("hex"),
@@ -808,16 +746,7 @@ try {
     for (const task of ["task1", "task2"]) {
       await execFileAsync(
         "nix",
-        [
-          "develop",
-          "-c",
-          "cargo",
-          "run",
-          "-p",
-          "ainigma-artifact-builder",
-          "--example",
-          "software_hardware_security",
-        ],
+        ["develop", "-c", "cargo", "run", "-p", "ainigma-artifact-builder"],
         {
           cwd: projectRoot,
           timeout: 10 * 60 * 1000,
@@ -902,9 +831,16 @@ try {
     const task2Path = join(workdir, "student-task2-documents.zip");
     writeFileSync(task2Path, task2Downloads.get("task2-documents.zip"), { mode: 0o600 });
     const task2Answers = JSON.parse(
+      // The solver needs oletools, which only the task's own flake provides.
       run(
         "nix",
-        ["develop", "-c", "python3", "supabase/tests/solve_task2_documents.py", task2Path],
+        [
+          "run",
+          `path:${join(courseBuildRoot, "week-04-malicious-documents")}#python`,
+          "--",
+          "supabase/tests/solve_task2_documents.py",
+          task2Path,
+        ],
         "",
         {
           cwd: projectRoot,
@@ -964,13 +900,11 @@ try {
   if (volumeCreated) {
     spawnSync("docker", ["volume", "rm", storageVolume], { stdio: "ignore" });
   }
-  if (databaseCreated) {
-    try {
-      psql(`drop database ${database} with (force);`, "postgres", "supabase_admin");
-    } catch {
-      // Preserve the original failure; the unique disposable DB is safe to
-      // remove manually if Docker/Postgres itself became unavailable.
-    }
+  try {
+    clone?.drop();
+  } catch {
+    // Preserve the original failure; the unique disposable DB is safe to
+    // remove manually if Docker/Postgres itself became unavailable.
   }
   if (e2eLoginCreated) {
     try {

@@ -220,7 +220,6 @@ create function private.renew_assignment_instance_provision(
 )
 returns timestamptz language plpgsql security definer set search_path = '' as $function$
 declare
-  v_worker_host_id uuid;
   v_host private.worker_hosts%rowtype;
   v_lease_expires_at timestamptz;
 begin
@@ -229,12 +228,7 @@ begin
   if p_operation_id is null or p_provision_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_instance_provision_renewal'; end if;
-  v_worker_host_id := private.current_worker_host_id();
-  select host.* into v_host from private.worker_hosts as host
-  where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
-    raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  end if;
+  v_host := private.require_worker_host('instance_worker');
   if v_host.course_id is distinct from (
     select operation.course_id
     from private.assignment_generation_operations as operation
@@ -245,9 +239,7 @@ begin
   update private.assignment_generation_operations as operation
   set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
   where operation.operation_id = p_operation_id and operation.operation_kind = 'provision_instance'
-    and operation.status = 'claimed' and operation.worker_host_id = v_worker_host_id
-    and operation.process_generation = v_host.current_process_generation
-    and operation.lease_token = p_provision_lease_token
+    and operation.status = 'claimed' and private.holds_worker_lease(v_host, operation, p_provision_lease_token)
     and operation.lease_expires_at > clock_timestamp()
   returning operation.lease_expires_at into v_lease_expires_at;
   if not found then raise sqlstate 'PT409' using message = 'assignment_operation_lease_conflict'; end if;
@@ -288,17 +280,9 @@ begin
   if p_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_instance_provision_claim'; end if;
-  v_worker_host_id := private.current_worker_host_id();
-  select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
-    raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  end if;
-  if v_host.current_process_generation <> p_process_generation then
-    raise sqlstate 'PT409' using message = 'worker_process_fenced';
-  end if;
-  select operation.* into v_operation from private.assignment_generation_operations as operation
-  where operation.operation_id = p_operation_id for update;
-  if not found then raise sqlstate 'PT404' using message = 'assignment_operation_not_found'; end if;
+  v_host := private.require_worker_host('instance_worker', p_process_generation);
+  v_worker_host_id := v_host.worker_host_id;
+  v_operation := private.lock_assignment_operation(p_operation_id);
   if v_operation.operation_kind <> 'provision_instance' then
     raise sqlstate 'PT403' using message = 'instance_provision_operation_required';
   end if;
@@ -485,7 +469,6 @@ returns table (
 )
 language plpgsql security definer set search_path = '' as $function$
 declare
-  v_worker_host_id uuid;
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
@@ -511,20 +494,13 @@ begin
       or p_connection_port not between 1 and 65535
     ))
   then raise sqlstate 'PT400' using message = 'invalid_instance_connection_descriptor'; end if;
-  v_worker_host_id := private.current_worker_host_id();
-  select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
-    raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  end if;
-  select operation.* into v_operation from private.assignment_generation_operations as operation
-  where operation.operation_id = p_operation_id for update;
-  if not found then raise sqlstate 'PT404' using message = 'assignment_operation_not_found'; end if;
+  v_host := private.require_worker_host('instance_worker');
+  v_operation := private.lock_assignment_operation(p_operation_id);
   if v_host.course_id is distinct from v_operation.course_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
-  if v_operation.operation_kind <> 'provision_instance' or v_operation.worker_host_id <> v_worker_host_id
-    or v_operation.process_generation <> v_host.current_process_generation
-    or v_operation.lease_token <> p_provision_lease_token
+  if v_operation.operation_kind <> 'provision_instance'
+    or not private.holds_worker_lease(v_host, v_operation, p_provision_lease_token)
   then raise sqlstate 'PT409' using message = 'assignment_operation_lease_conflict'; end if;
   select instance.* into v_instance from private.assignment_instances as instance
   where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
@@ -603,7 +579,6 @@ returns table (
 )
 language plpgsql security definer set search_path = '' as $function$
 declare
-  v_worker_host_id uuid;
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
@@ -619,20 +594,13 @@ begin
   if char_length(v_reason) not between 1 and 2000 then
     raise sqlstate 'PT400' using message = 'invalid_instance_failure_reason';
   end if;
-  v_worker_host_id := private.current_worker_host_id();
-  select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
-    raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  end if;
-  select operation.* into v_operation from private.assignment_generation_operations as operation
-  where operation.operation_id = p_operation_id for update;
-  if not found then raise sqlstate 'PT404' using message = 'assignment_operation_not_found'; end if;
+  v_host := private.require_worker_host('instance_worker');
+  v_operation := private.lock_assignment_operation(p_operation_id);
   if v_host.course_id is distinct from v_operation.course_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
-  if v_operation.operation_kind <> 'provision_instance' or v_operation.worker_host_id <> v_worker_host_id
-    or v_operation.process_generation <> v_host.current_process_generation
-    or v_operation.lease_token <> p_provision_lease_token
+  if v_operation.operation_kind <> 'provision_instance'
+    or not private.holds_worker_lease(v_host, v_operation, p_provision_lease_token)
   then raise sqlstate 'PT409' using message = 'assignment_operation_lease_conflict'; end if;
   select instance.* into v_instance from private.assignment_instances as instance
   where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation

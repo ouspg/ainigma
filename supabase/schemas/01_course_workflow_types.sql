@@ -71,6 +71,11 @@ check (
   value ~ '^[a-z][a-z0-9-]{2,63}$'
 );
 
+create domain private.course_offering_key as text
+check (
+  value ~ '^[a-z][a-z0-9-]{2,127}$'
+);
+
 create domain private.external_provider_issuer as text
 check (
   value = btrim(value)
@@ -102,6 +107,13 @@ check (
   value = btrim(value)
   and char_length(value) between 1 and 100
   and value !~ '[[:space:]]'
+);
+
+-- Free-text audit reasons and terminal explanations share one bound.
+create domain private.reason_text as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 2000
 );
 
 create domain private.normalized_identifier_value as text

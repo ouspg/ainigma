@@ -121,6 +121,8 @@ for each row execute function private.set_updated_at();
 
 -- Broadcast failure must not roll back a successfully completed readiness operation.
 -- The durable event remains available through the learner RPC after reconnect.
+-- @owner postgres: only the schema installer can reach the Supabase-managed
+-- Realtime schema. This adapter exposes no data and stays private.
 create function private.send_learner_activity_broadcast(
   p_profile_id uuid,
   p_event_id bigint
@@ -375,8 +377,8 @@ begin
   return query
   select
     activity.event_id,
-    course.offering_key,
-    course.course_definition_key,
+    course.offering_key::text,
+    course.course_definition_key::text,
     activity.assignment_id,
     coalesce(generation.assignment_key, assignment.assignment_key)::text,
     activity.event_kind,

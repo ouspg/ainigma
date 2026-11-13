@@ -129,12 +129,12 @@ declare
   v_profile_id uuid := private.current_profile_id();
 begin
   return query
-  select course.offering_key, course.course_definition_key, course.course_definition_release_id
+  select course.offering_key::text, course.course_definition_key::text, course.course_definition_release_id
   from public.courses as course
   join public.course_memberships as membership on membership.course_id = course.id
   where membership.profile_id = v_profile_id
     and membership.status = 'active'
-    and (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
+    and course.route_key = p_course_route_key
     and (
       course.status in ('published', 'archived')
       or (course.status = 'draft' and membership.role in ('owner', 'instructor'))
@@ -160,16 +160,7 @@ as $function$
 declare
   v_course_id uuid;
 begin
-  select course.id
-  into v_course_id
-  from public.courses as course
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
-
-  if v_course_id is null
-    or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[])
-  then
-    raise sqlstate 'PT404' using message = 'course_not_found';
-  end if;
+  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
 
   return query
   select
@@ -212,7 +203,7 @@ begin
          course.membership_verification
   into v_course_id, v_enrollment_mode, v_membership_verification
   from public.courses as course
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
+  where course.route_key = p_course_route_key
     and course.status = 'published'
   for update of course;
 
@@ -366,7 +357,7 @@ begin
    and membership.profile_id = v_profile_id
    and membership.role = 'learner'
    and membership.status = 'active'
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
+  where course.route_key = p_course_route_key
     and course.status in ('published', 'archived');
 
   if v_course_id is null then
@@ -417,7 +408,7 @@ begin
   select course.id
   into v_course_id
   from public.courses as course
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
+  where course.route_key = p_course_route_key
   for update;
 
   if v_course_id is null then

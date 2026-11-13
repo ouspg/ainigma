@@ -20,16 +20,13 @@ create table private.course_access_requests (
   course_id uuid not null references public.courses (id) on delete restrict,
   requester_profile_id uuid not null references public.profiles (id) on delete restrict,
   requested_role private.course_membership_role not null default 'learner',
-  reason text,
+  reason private.reason_text,
   status public.course_access_request_status not null default 'pending',
   decision_source private.course_access_decision_source not null default 'owner',
   requested_at timestamptz not null default clock_timestamp(),
   decided_at timestamptz,
   decided_by uuid references public.profiles (id) on delete restrict,
   decision_reason text,
-  constraint course_access_requests_reason_check check (
-    reason is null or (reason = btrim(reason) and char_length(reason) between 1 and 2000)
-  ),
   constraint course_access_requests_decision_shape_check check (
     (status in ('pending', 'cancelled') and decided_at is null and decided_by is null)
     or (status = 'approved' and decided_at is not null and (decided_by is not null or decision_source = 'allowlist'))

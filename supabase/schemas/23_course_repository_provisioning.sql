@@ -13,7 +13,7 @@ create type private.repository_provisioning_state as enum (
 create table private.course_repository_provisioning (
   course_id uuid not null,
   profile_id uuid not null,
-  course_definition_key text not null,
+  course_definition_key private.course_definition_key not null,
   access_request_id uuid not null,
   external_group_id private.external_provider_opaque_id not null,
   external_group_handle private.external_provider_group_handle not null,
@@ -247,7 +247,7 @@ returns table (
   course_id uuid,
   profile_id uuid,
   access_request_id uuid,
-  offering_key text,
+  offering_key private.course_offering_key,
   provider_kind text,
   provider_issuer private.external_provider_issuer,
   external_group_id private.external_provider_opaque_id,

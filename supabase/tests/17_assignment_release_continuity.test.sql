@@ -1,222 +1,247 @@
 begin;
-\ir fixtures/seed_identities.sql
-\ir fixtures/reset_rate_window.sql
-create extension if not exists pgtap with schema extensions;
-grant usage on schema extensions to ainigma_publisher, ainigma_maintenance;
-grant ainigma_maintenance to postgres;
+\ir fixtures/toolkit.sql
 select extensions.no_plan();
 
-select set_config('release_test.pepper', private.register_assignment_verifier_pepper(
+select t.remember('pepper',
+  private.register_assignment_verifier_pepper(
   vault.create_secret('release-continuity-pepper', null, 'Regression test', null)
-)::text, true);
-
-set local role ainigma_publisher;
-select set_config('release_test.definition',
-  private.register_assignment_definition('test-course-a', 'release-continuity')::text, true);
-select set_config('release_test.v1', private.register_assignment_version(
-  current_setting('release_test.definition')::uuid, '1.0.0', 'static', 5
-)::text, true);
-select private.register_assignment_version_subpart(
-  current_setting('release_test.v1')::uuid, 'answer', 'learner_answer', 5, true,
-  'trim-v1', 'shared', 128);
-select private.register_assignment_version_subpart(
-  current_setting('release_test.v1')::uuid, 'bookmark', 'bookmark', 0, false);
-select private.register_shared_assignment_verifier(
-  current_setting('release_test.v1')::uuid, 'answer', 'answer-v1', current_setting('release_test.pepper')::uuid);
-select private.publish_course_release_assignments(pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
-  '[{"assignment_key":"release-continuity","assignment_version":"1.0.0"}]');
-select private.publish_course_offering_assignments('test-course-a-test-course-a-local',
-  '[{"assignment_key":"release-continuity","group_key":"release-week","submission_deadline":"2099-01-01T00:00:00Z"}]');
-select extensions.throws_ok($$select private.register_assignment_version_subpart(
-  current_setting('release_test.v1')::uuid, 'late', 'bookmark', 0, false)$$,
+)::text);
+select t.remember('definition',
+  t.value('ainigma_publisher', $$select private.register_assignment_definition((t.course('a')).definition_key, 'release-continuity')::text$$));
+select t.remember('v1',
+  t.value('ainigma_publisher', $$select private.register_assignment_version(t.id('definition'), '1.0.0', 'static', 5)::text$$));
+select t.act('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v1'), 'answer', 'learner_answer', 5, true,
+  'trim-v1', 'shared', 128)$$);
+select t.act('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v1'), 'bookmark', 'bookmark', 0, false)$$);
+select t.act('ainigma_publisher',
+  $$select private.register_shared_assignment_verifier(
+  t.id('v1'), 'answer', 'answer-v1', t.id('pepper'))$$);
+select t.act('ainigma_publisher',
+  $$select private.publish_course_release_assignments(t.release_id('a'),
+  '[{"assignment_key":"release-continuity","assignment_version":"1.0.0"}]')$$);
+select t.act('ainigma_publisher',
+  $$select private.publish_course_offering_assignments(t.offering('a'),
+  '[{"assignment_key":"release-continuity","group_key":"release-week","submission_deadline":"2099-01-01T00:00:00Z"}]')$$);
+select t.denied('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v1'), 'late', 'bookmark', 0, false)$$,
   'PT409', 'assignment_version_published', 'published subpart contracts cannot be extended');
-select extensions.lives_ok($$select private.register_assignment_version_subpart(
-  current_setting('release_test.v1')::uuid, 'answer', 'learner_answer', 5, true,
-  'trim-v1', 'shared', 128)$$, 'identical published registration is idempotent');
-select pg_temp.test_reset_authentication();
-select set_config('release_test.assignment', pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'release-continuity')::text, true);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select set_config('release_test.g1', (select generation_id::text from public.request_assignment_generation(
-  current_setting('release_test.assignment')::uuid, '1.0.0', 'release-generation-one')), true);
-select pg_temp.reset_submission_window();
-select extensions.is((select points_awarded_numerator || '/' || points_awarded_denominator from public.submit_assignment_answer(
-  current_setting('release_test.assignment')::uuid, 'answer-v1', 'release-answer-one', 'answer')),
+select t.lives('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v1'), 'answer', 'learner_answer', 5, true,
+  'trim-v1', 'shared', 128)$$,
+  'identical published registration is idempotent');
+select t.remember('assignment', t.assignment_id('release-continuity')::text);
+select t.remember('g1',
+  t.value('memberCourseA', $$select generation_id::text from public.request_assignment_generation(
+    t.id('assignment'), '1.0.0', 'release-generation-one')$$));
+select t.act('memberCourseA', $$select t.reset_submission_window()$$);
+select t.is('memberCourseA',
+  $$select points_awarded_numerator || '/' || points_awarded_denominator from public.submit_assignment_answer(
+  t.id('assignment'), 'answer-v1', 'release-answer-one', 'answer')$$,
   '5/1', 'original answer awards five points');
-select public.set_my_assignment_bookmark('test-course-a-test-course-a-local', 'release-continuity', '1.0.0', 'bookmark', true);
-select extensions.is((select earned_points_numerator || '/' || earned_points_denominator
-  from public.get_my_course_progress('test-course-a-test-course-a-local')),
+select t.act('memberCourseA',
+  $$select public.set_my_assignment_bookmark(t.offering('a'), 'release-continuity', '1.0.0', 'bookmark', true)$$);
+select t.is('memberCourseA',
+  $$select earned_points_numerator || '/' || earned_points_denominator
+  from public.get_my_course_progress(t.offering('a'))$$,
   '5/1', 'original offering total is five');
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
-select public.extend_assignment_group_deadline('test-course-a-test-course-a-local', 'release-week',
-  '2100-01-01T00:00:00Z', 'publication continuity test', 'release-deadline-extension');
-select pg_temp.test_reset_authentication();
-set local role ainigma_publisher;
-select set_config('release_test.v2', private.register_assignment_version(
-  current_setting('release_test.definition')::uuid, '1.1.0', 'static', 8)::text, true);
-select extensions.throws_ok($$select private.register_assignment_version_subpart(
-  current_setting('release_test.v2')::uuid, 'answer', 'bookmark', 0, false)$$,
+select t.act('owner',
+  $$select public.extend_assignment_group_deadline(t.offering('a'), 'release-week',
+  '2100-01-01T00:00:00Z', 'publication continuity test', 'release-deadline-extension')$$);
+select t.remember('v2',
+  t.value('ainigma_publisher', $$select private.register_assignment_version(
+    t.id('definition'), '1.1.0', 'static', 8)::text$$));
+select t.denied('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v2'), 'answer', 'bookmark', 0, false)$$,
   'PT409', 'assignment_subpart_identity_conflict', 'a stable scoring key cannot become a bookmark');
-select private.register_assignment_version_subpart(
-  current_setting('release_test.v2')::uuid, 'answer', 'learner_answer', 8, true, 'trim-v1', 'shared', 256);
-select private.register_assignment_version_subpart(
-  current_setting('release_test.v2')::uuid, 'bookmark', 'bookmark', 0, false);
-select private.register_shared_assignment_verifier(
-  current_setting('release_test.v2')::uuid, 'answer', 'answer-v2', current_setting('release_test.pepper')::uuid);
-set local role ainigma_maintenance;
-select set_config('release_test.r2', private.register_course_definition_release(
-  'test-course-a', repeat('2',40), repeat('2',64), 'artifact://release-two')::text, true);
-set local role ainigma_publisher;
-select private.publish_course_release_assignments(current_setting('release_test.r2')::uuid,
-  '[{"assignment_key":"release-continuity","assignment_version":"1.1.0"}]');
-set local role ainigma_maintenance;
-select extensions.lives_ok($$select private.advance_open_course_offerings_to_release(
-  current_setting('release_test.r2')::uuid)$$, 'ordinary advancement preserves historical foreign keys');
-set local role ainigma_publisher;
-select extensions.is(private.publish_course_offering_assignments('test-course-a-test-course-a-local',
-  '[{"assignment_key":"release-continuity","group_key":"release-week"}]'),
+select t.act('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v2'), 'answer', 'learner_answer', 8, true, 'trim-v1', 'shared', 256)$$);
+select t.act('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v2'), 'bookmark', 'bookmark', 0, false)$$);
+select t.act('ainigma_publisher',
+  $$select private.register_shared_assignment_verifier(
+  t.id('v2'), 'answer', 'answer-v2', t.id('pepper'))$$);
+select t.remember('r2',
+  t.value('ainigma_maintenance', $$select private.register_course_definition_release(
+    (t.course('a')).definition_key, repeat('2',40), repeat('2',64), 'artifact://release-two')::text$$));
+select t.act('ainigma_publisher',
+  $$select private.publish_course_release_assignments(t.id('r2'),
+  '[{"assignment_key":"release-continuity","assignment_version":"1.1.0"}]')$$);
+select t.lives('ainigma_maintenance',
+  $$select private.advance_open_course_offerings_to_release(
+  t.id('r2'))$$,
+  'ordinary advancement preserves historical foreign keys');
+select t.is('ainigma_publisher',
+  $$select private.publish_course_offering_assignments(t.offering('a'),
+  '[{"assignment_key":"release-continuity","group_key":"release-week"}]')$$,
   0, 'republishing the advanced offering keeps the assignment identity');
-select pg_temp.test_reset_authentication();
-select extensions.is((select submission_deadline from private.assignment_groups where group_key = 'release-week'),
+select extensions.is(
+  (select submission_deadline from private.assignment_groups where group_key = 'release-week'),
   '2100-01-01T00:00:00Z'::timestamptz, 'release publication preserves staff-managed deadlines');
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
+select t.is('memberCourseA',
+  $$select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
-  from public.get_my_course_progress('test-course-a-test-course-a-local')), '8/1:8/1',
-  'current totals reprice completed work without losing it');
-select extensions.ok((select bookmarked from public.get_my_assignment_progress(
-  'test-course-a-test-course-a-local', 'release-continuity') where subpart_key = 'bookmark'),
-  'bookmarks survive version advancement');
-select extensions.ok((select generation_locked from public.get_my_assignment_progress(
-  'test-course-a-test-course-a-local', 'release-continuity') where subpart_key = 'answer'),
-  'points-only changes do not unlock a completed assignment');
-select pg_temp.reset_submission_window();
-select extensions.is((select points_awarded_numerator || '/' || points_awarded_denominator from public.submit_assignment_answer(
-  current_setting('release_test.assignment')::uuid, 'answer-v1', 'release-answer-one', 'answer')),
+  from public.get_my_course_progress(t.offering('a'))$$,
+  '8/1:8/1', 'current totals reprice completed work without losing it');
+select t.is('memberCourseA',
+  $$select bookmarked from public.get_my_assignment_progress(
+  t.offering('a'), 'release-continuity') where subpart_key = 'bookmark'$$,
+  true, 'bookmarks survive version advancement');
+select t.is('memberCourseA',
+  $$select generation_locked from public.get_my_assignment_progress(
+  t.offering('a'), 'release-continuity') where subpart_key = 'answer'$$,
+  true, 'points-only changes do not unlock a completed assignment');
+select t.act('memberCourseA', $$select t.reset_submission_window()$$);
+select t.is('memberCourseA',
+  $$select points_awarded_numerator || '/' || points_awarded_denominator from public.submit_assignment_answer(
+  t.id('assignment'), 'answer-v1', 'release-answer-one', 'answer')$$,
   '5/1', 'historical idempotent retries retain the original award');
-select pg_temp.reset_submission_window();
-select extensions.is((select verdict || '/' || points_awarded_numerator || '/' || points_awarded_denominator
+select t.act('memberCourseA', $$select t.reset_submission_window()$$);
+select t.is('memberCourseA',
+  $$select verdict || '/' || points_awarded_numerator || '/' || points_awarded_denominator
   from public.submit_assignment_answer(
-  current_setting('release_test.assignment')::uuid, 'answer-v1', 'release-old-current', 'answer')),
+  t.id('assignment'), 'answer-v1', 'release-old-current', 'answer')$$,
   'correct/0/1', 'old current generation remains usable without a second award');
-select pg_temp.test_reset_authentication();
-select extensions.is((select count(*)::integer from private.assignment_grading_events
-  where assignment_id = current_setting('release_test.assignment')::uuid), 1,
+select t.row_count('private.assignment_grading_events',
+  jsonb_build_object('assignment_id', t.id('assignment')), 1,
   'point changes leave one immutable original award');
-
-set local role ainigma_publisher;
-select set_config('release_test.v3', private.register_assignment_version(
-  current_setting('release_test.definition')::uuid, '1.2.0', 'static', 11)::text, true);
-select private.register_assignment_version_subpart(
-  current_setting('release_test.v3')::uuid, 'answer', 'learner_answer', 8, true, 'trim-v1', 'shared', 256);
-select private.register_assignment_version_subpart(
-  current_setting('release_test.v3')::uuid, 'extra', 'learner_answer', 3, true, 'trim-v1', 'shared', 128);
-select private.register_assignment_version_subpart(
-  current_setting('release_test.v3')::uuid, 'bookmark', 'bookmark', 0, false);
-select private.register_shared_assignment_verifier(
-  current_setting('release_test.v3')::uuid, 'answer', 'answer-v3', current_setting('release_test.pepper')::uuid);
-select private.register_shared_assignment_verifier(
-  current_setting('release_test.v3')::uuid, 'extra', 'extra-answer', current_setting('release_test.pepper')::uuid);
-set local role ainigma_maintenance;
-select set_config('release_test.r3', private.register_course_definition_release(
-  'test-course-a', repeat('3',40), repeat('3',64), 'artifact://release-three')::text, true);
-set local role ainigma_publisher;
-select private.publish_course_release_assignments(current_setting('release_test.r3')::uuid,
-  '[{"assignment_key":"release-continuity","assignment_version":"1.2.0"}]');
-set local role ainigma_maintenance;
-select private.advance_open_course_offerings_to_release(current_setting('release_test.r3')::uuid);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select extensions.ok(not (select generation_locked from public.get_my_assignment_progress(
-  'test-course-a-test-course-a-local', 'release-continuity') where subpart_key = 'answer'),
-  'new unfinished required answer parts unlock generation');
-select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
+select t.remember('v3',
+  t.value('ainigma_publisher', $$select private.register_assignment_version(
+    t.id('definition'), '1.2.0', 'static', 11)::text$$));
+select t.act('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v3'), 'answer', 'learner_answer', 8, true, 'trim-v1', 'shared', 256)$$);
+select t.act('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v3'), 'extra', 'learner_answer', 3, true, 'trim-v1', 'shared', 128)$$);
+select t.act('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v3'), 'bookmark', 'bookmark', 0, false)$$);
+select t.act('ainigma_publisher',
+  $$select private.register_shared_assignment_verifier(
+  t.id('v3'), 'answer', 'answer-v3', t.id('pepper'))$$);
+select t.act('ainigma_publisher',
+  $$select private.register_shared_assignment_verifier(
+  t.id('v3'), 'extra', 'extra-answer', t.id('pepper'))$$);
+select t.remember('r3',
+  t.value('ainigma_maintenance', $$select private.register_course_definition_release(
+    (t.course('a')).definition_key, repeat('3',40), repeat('3',64), 'artifact://release-three')::text$$));
+select t.act('ainigma_publisher',
+  $$select private.publish_course_release_assignments(t.id('r3'),
+  '[{"assignment_key":"release-continuity","assignment_version":"1.2.0"}]')$$);
+select t.act('ainigma_maintenance',
+  $$select private.advance_open_course_offerings_to_release(t.id('r3'))$$);
+select t.is('memberCourseA',
+  $$select not (select generation_locked from public.get_my_assignment_progress(
+  t.offering('a'), 'release-continuity') where subpart_key = 'answer')$$,
+  true, 'new unfinished required answer parts unlock generation');
+select t.is('memberCourseA',
+  $$select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
-  from public.get_my_course_progress('test-course-a-test-course-a-local')), '8/1:11/1',
-  'new parts increase available points only');
-select extensions.lives_ok($$select public.request_assignment_generation(
-  current_setting('release_test.assignment')::uuid, '1.2.0', 'release-generation-three')$$,
+  from public.get_my_course_progress(t.offering('a'))$$,
+  '8/1:11/1', 'new parts increase available points only');
+select t.lives('memberCourseA',
+  $$select public.request_assignment_generation(
+  t.id('assignment'), '1.2.0', 'release-generation-three')$$,
   'learner can request the extended version without manual database edits');
-select pg_temp.reset_submission_window();
-select extensions.is((select verdict from public.submit_assignment_answer(
-  current_setting('release_test.assignment')::uuid, 'answer-v1', 'release-superseded', 'answer')),
+select t.act('memberCourseA', $$select t.reset_submission_window()$$);
+select t.is('memberCourseA',
+  $$select verdict from public.submit_assignment_answer(
+  t.id('assignment'), 'answer-v1', 'release-superseded', 'answer')$$,
   'incorrect', 'only the latest successful generation verifier is accepted');
-select pg_temp.reset_submission_window();
-select extensions.is((select points_awarded_numerator || '/' || points_awarded_denominator
+select t.act('memberCourseA', $$select t.reset_submission_window()$$);
+select t.is('memberCourseA',
+  $$select points_awarded_numerator || '/' || points_awarded_denominator
   from public.submit_assignment_answer(
-  current_setting('release_test.assignment')::uuid, 'answer-v3', 'release-repeat', 'answer')),
+  t.id('assignment'), 'answer-v3', 'release-repeat', 'answer')$$,
   '0/1', 'stable completed subpart cannot earn a second award in a new version');
-select pg_temp.reset_submission_window();
-select extensions.is((select points_awarded_numerator || '/' || points_awarded_denominator
+select t.act('memberCourseA', $$select t.reset_submission_window()$$);
+select t.is('memberCourseA',
+  $$select points_awarded_numerator || '/' || points_awarded_denominator
   from public.submit_assignment_answer(
-  current_setting('release_test.assignment')::uuid, 'extra-answer', 'release-extra', 'extra')),
+  t.id('assignment'), 'extra-answer', 'release-extra', 'extra')$$,
   '3/1', 'new subpart can earn its own points');
-select extensions.is((select earned_points_numerator || '/' || earned_points_denominator
-  from public.get_my_course_progress('test-course-a-test-course-a-local')),
+select t.is('memberCourseA',
+  $$select earned_points_numerator || '/' || earned_points_denominator
+  from public.get_my_course_progress(t.offering('a'))$$,
   '11/1', 'all current published points can be earned');
-select pg_temp.test_reset_authentication();
-select extensions.is((select sum(points_awarded_numerator)::integer from private.assignment_grading_events
-  where assignment_id = current_setting('release_test.assignment')::uuid), 8,
-  'audit awards retain the original five plus the new three');
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
-select extensions.is((select sum(earned_points_numerator::numeric)::integer from public.list_course_assignment_grades(
-  'test-course-a-test-course-a-local', 'release-continuity')), 11, 'staff and learner current grades agree');
-select pg_temp.test_reset_authentication();
-
-set local role ainigma_publisher;
-set local role ainigma_maintenance;
-select set_config('release_test.r4', private.register_course_definition_release(
-  'test-course-a', repeat('4',40), repeat('4',64), 'artifact://release-four')::text, true);
-set local role ainigma_publisher;
-set local role ainigma_maintenance;
-select private.advance_open_course_offerings_to_release(current_setting('release_test.r4')::uuid);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
+select extensions.is(
+  (select sum(points_awarded_numerator)::integer from private.assignment_grading_events
+  where assignment_id = t.id('assignment')),
+  8, 'audit awards retain the original five plus the new three');
+select t.is('owner',
+  $$select sum(earned_points_numerator::numeric)::integer from public.list_course_assignment_grades(
+  t.offering('a'), 'release-continuity')$$,
+  11, 'staff and learner current grades agree');
+select t.remember('r4',
+  t.value('ainigma_maintenance', $$select private.register_course_definition_release(
+    (t.course('a')).definition_key, repeat('4',40), repeat('4',64), 'artifact://release-four')::text$$));
+select t.act('ainigma_maintenance',
+  $$select private.advance_open_course_offerings_to_release(t.id('r4'))$$);
+select t.is('memberCourseA',
+  $$select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
-  from public.get_my_course_progress('test-course-a-test-course-a-local')), '11/1:11/1',
+  from public.get_my_course_progress(t.offering('a'))$$,
+  '11/1:11/1',
   'omitting an assignment from a later release does not erase offering availability or totals');
-select pg_temp.test_reset_authentication();
-
-set local role ainigma_publisher;
-select set_config('release_test.new_definition',
-  private.register_assignment_definition('test-course-a', 'release-added')::text, true);
-select set_config('release_test.new_version', private.register_assignment_version(
-  current_setting('release_test.new_definition')::uuid, '1.0.0', 'static', 2)::text, true);
-select private.register_assignment_version_subpart(
-  current_setting('release_test.new_version')::uuid, 'answer', 'learner_answer', 2, true, 'trim-v1', 'shared', 128);
-select extensions.throws_ok($$select private.publish_course_release_assignments(
-  current_setting('release_test.r3')::uuid,
+select t.remember('new_definition',
+  t.value('ainigma_publisher', $$select private.register_assignment_definition((t.course('a')).definition_key, 'release-added')::text$$));
+select t.remember('new_version',
+  t.value('ainigma_publisher', $$select private.register_assignment_version(
+    t.id('new_definition'), '1.0.0', 'static', 2)::text$$));
+select t.act('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('new_version'), 'answer', 'learner_answer', 2, true, 'trim-v1', 'shared', 128)$$);
+select t.denied('ainigma_publisher',
+  $$select private.publish_course_release_assignments(
+  t.id('r3'),
   '[{"assignment_key":"release-added","assignment_version":"1.0.0"}]')$$,
   'PT409', 'release_assignment_set_published', 'an existing release mapping set cannot be extended');
-select set_config('release_test.v5', private.register_assignment_version(
-  current_setting('release_test.definition')::uuid, '1.3.0', 'static', 7)::text, true);
-select private.register_assignment_version_subpart(
-  current_setting('release_test.v5')::uuid, 'answer', 'learner_answer', 4, true, 'trim-v1', 'shared', 256);
-select private.register_assignment_version_subpart(
-  current_setting('release_test.v5')::uuid, 'extra', 'learner_answer', 3, true, 'trim-v1', 'shared', 128);
-select private.register_assignment_version_subpart(
-  current_setting('release_test.v5')::uuid, 'bookmark', 'bookmark', 0, false);
-set local role ainigma_maintenance;
-select set_config('release_test.r5', private.register_course_definition_release(
-  'test-course-a', repeat('5',40), repeat('5',64), 'artifact://release-five')::text, true);
-set local role ainigma_publisher;
-select private.publish_course_release_assignments(current_setting('release_test.r5')::uuid,
-  '[{"assignment_key":"release-continuity","assignment_version":"1.3.0"},
-    {"assignment_key":"release-added","assignment_version":"1.0.0"}]');
-set local role ainigma_maintenance;
-select private.advance_open_course_offerings_to_release(current_setting('release_test.r5')::uuid);
-set local role ainigma_publisher;
-select extensions.is(private.publish_course_offering_assignments('test-course-a-test-course-a-local',
-  '[{"assignment_key":"release-added","group_key":"release-week"}]'),
+select t.remember('v5',
+  t.value('ainigma_publisher', $$select private.register_assignment_version(
+    t.id('definition'), '1.3.0', 'static', 7)::text$$));
+select t.act('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v5'), 'answer', 'learner_answer', 4, true, 'trim-v1', 'shared', 256)$$);
+select t.act('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v5'), 'extra', 'learner_answer', 3, true, 'trim-v1', 'shared', 128)$$);
+select t.act('ainigma_publisher',
+  $$select private.register_assignment_version_subpart(
+  t.id('v5'), 'bookmark', 'bookmark', 0, false)$$);
+select t.remember('r5',
+  t.value('ainigma_maintenance', $$select private.register_course_definition_release(
+    (t.course('a')).definition_key, repeat('5',40), repeat('5',64), 'artifact://release-five')::text$$));
+select t.act('ainigma_publisher',
+  $$select private.publish_course_release_assignments(t.id('r5'),
+    '[{"assignment_key":"release-continuity","assignment_version":"1.3.0"},
+      {"assignment_key":"release-added","assignment_version":"1.0.0"}]')$$);
+select t.act('ainigma_maintenance',
+  $$select private.advance_open_course_offerings_to_release(t.id('r5'))$$);
+select t.is('ainigma_publisher',
+  $$select private.publish_course_offering_assignments(t.offering('a'),
+  '[{"assignment_key":"release-added","group_key":"release-week"}]')$$,
   1, 'new assignments are added using publication RPCs only');
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select extensions.is((select earned_points_numerator || '/' || earned_points_denominator || ':'
+select t.is('memberCourseA',
+  $$select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
-  from public.get_my_course_progress('test-course-a-test-course-a-local')), '7/1:9/1',
-  'point decreases reprice completed work and added assignments increase availability');
-select extensions.lives_ok($$select public.set_my_assignment_bookmark(
-  'test-course-a-test-course-a-local', 'release-continuity', '1.3.0', 'bookmark', false)$$,
+  from public.get_my_course_progress(t.offering('a'))$$,
+  '7/1:9/1', 'point decreases reprice completed work and added assignments increase availability');
+select t.lives('memberCourseA',
+  $$select public.set_my_assignment_bookmark(
+  t.offering('a'), 'release-continuity', '1.3.0', 'bookmark', false)$$,
   'an existing bookmark can be changed after version advancement');
-select extensions.ok(not (select bookmarked from public.get_my_assignment_progress(
-  'test-course-a-test-course-a-local', 'release-continuity') where subpart_key = 'bookmark'),
-  'bookmark changes update the same stable completion key');
+select t.is('memberCourseA',
+  $$select not (select bookmarked from public.get_my_assignment_progress(
+  t.offering('a'), 'release-continuity') where subpart_key = 'bookmark')$$,
+  true, 'bookmark changes update the same stable completion key');
 select * from extensions.finish();
 rollback;

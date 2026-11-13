@@ -69,12 +69,9 @@ end;
 
 create table private.assignment_definitions (
   id uuid primary key default gen_random_uuid(),
-  course_definition_key text not null,
+  course_definition_key private.course_definition_key not null,
   assignment_key private.assignment_key not null,
   created_at timestamptz not null default clock_timestamp(),
-  constraint assignment_definitions_definition_key_check check (
-    (course_definition_key::private.course_definition_key) is not null
-  ),
   constraint assignment_definitions_external_group_fkey foreign key (
     course_definition_key
   ) references private.course_definition_external_groups (course_definition_key) on delete restrict,
@@ -85,7 +82,7 @@ create table private.assignment_definitions (
 create table private.assignment_versions (
   id uuid primary key default gen_random_uuid(),
   assignment_definition_id uuid not null,
-  course_definition_key text not null,
+  course_definition_key private.course_definition_key not null,
   assignment_key private.assignment_key not null,
   assignment_version private.assignment_semver not null,
   backend private.assignment_backend not null,
@@ -169,7 +166,7 @@ create table private.assignment_version_subparts (
 
 create table private.course_release_assignments (
   course_definition_release_id uuid not null,
-  course_definition_key text not null,
+  course_definition_key private.course_definition_key not null,
   assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
   assignment_key private.assignment_key not null,
@@ -936,6 +933,35 @@ begin atomic
   where host.database_login_role = session_user::name
     and host.status <> 'disabled';
 end;
+
+-- The calling login's worker host, proven active and of the expected kind.
+-- Given a process generation, a superseded process is fenced.
+create function private.require_worker_host(
+  p_worker_kind private.worker_kind, p_process_generation uuid default null
+)
+returns private.worker_hosts
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $function$
+declare
+  v_host private.worker_hosts;
+begin
+  select host.* into v_host
+  from private.worker_hosts as host
+  where host.worker_host_id = private.current_worker_host_id();
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'worker_host_not_registered';
+  elsif v_host.status <> 'active' or v_host.worker_kind <> p_worker_kind then
+    raise sqlstate 'PT403' using message = 'worker_host_not_active';
+  elsif v_host.current_process_generation <> p_process_generation then
+    raise sqlstate 'PT409' using message = 'worker_process_fenced';
+  end if;
+  return v_host;
+end
+$function$;
 
 create function private.start_worker_process(p_process_generation uuid)
 returns uuid

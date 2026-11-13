@@ -1,182 +1,18 @@
 begin;
-\ir fixtures/table_security.sql
-\ir fixtures/seed_identities.sql
-\ir fixtures/assignment_catalog.sql
+\ir fixtures/toolkit.sql
 
-create extension if not exists pgtap with schema extensions;
-grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance, ainigma_publisher;
-grant ainigma_maintenance to postgres;
+select extensions.plan(41);
 
-select extensions.plan(84);
-
-select extensions.has_table(
-  'private',
-  'assignment_verifier_peppers',
-  'verifier pepper references table exists'
-);
-select extensions.has_table(
-  'private',
-  'assignment_verifiers',
-  'assignment verifier table exists'
-);
-select extensions.has_table(
-  'private',
-  'assignment_submissions',
-  'assignment submissions table exists'
-);
-select extensions.has_table(
-  'private',
-  'assignment_submission_answers',
-  'retained submission answers table exists'
-);
-select extensions.has_table(
-  'private',
-  'assignment_grading_events',
-  'append-only grading events table exists'
-);
-select extensions.has_table(
-  'private',
-  'assignment_subpart_progress',
-  'subpart progress projection table exists'
-);
-
-select extensions.ok(
-  pg_temp.test_rls_enabled('private.assignment_verifier_peppers'),
-  'verifier pepper references have RLS enabled'
-);
-select extensions.ok(
-  pg_temp.test_rls_forced('private.assignment_verifier_peppers'),
-  'verifier pepper references force RLS'
-);
-select extensions.ok(
-  pg_temp.test_rls_enabled('private.assignment_verifiers')
-    and pg_temp.test_rls_forced('private.assignment_verifiers'),
-  'assignment verifiers have forced RLS'
-);
-select extensions.ok(
-  pg_temp.test_rls_enabled('private.assignment_submissions')
-    and pg_temp.test_rls_forced('private.assignment_submissions'),
-  'assignment submissions have forced RLS'
-);
-select extensions.ok(
-  pg_temp.test_rls_enabled('private.assignment_submission_answers')
-    and pg_temp.test_rls_forced('private.assignment_submission_answers'),
-  'retained submission answers have forced RLS'
-);
-select extensions.ok(
-  pg_temp.test_rls_enabled('private.assignment_grading_events')
-    and pg_temp.test_rls_forced('private.assignment_grading_events'),
-  'grading events have forced RLS'
-);
-select extensions.ok(
-  pg_temp.test_rls_enabled('private.assignment_subpart_progress')
-    and pg_temp.test_rls_forced('private.assignment_subpart_progress'),
-  'subpart progress has forced RLS'
-);
-
-select extensions.ok(
-  pg_temp.test_table_privileges_absent(
-    'authenticated',
-    array[
-      'private.assignment_verifier_peppers',
-      'private.assignment_verifiers',
-      'private.assignment_submissions',
-      'private.assignment_submission_answers',
-      'private.assignment_grading_events',
-      'private.assignment_subpart_progress'
-    ]::regclass[],
-    'SELECT'
-  ),
-  'authenticated callers cannot read grading tables directly'
-);
-select extensions.ok(
-  pg_temp.test_table_privileges_absent(
-    'service_role',
-    array[
-      'private.assignment_verifier_peppers',
-      'private.assignment_verifiers',
-      'private.assignment_submissions',
-      'private.assignment_submission_answers',
-      'private.assignment_grading_events',
-      'private.assignment_subpart_progress'
-    ]::regclass[],
-    'SELECT'
-  ),
-  'service role cannot read grading tables directly'
-);
-select extensions.ok(
-  not has_table_privilege('ainigma_artifact_builder', 'private.assignment_verifiers', 'SELECT')
-    and not has_table_privilege('ainigma_artifact_builder', 'private.assignment_submissions', 'INSERT')
-    and not has_table_privilege('ainigma_instance_worker', 'private.assignment_verifiers', 'SELECT')
-    and not has_table_privilege('ainigma_instance_worker', 'private.assignment_submission_answers', 'INSERT'),
-  'artifact and instance capability roles cannot access grading tables directly'
-);
-
-select extensions.ok(
-  has_function_privilege(
-    'authenticated',
-    'public.submit_assignment_answer(uuid, text, text, text)',
-    'EXECUTE'
-  ),
-  'authenticated learners can submit through the grading RPC'
-);
-select extensions.ok(
-  pg_temp.test_rpc_grants(
-    ('authenticated', 'public.get_my_assignment_progress(text, text)', true),
-    ('authenticated', 'public.get_my_course_progress(text)', true)
-  ),
-  'authenticated learners can read progress through the public RPCs'
-);
-select extensions.ok(
-  pg_temp.test_rpc_grants(
-    ('anon', 'public.submit_assignment_answer(uuid, text, text, text)', false),
-    ('service_role', 'public.submit_assignment_answer(uuid, text, text, text)', false),
-    ('ainigma_maintenance', 'public.submit_assignment_answer(uuid, text, text, text)', false),
-    ('ainigma_instance_worker', 'public.submit_assignment_answer(uuid, text, text, text)', false)
-  ),
-  'only authenticated callers can execute the submission RPC'
-);
-select extensions.ok(
-  pg_temp.test_rpc_grants(
-    ('ainigma_maintenance', 'private.register_assignment_verifier_pepper(uuid)', true),
-    ('ainigma_publisher', 'private.register_shared_assignment_verifier(uuid, text, text, uuid)', true)
-  ),
-  'maintenance and publisher roles receive only their verifier registration APIs'
-);
-select extensions.ok(
-  pg_temp.test_rpc_grants(
-    ('authenticated', 'private.register_shared_assignment_verifier(uuid, text, text, uuid)', false),
-    ('ainigma_artifact_builder', 'private.register_shared_assignment_verifier(uuid, text, text, uuid)', false),
-    ('ainigma_instance_worker', 'private.register_assignment_verifier_pepper(uuid)', false)
-  ),
-  'learners and capability workers cannot register verifier material'
-);
-select extensions.ok(
-  has_schema_privilege('ainigma_function_owner', 'vault', 'USAGE')
-    and has_column_privilege(
-      'ainigma_function_owner',
-      'vault.decrypted_secrets',
-      'id',
-      'SELECT'
-    )
-    and has_column_privilege(
-      'ainigma_function_owner',
-      'vault.decrypted_secrets',
-      'decrypted_secret',
-      'SELECT'
-    ),
+-- Grading state is reachable only through the RPCs below. Table existence and
+-- forced RLS are covered for every table by 21_database_security_invariants.
+select t.readable_columns(
+  'ainigma_function_owner', 'vault.decrypted_secrets', array['id', 'decrypted_secret'],
   'the function owner can read only the Vault columns needed for HMAC'
 );
-select extensions.ok(
-  not has_schema_privilege('authenticated', 'vault', 'USAGE')
-    and not has_schema_privilege('ainigma_artifact_builder', 'vault', 'USAGE')
-    and not has_schema_privilege('ainigma_instance_worker', 'vault', 'USAGE')
-    and pg_temp.test_rpc_grants(
-      ('anon', 'vault.create_secret(text, text, text, uuid)', false),
-      ('authenticated', 'vault.create_secret(text, text, text, uuid)', false),
-      ('ainigma_instance_worker', 'vault.create_secret(text, text, text, uuid)', false)
-    ),
-  'browser and worker roles cannot access Vault or create secrets'
+select t.schemas_used_only_by('{}', 'no browser or worker role can use the Vault schema', 'vault');
+select t.executable_only_by(
+  '{}', 'no browser or worker role can create Vault secrets',
+  'vault.create_secret(text, text, text, uuid)'
 );
 select extensions.ok(
   pg_get_function_result(
@@ -192,788 +28,278 @@ select extensions.ok(
         and table_name = 'assignment_grading_events'
         and column_name in ('submitted_answer', 'normalized_answer', 'expected_answer', 'expected_digest')
     ),
-  'submission output and grading evidence do not expose answer or verifier material'
-);
+  'submission output and grading evidence do not expose answer or verifier material');
 
-select set_config(
-  'ainigma_grading_test.vault_secret_id',
-  vault.create_secret(
-    'grading-test-pepper',
-    'ainigma-grading-test',
-    'temporary test secret',
-    null
-  )::text,
-  true
-);
-set local role ainigma_maintenance;
-select set_config(
-  'ainigma_grading_test.pepper_key_id',
-  private.register_assignment_verifier_pepper(
-    current_setting('ainigma_grading_test.vault_secret_id')::uuid
-  )::text,
-  true
-);
-select pg_temp.test_reset_authentication();
+-- One published assignment with three answer subparts and a bookmark.
+-- Publication itself is exercised by the catalog and publication suites.
+select t.register_pepper();
+select t.publish_assignment('grading-one');
 
-set local role ainigma_publisher;
-select
-  set_config('ainigma_grading_test.definition_id', fixture.definition_id::text, true),
-  set_config('ainigma_grading_test.version_id', fixture.version_id::text, true)
-from pg_temp.test_register_assignment_fixture('grading-one') as fixture;
-select pg_temp.test_register_subpart_fixture(
-  'grading-one', 'required', current_setting('ainigma_grading_test.version_id')::uuid
-);
-select pg_temp.test_register_subpart_fixture(
-  'grading-one', 'zero', current_setting('ainigma_grading_test.version_id')::uuid
-);
-select pg_temp.test_register_subpart_fixture(
-  'grading-one', 'optional', current_setting('ainigma_grading_test.version_id')::uuid
-);
-select pg_temp.test_register_subpart_fixture(
-  'grading-one', 'bookmark', current_setting('ainigma_grading_test.version_id')::uuid
-);
-select extensions.ok(
-  current_setting('ainigma_grading_test.definition_id') <> ''
-    and current_setting('ainigma_grading_test.version_id') <> '',
-  'publisher registration creates an immutable grading fixture'
-);
+select t.returns('memberCourseA',
+  $$select status from public.request_assignment_generation(
+    t.assignment_id('grading-one'), t.assignment_version('grading-one'), 'grading-generation-1'
+  )$$,
+  '{"status": "ready"}', 'a static grading assignment has a ready current generation');
 
-select set_config(
-  'ainigma_grading_test.required_verifier_id',
-  pg_temp.test_register_shared_verifier_fixture(
-    'grading-one', 'required',
-    current_setting('ainigma_grading_test.version_id')::uuid,
-    current_setting('ainigma_grading_test.pepper_key_id')::uuid
-  )::text,
-  true
-);
-select set_config(
-  'ainigma_grading_test.zero_verifier_id',
-  pg_temp.test_register_shared_verifier_fixture(
-    'grading-one', 'zero',
-    current_setting('ainigma_grading_test.version_id')::uuid,
-    current_setting('ainigma_grading_test.pepper_key_id')::uuid
-  )::text,
-  true
-);
-select set_config(
-  'ainigma_grading_test.optional_verifier_id',
-  pg_temp.test_register_shared_verifier_fixture(
-    'grading-one', 'optional',
-    current_setting('ainigma_grading_test.version_id')::uuid,
-    current_setting('ainigma_grading_test.pepper_key_id')::uuid
-  )::text,
-  true
-);
-select extensions.ok(
-  current_setting('ainigma_grading_test.required_verifier_id') <> ''
-    and current_setting('ainigma_grading_test.zero_verifier_id') <> ''
-    and current_setting('ainigma_grading_test.optional_verifier_id') <> '',
-  'publisher registration stores shared verifier identities'
-);
-select extensions.is(
-  private.publish_course_release_assignments(
-    pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
-    (pg_temp.test_fixture_manifests(array['grading-one'])).release
-  ),
-  1,
-  'publisher maps the grading version into the release'
-);
-select pg_temp.test_reset_authentication();
-set local role ainigma_publisher;
-select extensions.is(
-  private.publish_course_offering_assignments(
-    'test-course-a-test-course-a-local',
-    (pg_temp.test_fixture_manifests(array['grading-one'])).offering
-  ),
-  1,
-  'publisher creates the offering-specific grading assignment'
-);
-select pg_temp.test_reset_authentication();
-
-select set_config(
-  'ainigma_grading_test.assignment_id',
-  pg_temp.test_assignment_id('test-course-a', 'test-course-a-local', 'grading-one')::text,
-  true
-);
-select set_config(
-  'ainigma_grading_test.course_id',
-  pg_temp.test_course_id('test-course-a', 'test-course-a-local')::text,
-  true
-);
-select set_config(
-  'ainigma_grading_test.member_a_profile_id',
-  pg_temp.test_profile_id('memberCourseA')::text,
-  true
-);
-select set_config(
-  'ainigma_grading_test.member_b_profile_id',
-  pg_temp.test_profile_id('memberCourseB')::text,
-  true
-);
-select set_config(
-  'ainigma_grading_test.owner_profile_id',
-  pg_temp.test_profile_id('owner')::text,
-  true
-);
-
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select set_config(
-  'ainigma_grading_test.generation_id',
-  (
-    select generation_id::text
-    from public.request_assignment_generation(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      '1.0.0',
-      'grading-generation-1'
-    )
-  ),
-  true
-);
-select extensions.is(
-  (
-    select status
-    from public.request_assignment_generation(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      '1.0.0',
-      'grading-generation-1'
-    )
-  ),
-  'ready',
-  'a static grading assignment has a ready current generation'
-);
 -- Keep one real rolling window for the wrong answer, three correct subparts,
 -- and their retries. Correct submissions must remain auditable without
 -- consuming or resetting the wrong-answer budget.
-select extensions.throws_ok(
+select t.denied('memberCourseA',
   $$select * from public.submit_assignment_answer(
-    current_setting('ainigma_grading_test.assignment_id')::uuid,
-    'answer-without-subpart',
-    'grading-omitted-subpart'
+    t.assignment_id('grading-one'), 'answer-without-subpart', 'grading-omitted-subpart'
   )$$,
-  'PT400',
-  'answer_subpart_required',
-  'multiple answer-bearing subparts require an explicit subpart key'
-);
-select set_config(
-  'ainigma_grading_test.wrong_submission_id',
+  'PT400', 'answer_subpart_required',
+  'multiple answer-bearing subparts require an explicit subpart key');
+select t.returns('memberCourseA',
+  $$select verdict, attempt_number,
+    points_awarded_numerator || '/' || points_awarded_denominator as points
+  from public.submit_assignment_answer(
+    t.assignment_id('grading-one'), 'wrong', 'grading-wrong-1', 'required'
+  )$$,
+  '{"verdict": "incorrect", "attempt_number": 1, "points": "0/1"}',
+  'a wrong shared answer is incorrect, awards no points and is attempt one');
+select t.row_count('private.assignment_subpart_progress',
+  jsonb_build_object('profile_id', t.profile('memberCourseA'), 'assignment_id', t.assignment_id('grading-one'), 'subpart_key', 'required'),
+  0, 'incorrect answers do not create completion progress');
+select t.remember('wrong_submission',
   (
-    select submission_id::text
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      'wrong',
-      'grading-wrong-1',
-      'required'
-    )
-  ),
-  true
-);
-select extensions.is(
-  (
-    select verdict
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      'wrong',
-      'grading-wrong-1',
-      'required'
-    )
-  ),
-  'incorrect',
-  'a wrong shared answer produces an incorrect verdict'
-);
-select extensions.is(
-  (
-    select points_awarded_numerator || '/' || points_awarded_denominator
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      'wrong',
-      'grading-wrong-1',
-      'required'
-    )
-  ),
-  '0/1',
-  'incorrect answers award no points'
-);
-select extensions.is(
-  (
-    select attempt_number
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      'wrong',
-      'grading-wrong-1',
-      'required'
-    )
-  ),
-  1,
-  'the first submission receives attempt one'
-);
-select pg_temp.test_reset_authentication();
-select extensions.ok(
-  not exists (
-    select 1
-    from private.assignment_subpart_progress as progress
-    where progress.profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
-      and progress.assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid
-      and progress.subpart_key = 'required'
-  ),
-  'incorrect answers do not create completion progress'
-);
-select extensions.is(
-  (
-    select count(*)::integer
+    select submission.submission_id::text
     from private.assignment_submissions as submission
-    where submission.profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
-      and submission.assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid
+    where submission.profile_id = t.profile('memberCourseA')
+      and submission.assignment_id = t.assignment_id('grading-one')
       and submission.subpart_key = 'required'
-  ),
-  1,
-  'the first idempotent key creates one durable submission'
-);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select extensions.is(
-  (
-    select submission_id::text
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      'wrong',
-      'grading-wrong-1',
-      'required'
-    )
-  ),
-  current_setting('ainigma_grading_test.wrong_submission_id'),
-  'matching submission retries return the original submission'
-);
-select extensions.throws_ok(
-  $$select * from public.submit_assignment_answer(
-    current_setting('ainigma_grading_test.assignment_id')::uuid,
-    'different-answer',
-    'grading-wrong-1',
-    'required'
+  ));
+select t.returns('memberCourseA',
+  $$select submission_id = t.id('wrong_submission') as original
+  from public.submit_assignment_answer(
+    t.assignment_id('grading-one'), 'wrong', 'grading-wrong-1', 'required'
   )$$,
-  'PT409',
-  'submission_idempotency_conflict',
-  'reusing an idempotency key with another answer is rejected'
-);
+  '{"original": true}', 'matching submission retries return the original submission');
+select t.row_count('private.assignment_submissions',
+  jsonb_build_object('profile_id', t.profile('memberCourseA'), 'assignment_id', t.assignment_id('grading-one'), 'subpart_key', 'required'),
+  1, 'an idempotent key and its retry create one durable submission');
+select t.denied('memberCourseA',
+  $$select * from public.submit_assignment_answer(
+    t.assignment_id('grading-one'), 'different-answer', 'grading-wrong-1', 'required'
+  )$$,
+  'PT409', 'submission_idempotency_conflict',
+  'reusing an idempotency key with another answer is rejected');
 
-select set_config(
-  'ainigma_grading_test.correct_submission_id',
+select t.returns('memberCourseA',
+  $$select verdict, attempt_number,
+    points_awarded_numerator || '/' || points_awarded_denominator as points
+  from public.submit_assignment_answer(
+    t.assignment_id('grading-one'), '  letmein  ', 'grading-correct-1', 'required'
+  )$$,
+  '{"verdict": "correct", "attempt_number": 2, "points": "5/1"}',
+  'the trim normalizer verifies the shared answer, awarding its points as attempt two');
+select t.remember('correct_submission',
   (
-    select submission_id::text
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      '  letmein  ',
-      'grading-correct-1',
-      'required'
-    )
-  ),
-  true
-);
+    select submission.submission_id::text
+    from private.assignment_submissions as submission
+    where submission.profile_id = t.profile('memberCourseA')
+      and submission.assignment_id = t.assignment_id('grading-one')
+      and submission.verdict = 'correct'
+  ));
 select extensions.is(
   (
-    select verdict
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      '  letmein  ',
-      'grading-correct-1',
-      'required'
-    )
+    select to_jsonb(answer) - 'submission_id'
+    from (
+      select submission_id, submitted_answer, normalized_answer
+      from private.assignment_submission_answers
+    ) as answer
+    where answer.submission_id = t.id('correct_submission')
   ),
-  'correct',
-  'the trim normalizer verifies the expected shared answer'
-);
-select extensions.is(
-  (
-    select points_awarded_numerator || '/' || points_awarded_denominator
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      '  letmein  ',
-      'grading-correct-1',
-      'required'
-    )
-  ),
-  '5/1',
-  'a first correct learner answer awards its configured points'
-);
-select extensions.is(
-  (
-    select attempt_number
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      '  letmein  ',
-      'grading-correct-1',
-      'required'
-    )
-  ),
-  2,
-  'the correct retry after one wrong answer receives attempt two'
-);
-select pg_temp.test_reset_authentication();
-select extensions.is(
-  (
-    select submitted_answer
-    from private.assignment_submission_answers
-    where submission_id = current_setting('ainigma_grading_test.correct_submission_id')::uuid
-  ),
-  '  letmein  ',
-  'raw answers are retained separately from grading evidence'
-);
-select extensions.is(
-  (
-    select normalized_answer
-    from private.assignment_submission_answers
-    where submission_id = current_setting('ainigma_grading_test.correct_submission_id')::uuid
-  ),
-  'letmein',
-  'normalized answers are stored separately for retention and audit'
-);
-select extensions.is(
-  (
-    select count(*)::integer
-    from private.assignment_grading_events as event_row
-    where event_row.profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
-      and event_row.assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid
-      and event_row.subpart_key = 'required'
-      and event_row.event_kind = 'award'
-  ),
-  1,
-  'a first correct answer creates one append-only award event'
-);
+  '{"submitted_answer": "  letmein  ", "normalized_answer": "letmein"}',
+  'raw and normalized answers are retained separately from grading evidence');
+select t.row_count('private.assignment_grading_events',
+  jsonb_build_object('profile_id', t.profile('memberCourseA'), 'assignment_id', t.assignment_id('grading-one'), 'subpart_key', 'required', 'event_kind', 'award'),
+  1, 'a first correct answer creates one append-only award event');
 select extensions.is(
   (
     select credit_numerator::text || '/' || credit_denominator::text
     from private.assignment_subpart_progress as progress
-    where progress.profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
-      and progress.assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid
+    where progress.profile_id = t.profile('memberCourseA')
+      and progress.assignment_id = t.assignment_id('grading-one')
       and progress.subpart_key = 'required'
   ),
-  '1/1',
-  'successful verification creates full-credit progress'
-);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
+  '1/1', 'successful verification creates full-credit progress');
 
-select extensions.is(
-  (
-    select completed
-    from public.set_my_assignment_bookmark(
-      'test-course-a-test-course-a-local',
-      'grading-one',
-      '1.0.0',
-      'bookmark',
-      true
-    )
-  ),
-  true,
-  'learners can explicitly complete a bookmark subpart'
-);
-select pg_temp.test_reset_authentication();
+select t.returns('memberCourseA',
+  $$select completed from public.set_my_assignment_bookmark(
+    t.offering('a'), 'grading-one', t.assignment_version('grading-one'), 'bookmark', true
+  )$$,
+  '{"completed": true}', 'learners can explicitly complete a bookmark subpart');
+select t.returns('memberCourseA',
+  $$select completed, earned_points_numerator || '/' || earned_points_denominator as points
+  from public.get_my_assignment_progress(t.offering('a'), 'grading-one')
+  where subpart_key = 'bookmark'$$,
+  '{"completed": true, "points": "0/1"}',
+  'assignment progress reports bookmark completion separately and without points');
+
+select t.returns('memberCourseA',
+  $$select verdict, points_awarded_numerator || '/' || points_awarded_denominator as points
+  from public.submit_assignment_answer(
+    t.assignment_id('grading-one'), ' optional-answer ', 'grading-optional-1', 'optional'
+  )$$,
+  '{"verdict": "correct", "points": "2/1"}',
+  'optional answer subparts verify independently and award their points');
+select t.returns('memberCourseA',
+  $$select distinct required_subparts_completed
+  from public.get_my_assignment_progress(t.offering('a'), 'grading-one')$$,
+  '{"required_subparts_completed": 1}',
+  'optional completion does not count toward required progress');
 select extensions.ok(
   not exists (
     select 1
     from private.assignment_learner_states as state
-    where state.profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
-      and state.assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid
+    where state.profile_id = t.profile('memberCourseA')
+      and state.assignment_id = t.assignment_id('grading-one')
       and state.generation_locked_at is not null
   ),
-  'bookmark completion does not lock generation'
-);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select extensions.is(
-  (
-    select completed
-    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
-    where subpart_key = 'bookmark'
-  ),
-  true,
-  'assignment progress reports bookmark completion separately'
-);
-select extensions.is(
-  (
-    select earned_points_numerator || '/' || earned_points_denominator
-    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
-    where subpart_key = 'bookmark'
-  ),
-  '0/1',
-  'bookmark completion never awards points'
-);
+  'bookmark and optional completion do not lock generation');
 
-select set_config(
-  'ainigma_grading_test.optional_submission_id',
-  (
-    select submission_id::text
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      ' optional-answer ',
-      'grading-optional-1',
-      'optional'
-    )
-  ),
-  true
-);
-select extensions.is(
-  (
-    select verdict
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      ' optional-answer ',
-      'grading-optional-1',
-      'optional'
-    )
-  ),
-  'correct',
-  'optional answer subparts can be verified independently'
-);
-select extensions.is(
-  (
-    select points_awarded_numerator || '/' || points_awarded_denominator
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      ' optional-answer ',
-      'grading-optional-1',
-      'optional'
-    )
-  ),
-  '2/1',
-  'optional correct answers receive their configured points'
-);
-select extensions.is(
-  (
-    select required_subparts_completed
-    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
-    limit 1
-  ),
-  1,
-  'optional completion does not count toward required progress'
-);
-select pg_temp.test_reset_authentication();
-select extensions.ok(
-  not exists (
-    select 1
-    from private.assignment_learner_states as state
-    where state.profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
-      and state.assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid
-      and state.generation_locked_at is not null
-  ),
-  'optional completion does not lock generation'
-);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-
-select set_config(
-  'ainigma_grading_test.zero_submission_id',
-  (
-    select submission_id::text
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      'zero-answer',
-      'grading-zero-1',
-      'zero'
-    )
-  ),
-  true
-);
-select extensions.is(
-  (
-    select verdict
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      'zero-answer',
-      'grading-zero-1',
-      'zero'
-    )
-  ),
-  'correct',
-  'a correct zero-point shared answer still verifies successfully'
-);
-select extensions.is(
-  (
-    select points_awarded_numerator || '/' || points_awarded_denominator
-    from public.submit_assignment_answer(
-      current_setting('ainigma_grading_test.assignment_id')::uuid,
-      'zero-answer',
-      'grading-zero-1',
-      'zero'
-    )
-  ),
-  '0/1',
-  'correct zero-point answers award zero points'
-);
-select pg_temp.test_reset_authentication();
-select extensions.is(
-  (
-    select count(*)::integer
-    from private.assignment_grading_events as event_row
-    where event_row.profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
-      and event_row.assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid
-      and event_row.subpart_key = 'zero'
-      and event_row.event_kind = 'award'
-  ),
-  1,
-  'correct zero-point answers still create durable award evidence'
-);
+select t.returns('memberCourseA',
+  $$select verdict, points_awarded_numerator || '/' || points_awarded_denominator as points
+  from public.submit_assignment_answer(
+    t.assignment_id('grading-one'), 'zero-answer', 'grading-zero-1', 'zero'
+  )$$,
+  '{"verdict": "correct", "points": "0/1"}',
+  'a correct zero-point shared answer verifies and awards zero points');
+select t.row_count('private.assignment_grading_events',
+  jsonb_build_object('profile_id', t.profile('memberCourseA'), 'assignment_id', t.assignment_id('grading-one'), 'subpart_key', 'zero', 'event_kind', 'award'),
+  1, 'correct zero-point answers still create durable award evidence');
 select extensions.ok(
   exists (
     select 1
     from private.assignment_subpart_progress as progress
-    where progress.profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
-      and progress.assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid
+    where progress.profile_id = t.profile('memberCourseA')
+      and progress.assignment_id = t.assignment_id('grading-one')
       and progress.subpart_key = 'zero'
       and progress.credit_numerator = 1
       and progress.credit_denominator = 1
   ),
-  'zero-point verification creates a completed progress row'
-);
+  'zero-point verification creates a completed progress row');
 select extensions.ok(
   exists (
     select 1
     from private.assignment_learner_states as state
-    where state.profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
-      and state.assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid
+    where state.profile_id = t.profile('memberCourseA')
+      and state.assignment_id = t.assignment_id('grading-one')
       and state.generation_locked_at is not null
   ),
-  'all required answer subparts lock future generation replacement'
-);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select extensions.throws_ok(
+  'all required answer subparts lock future generation replacement');
+select t.denied('memberCourseA',
   $$select * from public.request_assignment_generation(
-    current_setting('ainigma_grading_test.assignment_id')::uuid,
-    '1.0.0',
+    t.assignment_id('grading-one'), t.assignment_version('grading-one'),
     'grading-generation-after-lock'
   )$$,
-  'PT409',
-  'assignment_generation_locked',
-  'the generation RPC rejects a new request after required verification'
-);
-select extensions.is(
-  (
-    select required_subparts_completed
-    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
-    limit 1
-  ),
-  2,
-  'assignment progress counts all required answer verifications'
-);
-select extensions.is(
-  (
-    select required_subparts_total
-    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
-    limit 1
-  ),
-  2,
-  'bookmark and optional subparts do not inflate required totals'
-);
-select extensions.is(
-  (
-    select earned_points_total_numerator || '/' || earned_points_total_denominator
-    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
-    limit 1
-  ),
-  '7/1',
-  'assignment progress derives earned totals from verification rows'
-);
-select extensions.is(
-  (
-    select available_points_total_numerator || '/' || available_points_total_denominator
-    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
-    limit 1
-  ),
-  '7/1',
-  'assignment progress derives available totals from immutable subparts'
-);
-select extensions.is(
-  (
-    select required_progress_percent
-    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
-    limit 1
-  ),
-  100,
-  'assignment progress returns an integer required completion percentage'
-);
-select extensions.is(
-  (
-    select progress_status
-    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
-    limit 1
-  ),
-  'completed',
-  'assignment progress reports completed status'
-);
-select extensions.is(
-  (
-    select completion_source
-    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
-    where subpart_key = 'required'
-  ),
-  'verification',
-  'answer completion is sourced from verification evidence'
-);
-select extensions.is(
-  (
-    select count(*)::integer
-    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
-  ),
-  4,
-  'assignment progress exposes each configured subpart once'
-);
-select extensions.is(
-  (
-    select earned_points_numerator || '/' || earned_points_denominator
-    from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')
-    where subpart_key = 'optional'
-  ),
-  '2/1',
-  'assignment progress includes optional earned points in totals'
-);
-select extensions.is(
-  (
-    select earned_points_numerator || '/' || earned_points_denominator
-    from public.get_my_course_progress('test-course-a-test-course-a-local')
-  ),
-  '7/1',
-  'course progress derives earned totals from assignment progress'
-);
-select extensions.is(
-  (
-    select available_points_numerator || '/' || available_points_denominator
-    from public.get_my_course_progress('test-course-a-test-course-a-local')
-  ),
-  '7/1',
-  'course progress derives available totals from the current release'
-);
-select extensions.is(
-  (
-    select progress_percent
-    from public.get_my_course_progress('test-course-a-test-course-a-local')
-  ),
-  100,
-  'course progress returns an integer percentage'
-);
-select extensions.is(
-  (
-    select progress_status
-    from public.get_my_course_progress('test-course-a-test-course-a-local')
-  ),
-  'completed',
-  'course progress reports the completed status'
-);
-select extensions.is(
-  (
-    select locked_assignments
-    from public.get_my_course_progress('test-course-a-test-course-a-local')
-  ),
-  1,
-  'course progress counts the locked assignment once'
-);
+  'PT409', 'assignment_generation_locked',
+  'the generation RPC rejects a new request after required verification');
+
+-- Totals repeat on every subpart row, so `distinct` also proves they agree.
+select t.returns('memberCourseA',
+  $$select distinct
+    required_subparts_completed, required_subparts_total,
+    earned_points_total_numerator || '/' || earned_points_total_denominator as earned,
+    available_points_total_numerator || '/' || available_points_total_denominator as available,
+    required_progress_percent, progress_status
+  from public.get_my_assignment_progress(t.offering('a'), 'grading-one')$$,
+  '{"required_subparts_completed": 2, "required_subparts_total": 2, "earned": "7/1",
+    "available": "7/1", "required_progress_percent": 100, "progress_status": "completed"}',
+  'assignment progress derives its totals from verification rows and immutable subparts');
+select t.returns('memberCourseA',
+  $$select count(*) as subparts,
+    max(completion_source) filter (where subpart_key = 'required') as required_source,
+    max(earned_points_numerator || '/' || earned_points_denominator)
+      filter (where subpart_key = 'optional') as optional_points
+  from public.get_my_assignment_progress(t.offering('a'), 'grading-one')$$,
+  '{"subparts": 4, "required_source": "verification", "optional_points": "2/1"}',
+  'assignment progress exposes each subpart once, with its evidence source and points');
+select t.returns('memberCourseA',
+  $$select
+    earned_points_numerator || '/' || earned_points_denominator as earned,
+    available_points_numerator || '/' || available_points_denominator as available,
+    progress_percent, progress_status, locked_assignments
+  from public.get_my_course_progress(t.offering('a'))$$,
+  '{"earned": "7/1", "available": "7/1", "progress_percent": 100,
+    "progress_status": "completed", "locked_assignments": 1}',
+  'course progress derives its totals from assignment progress and the current release');
 
 -- Reuse the grading fixture above rather than building a second rate-limit
 -- scenario. No sleeps or limiter resets are needed.
-select pg_temp.test_reset_authentication();
 select extensions.is(
   (select cardinality(recent_requests) from private.assignment_request_limits
-    where profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
-      and scope_key = 'submission:' || current_setting('ainigma_grading_test.assignment_id')),
-  1, 'three correct subparts and their retries leave only the wrong answer in the budget'
-);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select extensions.is(
-  (select verdict::text from public.submit_assignment_answer(
-    current_setting('ainigma_grading_test.assignment_id')::uuid,
-    repeat('x', 129), 'grading-invalid-format', 'required')),
-  'invalid_format', 'invalid-format submissions consume the remaining budget'
-);
-select extensions.throws_ok(
+  where profile_id = t.profile('memberCourseA')
+    and scope_key = 'submission:' || t.assignment_id('grading-one')),
+  1, 'three correct subparts and their retries leave only the wrong answer in the budget');
+select t.returns('memberCourseA',
+  $$select verdict from public.submit_assignment_answer(
+    t.assignment_id('grading-one'), repeat('x', 129), 'grading-invalid-format', 'required'
+  )$$,
+  '{"verdict": "invalid_format"}', 'invalid-format submissions consume the remaining budget');
+select t.denied('memberCourseA',
   $$select public.submit_assignment_answer(
-    current_setting('ainigma_grading_test.assignment_id')::uuid,
-    'letmein', 'grading-correct-locked-out', 'required')$$,
+    t.assignment_id('grading-one'), 'letmein', 'grading-correct-locked-out', 'required'
+  )$$,
   'PT429', 'assignment_request_rate_limited',
-  'a new correct answer is also blocked during lockout, preventing a guessing oracle'
-);
-select extensions.is(
-  (select submission_id::text from public.submit_assignment_answer(
-    current_setting('ainigma_grading_test.assignment_id')::uuid,
-    '  letmein  ', 'grading-correct-1', 'required')),
-  current_setting('ainigma_grading_test.correct_submission_id'),
-  'a matching correct replay remains available during lockout'
-);
-select pg_temp.test_reset_authentication();
-select extensions.is(
-  (select count(*)::integer from private.assignment_submissions
-    where profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
-      and assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid),
-  5, 'all five graded attempts persist without duplicates from retries or throttled requests'
-);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('multiCourseLearner'));
-select extensions.throws_ok(
+  'a new correct answer is also blocked during lockout, preventing a guessing oracle');
+select t.returns('memberCourseA',
+  $$select submission_id = t.id('correct_submission') as original
+  from public.submit_assignment_answer(
+    t.assignment_id('grading-one'), '  letmein  ', 'grading-correct-1', 'required'
+  )$$,
+  '{"original": true}', 'a matching correct replay remains available during lockout');
+select t.row_count('private.assignment_submissions',
+  jsonb_build_object('profile_id', t.profile('memberCourseA'), 'assignment_id', t.assignment_id('grading-one')),
+  5, 'all five graded attempts persist without duplicates from retries or throttled requests');
+select t.denied('multiCourseLearner',
   $$select public.submit_assignment_answer(
-    current_setting('ainigma_grading_test.assignment_id')::uuid,
-    '  letmein  ', 'grading-correct-1', 'required')$$,
+    t.assignment_id('grading-one'), '  letmein  ', 'grading-correct-1', 'required'
+  )$$,
   'PT409', 'assignment_generation_required',
-  'another student in the same course cannot use the original student generation or retry'
-);
+  'another student in the same course cannot use the original student generation or retry');
 
-select pg_temp.test_reset_authentication();
 select extensions.throws_ok(
   $$update private.assignment_submissions
   set points_awarded_numerator = points_awarded_numerator + 1
-  where submission_id = current_setting('ainigma_grading_test.correct_submission_id')::uuid$$,
-  '55000',
-  null,
-  'submission verdicts are append-only'
-);
+  where submission_id = t.id('correct_submission')$$,
+  '55000', null, 'submission verdicts are append-only');
 select extensions.throws_ok(
   $$delete from private.assignment_grading_events
-  where profile_id = current_setting('ainigma_grading_test.member_a_profile_id')::uuid
-    and assignment_id = current_setting('ainigma_grading_test.assignment_id')::uuid$$,
-  '55000',
-  null,
-  'grading award evidence is append-only'
-);
+  where profile_id = t.profile('memberCourseA')
+    and assignment_id = t.assignment_id('grading-one')$$,
+  '55000', null, 'grading award evidence is append-only');
 
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseB'));
-select extensions.throws_ok(
-  $$select * from public.get_my_assignment_progress('test-course-a-test-course-a-local', 'grading-one')$$,
-  'PT404',
-  'assignment_not_found',
-  'a learner in another offering cannot read assignment grading progress'
-);
-select extensions.throws_ok(
+-- Who can read their own progress here: the active learners of course A.
+-- Staff, every other persona, malformed requests and every non-browser role
+-- are denied.
+select t.only(
+  $$select * from public.get_my_assignment_progress(t.offering('a'), 'grading-one')$$,
+  array['memberCourseA', 'multiCourseLearner'],
+  'only active learners of the offering can read assignment grading progress');
+select t.denied('memberCourseB',
+  $$select * from public.get_my_assignment_progress(t.offering('a'), 'grading-one')$$, 'PT404',
+  'assignment_not_found', 'a learner in another offering cannot read assignment grading progress');
+select t.denied('memberCourseB',
   $$select * from public.submit_assignment_answer(
-    current_setting('ainigma_grading_test.assignment_id')::uuid,
-    'letmein',
-    'grading-cross-offering',
-    'required'
+    t.assignment_id('grading-one'), 'letmein', 'grading-cross-offering', 'required'
   )$$,
-  'PT404',
-  'assignment_not_found',
-  'a learner in another offering cannot submit to the assignment'
-);
+  'PT404', 'assignment_not_found', 'a learner in another offering cannot submit to the assignment');
 
-select pg_temp.test_reset_authentication();
-set role ainigma_maintenance;
-select private.transition_course_membership(
-  current_setting('ainigma_grading_test.course_id')::uuid,
-  current_setting('ainigma_grading_test.member_a_profile_id')::uuid,
-  'learner',
-  'revoked',
-  current_setting('ainigma_grading_test.owner_profile_id')::uuid,
-  'grading authorization test revoke'
-);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select extensions.throws_ok(
-  $$select * from public.get_my_course_progress('test-course-a-test-course-a-local')$$,
-  'PT404',
-  'course_not_found',
-  'revoked learners cannot read course progress'
-);
-select extensions.throws_ok(
+select t.act('ainigma_maintenance',
+  $$select private.transition_course_membership(
+    t.course_id('a'), t.profile('memberCourseA'), 'learner', 'revoked', t.profile('owner'),
+    'grading authorization test revoke'
+  )$$);
+select t.denied('memberCourseA',
+  $$select * from public.get_my_course_progress(t.offering('a'))$$, 'PT404', 'course_not_found',
+  'revoked learners cannot read course progress');
+select t.denied('memberCourseA',
   $$select * from public.submit_assignment_answer(
-    current_setting('ainigma_grading_test.assignment_id')::uuid,
-    'letmein',
-    'grading-revoked-replay',
-    'required'
+    t.assignment_id('grading-one'), 'letmein', 'grading-revoked-replay', 'required'
   )$$,
-  'PT404',
-  'assignment_not_found',
-  'revoked learners cannot create or replay submissions'
-);
+  'PT404', 'assignment_not_found', 'revoked learners cannot create or replay submissions');
 
 select * from extensions.finish();
 rollback;

@@ -1656,21 +1656,17 @@ begin
   from private.learner_challenge_credentials as credential
   where credential.token_digest = p_token_digest
     and credential.revoked_at is null;
+  -- A refusal is the output row with only its verdict and reason set; every
+  -- other output column stays NULL.
   if not found then
-    return query select false, 'invalid_ticket'::text, null::timestamptz,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, null::integer;
-    return;
+    admitted := false; result_code := 'invalid_ticket'; return next; return;
   end if;
   select instance.* into v_instance
   from private.assignment_instances as instance
   where instance.profile_id = v_credential.profile_id
     and instance.state = 'ready';
   if not found then
-    return query select false, 'backend_unavailable'::text, null::timestamptz,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, null::integer;
-    return;
+    admitted := false; result_code := 'backend_unavailable'; return next; return;
   end if;
 
   perform 1 from public.courses as course
@@ -1683,10 +1679,7 @@ begin
     and credential.revoked_at is null
   for update;
   if not found then
-    return query select false, 'invalid_ticket'::text, null::timestamptz,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, null::integer;
-    return;
+    admitted := false; result_code := 'invalid_ticket'; return next; return;
   end if;
   select instance.* into v_instance
   from private.assignment_instances as instance
@@ -1694,10 +1687,7 @@ begin
     and instance.state = 'ready'
   for update;
   if not found or v_instance.expires_at <= v_now then
-    return query select false, 'backend_unavailable'::text, null::timestamptz,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, null::integer;
-    return;
+    admitted := false; result_code := 'backend_unavailable'; return next; return;
   end if;
 
   select assignment.* into strict v_assignment
@@ -1708,20 +1698,14 @@ begin
   if not private.challenge_execution_eligible(
     v_credential.profile_id, v_assignment.id, v_assignment.course_id, v_now
   ) then
-    return query select false, 'access_closed'::text, null::timestamptz,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, null::integer;
-    return;
+    admitted := false; result_code := 'access_closed'; return next; return;
   end if;
   select policy.* into v_policy
   from private.assignment_ingress_policies as policy
   where policy.assignment_id = v_assignment.id
     and policy.revision = v_assignment.ingress_policy_revision;
   if not found or not v_policy.enabled then
-    return query select false, 'challenge_disabled'::text, null::timestamptz,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, null::integer;
-    return;
+    admitted := false; result_code := 'challenge_disabled'; return next; return;
   end if;
 
   -- A routable local endpoint is required before accounting is touched.
@@ -1739,10 +1723,7 @@ begin
     and worker.status = 'active'
     and worker.course_id = v_instance.course_id;
   if not found then
-    return query select false, 'route_unavailable'::text, null::timestamptz,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, null::integer;
-    return;
+    admitted := false; result_code := 'route_unavailable'; return next; return;
   end if;
 
   select session.* into v_existing
@@ -1755,10 +1736,7 @@ begin
       or v_existing.ingress_host_id <> v_ingress.ingress_host_id
       or v_existing.ingress_process_generation <> p_process_generation
     then
-      return query select false, 'connection_id_conflict'::text, null::timestamptz,
-        null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-        null::timestamptz, null::integer, null::bigint, null::bigint, null::integer;
-      return;
+      admitted := false; result_code := 'connection_id_conflict'; return next; return;
     end if;
     return query select v_existing.state in ('reserved', 'active'),
       case when v_existing.state in ('reserved', 'active') then 'admitted' else 'session_closed' end,

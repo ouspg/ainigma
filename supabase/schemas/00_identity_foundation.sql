@@ -12,7 +12,9 @@ create schema if not exists private;
 revoke create on schema public from public, anon, authenticated;
 revoke all on schema private from public, anon, authenticated;
 
--- Application objects are private unless a migration grants access explicitly.
+-- Remove Supabase's per-schema grants to the API roles for objects postgres
+-- creates. PostgreSQL's built-in PUBLIC EXECUTE on functions cannot be removed
+-- per schema; 98_permission_defaults.sql revokes it from every function.
 alter default privileges for role postgres in schema public
   revoke select, insert, update, delete, truncate, references, trigger, maintain on tables
   from public, anon, authenticated, service_role;

@@ -328,11 +328,8 @@ The inventory is intentionally comprehensive and does not decide whether a grant
 application tables and roles from the catalogs and fails `vp run supabase:test:db` when the
 deny-by-default, RLS, role-attribute, function-hardening, or capability-role invariants drift.
 
-Authorization tests load `tests/fixtures/auth_context.sql` directly or through
-`tests/fixtures/seed_identities.sql`. Use `pg_temp.test_authenticate_as(uuid)` instead of setting
-the `authenticated` role and JWT claims separately, and call
-`pg_temp.test_reset_authentication()` before privileged fixture setup. The helpers validate normal
-identities and keep the database role and both Supabase JWT claim forms synchronized.
+Authorization tests load `tests/fixtures/toolkit.sql` and name the actor of every statement;
+they never set the role or JWT claims themselves. See [tests/README.md](tests/README.md).
 
 The current API exposure is configured in `config.toml`: `public` and `graphql_public` are
 exposed; `private` is not. Public functions with effective `EXECUTE` access are candidates for

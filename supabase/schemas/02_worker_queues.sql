@@ -5,6 +5,8 @@ create extension if not exists pgmq;
 
 -- Queue creation is lazy so schema-generated migrations need not capture
 -- pgmq.create() side effects. Only trusted database functions can enqueue.
+-- @owner postgres: PGMQ objects belong to the schema installer; the function
+-- owner holds no PGMQ privilege.
 create function private.send_work(
   p_queue text,
   p_message jsonb,
@@ -35,6 +37,8 @@ $$;
 
 -- PGMQ 1.5 supports payload filtering. A provider/course maintenance pass must
 -- not consume work belonging to another provider or course.
+-- @owner postgres: PGMQ objects belong to the schema installer; the function
+-- owner holds no PGMQ privilege.
 create function private.read_work(p_queue text, p_filter jsonb default '{}')
 returns table (message_id bigint, receipt integer, payload jsonb)
 language plpgsql security definer set search_path = '' as $$
@@ -48,6 +52,8 @@ $$;
 -- Lock the current delivery before writing domain state and acknowledging it.
 -- A worker whose visibility window elapsed cannot complete a newer delivery.
 -- Keep this lock only inside the short outcome transaction, never during HTTP.
+-- @owner postgres: PGMQ objects belong to the schema installer; the function
+-- owner holds no PGMQ privilege.
 create function private.lock_work(p_queue text, p_message_id bigint, p_receipt integer)
 returns boolean language plpgsql security definer set search_path = '' as $$
 declare v_current boolean;
@@ -58,6 +64,8 @@ begin
 end
 $$;
 
+-- @owner postgres: PGMQ objects belong to the schema installer; the function
+-- owner holds no PGMQ privilege.
 create function private.finish_work(p_queue text, p_message_id bigint, p_receipt integer, p_delay integer default null)
 returns boolean language plpgsql security definer set search_path = '' as $$
 begin
@@ -84,6 +92,8 @@ revoke all on schema pgmq from public, anon, authenticated, service_role;
 -- Assignment queues retain terminal deliveries in PGMQ's archive. Enrollment
 -- queues keep their existing delete/retry semantics. These helpers are never
 -- granted to worker logins: a domain lease, not a queue receipt, owns authority.
+-- @owner postgres: PGMQ objects belong to the schema installer; the function
+-- owner holds no PGMQ privilege.
 create function private.assignment_queue_delivery(
   p_queue text, p_operation_id uuid, p_action text, p_visibility integer default 300
 )

@@ -4,7 +4,7 @@
 create table private.assignments (
   id uuid primary key default gen_random_uuid(),
   course_id uuid not null,
-  course_definition_key text not null,
+  course_definition_key private.course_definition_key not null,
   course_definition_release_id uuid not null,
   assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
@@ -132,7 +132,7 @@ begin
        v_course_definition_key,
        v_release_id
   from public.courses as course
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
+  where course.route_key = p_course_route_key
   for update;
 
   if v_course_id is null then

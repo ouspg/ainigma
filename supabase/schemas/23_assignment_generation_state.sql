@@ -41,7 +41,7 @@ create table private.assignment_generations (
   profile_id uuid not null,
   assignment_id uuid not null,
   course_id uuid not null,
-  course_definition_key text not null,
+  course_definition_key private.course_definition_key not null,
   course_definition_release_id uuid not null,
   assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
@@ -55,7 +55,7 @@ create table private.assignment_generations (
   failed_at timestamptz,
   cancelled_at timestamptz,
   superseded_at timestamptz,
-  terminal_reason text,
+  terminal_reason private.reason_text,
   created_at timestamptz not null default clock_timestamp(),
   constraint assignment_generations_state_fkey foreign key (
     profile_id,
@@ -167,13 +167,6 @@ create table private.assignment_generations (
       and superseded_at is not null
       and terminal_reason is null
     )
-  ),
-  constraint assignment_generations_reason_check check (
-    terminal_reason is null
-    or (
-      terminal_reason = btrim(terminal_reason)
-      and char_length(terminal_reason) between 1 and 2000
-    )
   )
 );
 
@@ -194,7 +187,7 @@ create table private.assignment_bookmarks (
   profile_id uuid not null,
   assignment_id uuid not null,
   course_id uuid not null,
-  course_definition_key text not null,
+  course_definition_key private.course_definition_key not null,
   course_definition_release_id uuid not null,
   assignment_definition_id uuid not null,
   assignment_version_id uuid not null,

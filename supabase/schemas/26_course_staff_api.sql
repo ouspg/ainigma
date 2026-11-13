@@ -22,7 +22,7 @@ begin
   select course.id
   into v_course_id
   from public.courses as course
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
+  where course.route_key = p_course_route_key
   for update;
 
   if v_course_id is null
@@ -77,7 +77,7 @@ begin
   from public.courses as course
   join private.course_definition_external_groups as organization
     on organization.course_definition_key = course.course_definition_key
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
+  where course.route_key = p_course_route_key;
 
   if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
     raise sqlstate 'PT404' using message = 'course_not_found';
@@ -95,7 +95,7 @@ begin
   return query
   select
     request_row.id,
-    course.offering_key,
+    course.offering_key::text,
     profile.display_name,
     private.unique_active_profile_identifier(
       request_row.requester_profile_id,
@@ -112,7 +112,7 @@ begin
       'email',
       null
     ),
-    request_row.reason,
+    request_row.reason::text,
     request_row.status,
     authz.status,
     request_row.requested_at,
@@ -211,7 +211,7 @@ begin
   from public.courses as course
   join private.course_definition_external_groups as organization
     on organization.course_definition_key = course.course_definition_key
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
+  where course.route_key = p_course_route_key
   for update of course;
 
   if v_course_id is null
@@ -355,7 +355,7 @@ begin
   from public.courses as course
   join private.course_definition_external_groups as organization
     on organization.course_definition_key = course.course_definition_key
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key
+  where course.route_key = p_course_route_key
   for update of course;
   if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
     raise sqlstate 'PT404' using message = 'course_not_found';
@@ -452,12 +452,7 @@ declare
   v_actor_profile_id uuid := private.current_profile_id();
   v_count integer;
 begin
-  select course.id into v_course_id
-  from public.courses as course
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
-  if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
-    raise sqlstate 'PT404' using message = 'course_not_found';
-  end if;
+  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
 
   if p_request_ids is not null and exists (
     select 1

@@ -1,67 +1,8 @@
 begin;
-\ir fixtures/table_security.sql
-\ir fixtures/seed_identities.sql
+\ir fixtures/toolkit.sql
 
-create extension if not exists pgtap with schema extensions;
-grant usage on schema extensions to ainigma_function_owner, ainigma_maintenance, ainigma_publisher;
-grant ainigma_maintenance to postgres;
+select extensions.plan(23);
 
-select extensions.plan(42);
-
-select extensions.has_table('private', 'assignment_definitions', 'assignment definitions table exists');
-select extensions.has_table('private', 'assignment_versions', 'assignment versions table exists');
-select extensions.has_table('private', 'assignment_version_subparts', 'assignment version subparts table exists');
-select extensions.has_table('private', 'course_release_assignments', 'course release assignment mappings table exists');
-select extensions.has_table('private', 'assignment_groups', 'assignment groups table exists');
-select extensions.has_table('private', 'assignments', 'offering assignments table exists');
-select extensions.has_table('private', 'worker_hosts', 'worker host registration table exists');
-
-select extensions.ok(
-  pg_temp.test_rls_enabled('private.assignment_definitions'),
-  'assignment definitions have RLS enabled'
-);
-select extensions.ok(
-  pg_temp.test_rls_forced('private.assignment_definitions'),
-  'assignment definitions force RLS'
-);
-select extensions.ok(
-  pg_temp.test_rls_enabled('private.assignments'),
-  'offering assignments have RLS enabled'
-);
-select extensions.ok(
-  pg_temp.test_rls_forced('private.assignments'),
-  'offering assignments force RLS'
-);
-
-select extensions.ok(
-  not has_table_privilege('authenticated', 'private.assignment_definitions', 'SELECT'),
-  'browser roles cannot read assignment definitions directly'
-);
-select extensions.ok(
-  not has_table_privilege('ainigma_publisher', 'private.assignment_versions', 'INSERT'),
-  'publisher role receives catalog authority only through RPCs'
-);
-select extensions.ok(
-  pg_temp.test_rpc_grants((expected.role_name::regrole, expected.routine::regprocedure, expected.allowed)),
-  expected.description
-)
-from (values
-  (1, 'ainigma_publisher', 'private.register_assignment_definition(text,text)', true,
-    'publisher can register assignment definitions'),
-  (2, 'authenticated', 'private.register_assignment_definition(text,text)', false,
-    'browser cannot register assignment definitions'),
-  (3, 'authenticated', 'public.extend_assignment_group_deadline(text,text,timestamptz,text,text,uuid)', true,
-    'authenticated callers can use the staff deadline RPC boundary'),
-  (4, 'anon', 'public.extend_assignment_group_deadline(text,text,timestamptz,text,text,uuid)', false,
-    'anonymous callers cannot use the staff deadline RPC boundary'),
-  (5, 'ainigma_instance_worker', 'private.start_worker_process(uuid)', true,
-    'instance capability role can start only its process-registration RPC')
-) as expected(ordinal, role_name, routine, allowed, description)
-order by expected.ordinal;
-select extensions.ok(
-  not has_table_privilege('ainigma_instance_worker', 'private.worker_hosts', 'SELECT'),
-  'instance capability role cannot read worker registration tables directly'
-);
 select extensions.ok(
   exists (
     select 1
@@ -69,310 +10,166 @@ select extensions.ok(
     where conrelid = 'private.assignments'::regclass
       and conname = 'assignments_release_mapping_fkey'
   ),
-  'offering assignments require an exact release mapping'
-);
+  'offering assignments require an exact release mapping');
 
 select extensions.throws_ok(
-  $$select '1.2'::private.assignment_semver$$,
-  '23514',
-  null,
-  'assignment versions require exact three-component SemVer'
-);
+  $$select '1.2'::private.assignment_semver$$, '23514', null,
+  'assignment versions require exact three-component SemVer');
+select t.remember('definition_id',
+  t.value('ainigma_publisher', $$select private.register_assignment_definition((t.course('a')).definition_key, 'shellcode-one')::text$$));
+select t.remember('version_id',
+  t.value('ainigma_publisher', $$select private.register_assignment_version(
+      t.id('definition_id'), '1.0.0', 'instance', 5, 1,
+      array['instance:provision']::private.assignment_capability[],
+      '{"executor":"ctf-tcp-v1"}'::jsonb, repeat('c', 64)
+    )::text$$));
+select t.is('ainigma_publisher',
+  $$select t.ref('definition_id') <> ''$$, true,
+  'publisher registration returns a stable assignment definition identity');
+select t.is('ainigma_publisher',
+  $$select t.ref('version_id') <> ''$$, true,
+  'publisher registration returns a stable assignment version identity');
+select t.remember('subpart_id',
+  t.value('ainigma_publisher', $$select private.register_assignment_version_subpart(
+      t.id('version_id'), 'answer', 'learner_answer', 5, true, 'trim-v1', 'generated', 128
+    )::text$$));
+select t.is('ainigma_publisher',
+  $$select t.ref('subpart_id') <> ''$$, true,
+  'publisher registration returns a stable subpart identity');
 
-set local role ainigma_publisher;
-select set_config(
-  'ainigma_assignment_test.definition_id',
-  private.register_assignment_definition('test-course-a', 'shellcode-one')::text,
-  true
-);
-select set_config(
-  'ainigma_assignment_test.version_id',
-  private.register_assignment_version(
-    current_setting('ainigma_assignment_test.definition_id')::uuid,
-    '1.0.0',
-    'instance',
-    5,
-    1,
-    array['instance:provision']::private.assignment_capability[],
-    '{"executor":"ctf-tcp-v1"}'::jsonb,
-    repeat('c', 64)
-  )::text,
-  true
-);
-select extensions.ok(
-  current_setting('ainigma_assignment_test.definition_id') <> '',
-  'publisher registration returns a stable assignment definition identity'
-);
-select extensions.ok(
-  current_setting('ainigma_assignment_test.version_id') <> '',
-  'publisher registration returns a stable assignment version identity'
-);
-select set_config(
-  'ainigma_assignment_test.subpart_id',
-  private.register_assignment_version_subpart(
-    current_setting('ainigma_assignment_test.version_id')::uuid,
-    'answer',
-    'learner_answer',
-    5,
-    true,
-    'trim-v1',
-    'generated',
-    128
-  )::text,
-  true
-);
-select extensions.ok(
-  current_setting('ainigma_assignment_test.subpart_id') <> '',
-  'publisher registration returns a stable subpart identity'
-);
-
-select extensions.throws_ok(
+select t.denied('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
-    current_setting('ainigma_assignment_test.version_id')::uuid,
-    'shared', 'shared_answer', 1, true, 'exact-v1', 'shared', 128
+    t.id('version_id'), 'shared', 'shared_answer', 1, true, 'exact-v1', 'shared', 128
   )$$,
-  '23514',
-  null,
-  'shared answers cannot receive positive points'
-);
-select extensions.throws_ok(
+  '23514', null, 'shared answers cannot receive positive points');
+select t.denied('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
-    current_setting('ainigma_assignment_test.version_id')::uuid,
-    'bookmark', 'bookmark', 0, true, 'exact-v1', null, null
+    t.id('version_id'), 'bookmark', 'bookmark', 0, true, 'exact-v1', null, null
   )$$,
-  '23514',
-  null,
-  'bookmark subparts cannot carry answer-verification metadata'
-);
+  '23514', null, 'bookmark subparts cannot carry answer-verification metadata');
 
-select extensions.is(
-  private.publish_course_release_assignments(
-    pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
+select t.is('ainigma_publisher',
+  $$select private.publish_course_release_assignments(
+    t.release_id('a'),
     jsonb_build_array(jsonb_build_object(
-      'assignment_key', 'shellcode-one',
-      'assignment_version', '1.0.0'
+      'assignment_key', 'shellcode-one', 'assignment_version', '1.0.0'
     ))
-  ),
-  1,
-  'publisher maps one exact assignment version into a release'
-);
-select extensions.is(
-  private.publish_course_release_assignments(
-    pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
+  )$$,
+  1, 'publisher maps one exact assignment version into a release');
+select t.is('ainigma_publisher',
+  $$select private.publish_course_release_assignments(
+    t.release_id('a'),
     jsonb_build_array(jsonb_build_object(
-      'assignment_key', 'shellcode-one',
-      'assignment_version', '1.0.0'
+      'assignment_key', 'shellcode-one', 'assignment_version', '1.0.0'
     ))
-  ),
-  0,
-  'release mapping retries are idempotent'
-);
+  )$$,
+  0, 'release mapping retries are idempotent');
 
-select extensions.throws_ok(
+select t.denied('ainigma_publisher',
   $$select private.register_assignment_version(
-    current_setting('ainigma_assignment_test.definition_id')::uuid,
-    '1.0.0', 'artifact', 5, 1, array['instance:provision']::private.assignment_capability[],
+    t.id('definition_id'), '1.0.0', 'artifact', 5, 1,
+    array['instance:provision']::private.assignment_capability[],
     '{"executor":"ctf-tcp-v1"}'::jsonb, repeat('c', 64)
   )$$,
-  'PT409',
-  'assignment_version_metadata_mismatch',
-  'a version retry with different backend metadata is rejected'
-);
+  'PT409', 'assignment_version_metadata_mismatch',
+  'a version retry with different backend metadata is rejected');
 
-select extensions.is(
-  private.publish_course_offering_assignments(
-    'test-course-a-test-course-a-local',
+select t.is('ainigma_publisher',
+  $$select private.publish_course_offering_assignments(
+    t.offering('a'),
     jsonb_build_array(jsonb_build_object(
-      'assignment_key', 'shellcode-one',
-      'group_key', 'week-1',
-      'submission_deadline', '2099-01-01T00:00:00Z'
+      'assignment_key', 'shellcode-one', 'group_key', 'week-1', 'submission_deadline',
+      '2099-01-01T00:00:00Z'
     ))
-  ),
-  1,
-  'publisher publishes an offering-specific assignment identity'
-);
-select extensions.is(
-  private.publish_course_offering_assignments(
-    'test-course-a-test-course-a-local',
-    jsonb_build_array(jsonb_build_object(
-      'assignment_key', 'shellcode-one',
-      'group_key', 'week-1',
-      'submission_deadline', '2099-01-01T00:00:00Z'
-    ))
-  ),
-  0,
-  'offering publication retries are idempotent'
-);
-
-select pg_temp.test_reset_authentication();
-select set_config(
-  'ainigma_assignment_test.owner_profile_id',
-  pg_temp.test_profile_id('owner')::text,
-  true
-);
-select set_config(
-  'ainigma_assignment_test.member_a_profile_id',
-  pg_temp.test_profile_id('memberCourseA')::text,
-  true
-);
-select set_config(
-  'ainigma_assignment_test.member_b_profile_id',
-  pg_temp.test_profile_id('memberCourseB')::text,
-  true
-);
-set role ainigma_maintenance;
-select private.branch_course_offering(
-  'test-course-a-second-local',
-  pg_temp.test_course_release_id('test-course-a', 'test-course-a-local'),
-  'TEST-A2',
-  current_setting('ainigma_assignment_test.owner_profile_id')::uuid
-);
-select pg_temp.test_reset_authentication();
-set local role ainigma_publisher;
-select set_config(
-  'ainigma_assignment_test.second_offering_count',
-  private.publish_course_offering_assignments(
-    'test-course-a-test-course-a-second-local',
-    jsonb_build_array(jsonb_build_object(
-      'assignment_key', 'shellcode-one',
-      'group_key', 'week-1',
-      'submission_deadline', '2099-01-01T00:00:00Z'
-    ))
-  )::text,
-  true
-);
-select pg_temp.test_reset_authentication();
-select extensions.is(
-  current_setting('ainigma_assignment_test.second_offering_count')::integer,
-  1,
-  'the same definition can be offered in a separate offering'
-);
-select extensions.is(
-  (
-    select count(*)::integer
-    from private.assignments as assignment
-    where assignment.assignment_definition_id = current_setting('ainigma_assignment_test.definition_id')::uuid
-  ),
-  2,
-  'reused definitions keep offering-specific assignment identities'
-);
-
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
-select set_config(
-  'ainigma_assignment_test.global_event_id',
-  (
-    select event_id::text
-    from public.extend_assignment_group_deadline(
-      'test-course-a-test-course-a-local', 'week-1', '2099-01-02T00:00:00Z',
-      'global extension', 'owner-global-1'
-    )
-  ),
-  true
-);
-select extensions.ok(
-  current_setting('ainigma_assignment_test.global_event_id') <> '',
-  'an authorized owner can create an audited global extension'
-);
-select extensions.is(
-  (
-    select event_id::text
-    from public.extend_assignment_group_deadline(
-      'test-course-a-test-course-a-local', 'week-1', '2099-01-02T00:00:00Z',
-      'global extension', 'owner-global-1'
-    )
-  ),
-  current_setting('ainigma_assignment_test.global_event_id'),
-  'a matching deadline-extension replay returns the original event'
-);
-select pg_temp.test_reset_authentication();
-select extensions.is(
-  (
-    select count(*)::integer
-    from private.assignment_group_deadline_events as event_row
-    where event_row.idempotency_key = 'owner-global-1'
-  ),
-  1,
-  'a deadline-extension replay creates no second audit event'
-);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('owner'));
-select extensions.throws_ok(
-  $$select * from public.extend_assignment_group_deadline(
-    'test-course-a-test-course-a-local', 'week-1', '2099-01-03T00:00:00Z',
-    'different input', 'owner-global-1'
   )$$,
-  'PT409',
-  'deadline_extension_idempotency_conflict',
-  'reusing a deadline-extension key with different input is rejected'
-);
-
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
+  1, 'publisher publishes an offering-specific assignment identity');
+select t.is('ainigma_publisher',
+  $$select private.publish_course_offering_assignments(
+    t.offering('a'),
+    jsonb_build_array(jsonb_build_object(
+      'assignment_key', 'shellcode-one', 'group_key', 'week-1', 'submission_deadline',
+      '2099-01-01T00:00:00Z'
+    ))
+  )$$,
+  0, 'offering publication retries are idempotent');
+select t.remember('owner_profile_id', t.profile('owner')::text);
+select t.remember('member_a_profile_id', t.profile('memberCourseA')::text);
+select t.remember('member_b_profile_id', t.profile('memberCourseB')::text);
+select t.act('ainigma_maintenance',
+  $$select private.branch_course_offering(
+    'test-course-a-second-local', t.release_id('a'), 'TEST-A2', t.id('owner_profile_id')
+  )$$);
+select t.remember('second_offering_count',
+  t.value('ainigma_publisher', $$select private.publish_course_offering_assignments(
+      'test-course-a-test-course-a-second-local',
+      jsonb_build_array(jsonb_build_object(
+        'assignment_key', 'shellcode-one', 'group_key', 'week-1', 'submission_deadline',
+        '2099-01-01T00:00:00Z'
+      ))
+    )::text$$));
 select extensions.is(
-  (
-    select effective_deadline
-    from public.extend_assignment_group_deadline(
-      'test-course-a-test-course-a-local', 'week-1', '2099-01-04T00:00:00Z',
-      'learner extension', 'instructor-learner-1',
-      current_setting('ainigma_assignment_test.member_a_profile_id')::uuid
-    )
-  ),
+  t.ref('second_offering_count')::integer, 1,
+  'the same definition can be offered in a separate offering');
+select t.row_count('private.assignments',
+  jsonb_build_object('assignment_definition_id', t.id('definition_id')), 2,
+  'reused definitions keep offering-specific assignment identities');
+select t.remember('global_event_id',
+  t.value('owner', $$select event_id::text
+  from public.extend_assignment_group_deadline(
+    t.offering('a'), 'week-1', '2099-01-02T00:00:00Z', 'global extension', 'owner-global-1'
+  )$$));
+select t.is('owner',
+  $$select t.ref('global_event_id') <> ''$$, true,
+  'an authorized owner can create an audited global extension');
+select t.is('owner',
+  $$select event_id::text
+  from public.extend_assignment_group_deadline(
+    t.offering('a'), 'week-1', '2099-01-02T00:00:00Z', 'global extension', 'owner-global-1'
+  )$$,
+  t.ref('global_event_id'), 'a matching deadline-extension replay returns the original event');
+select t.row_count(
+  'private.assignment_group_deadline_events',
+  jsonb_build_object('idempotency_key', 'owner-global-1'), 1,
+  'a deadline-extension replay creates no second audit event');
+select t.denied('owner',
+  $$select * from public.extend_assignment_group_deadline(
+    t.offering('a'), 'week-1', '2099-01-03T00:00:00Z', 'different input', 'owner-global-1'
+  )$$,
+  'PT409', 'deadline_extension_idempotency_conflict',
+  'reusing a deadline-extension key with different input is rejected');
+select t.is('instructor',
+  $$select effective_deadline
+  from public.extend_assignment_group_deadline(
+    t.offering('a'), 'week-1', '2099-01-04T00:00:00Z', 'learner extension', 'instructor-learner-1',
+    t.id('member_a_profile_id')
+  )$$,
   '2099-01-04T00:00:00Z'::timestamptz,
-  'an instructor can extend an active learner in the same offering'
-);
-select extensions.throws_ok(
+  'an instructor can extend an active learner in the same offering');
+select t.denied('instructor',
   $$select * from public.extend_assignment_group_deadline(
-      'test-course-a-test-course-a-local', 'week-1', '2099-01-05T00:00:00Z',
-      'wrong offering target', 'instructor-cross-offering-1',
-      current_setting('ainigma_assignment_test.member_b_profile_id')::uuid
+      t.offering('a'), 'week-1', '2099-01-05T00:00:00Z', 'wrong offering target',
+      'instructor-cross-offering-1', t.id('member_b_profile_id')
   )$$,
-  'PT404',
-  'course_not_found',
-  'staff cannot extend a profile outside the offering'
-);
-
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('memberCourseA'));
-select extensions.throws_ok(
+  'PT404', 'course_not_found', 'staff cannot extend a profile outside the offering');
+select t.denied('memberCourseA',
   $$select * from public.extend_assignment_group_deadline(
-    'test-course-a-test-course-a-local', 'week-1', '2099-01-05T00:00:00Z',
-    'learner attempt', 'learner-extension-1'
+    t.offering('a'), 'week-1', '2099-01-05T00:00:00Z', 'learner attempt', 'learner-extension-1'
   )$$,
-  'PT404',
-  'course_not_found',
-  'learners cannot call staff deadline extension RPCs'
-);
-
-select pg_temp.test_reset_authentication();
-select set_config(
-  'ainigma_assignment_test.course_id',
-  pg_temp.test_course_id('test-course-a', 'test-course-a-local')::text,
-  true
-);
-set role ainigma_maintenance;
-select private.transition_course_membership(
-  current_setting('ainigma_assignment_test.course_id')::uuid,
-  current_setting('ainigma_assignment_test.member_a_profile_id')::uuid,
-  'learner',
-  'revoked',
-  current_setting('ainigma_assignment_test.owner_profile_id')::uuid,
-  'assignment deadline security test'
-);
-select pg_temp.test_authenticate_as(pg_temp.test_auth_user_id('instructor'));
-select extensions.throws_ok(
+  'PT404', 'course_not_found', 'learners cannot call staff deadline extension RPCs');
+select t.remember('course_id', t.course_id('a')::text);
+select t.act('ainigma_maintenance',
+  $$select private.transition_course_membership(
+    t.id('course_id'), t.id('member_a_profile_id'), 'learner', 'revoked', t.id('owner_profile_id'),
+    'assignment deadline security test'
+  )$$);
+select t.denied('instructor',
   $$select * from public.extend_assignment_group_deadline(
-      'test-course-a-test-course-a-local', 'week-1', '2099-01-06T00:00:00Z',
-      'revoked target', 'instructor-revoked-1',
-      current_setting('ainigma_assignment_test.member_a_profile_id')::uuid
+      t.offering('a'), 'week-1', '2099-01-06T00:00:00Z', 'revoked target', 'instructor-revoked-1',
+      t.id('member_a_profile_id')
   )$$,
-  'PT404',
-  'course_not_found',
-  'staff cannot extend a revoked learner'
-);
-
-select pg_temp.test_reset_authentication();
+  'PT404', 'course_not_found', 'staff cannot extend a revoked learner');
 select extensions.throws_ok(
-  $$update private.assignment_group_deadline_events set reason = 'tampered'$$,
-  '55000',
-  null,
-  'deadline extension audit events are append-only'
-);
+  $$update private.assignment_group_deadline_events set reason = 'tampered'$$, '55000', null,
+  'deadline extension audit events are append-only');
 select * from extensions.finish();
 rollback;

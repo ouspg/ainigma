@@ -22,7 +22,7 @@ create table private.assignment_instance_control_operations (
   claimed_at timestamptz,
   completed_at timestamptz,
   cancelled_at timestamptz,
-  terminal_reason text,
+  terminal_reason private.reason_text,
   updated_at timestamptz not null default clock_timestamp(),
   constraint assignment_instance_control_instance_fkey foreign key (
     instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id
@@ -35,12 +35,6 @@ create table private.assignment_instance_control_operations (
   constraint assignment_instance_control_successor_kind_check check (
     (control_kind = 'stop' and successor_generation_id is null)
     or (control_kind = 'restart' and successor_generation_id is not null)
-  ),
-  constraint assignment_instance_control_reason_check check (
-    terminal_reason is null or (
-      terminal_reason = btrim(terminal_reason)
-      and char_length(terminal_reason) between 1 and 2000
-    )
   ),
   constraint assignment_instance_control_lifecycle_check check (
     (status = 'queued' and worker_host_id is null and process_generation is null
@@ -68,6 +62,15 @@ create unique index assignment_instance_control_open_instance_uidx
 create trigger assignment_instance_control_operations_set_updated_at
 before update on private.assignment_instance_control_operations
 for each row execute function private.set_updated_at();
+
+-- The fencing rule of private.holds_worker_lease, for cleanup leases.
+create function private.holds_worker_lease(
+  p_host private.worker_hosts, p_leased private.assignment_instance_control_operations, p_lease_token uuid
+)
+returns boolean language sql immutable set search_path = ''
+return p_leased.worker_host_id = p_host.worker_host_id
+  and p_leased.process_generation = p_host.current_process_generation
+  and p_leased.lease_token = p_lease_token;
 
 create function private.cancel_assignment_instance_generation(
   p_generation_id uuid,
@@ -270,11 +273,7 @@ declare v_profile_id uuid; v_course_id uuid; v_assignment_key private.assignment
 begin
   if p_course_route_key is null then raise sqlstate 'PT400' using message = 'offering_key_required'; end if;
   v_profile_id := private.current_profile_id();
-  select course.id into v_course_id from public.courses as course
-  join public.course_memberships as membership on membership.course_id = course.id
-    and membership.profile_id = v_profile_id and membership.role = 'learner' and membership.status = 'active'
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
-  if not found then raise sqlstate 'PT404' using message = 'course_not_found'; end if;
+  v_course_id := private.require_course(p_course_route_key, '{learner}');
   if p_assignment_key is not null then v_assignment_key := p_assignment_key::private.assignment_key; end if;
   return query
   select instance.instance_id, instance.assignment_id, assignment.assignment_key::text,
@@ -484,23 +483,18 @@ create function private.renew_assignment_instance_cleanup(
   p_lease_seconds integer default 300
 )
 returns timestamptz language plpgsql security definer set search_path = '' as $function$
-declare v_worker_host_id uuid; v_host private.worker_hosts%rowtype; v_expires_at timestamptz;
+declare v_host private.worker_hosts%rowtype; v_expires_at timestamptz;
 begin
   perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_instance_cleanup_renewal'; end if;
-  v_worker_host_id := private.current_worker_host_id();
-  select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
-    raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  end if;
+  v_host := private.require_worker_host('instance_worker');
   update private.assignment_instance_control_operations as control
   set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
   where control.control_operation_id = p_control_operation_id and control.status = 'claimed'
-    and control.worker_host_id = v_worker_host_id and control.process_generation = v_host.current_process_generation
-    and control.lease_token = p_lease_token and control.lease_expires_at > clock_timestamp()
+    and private.holds_worker_lease(v_host, control, p_lease_token) and control.lease_expires_at > clock_timestamp()
   returning control.lease_expires_at into v_expires_at;
   if not found then raise sqlstate 'PT409' using message = 'instance_cleanup_lease_conflict'; end if;
   return v_expires_at;
@@ -528,14 +522,8 @@ begin
   if p_control_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_instance_cleanup_claim'; end if;
-  v_worker_host_id := private.current_worker_host_id();
-  select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
-    raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  end if;
-  if v_host.current_process_generation <> p_process_generation then
-    raise sqlstate 'PT409' using message = 'worker_process_fenced';
-  end if;
+  v_host := private.require_worker_host('instance_worker', p_process_generation);
+  v_worker_host_id := v_host.worker_host_id;
   select control.* into v_control from private.assignment_instance_control_operations as control
   where control.control_operation_id = p_control_operation_id for update;
   if not found then raise sqlstate 'PT404' using message = 'instance_control_operation_not_found'; end if;
@@ -609,7 +597,7 @@ returns table (
 )
 language plpgsql security definer set search_path = '' as $function$
 declare
-  v_worker_host_id uuid; v_host private.worker_hosts%rowtype;
+  v_host private.worker_hosts%rowtype;
   v_control private.assignment_instance_control_operations%rowtype;
   v_instance private.assignment_instances%rowtype;
 begin
@@ -617,16 +605,11 @@ begin
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null or p_instance_id is null or p_instance_incarnation is null
   then raise sqlstate 'PT400' using message = 'instance_cleanup_completion_required'; end if;
-  v_worker_host_id := private.current_worker_host_id();
-  select host.* into v_host from private.worker_hosts as host where host.worker_host_id = v_worker_host_id;
-  if not found or v_host.status <> 'active' or v_host.worker_kind <> 'instance_worker' then
-    raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  end if;
+  v_host := private.require_worker_host('instance_worker');
   select control.* into v_control from private.assignment_instance_control_operations as control
   where control.control_operation_id = p_control_operation_id for update;
   if not found then raise sqlstate 'PT404' using message = 'instance_control_operation_not_found'; end if;
-  if v_control.worker_host_id <> v_worker_host_id or v_control.process_generation <> v_host.current_process_generation
-    or v_control.lease_token <> p_lease_token
+  if not private.holds_worker_lease(v_host, v_control, p_lease_token)
   then raise sqlstate 'PT409' using message = 'instance_cleanup_lease_conflict'; end if;
   select instance.* into v_instance from private.assignment_instances as instance
   where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation

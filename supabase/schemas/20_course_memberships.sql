@@ -45,15 +45,12 @@ create table private.course_membership_events (
   new_role private.course_membership_role not null,
   new_status private.course_membership_status not null,
   actor_profile_id uuid references public.profiles (id) on delete restrict,
-  reason text not null,
+  reason private.reason_text not null,
   created_at timestamptz not null default clock_timestamp(),
   constraint course_membership_events_activity_target_key unique (
     id,
     profile_id,
     course_id
-  ),
-  constraint course_membership_events_reason_check check (
-    reason = btrim(reason) and char_length(reason) between 1 and 2000
   ),
   constraint course_membership_events_shape_check check (
     (event_kind = 'created' and previous_role is null and previous_status is null)
@@ -111,6 +108,32 @@ begin
       and membership.status = 'active'
       and membership.role = any (p_roles)
   );
+end
+$function$;
+
+-- The one place a route key becomes a course for the caller. An unknown
+-- offering and one where the caller holds none of p_roles are the same PT404,
+-- so the API never reveals that an offering exists.
+create function private.require_course(
+  p_course_route_key text, p_roles private.course_membership_role[]
+)
+returns uuid
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $function$
+declare
+  v_course_id uuid;
+begin
+  select course.id into v_course_id
+  from public.courses as course
+  where course.route_key = p_course_route_key;
+
+  if not private.has_course_role(v_course_id, p_roles) then
+    raise sqlstate 'PT404' using message = 'course_not_found';
+  end if;
+  return v_course_id;
 end
 $function$;
 

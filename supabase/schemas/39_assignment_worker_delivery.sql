@@ -195,9 +195,7 @@ begin
   where worker_host_id = private.current_worker_host_id();
   select * into v_operation from private.assignment_generation_operations as operation
   where operation.operation_id = p_operation_id and operation.status = 'claimed'
-    and operation.worker_host_id = v_host.worker_host_id
-    and operation.process_generation = v_host.current_process_generation
-    and operation.lease_token = p_lease_token and operation.lease_expires_at > clock_timestamp()
+    and private.holds_worker_lease(v_host, operation, p_lease_token) and operation.lease_expires_at > clock_timestamp()
     and v_host.status = 'active'
     and ((v_host.worker_kind = 'artifact_builder' and operation.operation_kind = 'build_assignment_artifact')
       or (v_host.worker_kind = 'instance_worker' and operation.operation_kind = 'provision_instance'));
@@ -209,7 +207,7 @@ begin
     case when v_host.worker_kind = 'artifact_builder' then release.course_release_digest end,
     case when v_host.worker_kind = 'instance_worker' then artifact.artifact_ref end,
     case when v_host.worker_kind = 'instance_worker' then artifact.artifact_digest end,
-    generation.course_definition_key
+    generation.course_definition_key::text
   from private.assignment_generations as generation
   join private.assignment_versions as version on version.id = generation.assignment_version_id
   join private.course_definition_releases as release on release.id = generation.course_definition_release_id

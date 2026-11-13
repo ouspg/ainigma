@@ -608,7 +608,7 @@ begin
    and membership.profile_id = v_actor_profile_id
    and membership.role = 'learner'
    and membership.status = 'active'
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
+  where course.route_key = p_course_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
@@ -718,19 +718,7 @@ declare
 begin
   v_actor_profile_id := private.current_profile_id();
 
-  select course.id
-  into v_course_id
-  from public.courses as course
-  join public.course_memberships as membership
-    on membership.course_id = course.id
-   and membership.profile_id = v_actor_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'course_not_found';
-  end if;
+  v_course_id := private.require_course(p_course_route_key, '{learner}');
 
   return query
   with subpart_rows as (
@@ -751,7 +739,7 @@ begin
            count(distinct rows.assignment_id) filter (where rows.generation_locked)::integer as locked_count
     from subpart_rows as rows
   )
-  select (select course.offering_key from public.courses as course where course.id = v_course_id),
+  select (select course.offering_key::text from public.courses as course where course.id = v_course_id),
          summary.required_completed,
          summary.required_total,
          (summary.earned_total).numerator::text,
@@ -826,7 +814,7 @@ begin
    and membership.profile_id = v_actor_profile_id
    and membership.role = 'learner'
    and membership.status = 'active'
-  where (course.course_definition_key || '-' || course.offering_key) = p_course_route_key;
+  where course.route_key = p_course_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';

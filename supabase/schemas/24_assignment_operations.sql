@@ -176,7 +176,7 @@ create table private.assignment_generation_operations (
   completed_at timestamptz,
   failed_at timestamptz,
   cancelled_at timestamptz,
-  terminal_reason text,
+  terminal_reason private.reason_text,
   constraint assignment_generation_operations_generation_fkey foreign key (
     generation_id,
     profile_id,
@@ -199,13 +199,6 @@ create table private.assignment_generation_operations (
   constraint assignment_generation_operations_generation_kind_unique unique (
     generation_id,
     operation_kind
-  ),
-  constraint assignment_generation_operations_reason_check check (
-    terminal_reason is null
-    or (
-      terminal_reason = btrim(terminal_reason)
-      and char_length(terminal_reason) between 1 and 2000
-    )
   ),
   constraint assignment_generation_operations_lifecycle_check check (
     (
@@ -347,6 +340,41 @@ set search_path = ''
 as $function$
 begin
   return private.enqueue_assignment_operation(p_generation_id, 'build_assignment_artifact');
+end
+$function$;
+
+-- The one fencing rule for a leased row: claimed by this host, in its current
+-- process, under the presented token. NULL for an unclaimed row, so callers'
+-- status and expiry checks still decide. One overload per leased table keeps
+-- the argument typed, so a wrong row is a missing function, not a runtime error.
+create function private.holds_worker_lease(
+  p_host private.worker_hosts, p_leased private.assignment_generation_operations, p_lease_token uuid
+)
+returns boolean language sql immutable set search_path = ''
+return p_leased.worker_host_id = p_host.worker_host_id
+  and p_leased.process_generation = p_host.current_process_generation
+  and p_leased.lease_token = p_lease_token;
+
+-- Locks one operation for the rest of the transaction, so a worker call
+-- validates and changes it without a concurrent claim in between.
+create function private.lock_assignment_operation(p_operation_id uuid)
+returns private.assignment_generation_operations
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_operation private.assignment_generation_operations;
+begin
+  select operation.* into v_operation
+  from private.assignment_generation_operations as operation
+  where operation.operation_id = p_operation_id
+  for update;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'assignment_operation_not_found';
+  end if;
+  return v_operation;
 end
 $function$;
 

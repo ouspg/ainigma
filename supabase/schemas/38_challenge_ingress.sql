@@ -26,7 +26,7 @@ alter table private.assignments
 create table private.learner_challenge_credentials (
   profile_id uuid primary key references public.profiles (id) on delete restrict,
   token text not null,
-  token_digest bytea not null unique,
+  token_digest private.sha256_digest not null unique,
   generation private.positive_integer not null default 1,
   revoked_at timestamptz,
   created_at timestamptz not null default clock_timestamp(),
@@ -35,9 +35,6 @@ create table private.learner_challenge_credentials (
   constraint learner_challenge_credentials_token_check check (
     char_length(token) = 48
     and token ~ '^ain1_[A-Za-z0-9_-]{43}$'
-  ),
-  constraint learner_challenge_credentials_digest_check check (
-    octet_length(token_digest) = 32
   ),
   constraint learner_challenge_credentials_rotation_check check (
     (generation = 1 and rotated_at is null)
@@ -122,26 +119,14 @@ create table private.assignment_ingress_accounting (
 
 create table private.ingress_hosts (
   ingress_host_id uuid primary key,
-  database_login_role name not null unique,
-  expected_peer_uid bigint not null,
-  host_label text not null,
+  database_login_role private.database_login_role not null unique,
+  expected_peer_uid private.unix_uid not null,
+  host_label private.host_label not null,
   status private.ingress_host_status not null default 'active',
   current_process_generation uuid,
   last_seen_at timestamptz,
   created_at timestamptz not null default clock_timestamp(),
-  updated_at timestamptz not null default clock_timestamp(),
-  constraint ingress_hosts_role_name_check check (
-    database_login_role::text = btrim(database_login_role::text)
-    and database_login_role::text !~ '[[:space:]]'
-    and char_length(database_login_role::text) between 1 and 63
-  ),
-  constraint ingress_hosts_label_check check (
-    host_label = btrim(host_label)
-    and char_length(host_label) between 1 and 128
-  ),
-  constraint ingress_hosts_peer_uid_check check (
-    expected_peer_uid between 0 and 4294967295
-  )
+  updated_at timestamptz not null default clock_timestamp()
 );
 
 create trigger ingress_hosts_set_updated_at
@@ -155,9 +140,9 @@ create table private.worker_ingress_endpoints (
   transport private.ingress_transport_kind not null,
   enabled boolean not null default false,
   unix_socket_path text,
-  expected_peer_uid bigint,
-  remote_host text,
-  remote_port integer,
+  expected_peer_uid private.unix_uid,
+  remote_host private.network_host,
+  remote_port private.network_port,
   remote_peer_identity text,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
@@ -170,7 +155,6 @@ create table private.worker_ingress_endpoints (
       and char_length(unix_socket_path) between 2 and 255
       and unix_socket_path !~ '[[:cntrl:]]'
       and expected_peer_uid is not null
-      and expected_peer_uid between 0 and 4294967295
       and remote_host is null
       and remote_port is null
       and remote_peer_identity is null
@@ -181,9 +165,7 @@ create table private.worker_ingress_endpoints (
       and unix_socket_path is null
       and expected_peer_uid is null
       and remote_host is not null
-      and remote_host = btrim(remote_host)
-      and char_length(remote_host) between 1 and 255
-      and remote_port between 1 and 65535
+      and remote_port is not null
       and remote_peer_identity is not null
       and remote_peer_identity = btrim(remote_peer_identity)
       and char_length(remote_peer_identity) between 1 and 255
@@ -340,10 +322,8 @@ begin
   end if;
   if not exists (
     select 1
-    from public.course_memberships as membership
+    from private.active_learners as membership
     where membership.profile_id = p_profile_id
-      and membership.role = 'learner'
-      and membership.status = 'active'
   ) then
     raise sqlstate 'PT409' using message = 'active_learner_membership_required';
   end if;
@@ -406,10 +386,8 @@ begin
   end if;
   for v_profile_id in
     select distinct membership.profile_id
-    from public.course_memberships as membership
-    where membership.role = 'learner'
-      and membership.status = 'active'
-      and (p_after_profile_id is null or membership.profile_id > p_after_profile_id)
+    from private.active_learners as membership
+    where p_after_profile_id is null or membership.profile_id > p_after_profile_id
     order by membership.profile_id
     limit p_limit
   loop
@@ -893,11 +871,9 @@ as $function$
     from private.assignments as assignment
     join public.courses as course
       on course.id = assignment.course_id
-    join public.course_memberships as membership
+    join private.active_learners as membership
       on membership.course_id = assignment.course_id
      and membership.profile_id = p_profile_id
-     and membership.role = 'learner'
-     and membership.status = 'active'
     where assignment.id = p_assignment_id
       and assignment.course_id = p_course_id
       and assignment.availability = 'enabled'
@@ -1038,11 +1014,9 @@ as $function$
   join private.assignment_ingress_policies as policy
     on policy.assignment_id = assignment.id
    and policy.revision = assignment.ingress_policy_revision
-  join public.course_memberships as membership
+  join private.active_learners as membership
     on membership.course_id = instance.course_id
    and membership.profile_id = instance.profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
   left join private.assignment_ingress_accounting as accounting
     on accounting.profile_id = instance.profile_id
    and accounting.assignment_id = instance.assignment_id
@@ -1741,7 +1715,7 @@ begin
     return query select v_existing.state in ('reserved', 'active'),
       case when v_existing.state in ('reserved', 'active') then 'admitted' else 'session_closed' end,
       null::timestamptz, v_existing.session_id, v_existing.endpoint_id,
-      v_existing.endpoint_generation, v_endpoint.unix_socket_path, v_endpoint.expected_peer_uid,
+      v_existing.endpoint_generation, v_endpoint.unix_socket_path, v_endpoint.expected_peer_uid::bigint,
       v_existing.hard_deadline_at, v_existing.idle_timeout_seconds::integer,
       v_existing.max_input_bytes, v_existing.max_output_bytes,
       v_existing.policy_revision::integer;
@@ -1907,7 +1881,7 @@ begin
 
   return query select true, 'admitted'::text, null::timestamptz,
     p_session_id, v_endpoint.endpoint_id, v_endpoint.endpoint_generation,
-    v_endpoint.unix_socket_path, v_endpoint.expected_peer_uid, v_deadline,
+    v_endpoint.unix_socket_path, v_endpoint.expected_peer_uid::bigint, v_deadline,
     v_policy.idle_timeout_seconds::integer, v_policy.max_input_bytes,
     v_policy.max_output_bytes, v_policy.revision::integer;
 end
@@ -2019,7 +1993,7 @@ begin
     v_session.hard_deadline_at, v_session.idle_timeout_seconds::integer,
     v_session.max_input_bytes, v_session.max_output_bytes,
     v_session.worker_lease_expires_at,
-    (select ingress.expected_peer_uid
+    (select ingress.expected_peer_uid::bigint
      from private.ingress_hosts as ingress
      where ingress.ingress_host_id = v_session.ingress_host_id);
 end

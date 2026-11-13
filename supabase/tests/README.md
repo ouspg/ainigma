@@ -11,7 +11,7 @@ Run `vp run supabase:test` against the local database. It runs, in order:
 
 Run one file with `vp exec supabase test db --local <test-file>`.
 
-Three suites state the security contract as data, and are where a change to it
+Four suites state the security contract as data, and are where a change to it
 must be made:
 
 - `21_database_security_invariants` scans the catalogs: RLS, role attributes
@@ -21,6 +21,17 @@ must be made:
 - `26_rpc_access_matrix` has a row for every public routine: its output
   columns, and either a call with the actors it must succeed for or the suites
   that cover it. A public routine without a row fails.
+- `29_policy_manifest` lists every row-level security policy except the
+  generated `<table>_function_access` rule, with its command, roles and
+  conditions as the database prints them. It also fails when a policy names a
+  role that lacks the privilege the policy's command needs, which marks it dead.
+
+Supabase grants `anon` and `authenticated` full table privileges on
+`realtime.messages` and `storage.objects`, so their policies are the only
+barrier. `28_realtime_boundary` and the download block of
+`18_assignment_worker_delivery` run those policies as every actor, setting
+`realtime.topic` and `storage.operation` the way Realtime and Storage do. These
+two settings are the only ones the lint lets a suite pass to `set_config`.
 
 `vp run supabase:test:mutation` checks that those suites notice regressions.
 It grants each table and routine to a browser role and switches RLS off on
@@ -82,6 +93,13 @@ when the boundary it guards is broken.
   outside the application schemas, `t.executable_only_by`,
   `t.schemas_used_only_by` and `t.readable_columns` state the complete set of
   grantees among every audited role.
+- **Row visibility.** Use `t.visible_only(sql, allow, description)` when a
+  policy filters rows instead of raising: listed actors must get at least one
+  row, every other actor no rows or an error.
+  `t.only_own(sql, column, owner_sql, description)` runs a listing as every
+  person and checks each returned `column` value with `owner_sql`, which gets
+  the value as `$1` and the caller's profile as `$2`. It fails when nobody got
+  a row, so an empty listing cannot pass.
 - **State checks.** `t.row_count(table, match, expected, description)` counts the
   rows whose columns equal the values in the `match` JSON object, read as the
   test owner. An empty match or an unknown column raises. Use it instead of a

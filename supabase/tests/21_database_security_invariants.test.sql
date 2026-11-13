@@ -173,9 +173,6 @@ select extensions.is_empty(
       and not (
         role_row.rolname = 'authenticated'
         and procedure.oid in (
-          'private.current_profile_id()'::regprocedure,
-          'private.has_course_role(uuid,private.course_membership_role[])'::regprocedure,
-          'private.can_view_profile(uuid)'::regprocedure,
           'private.can_download_assignment_object(text,text)'::regprocedure
         )
       )

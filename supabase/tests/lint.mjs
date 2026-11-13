@@ -10,6 +10,8 @@ const directory = fileURLToPath(new URL(".", import.meta.url));
 const catalogInvariants = "21_database_security_invariants.test.sql";
 // The toolkit's own test inspects the request context the helpers set.
 const toolkitTest = "16_toolkit.test.sql";
+// The policy manifest reads the catalogs to find policies no role can use.
+const policyManifest = "29_policy_manifest.test.sql";
 
 const rules = [
   {
@@ -21,7 +23,8 @@ const rules = [
     use: "an actor helper (t.returns, t.is, t.denied, t.lives, t.act); suites never switch role",
   },
   {
-    pattern: /\bset_config\s*\(/i,
+    // The platform request settings Realtime and Storage set are allowed.
+    pattern: /\bset_config\s*\((?!\s*'(realtime\.topic|storage\.operation)')/i,
     use: "t.remember(name, value) and t.id(name) / t.ref(name)",
   },
   {
@@ -32,7 +35,7 @@ const rules = [
   {
     pattern: /\bhas_(function|table|column|any_column|schema)_privilege\s*\(/i,
     use: "an exact grant helper (t.executable_only_by, t.tables_grant_only, t.role_can_only, ...)",
-    except: [catalogInvariants],
+    except: [catalogInvariants, policyManifest],
   },
   {
     pattern: /\b(relrowsecurity|relforcerowsecurity)\b|extensions\.has_table\s*\(/i,

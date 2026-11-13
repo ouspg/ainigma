@@ -1,7 +1,7 @@
 begin;
 \ir fixtures/toolkit.sql
 
-select extensions.plan(61);
+select extensions.plan(70);
 
 -- The toolkit is trusted by every converted suite, so each helper is shown to
 -- fail when the boundary it guards is broken. `check_test` consumes a helper's
@@ -238,6 +238,35 @@ select t.passes(
 select extensions.throws_ok(
   $$select t.fixture_manifests(array['staff-review-one', 'missing-assignment'])$$, 'P0002', null,
   'publication input cannot silently omit a missing fixture');
+
+-- Row visibility.
+select t.passes(t.visible_only($$select * from t.owner_rows()$$, array['owner'], 'x'),
+  'visible_only passes when only the listed actor sees rows');
+select t.fails(t.visible_only($$select * from t.owner_rows()$$, '{}', 'x'),
+  'visible_only fails when an unlisted actor sees a row');
+select t.fails(t.visible_only($$select * from t.owner_rows()$$, array['owner', 'instructor'], 'x'),
+  'visible_only fails when a listed actor sees nothing');
+select t.fails(t.visible_only($$select 1 / 0$$, '{}', 'x'),
+  'visible_only does not count an unrelated error as a refusal');
+grant select on t.probe_rows to authenticated;
+select t.fails(t.visible_only($$with gone as (delete from t.probe_rows returning id) select * from gone$$,
+  '{}', 'x'), 'visible_only flags a write that succeeds for an unlisted actor');
+select extensions.is((select count(*)::integer from t.probe_rows), 1, 'a visibility probe keeps no effects');
+
+-- Tenant isolation.
+create table t.owned_rows (owner_key text, id integer);
+insert into t.owned_rows values ('owner', 1), ('instructor', 2);
+grant select on t.owned_rows to authenticated;
+create function t.my_rows() returns setof t.owned_rows language sql security invoker set search_path = ''
+as $$ select * from t.owned_rows where t.user_id(owner_key) = auth.uid() $$;
+select t.passes(t.only_own($$select * from t.my_rows()$$, 'id',
+  $$select 1 from t.owned_rows where id = $1::integer and t.profile(owner_key) = $2$$, 'x'),
+  'only_own passes when each person receives only their own rows');
+select t.fails(t.only_own($$select * from t.owned_rows$$, 'id',
+  $$select 1 from t.owned_rows where id = $1::integer and t.profile(owner_key) = $2$$, 'x'),
+  'only_own fails when a person receives another person''s row');
+select t.fails(t.only_own($$select * from t.owned_rows where false$$, 'id', $$select 1$$, 'x'),
+  'only_own fails when no row is ever returned, since that proves nothing');
 
 -- Row counts.
 select t.passes(t.row_count('t.probe_rows', '{"id": 1}', 1, 'x'), 'row_count passes on the exact count');

@@ -1,7 +1,7 @@
 begin;
 \ir fixtures/toolkit.sql
 
-select extensions.plan(77);
+select extensions.plan(100);
 
 -- The Auth identity row this suite inserts, generated so it is not hard-coded.
 select t.remember(name, pg_catalog.gen_random_uuid()::text)
@@ -363,6 +363,25 @@ select t.is('requester',
 select t.is('requester',
   $$select public.request_my_course_repository('access-gate-course-access-gate-course-test')->>'state'$$,
   'queued'::text, 'repeating the repository request returns the existing job');
+
+-- Asking again revives only a job a revocation blocked, which needs active
+-- access to reach; one blocked for any other reason stays blocked, so a learner
+-- cannot buy unlimited retries.
+savepoint blocked_repository;
+update private.course_repository_provisioning
+set state = 'blocked', last_error = 'repository_access_or_attempts_exhausted', attempt_count = 8, lease_token = null
+where course_id = t.id('course_id') and profile_id = t.id('requester_profile_id');
+select t.act('requester', $$select public.request_my_course_repository('access-gate-course-access-gate-course-test')$$);
+select t.row_count('private.course_repository_provisioning', jsonb_build_object('course_id', t.id('course_id'),
+    'profile_id', t.id('requester_profile_id'), 'state', 'blocked', 'attempt_count', 8),
+  1, 'asking again does not retry a job blocked for exhausted attempts');
+update private.course_repository_provisioning set last_error = 'course_membership_revoked'
+where course_id = t.id('course_id') and profile_id = t.id('requester_profile_id');
+select t.act('requester', $$select public.request_my_course_repository('access-gate-course-access-gate-course-test')$$);
+select t.row_count('private.course_repository_provisioning', jsonb_build_object('course_id', t.id('course_id'),
+    'profile_id', t.id('requester_profile_id'), 'state', 'queued', 'attempt_count', 0),
+  1, 'asking again with active access revives a job a revocation blocked');
+rollback to savepoint blocked_repository;
 select extensions.is(
   (select jsonb_build_object('state', state::text, 'external_group_handle', external_group_handle::text, 'value_3', repository_template_owner || '/' || repository_template_name)
   from private.course_repository_provisioning
@@ -604,6 +623,75 @@ select t.is('requester',
   $$select (public.list_my_courses()->'inactive_memberships'->0->>'membership_status')$$,
   'revoked'::text, 'revoked GitHub membership records a revoked local membership');
 
+-- The GitHub group dropping a learner is a lapse they may fix by asking
+-- again; course staff revoking them is final until staff restore it. Each
+-- step below tries to cross from the second case back into the first.
+savepoint revocation_sources;
+select t.is('requester', $$select public.get_my_course_access_state('access-gate-auto-course-access-gate-auto-course-test')::text$$,
+  'requestable', 'a learner the GitHub group dropped may request access again');
+select t.is('requester', $$select public.request_course_access('access-gate-auto-course-access-gate-auto-course-test', 'rejoined the organization')->>'state'$$,
+  'pending', 'their new request waits for staff instead of the allowlist');
+select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.id('auto_course_id'),
+  t.id('requester_profile_id'), 'learner', 'revoked', t.profile('owner'), 'staff decision')$$);
+select t.is('requester', $$select public.get_my_course_access_state('access-gate-auto-course-access-gate-auto-course-test')::text$$,
+  'revoked', 'staff revoking a membership the group already ended makes it their decision');
+select t.row_count('private.course_access_requests', jsonb_build_object('course_id', t.id('auto_course_id'),
+    'requester_profile_id', t.id('requester_profile_id'), 'status', 'pending'),
+  0, 'the staff revocation answers the learner''s open request');
+select t.denied('requester', $$select public.request_course_access('access-gate-auto-course-access-gate-auto-course-test', 'let me back in')$$,
+  'PT403', 'course_membership_revoked', 'a learner revoked by staff cannot request access again');
+select t.is('owner', $$select public.approve_course_access_requests('access-gate-auto-course-access-gate-auto-course-test', null)$$,
+  0, 'approving every pending request does not restore a learner staff revoked');
+select t.act('ainigma_maintenance',
+  $$select private.confirm_external_course_access(
+    t.id('auto_course_id'), t.id('requester_profile_id'), '88000002',
+    'access-gate-auto-course-test-org', '98000002', '97000001', 'requester-test'
+  )$$);
+select t.remember('forged_approval', t.value('ainigma_maintenance',
+  $$insert into private.course_access_requests (course_id, requester_profile_id, status, decision_source, decided_at)
+  values (t.id('auto_course_id'), t.id('requester_profile_id'), 'approved', 'allowlist', clock_timestamp())
+  returning id::text$$));
+select t.act('ainigma_maintenance',
+  $$select private.activate_course_membership_from_request(t.id('forged_approval'), 'forged approval')$$);
+select t.row_count('public.course_memberships', jsonb_build_object('course_id', t.id('auto_course_id'),
+    'profile_id', t.id('requester_profile_id'), 'status', 'revoked', 'revocation_source', 'course_staff'),
+  1, 'neither a replayed GitHub confirmation nor an approved request reopens a staff revocation');
+select extensions.throws_ok(
+  $$update public.course_memberships set revocation_source = null
+  where course_id = t.id('auto_course_id') and profile_id = t.id('requester_profile_id')$$,
+  '23514', null, 'a revoked membership always records who revoked it');
+select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.id('auto_course_id'),
+  t.id('requester_profile_id'), 'learner', 'active', t.profile('owner'), 'staff restored access')$$);
+select t.is('requester', $$select public.get_my_course_access_state('access-gate-auto-course-access-gate-auto-course-test')::text$$,
+  'active', 'only course staff restore a learner they revoked');
+rollback to savepoint revocation_sources;
+
+-- Every lapse is recorded, also when the learner returned and lapses again.
+savepoint second_lapse;
+select t.act('requester', $$select public.request_course_access('access-gate-auto-course-access-gate-auto-course-test', 'back in the organization')$$);
+select t.act('owner', $$select public.approve_course_access_requests('access-gate-auto-course-access-gate-auto-course-test', null)$$);
+select t.act('ainigma_maintenance',
+  $$select private.record_external_course_access_invitation(
+    t.id('auto_course_id'), t.id('requester_profile_id'), 'external_user_id', '97000001', '98000004'
+  )$$);
+select t.act('ainigma_maintenance',
+  $$select private.confirm_external_course_access(
+    t.id('auto_course_id'), t.id('requester_profile_id'), '88000002',
+    'access-gate-auto-course-test-org', '98000004', '97000001', 'requester-test'
+  )$$);
+select t.is('requester', $$select public.get_my_course_access_state('access-gate-auto-course-access-gate-auto-course-test')::text$$,
+  'active', 'a new approved request restores a learner the GitHub group dropped');
+-- Three complete snapshots without the learner, one call each.
+select t.act('ainigma_external_provisioning_worker',
+  $$select private.record_external_course_access_membership_absence(t.id('auto_course_id'), t.id('requester_profile_id'))
+  from generate_series(1, 3)$$);
+select t.is('requester', $$select public.get_my_course_access_state('access-gate-auto-course-access-gate-auto-course-test')::text$$,
+  'requestable', 'a second GitHub lapse ends the restored access again');
+select t.row_count('private.course_membership_events', jsonb_build_object('course_id', t.id('auto_course_id'),
+    'profile_id', t.id('requester_profile_id'), 'new_status', 'revoked'),
+  2, 'a second GitHub lapse is recorded as its own revocation');
+rollback to savepoint second_lapse;
+
 -- Course-staff-managed allowlist entries are offering-scoped and can approve matching
 -- pending requests when allowlist_auto is enabled. A learner cannot mutate it.
 
@@ -703,6 +791,28 @@ select extensions.is(
   from private.list_external_course_access_to_reconcile()
   where course_id = t.id('course_id')),
   0::bigint, 'archived offerings stop GitHub membership reconciliation');
+
+-- People of course A whose access staff closed are told so, not invited to ask.
+select t.is('revokedLearner', $$select public.get_my_course_access_state(t.offering('a'))::text$$,
+  'revoked', 'a learner staff revoked sees that their access was revoked');
+select t.denied('revokedLearner', $$select public.request_course_access(t.offering('a'), 'again')$$,
+  'PT403', 'course_membership_revoked', 'a learner staff revoked cannot request access again');
+select t.is('suspendedLearner', $$select public.get_my_course_access_state(t.offering('a'))::text$$,
+  'suspended', 'a suspended learner sees that their access is suspended');
+select t.denied('suspendedLearner', $$select public.request_course_access(t.offering('a'), 'again')$$,
+  'PT403', 'course_membership_suspended', 'a suspended learner cannot request access again');
+select t.is('emptyLearner', $$select public.get_my_course_access_state(t.offering('a'))::text$$,
+  'requestable', 'a person without membership or request may ask for access');
+select t.act('emptyLearner', $$select public.request_course_access(t.offering('a'), 'state probe')$$);
+select t.is('emptyLearner', $$select public.get_my_course_access_state(t.offering('a'))::text$$,
+  'pending', 'an open request shows as pending');
+select t.act('owner', $$select public.set_course_enrollment_mode(t.offering('b'), 'closed')$$);
+select t.is('emptyLearner', $$select public.get_my_course_access_state(t.offering('b'))::text$$,
+  'enrollment_closed', 'an offering that takes no requests says so');
+select t.is('memberCourseB', $$select public.get_my_course_access_state(t.offering('b'))::text$$,
+  'active', 'closing enrollment leaves members active');
+select t.is('memberCourseB', $$select public.request_course_access(t.offering('b'), null)->>'state'$$,
+  'active', 'a member asking again after enrollment closed is told they are active');
 
 select extensions.finish();
 rollback;

@@ -25,8 +25,8 @@ create table private.course_repository_provisioning (
   state private.repository_provisioning_state not null default 'queued',
   attempt_count private.nonnegative_integer not null default 0,
   lease_token uuid,
-  work_message_id bigint,
-  work_receipt integer,
+  work_message_id private.queue_message_id,
+  work_receipt private.positive_integer,
   last_error text,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
@@ -56,6 +56,10 @@ create table private.course_repository_provisioning (
   constraint course_repository_provisioning_url_check check (
     external_repository_url is null
     or (external_repository_url = btrim(external_repository_url) and char_length(external_repository_url) between 1 and 2048)
+  ),
+  -- A receipt exists only for a message that was read.
+  constraint course_repository_provisioning_work_check check (
+    work_receipt is null or work_message_id is not null
   ),
   constraint course_repository_provisioning_lease_check check (
     (state = 'provisioning' and lease_token is not null)
@@ -138,11 +142,9 @@ begin
     v_repository_template_owner,
     v_repository_template_name
   from public.courses as course
-  join public.course_memberships as membership
+  join private.active_learners as membership
     on membership.course_id = course.id
    and membership.profile_id = p_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
   join private.course_access_requests as request_row
     on request_row.course_id = course.id
    and request_row.requester_profile_id = p_profile_id
@@ -195,7 +197,12 @@ begin
         case when course_repository_provisioning.state = 'ready' then 'ready' else 'queued' end
       )::private.repository_provisioning_state,
       lease_token = null, attempt_count = 0, last_error = null
-  where course_repository_provisioning.access_request_id <> excluded.access_request_id;
+  -- A new approved request starts over, and so does a job a revocation
+  -- blocked once staff restore the membership: the lookup above admits only
+  -- active, approved access. Other blocked jobs, such as exhausted ones, stay.
+  where course_repository_provisioning.access_request_id <> excluded.access_request_id
+    or (course_repository_provisioning.state = 'blocked'
+      and course_repository_provisioning.last_error = 'course_membership_revoked');
 
   return true;
 end

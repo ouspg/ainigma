@@ -176,13 +176,25 @@ select t.is('memberCourseA',
   t.ref('static_generation_id'), 'matching replay remains available after generation lock');
 select t.denied('ainigma_function_owner',
   $$insert into private.assignment_bookmarks (
-    profile_id, assignment_id, course_id, course_definition_key, course_definition_release_id,
-    assignment_definition_id, assignment_version_id, assignment_key, subpart_id, subpart_key,
+    profile_id,
+    assignment_id,
+    course_id,
+    course_definition_release_id,
+    assignment_definition_id,
+    assignment_version_id,
+    subpart_id,
+    subpart_key,
     completed
   ) values (
-    t.id('member_a_profile_id'), t.id('static_assignment_id'), t.id('course_id'),
-    (t.course('a')).definition_key, t.release_id('a'), t.id('static_definition_id'),
-    t.id('static_version_id'), 'static-one', t.id('static_answer_subpart_id'), 'answer', true
+    t.id('member_a_profile_id'),
+    t.id('static_assignment_id'),
+    t.id('course_id'),
+    t.release_id('a'),
+    t.id('static_definition_id'),
+    t.id('static_version_id'),
+    t.id('static_answer_subpart_id'),
+    'answer',
+    true
   )$$,
   '23514', 'bookmark_subpart_required',
   'the database trigger rejects answer rows masquerading as bookmarks');

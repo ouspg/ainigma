@@ -45,11 +45,9 @@ begin
    and version.assignment_definition_id = assignment.assignment_definition_id
    and version.assignment_key = assignment.assignment_key
    and version.backend in ('artifact', 'instance')
-  join public.course_memberships as membership
+  join private.active_learners as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
   where assignment.id = p_assignment_id
     and course.status = 'published';
 

@@ -16,14 +16,27 @@ returns uuid language plpgsql as $$
 declare v_id uuid;
 begin
   insert into private.assignment_generations (
-    profile_id, assignment_id, course_id, course_definition_key,
-    course_definition_release_id, assignment_definition_id,
-    assignment_version_id, assignment_key, backend, slot, status,
+    profile_id,
+    assignment_id,
+    course_id,
+    course_definition_release_id,
+    assignment_definition_id,
+    assignment_version_id,
+    backend,
+    slot,
+    status,
     request_idempotency_key
   )
-  select profile_id, assignment_id, course_id, course_definition_key,
-    course_definition_release_id, assignment_definition_id,
-    assignment_version_id, assignment_key, backend, 'pending', 'pending', p_key
+  select profile_id,
+    assignment_id,
+    course_id,
+    course_definition_release_id,
+    assignment_definition_id,
+    assignment_version_id,
+    backend,
+    'pending',
+    'pending',
+    p_key
   from private.assignment_generations
   where generation_id = t.id('artifact_generation_id')
   returning generation_id into v_id;

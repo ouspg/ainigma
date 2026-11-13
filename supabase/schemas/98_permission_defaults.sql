@@ -159,7 +159,9 @@ revoke all on
   private.learner_activity_events,
   private.learner_activity_inbox_states,
   private.auth_users,
-  private.auth_identities
+  private.auth_identities,
+  private.active_learners,
+  private.assignment_submission_details
 from public, anon, authenticated, service_role;
 
 -- Function ownership. The installer keeps only the functions marked `@owner postgres`.
@@ -214,9 +216,9 @@ alter function private.publish_course_offering_assignments(text, jsonb) owner to
 alter function private.assert_instance_assignment_deadline() owner to ainigma_function_owner;
 alter function private.advance_offering_assignment_contracts() owner to ainigma_function_owner;
 alter function private.reject_mutation() owner to ainigma_function_owner;
+alter function private.record_course_membership_event(uuid, uuid, private.course_membership_role, private.course_membership_status, private.course_membership_role, private.course_membership_status, uuid, text) owner to ainigma_function_owner;
 alter function private.has_course_role(uuid, private.course_membership_role[]) owner to ainigma_function_owner;
 alter function private.require_course(text, private.course_membership_role[]) owner to ainigma_function_owner;
-alter function private.can_view_profile(uuid) owner to ainigma_function_owner;
 alter function private.add_course_membership(uuid, uuid, private.course_membership_role, uuid, text) owner to ainigma_function_owner;
 alter function private.transition_course_membership(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text) owner to ainigma_function_owner;
 alter function private.transfer_course_ownership(uuid, uuid, uuid, text) owner to ainigma_function_owner;
@@ -254,6 +256,8 @@ alter function public.list_available_courses() owner to ainigma_function_owner;
 alter function public.list_my_courses() owner to ainigma_function_owner;
 alter function public.get_my_course_membership(text) owner to ainigma_function_owner;
 alter function public.list_course_roster(text) owner to ainigma_function_owner;
+alter function private.course_access_state(uuid, uuid) owner to ainigma_function_owner;
+alter function public.get_my_course_access_state(text) owner to ainigma_function_owner;
 alter function public.request_course_access(text, text) owner to ainigma_function_owner;
 alter function public.get_my_course_repository(text) owner to ainigma_function_owner;
 alter function public.request_my_course_repository(text) owner to ainigma_function_owner;
@@ -281,7 +285,6 @@ alter function private.validate_assignment_submission_grading_mode() owner to ai
 alter function private.validate_assignment_grading_event() owner to ainigma_function_owner;
 alter function private.assignment_version_subpart_points(uuid, uuid, numeric, numeric) owner to ainigma_function_owner;
 alter function private.assignment_subpart_scores(uuid, uuid, uuid) owner to ainigma_function_owner;
-alter function private.assignment_submission_detail(uuid) owner to ainigma_function_owner;
 alter function private.assignment_required_answers_complete(uuid, uuid) owner to ainigma_function_owner;
 alter function public.submit_assignment_answer(uuid, text, text, text) owner to ainigma_function_owner;
 alter function public.get_my_assignment_progress(text, text) owner to ainigma_function_owner;
@@ -423,9 +426,9 @@ revoke all on function
   private.assert_instance_assignment_deadline(),
   private.advance_offering_assignment_contracts(),
   private.reject_mutation(),
+  private.record_course_membership_event(uuid, uuid, private.course_membership_role, private.course_membership_status, private.course_membership_role, private.course_membership_status, uuid, text),
   private.has_course_role(uuid, private.course_membership_role[]),
   private.require_course(text, private.course_membership_role[]),
-  private.can_view_profile(uuid),
   private.add_course_membership(uuid, uuid, private.course_membership_role, uuid, text),
   private.transition_course_membership(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text),
   private.transfer_course_ownership(uuid, uuid, uuid, text),
@@ -463,6 +466,8 @@ revoke all on function
   public.list_my_courses(),
   public.get_my_course_membership(text),
   public.list_course_roster(text),
+  private.course_access_state(uuid, uuid),
+  public.get_my_course_access_state(text),
   public.request_course_access(text, text),
   public.get_my_course_repository(text),
   public.request_my_course_repository(text),
@@ -490,7 +495,6 @@ revoke all on function
   private.validate_assignment_grading_event(),
   private.assignment_version_subpart_points(uuid, uuid, numeric, numeric),
   private.assignment_subpart_scores(uuid, uuid, uuid),
-  private.assignment_submission_detail(uuid),
   private.assignment_required_answers_complete(uuid, uuid),
   public.submit_assignment_answer(uuid, text, text, text),
   public.get_my_assignment_progress(text, text),

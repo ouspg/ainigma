@@ -19,9 +19,8 @@ begin
   end if;
   perform 1 from public.courses where id = p_course_id for update;
   if p_require_active and not exists (
-    select 1 from public.course_memberships
+    select 1 from private.active_learners
     where course_id = p_course_id and profile_id = p_profile_id
-      and role = 'learner' and status = 'active'
   ) then
     raise sqlstate 'PT403' using message = 'assignment_membership_inactive';
   end if;
@@ -288,7 +287,7 @@ create table private.assignment_generation_artifacts (
   operation_id uuid not null,
   operation_kind private.assignment_generation_operation_kind not null default 'build_assignment_artifact',
   artifact_ref text not null,
-  artifact_digest text not null,
+  artifact_digest private.sha256_hex not null,
   committed_at timestamptz not null default clock_timestamp(),
   constraint assignment_generation_artifacts_operation_kind_check check (
     operation_kind = 'build_assignment_artifact'
@@ -297,9 +296,6 @@ create table private.assignment_generation_artifacts (
     artifact_ref = btrim(artifact_ref)
     and char_length(artifact_ref) between 1 and 2048
     and artifact_ref !~ '[[:cntrl:]]'
-  ),
-  constraint assignment_generation_artifacts_digest_check check (
-    private.valid_sha256_hex(artifact_digest)
   ),
   constraint assignment_generation_artifacts_generation_fkey foreign key (
     generation_id,
@@ -424,8 +420,7 @@ begin
   into v_assignment_version
   from private.assignment_versions as version
   where version.id = v_generation.assignment_version_id
-    and version.assignment_definition_id = v_generation.assignment_definition_id
-    and version.assignment_key = v_generation.assignment_key;
+    and version.assignment_definition_id = v_generation.assignment_definition_id;
 
   insert into private.assignment_generation_operations (
     generation_id,

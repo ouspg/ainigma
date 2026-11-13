@@ -178,7 +178,92 @@ begin
 end
 $function$;
 
--- An access request is offering-specific and may auto-approve only from a currently verified allowlist fact.
+-- What a person may do about one offering, decided here for every caller:
+-- staff closures first, then the latest request, then whether the offering
+-- takes requests at all. Course visibility is the caller's concern.
+create function private.course_access_state(p_course_id uuid, p_profile_id uuid)
+returns public.course_access_state
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $function$
+declare
+  v_course public.courses%rowtype;
+  v_membership public.course_memberships%rowtype;
+  v_request private.course_access_requests%rowtype;
+begin
+  select course.* into strict v_course from public.courses as course where course.id = p_course_id;
+
+  select membership.* into v_membership
+  from public.course_memberships as membership
+  where membership.course_id = p_course_id and membership.profile_id = p_profile_id;
+
+  if v_membership.status = 'active' then
+    return 'active'::public.course_access_state;
+  elsif v_membership.status = 'suspended' then
+    return 'suspended'::public.course_access_state;
+  elsif v_membership.revocation_source = 'course_staff' then
+    return 'revoked'::public.course_access_state;
+  end if;
+
+  select request_row.* into v_request
+  from private.course_access_requests as request_row
+  where request_row.course_id = p_course_id and request_row.requester_profile_id = p_profile_id
+  order by request_row.requested_at desc
+  limit 1;
+
+  if v_request.status = 'pending' then
+    return 'pending'::public.course_access_state;
+  end if;
+
+  -- An approved request waits for the external group until that membership
+  -- lapses or the invitation expires; then the learner may ask again.
+  if v_request.status = 'approved'
+    and v_course.membership_verification = 'external_membership'
+    and v_membership.status is distinct from 'revoked'
+    and not exists (
+      select 1 from private.external_course_access as access_row
+      where access_row.course_id = p_course_id and access_row.profile_id = p_profile_id
+        and (access_row.state = 'revoked' or access_row.failure_code = 'invitation_expired')
+    )
+  then
+    return 'awaiting_external_access'::public.course_access_state;
+  end if;
+
+  if v_course.status <> 'published' or v_course.enrollment_mode = 'closed' then
+    return 'enrollment_closed'::public.course_access_state;
+  end if;
+  return 'requestable'::public.course_access_state;
+end
+$function$;
+
+-- The caller's access state for a course page. A draft offering exists only
+-- for its staff, as in get_my_course_membership.
+create function public.get_my_course_access_state(p_course_route_key text)
+returns public.course_access_state
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+  v_course public.courses%rowtype;
+begin
+  select course.* into v_course from public.courses as course where course.route_key = p_course_route_key;
+  if v_course.id is null or (
+    v_course.status = 'draft'
+    and not private.has_course_role(v_course.id, array['owner', 'instructor']::private.course_membership_role[])
+  ) then
+    raise sqlstate 'PT404' using message = 'course_not_found';
+  end if;
+  return private.course_access_state(v_course.id, v_profile_id);
+end
+$function$;
+
+-- An access request is offering-specific and may auto-approve only from a
+-- currently verified allowlist fact. Only a requestable offering takes one.
 create function public.request_course_access(p_course_route_key text, p_reason text default null)
 returns jsonb
 language plpgsql
@@ -187,78 +272,60 @@ set search_path = ''
 as $function$
 declare
   v_profile_id uuid := private.current_profile_id();
-  v_course_id uuid;
-  v_enrollment_mode text;
-  v_membership_verification private.course_membership_verification;
+  v_course public.courses%rowtype;
+  v_state public.course_access_state;
   v_auto_approved boolean;
   v_request private.course_access_requests%rowtype;
-  v_membership public.course_memberships%rowtype;
 begin
   if p_reason is not null and (p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 2000) then
     raise sqlstate 'PT400' using message = 'invalid_request_reason';
   end if;
 
-  select course.id,
-         course.enrollment_mode::text,
-         course.membership_verification
-  into v_course_id, v_enrollment_mode, v_membership_verification
+  select course.* into v_course
   from public.courses as course
   where course.route_key = p_course_route_key
     and course.status = 'published'
   for update of course;
 
-  if v_course_id is null then
+  if v_course.id is null then
     raise sqlstate 'PT404' using message = 'course_not_found';
   end if;
 
-  if v_enrollment_mode = 'closed' then
-    raise sqlstate 'PT403' using message = 'course_enrollment_closed';
-  end if;
+  v_state := private.course_access_state(v_course.id, v_profile_id);
+  case v_state
+    when 'requestable' then
+      null;
+    when 'enrollment_closed' then
+      raise sqlstate 'PT403' using message = 'course_enrollment_closed';
+    when 'suspended' then
+      raise sqlstate 'PT403' using message = 'course_membership_suspended';
+    when 'revoked' then
+      raise sqlstate 'PT403' using message = 'course_membership_revoked';
+    when 'active' then
+      return jsonb_build_object('state', v_state, 'offering_key', v_course.offering_key);
+    when 'pending', 'awaiting_external_access' then
+      return jsonb_build_object(
+        'state', v_state,
+        'offering_key', v_course.offering_key,
+        'request_id', (
+          select request_row.id from private.course_access_requests as request_row
+          where request_row.course_id = v_course.id and request_row.requester_profile_id = v_profile_id
+          order by request_row.requested_at desc
+          limit 1
+        )
+      );
+  end case;
 
-  select membership.*
-  into v_membership
-  from public.course_memberships as membership
-  where membership.course_id = v_course_id
-    and membership.profile_id = v_profile_id;
-
-  if found and v_membership.status = 'active' then
-    return jsonb_build_object('state', 'active', 'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id));
-  end if;
-
-  select request_row.*
-  into v_request
-  from private.course_access_requests as request_row
-  where request_row.course_id = v_course_id
-    and request_row.requester_profile_id = v_profile_id
-  order by request_row.requested_at desc
-  limit 1;
-
-  if v_membership.status = 'suspended' then
-    raise sqlstate 'PT403' using message = 'course_membership_suspended';
-  end if;
-
-  if found and (v_request.status = 'pending' or (v_request.status = 'approved'
-    and v_membership.status is distinct from 'revoked'
-    and not exists (select 1 from private.external_course_access a
-      where a.course_id = v_course_id and a.profile_id = v_profile_id
-        and (a.state = 'revoked' or a.failure_code = 'invitation_expired')))) then
-    return jsonb_build_object(
-      'state', case
-        when v_request.status = 'approved'
-          and v_membership_verification = 'external_membership'
-          then 'awaiting_external_access'
-        when v_request.status = 'approved' then 'active'
-        else 'pending'
-      end,
-      'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
-      'request_id', v_request.id
-    );
-  end if;
-
+  -- A requestable caller has no membership, or one the external group ended;
+  -- a learner whose external access lapsed waits for staff, not the allowlist.
   select
-      v_enrollment_mode = 'allowlist_auto'
-    and v_membership.status is distinct from 'revoked'
-    and not exists (select 1 from private.external_course_access a where a.course_id = v_course_id
+      v_course.enrollment_mode = 'allowlist_auto'
+    and not exists (
+      select 1 from public.course_memberships as membership
+      where membership.course_id = v_course.id and membership.profile_id = v_profile_id
+        and membership.status = 'revoked'
+    )
+    and not exists (select 1 from private.external_course_access a where a.course_id = v_course.id
       and a.profile_id = v_profile_id and a.state = 'revoked')
     and exists (
       select 1
@@ -270,7 +337,7 @@ begin
        and identifier.normalized_value = allowlist.normalized_identifier_value
        and identifier.profile_id = v_profile_id
        and identifier.revoked_at is null
-      where allowlist.course_id = v_course_id and allowlist.status = 'active'
+      where allowlist.course_id = v_course.id and allowlist.status = 'active'
     )
   into v_auto_approved;
 
@@ -283,7 +350,7 @@ begin
     decided_at
   )
   values (
-    v_course_id,
+    v_course.id,
     v_profile_id,
     nullif(btrim(p_reason), ''),
     case when v_auto_approved then 'approved'::public.course_access_request_status
@@ -296,7 +363,7 @@ begin
   returning * into v_request;
 
   if v_auto_approved then
-    if v_membership_verification = 'approval_only' then
+    if v_course.membership_verification = 'approval_only' then
       perform private.activate_course_membership_from_request(
         v_request.id,
         'Course access request approved from allowlist'
@@ -304,7 +371,7 @@ begin
 
       return jsonb_build_object(
         'state', 'active',
-        'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
+        'offering_key', v_course.offering_key,
         'request_id', v_request.id
       );
     end if;
@@ -313,14 +380,14 @@ begin
 
     return jsonb_build_object(
       'state', 'awaiting_external_access',
-      'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
+      'offering_key', v_course.offering_key,
       'request_id', v_request.id
     );
   end if;
 
   return jsonb_build_object(
     'state', 'pending',
-    'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
+    'offering_key', v_course.offering_key,
     'request_id', v_request.id
   );
 end
@@ -352,11 +419,9 @@ begin
     )
   into v_course_id, v_course_status, v_repository_available
   from public.courses as course
-  join public.course_memberships as membership
+  join private.active_learners as membership
     on membership.course_id = course.id
    and membership.profile_id = v_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
   where course.route_key = p_course_route_key
     and course.status in ('published', 'archived');
 

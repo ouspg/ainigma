@@ -42,8 +42,8 @@ create table private.external_platform_webhook_events (
   state private.external_platform_webhook_state not null default 'queued',
   attempt_count private.nonnegative_integer not null default 0,
   lease_token uuid,
-  work_message_id bigint,
-  work_receipt integer,
+  work_message_id private.queue_message_id,
+  work_receipt private.positive_integer,
   processed_at timestamptz,
   last_error text,
   created_at timestamptz not null default clock_timestamp(),
@@ -51,6 +51,10 @@ create table private.external_platform_webhook_events (
   primary key (provider_kind, delivery_id),
   constraint external_platform_webhook_payload_check check (
     pg_column_size(payload) <= 1048576
+  ),
+  -- A receipt exists only for a message that was read.
+  constraint external_platform_webhook_work_check check (
+    work_receipt is null or work_message_id is not null
   ),
   constraint external_platform_webhook_lease_check check (
     (state = 'processing' and lease_token is not null)

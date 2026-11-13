@@ -41,11 +41,9 @@ create table private.assignment_generations (
   profile_id uuid not null,
   assignment_id uuid not null,
   course_id uuid not null,
-  course_definition_key private.course_definition_key not null,
   course_definition_release_id uuid not null,
   assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
-  assignment_key private.assignment_key not null,
   backend private.assignment_backend not null,
   slot private.assignment_generation_slot,
   status private.assignment_generation_status not null,
@@ -70,52 +68,20 @@ create table private.assignment_generations (
     course_id,
     profile_id
   ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_generations_assignment_fkey foreign key (
-    assignment_id,
-    course_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_key
-  ) references private.assignments (
-    id,
-    course_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_key
-  ) on delete restrict,
-  constraint assignment_generations_version_fkey foreign key (
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key
-  ) references private.assignment_versions (
-    id,
-    assignment_definition_id,
-    assignment_key
-  ) on delete restrict,
-  constraint assignment_generations_release_mapping_fkey foreign key (
-    course_definition_release_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_version_id,
-    assignment_key
-  ) references private.course_release_assignments (
-    course_definition_release_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_version_id,
-    assignment_key
-  ) on delete restrict,
+  constraint assignment_generations_assignment_fkey foreign key (assignment_id, course_id, assignment_definition_id)
+    references private.assignments (id, course_id, assignment_definition_id) on delete restrict,
+  constraint assignment_generations_version_fkey foreign key (assignment_version_id, assignment_definition_id)
+    references private.assignment_versions (id, assignment_definition_id) on delete restrict,
+  constraint assignment_generations_release_mapping_fkey foreign key (course_definition_release_id, assignment_definition_id, assignment_version_id)
+    references private.course_release_assignments
+      (course_definition_release_id, assignment_definition_id, assignment_version_id) on delete restrict,
   constraint assignment_generations_id_tuple_unique unique (
     generation_id,
     profile_id,
     assignment_id,
     course_id
   ),
-  constraint assignment_generations_context_unique unique (
-    generation_id, profile_id, assignment_id, course_id,
-    course_definition_key, course_definition_release_id,
-    assignment_definition_id, assignment_version_id, assignment_key
-  ),
+  constraint assignment_generations_context_unique unique (generation_id, profile_id, assignment_id, course_id, assignment_version_id),
   constraint assignment_generations_request_unique unique (
     profile_id,
     assignment_id,
@@ -187,11 +153,9 @@ create table private.assignment_bookmarks (
   profile_id uuid not null,
   assignment_id uuid not null,
   course_id uuid not null,
-  course_definition_key private.course_definition_key not null,
   course_definition_release_id uuid not null,
   assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
-  assignment_key private.assignment_key not null,
   subpart_id uuid not null,
   subpart_key private.assignment_subpart_key not null,
   completed boolean not null,
@@ -202,39 +166,13 @@ create table private.assignment_bookmarks (
     course_id,
     profile_id
   ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_bookmarks_assignment_fkey foreign key (
-    assignment_id,
-    course_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_key
-  ) references private.assignments (
-    id,
-    course_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_key
-  ) on delete restrict,
-  constraint assignment_bookmarks_release_mapping_fkey foreign key (
-    course_definition_release_id, course_definition_key,
-    assignment_definition_id, assignment_version_id, assignment_key
-  ) references private.course_release_assignments (
-    course_definition_release_id, course_definition_key,
-    assignment_definition_id, assignment_version_id, assignment_key
-  ) on delete restrict,
-  constraint assignment_bookmarks_subpart_fkey foreign key (
-    subpart_id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_key
-  ) references private.assignment_version_subparts (
-    id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_key
-  ) on delete restrict,
+  constraint assignment_bookmarks_assignment_fkey foreign key (assignment_id, course_id, assignment_definition_id)
+    references private.assignments (id, course_id, assignment_definition_id) on delete restrict,
+  constraint assignment_bookmarks_release_mapping_fkey foreign key (course_definition_release_id, assignment_definition_id, assignment_version_id)
+    references private.course_release_assignments
+      (course_definition_release_id, assignment_definition_id, assignment_version_id) on delete restrict,
+  constraint assignment_bookmarks_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
+    references private.assignment_version_subparts (id, assignment_version_id, subpart_key) on delete restrict,
   constraint assignment_bookmarks_id_course_unique unique (
     profile_id,
     assignment_id,
@@ -263,8 +201,6 @@ begin
   from private.assignment_version_subparts as subpart
   where subpart.id = new.subpart_id
     and subpart.assignment_version_id = new.assignment_version_id
-    and subpart.assignment_definition_id = new.assignment_definition_id
-    and subpart.assignment_key = new.assignment_key
     and subpart.subpart_key = new.subpart_key;
 
   if v_subpart_type is distinct from 'bookmark' then

@@ -58,7 +58,6 @@ begin
   from private.assignment_learner_states as state
   where state.profile_id = v_operation.profile_id
     and state.assignment_id = v_operation.assignment_id
-    and state.course_id = v_operation.course_id
   for update;
 
   if not found then
@@ -69,9 +68,6 @@ begin
   into v_generation
   from private.assignment_generations as generation
   where generation.generation_id = v_operation.generation_id
-    and generation.profile_id = v_operation.profile_id
-    and generation.assignment_id = v_operation.assignment_id
-    and generation.course_id = v_operation.course_id
   for update;
 
   if not found
@@ -89,8 +85,7 @@ begin
   into v_assignment_version
   from private.assignment_versions as version
   where version.id = v_generation.assignment_version_id
-    and version.assignment_definition_id = v_generation.assignment_definition_id
-    and version.assignment_key = v_generation.assignment_key;
+    and version.assignment_definition_id = v_generation.assignment_definition_id;
 
   if not found then
     raise sqlstate 'PT409' using message = 'assignment_version_not_found';
@@ -258,7 +253,6 @@ begin
   from private.assignment_learner_states as state
   where state.profile_id = v_operation.profile_id
     and state.assignment_id = v_operation.assignment_id
-    and state.course_id = v_operation.course_id
   for update;
 
   if not found then
@@ -273,9 +267,6 @@ begin
   into v_generation
   from private.assignment_generations as generation
   where generation.generation_id = v_operation.generation_id
-    and generation.profile_id = v_operation.profile_id
-    and generation.assignment_id = v_operation.assignment_id
-    and generation.course_id = v_operation.course_id
   for update;
 
   if not found
@@ -290,7 +281,6 @@ begin
   from private.assignment_version_subparts as subpart
   where subpart.assignment_version_id = v_generation.assignment_version_id
     and subpart.assignment_definition_id = v_generation.assignment_definition_id
-    and subpart.assignment_key = v_generation.assignment_key
     and subpart.subpart_key = p_subpart_key
     and subpart.subpart_type in ('learner_answer', 'shared_answer')
     and subpart.grading_mode = 'automatic'
@@ -368,8 +358,6 @@ begin
   insert into private.assignment_verifiers (
     verifier_kind,
     assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
     subpart_id,
     subpart_key,
     generation_id,
@@ -383,8 +371,6 @@ begin
   values (
     'generated',
     v_subpart.assignment_version_id,
-    v_subpart.assignment_definition_id,
-    v_subpart.assignment_key,
     v_subpart.id,
     v_subpart.subpart_key,
     v_generation.generation_id,
@@ -498,10 +484,7 @@ begin
     select generation.*
     into v_generation
     from private.assignment_generations as generation
-    where generation.generation_id = v_operation.generation_id
-      and generation.profile_id = v_operation.profile_id
-      and generation.assignment_id = v_operation.assignment_id
-      and generation.course_id = v_operation.course_id;
+    where generation.generation_id = v_operation.generation_id;
 
     return query
     select v_operation.operation_id,
@@ -509,7 +492,7 @@ begin
            v_operation.status::text,
            v_generation.status::text,
            v_generation.slot::text,
-           v_artifact.artifact_digest;
+           v_artifact.artifact_digest::text;
     return;
   end if;
 
@@ -526,7 +509,6 @@ begin
   from private.assignment_learner_states as state
   where state.profile_id = v_operation.profile_id
     and state.assignment_id = v_operation.assignment_id
-    and state.course_id = v_operation.course_id
   for update;
 
   if not found then
@@ -537,9 +519,6 @@ begin
   into v_generation
   from private.assignment_generations as generation
   where generation.generation_id = v_operation.generation_id
-    and generation.profile_id = v_operation.profile_id
-    and generation.assignment_id = v_operation.assignment_id
-    and generation.course_id = v_operation.course_id
   for update;
 
   if not found
@@ -567,7 +546,6 @@ begin
      and support.labels @> version.required_labels
     where version.id = v_generation.assignment_version_id
       and version.assignment_definition_id = v_generation.assignment_definition_id
-      and version.assignment_key = v_generation.assignment_key
   ) then
     raise sqlstate 'PT409' using message = 'worker_assignment_compatibility_mismatch';
   end if;
@@ -585,15 +563,12 @@ begin
     from private.assignment_version_subparts as subpart
     where subpart.assignment_version_id = v_generation.assignment_version_id
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
-      and subpart.assignment_key = v_generation.assignment_key
       and subpart.subpart_type in ('learner_answer', 'shared_answer')
       and subpart.grading_mode = 'automatic'
       and not exists (
         select 1
         from private.assignment_verifiers as verifier
         where verifier.assignment_version_id = subpart.assignment_version_id
-          and verifier.assignment_definition_id = subpart.assignment_definition_id
-          and verifier.assignment_key = subpart.assignment_key
           and verifier.subpart_id = subpart.id
           and verifier.subpart_key = subpart.subpart_key
           and (
@@ -688,7 +663,7 @@ begin
          v_operation.status::text,
          v_generation.status::text,
          v_generation.slot::text,
-         v_artifact.artifact_digest;
+         v_artifact.artifact_digest::text;
 end
 $function$;
 
@@ -740,10 +715,7 @@ begin
     select generation.*
     into v_generation
     from private.assignment_generations as generation
-    where generation.generation_id = v_operation.generation_id
-      and generation.profile_id = v_operation.profile_id
-      and generation.assignment_id = v_operation.assignment_id
-      and generation.course_id = v_operation.course_id;
+    where generation.generation_id = v_operation.generation_id;
 
     return query
     select v_operation.operation_id,
@@ -765,7 +737,6 @@ begin
   from private.assignment_learner_states as state
   where state.profile_id = v_operation.profile_id
     and state.assignment_id = v_operation.assignment_id
-    and state.course_id = v_operation.course_id
   for update;
 
   if not found then
@@ -776,9 +747,6 @@ begin
   into v_generation
   from private.assignment_generations as generation
   where generation.generation_id = v_operation.generation_id
-    and generation.profile_id = v_operation.profile_id
-    and generation.assignment_id = v_operation.assignment_id
-    and generation.course_id = v_operation.course_id
   for update;
 
   if not found or v_generation.slot <> 'pending' or v_generation.status <> 'pending' then
@@ -802,10 +770,7 @@ begin
   select generation.*
   into v_generation
   from private.assignment_generations as generation
-  where generation.generation_id = v_operation.generation_id
-    and generation.profile_id = v_operation.profile_id
-    and generation.assignment_id = v_operation.assignment_id
-    and generation.course_id = v_operation.course_id;
+  where generation.generation_id = v_operation.generation_id;
 
   return query
   select v_operation.operation_id,

@@ -13,11 +13,12 @@ create table public.course_memberships (
   created_at timestamptz not null default clock_timestamp(),
   suspended_at timestamptz,
   revoked_at timestamptz,
+  revocation_source private.course_membership_revocation_source,
   primary key (course_id, profile_id),
-  constraint course_memberships_status_timestamps_check check (
-    (status = 'active' and suspended_at is null and revoked_at is null)
-    or (status = 'suspended' and suspended_at is not null and revoked_at is null)
-    or (status = 'revoked' and revoked_at is not null)
+  constraint course_memberships_status_check check (
+    (status = 'active' and suspended_at is null and revoked_at is null and revocation_source is null)
+    or (status = 'suspended' and suspended_at is not null and revoked_at is null and revocation_source is null)
+    or (status = 'revoked' and revoked_at is not null and revocation_source is not null)
   ),
   constraint course_memberships_owner_status_check check (
     role <> 'owner' or status = 'active'
@@ -35,11 +36,28 @@ create unique index course_memberships_one_active_owner_uidx
   on public.course_memberships (course_id)
   where role = 'owner' and status = 'active';
 
+-- An active learner of an offering: a learner membership that is neither
+-- suspended nor revoked, with the access request that admitted it. Every
+-- learner-access check joins this view instead of repeating the rule, so no
+-- query can forget the status.
+create view private.active_learners
+with (security_invoker = true)
+as
+select membership.course_id, membership.profile_id, membership.created_from_access_request_id
+from public.course_memberships as membership
+where membership.role = 'learner'
+  and membership.status = 'active';
+
 create table private.course_membership_events (
   id bigint generated always as identity primary key,
   course_id uuid not null references public.courses (id) on delete restrict,
   profile_id uuid not null references public.profiles (id) on delete restrict,
-  event_kind private.course_membership_event_kind not null,
+  -- Derived from the previous state, so it can never disagree with it: an
+  -- event without one created the membership.
+  event_kind private.course_membership_event_kind generated always as (
+    case when previous_role is null then 'created'::private.course_membership_event_kind
+      else 'transitioned'::private.course_membership_event_kind end
+  ) stored,
   previous_role private.course_membership_role,
   previous_status private.course_membership_status,
   new_role private.course_membership_role not null,
@@ -52,9 +70,8 @@ create table private.course_membership_events (
     profile_id,
     course_id
   ),
-  constraint course_membership_events_shape_check check (
-    (event_kind = 'created' and previous_role is null and previous_status is null)
-    or (event_kind = 'transitioned' and previous_role is not null and previous_status is not null)
+  constraint course_membership_events_previous_state_check check (
+    (previous_role is null) = (previous_status is null)
   )
 );
 
@@ -84,6 +101,31 @@ before update or delete on private.course_definition_releases
 for each row execute function private.reject_mutation();
 
 -- Role checks derive the caller internally; null filters deny without requiring an authenticated identity.
+-- Membership history is written only here. An event without a previous role
+-- and status records a new membership; the table derives its kind.
+create function private.record_course_membership_event(
+  p_course_id uuid,
+  p_profile_id uuid,
+  p_previous_role private.course_membership_role,
+  p_previous_status private.course_membership_status,
+  p_new_role private.course_membership_role,
+  p_new_status private.course_membership_status,
+  p_actor_profile_id uuid,
+  p_reason text
+)
+returns void
+language sql
+set search_path = ''
+as $function$
+  insert into private.course_membership_events (
+    course_id, profile_id, previous_role, previous_status,
+    new_role, new_status, actor_profile_id, reason
+  ) values (
+    p_course_id, p_profile_id, p_previous_role, p_previous_status,
+    p_new_role, p_new_status, p_actor_profile_id, p_reason
+  );
+$function$;
+
 create function private.has_course_role(p_course_id uuid, p_roles private.course_membership_role[])
 returns boolean
 language plpgsql
@@ -137,42 +179,6 @@ begin
 end
 $function$;
 
--- Profiles are private unless they are the caller or share a course where the caller is active staff;
--- null targets deny without invoking the authenticated-profile resolver.
-create function private.can_view_profile(p_profile_id uuid)
-returns boolean
-language plpgsql
-stable
-security definer
-set search_path = ''
-as $function$
-declare
-  v_profile_id uuid;
-begin
-  if p_profile_id is null then
-    return false;
-  end if;
-
-  v_profile_id := private.current_profile_id();
-
-  if p_profile_id = v_profile_id then
-    return true;
-  end if;
-
-  return exists (
-    select 1
-    from public.course_memberships as staff_membership
-    join public.course_memberships as roster_membership
-      on roster_membership.course_id = staff_membership.course_id
-    where staff_membership.profile_id = v_profile_id
-      and staff_membership.status = 'active'
-      and staff_membership.role in ('owner', 'instructor')
-      and roster_membership.profile_id = p_profile_id
-  );
-end
-$function$;
-
-
 -- Staff authority is asymmetric: instructors may admit learners, while only owners may add staff.
 create function private.add_course_membership(
   p_course_id uuid,
@@ -219,23 +225,8 @@ begin
   insert into public.course_memberships (course_id, profile_id, role, status)
   values (p_course_id, p_profile_id, p_role, 'active');
 
-  insert into private.course_membership_events (
-    course_id,
-    profile_id,
-    event_kind,
-    new_role,
-    new_status,
-    actor_profile_id,
-    reason
-  )
-  values (
-    p_course_id,
-    p_profile_id,
-    'created',
-    p_role,
-    'active',
-    p_actor_profile_id,
-    p_reason
+  perform private.record_course_membership_event(
+    p_course_id, p_profile_id, null, null, p_role, 'active', p_actor_profile_id, p_reason
   );
 end
 $function$;
@@ -308,7 +299,11 @@ begin
     raise insufficient_privilege using message = 'course_staff_admin_required';
   end if;
 
-  if v_membership.role = p_new_role and v_membership.status = p_new_status then
+  -- Revoking a membership the external group already ended still changes it:
+  -- the revocation becomes the staff's decision, which a request cannot undo.
+  if v_membership.role = p_new_role and v_membership.status = p_new_status
+    and (p_new_status <> 'revoked' or v_membership.revocation_source = 'course_staff')
+  then
     return;
   end if;
 
@@ -332,32 +327,28 @@ begin
   set role = p_new_role,
       status = p_new_status,
       suspended_at = case when p_new_status = 'suspended' then clock_timestamp() else null end,
-      revoked_at = case when p_new_status = 'revoked' then clock_timestamp() else null end
+      revoked_at = case when p_new_status = 'revoked' then clock_timestamp() else null end,
+      -- Every caller acts for an active owner or instructor of the course.
+      revocation_source = case when p_new_status = 'revoked' then 'course_staff'::private.course_membership_revocation_source end
   where course_id = p_course_id
     and profile_id = p_profile_id;
 
-  insert into private.course_membership_events (
-    course_id,
-    profile_id,
-    event_kind,
-    previous_role,
-    previous_status,
-    new_role,
-    new_status,
-    actor_profile_id,
-    reason
-  )
-  values (
-    p_course_id,
-    p_profile_id,
-    'transitioned',
-    v_membership.role,
-    v_membership.status,
-    p_new_role,
-    p_new_status,
-    p_actor_profile_id,
-    p_reason
+  perform private.record_course_membership_event(
+    p_course_id, p_profile_id, v_membership.role, v_membership.status,
+    p_new_role, p_new_status, p_actor_profile_id, p_reason
   );
+
+  -- Staff closed this person's access, so their open requests get the same
+  -- answer; approving every pending request cannot reopen it.
+  if p_new_status <> 'active' then
+    update private.course_access_requests as request_row
+    set status = 'rejected', decision_source = 'owner', decided_at = clock_timestamp(),
+        decided_by = p_actor_profile_id,
+        decision_reason = 'Course membership ' || p_new_status::text || ' by course staff'
+    where request_row.course_id = p_course_id
+      and request_row.requester_profile_id = p_profile_id
+      and request_row.status = 'pending';
+  end if;
 end
 $function$;
 
@@ -439,27 +430,9 @@ begin
   where course_id = p_course_id
     and profile_id = v_current_owner_profile_id;
 
-  insert into private.course_membership_events (
-    course_id,
-    profile_id,
-    event_kind,
-    previous_role,
-    previous_status,
-    new_role,
-    new_status,
-    actor_profile_id,
-    reason
-  )
-  values (
-    p_course_id,
-    v_current_owner_profile_id,
-    'transitioned',
-    'owner',
-    'active',
-    'instructor',
-    'active',
-    p_actor_profile_id,
-    p_reason
+  perform private.record_course_membership_event(
+    p_course_id, v_current_owner_profile_id, 'owner', 'active', 'instructor', 'active',
+    p_actor_profile_id, p_reason
   );
 
   update public.course_memberships
@@ -467,27 +440,9 @@ begin
   where course_id = p_course_id
     and profile_id = p_new_owner_profile_id;
 
-  insert into private.course_membership_events (
-    course_id,
-    profile_id,
-    event_kind,
-    previous_role,
-    previous_status,
-    new_role,
-    new_status,
-    actor_profile_id,
-    reason
-  )
-  values (
-    p_course_id,
-    v_target_membership.profile_id,
-    'transitioned',
-    v_target_membership.role,
-    v_target_membership.status,
-    'owner',
-    'active',
-    p_actor_profile_id,
-    p_reason
+  perform private.record_course_membership_event(
+    p_course_id, v_target_membership.profile_id, v_target_membership.role,
+    v_target_membership.status, 'owner', 'active', p_actor_profile_id, p_reason
   );
 end
 $function$;

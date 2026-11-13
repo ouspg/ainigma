@@ -380,7 +380,7 @@ begin
     course.offering_key::text,
     course.course_definition_key::text,
     activity.assignment_id,
-    coalesce(generation.assignment_key, assignment.assignment_key)::text,
+    assignment.assignment_key::text,
     activity.event_kind,
     activity.occurred_at,
     activity.event_id <= coalesce(inbox.cleared_through_event_id, 0)
@@ -395,11 +395,9 @@ begin
    and assignment.course_id = activity.course_id
   join public.courses as course
     on course.id = activity.course_id
-  join public.course_memberships as membership
+  join private.active_learners as membership
     on membership.course_id = activity.course_id
    and membership.profile_id = activity.profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
   left join private.learner_activity_inbox_states as inbox
     on inbox.profile_id = activity.profile_id
   where activity.profile_id = v_profile_id

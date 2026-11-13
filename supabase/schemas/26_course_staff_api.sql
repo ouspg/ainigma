@@ -331,7 +331,9 @@ begin
 end
 $function$;
 
--- Approval is staff-controlled and repeat-safe: only still-pending requests can transition.
+-- Approval is staff-controlled and repeat-safe: only this offering's still-pending
+-- requests can transition. Ids of other offerings' requests are ignored, as in
+-- rejection, so neither call reveals whether such an id exists.
 create function public.approve_course_access_requests(
   p_course_route_key text,
   p_request_ids uuid[] default null
@@ -359,13 +361,6 @@ begin
   for update of course;
   if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
     raise sqlstate 'PT404' using message = 'course_not_found';
-  end if;
-
-  if p_request_ids is not null and exists (
-    select 1 from private.course_access_requests as request_row
-    where request_row.id = any (p_request_ids) and request_row.course_id <> v_course_id
-  ) then
-    raise sqlstate 'PT400' using message = 'request_course_mismatch';
   end if;
 
   if p_request_ids is not null and exists (
@@ -463,6 +458,10 @@ begin
       and request_row.requested_role <> 'learner'
   ) then
     raise sqlstate 'PT403' using message = 'learner_access_requests_only';
+  end if;
+
+  if char_length(btrim(p_decision_reason)) > 2000 then
+    raise sqlstate 'PT400' using message = 'decision_reason_too_long';
   end if;
 
   update private.course_access_requests as request_row

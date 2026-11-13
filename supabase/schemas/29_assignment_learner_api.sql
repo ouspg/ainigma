@@ -47,11 +47,9 @@ begin
   from public.courses as course
   join private.assignments as assignment
     on assignment.course_id = course.id
-  join public.course_memberships as membership
+  join private.active_learners as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
   where assignment.id = p_assignment_id
   for update of course, assignment;
 
@@ -109,7 +107,6 @@ begin
       from private.assignment_versions as version
       where version.id = v_existing_generation.assignment_version_id
         and version.assignment_definition_id = v_existing_generation.assignment_definition_id
-        and version.assignment_key = v_existing_generation.assignment_key
         and version.assignment_version = v_requested_version
     ) then
       raise sqlstate 'PT409' using message = 'generation_idempotency_conflict';
@@ -117,7 +114,7 @@ begin
 
     return query
     select v_existing_generation.assignment_id,
-           v_existing_generation.assignment_key::text,
+           v_assignment.assignment_key::text,
            version.assignment_version::text,
            v_existing_generation.backend,
            v_existing_generation.generation_id,
@@ -127,8 +124,7 @@ begin
            v_existing_generation.ready_at
     from private.assignment_versions as version
     where version.id = v_existing_generation.assignment_version_id
-      and version.assignment_definition_id = v_existing_generation.assignment_definition_id
-      and version.assignment_key = v_existing_generation.assignment_key;
+      and version.assignment_definition_id = v_existing_generation.assignment_definition_id;
     return;
   end if;
 
@@ -200,7 +196,7 @@ begin
      and v_current_generation.assignment_version_id = v_assignment.assignment_version_id then
     return query
     select v_current_generation.assignment_id,
-           v_current_generation.assignment_key::text,
+           v_assignment.assignment_key::text,
            v_assignment_version::text,
            v_current_generation.backend,
            v_current_generation.generation_id,
@@ -217,11 +213,9 @@ begin
     profile_id,
     assignment_id,
     course_id,
-    course_definition_key,
     course_definition_release_id,
     assignment_definition_id,
     assignment_version_id,
-    assignment_key,
     backend,
     slot,
     status,
@@ -231,11 +225,9 @@ begin
     v_actor_profile_id,
     v_assignment.id,
     v_assignment.course_id,
-    v_assignment.course_definition_key,
     v_assignment.course_definition_release_id,
     v_assignment.assignment_definition_id,
     v_assignment.assignment_version_id,
-    v_assignment.assignment_key,
     v_backend,
     'pending',
     'pending',
@@ -267,7 +259,7 @@ begin
 
   return query
   select v_generation.assignment_id,
-         v_generation.assignment_key::text,
+         v_assignment.assignment_key::text,
          v_assignment_version::text,
          v_generation.backend,
          v_generation.generation_id,
@@ -311,11 +303,9 @@ begin
   from public.courses as course
   join private.assignments as assignment
     on assignment.course_id = course.id
-  join public.course_memberships as membership
+  join private.active_learners as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
   where assignment.id = p_assignment_id;
 
   if not found then
@@ -347,15 +337,13 @@ begin
   left join private.assignment_versions as current_version
     on current_version.id = current_generation.assignment_version_id
    and current_version.assignment_definition_id = current_generation.assignment_definition_id
-   and current_version.assignment_key = current_generation.assignment_key
   left join private.assignment_generations as pending_generation
     on pending_generation.profile_id = v_actor_profile_id
    and pending_generation.assignment_id = p_assignment_id
    and pending_generation.slot = 'pending'
   left join private.assignment_versions as pending_version
     on pending_version.id = pending_generation.assignment_version_id
-   and pending_version.assignment_definition_id = pending_generation.assignment_definition_id
-   and pending_version.assignment_key = pending_generation.assignment_key;
+   and pending_version.assignment_definition_id = pending_generation.assignment_definition_id;
 end
 $function$;
 
@@ -382,7 +370,6 @@ declare
   v_actor_profile_id uuid;
   v_course_id uuid;
   v_assignment_id uuid;
-  v_course_definition_key text;
   v_course_definition_release_id uuid;
   v_assignment_definition_id uuid;
   v_assignment_version_id uuid;
@@ -405,7 +392,6 @@ begin
   -- subparts receive the same not-found response.
   select course.id,
          assignment.id,
-         assignment.course_definition_key,
          assignment.course_definition_release_id,
          assignment.assignment_definition_id,
          assignment.assignment_version_id,
@@ -415,7 +401,6 @@ begin
          subpart.subpart_key
   into v_course_id,
        v_assignment_id,
-       v_course_definition_key,
        v_course_definition_release_id,
        v_assignment_definition_id,
        v_assignment_version_id,
@@ -439,11 +424,9 @@ begin
    and subpart.assignment_key = version.assignment_key
    and subpart.subpart_key = p_subpart_key
    and subpart.subpart_type = 'bookmark'
-  join public.course_memberships as membership
+  join private.active_learners as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
   where course.route_key = p_course_route_key
   for update of course;
 
@@ -455,11 +438,9 @@ begin
     profile_id,
     assignment_id,
     course_id,
-    course_definition_key,
     course_definition_release_id,
     assignment_definition_id,
     assignment_version_id,
-    assignment_key,
     subpart_id,
     subpart_key,
     completed
@@ -468,11 +449,9 @@ begin
     v_actor_profile_id,
     v_assignment_id,
     v_course_id,
-    v_course_definition_key,
     v_course_definition_release_id,
     v_assignment_definition_id,
     v_assignment_version_id,
-    v_assignment_key,
     v_subpart_id,
     v_subpart_key,
     p_completed

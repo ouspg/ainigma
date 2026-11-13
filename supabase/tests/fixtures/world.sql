@@ -59,7 +59,13 @@ insert into t.assignment_fixtures (assignment_key, backend, points_numerator, gr
   ('delivery-other', 'static', 0, 'delivery'),
   ('delivery-other-instance', 'instance', 0, 'delivery'),
   ('delivery-download', 'artifact', 0, 'delivery'),
-  ('ingress-contract', 'instance', 1, 'ingress');
+  ('ingress-contract', 'instance', 1, 'ingress'),
+  ('manual-review-one', 'static', 10, 'manual-week');
+
+-- Course B copies, for attacks that cross from one offering to another.
+insert into t.assignment_fixtures (assignment_key, course, backend, points_numerator, group_key) values
+  ('grading-b', 'b', 'static', 7, 'grading-week-b'),
+  ('manual-review-b', 'b', 'static', 10, 'manual-week-b');
 
 insert into t.assignment_fixtures (
   assignment_key, assignment_version, backend, points_numerator,
@@ -98,11 +104,19 @@ insert into t.subpart_fixtures (
   ('grading-one', 'bookmark', 'bookmark', 0, false, null, null, null, null),
   ('staff-review-one', 'answer', 'learner_answer', 5, true, 'trim-v1', 'shared', 128, 'letmein'),
   ('retention-one', 'answer', 'learner_answer', 3, true, 'exact-v1', 'shared', 128, 'keep-me'),
+  ('grading-b', 'required', 'learner_answer', 7, true, 'trim-v1', 'shared', 128, 'letmein'),
   ('builder-artifact-one', 'answer', 'learner_answer', 5, true, 'trim-v1', 'generated', 128, null),
   ('builder-instance-one', 'answer', 'learner_answer', 5, true, 'exact-v1', 'generated', 128, null),
   ('delivery-instance', 'answer', 'learner_answer', 5, true, 'trim-v1', 'generated', 128, null),
   ('delivery-static', 'answer', 'learner_answer', 5, true, 'trim-v1', 'shared', 128, 'right'),
   ('ingress-contract', 'answer', 'learner_answer', 1, true, 'trim-v1', 'generated', 128, null);
+
+insert into t.subpart_fixtures (
+  assignment_key, subpart_key, subpart_type, weight, is_required,
+  normalizer, verifier_kind, max_answer_bytes, grading_mode
+) values
+  ('manual-review-one', 'answer', 'learner_answer', 10, true, null, null, 4096, 'manual'),
+  ('manual-review-b', 'answer', 'learner_answer', 10, true, null, null, 4096, 'manual');
 
 insert into t.subpart_fixtures (
   assignment_key, subpart_key, subpart_type, weight, is_required,

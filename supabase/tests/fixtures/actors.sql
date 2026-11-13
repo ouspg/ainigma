@@ -87,14 +87,17 @@ as $function$
 declare
   v_outcome t.outcome;
   v_sql text := pg_catalog.regexp_replace(p_sql, ';\s*$', '');
+  v_row record;
 begin
   perform t.become(p_actor);
   begin
-    if v_sql ~* '^\s*(select|values|table)\M' then
-      execute pg_catalog.format(
-        'select coalesce(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(result_row)), ''[]''::jsonb)'
-        ' from (%s) as result_row', v_sql
-      ) into v_outcome.result;
+    -- Row-returning statements, including writes with RETURNING and
+    -- data-modifying WITH, report their rows.
+    if v_sql ~* '^\s*(select|values|table|with)\M' or v_sql ~* '\mreturning\M' then
+      v_outcome.result := '[]';
+      for v_row in execute v_sql loop
+        v_outcome.result := v_outcome.result || pg_catalog.jsonb_build_array(pg_catalog.to_jsonb(v_row));
+      end loop;
     else
       execute v_sql;
     end if;

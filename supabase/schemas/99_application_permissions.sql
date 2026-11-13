@@ -22,8 +22,6 @@ create policy course_roster_allowlist_maintenance_access on private.course_roste
 for all to ainigma_maintenance using (true) with check (true);
 create policy external_course_access_maintenance_access on private.external_course_access
 for all to ainigma_maintenance using (true) with check (true);
-create policy course_repository_provisioning_maintenance_access on private.course_repository_provisioning
-for all to ainigma_maintenance using (true) with check (true);
 create policy external_platform_webhook_events_maintenance_access on private.external_platform_webhook_events
 for all to ainigma_maintenance using (true) with check (true);
 -- Clients may receive only database-originated Broadcast messages on their
@@ -35,6 +33,8 @@ for select
 to authenticated
 using (
   extension = 'broadcast'
+  -- Both the joined channel and each message must be the caller's own topic.
+  and topic = (select realtime.topic())
   and (select realtime.topic()) = 'user:' || (select auth.uid())::text
 );
 
@@ -42,6 +42,8 @@ using (
 -- FUNCTION OWNER RELATION ACCESS
 -- This NOLOGIN role receives only the relation privileges required by the SECURITY DEFINER functions it owns.
 grant select on private.auth_users, private.auth_identities to ainigma_function_owner;
+grant select on private.assignment_submission_details to ainigma_function_owner;
+grant select on private.active_learners to ainigma_function_owner;
 grant select, insert, update on public.profiles to ainigma_function_owner;
 grant select, insert on private.auth_user_links to ainigma_function_owner;
 grant select, insert, update on private.profile_identifiers to ainigma_function_owner;
@@ -164,9 +166,6 @@ grant execute on function private.request_auth_user_id() to ainigma_function_own
 -- The function owner reaches Realtime only through this installer-owned adapter.
 grant execute on function private.send_learner_activity_broadcast(uuid, bigint)
   to ainigma_function_owner;
-grant execute on function private.current_profile_id() to authenticated;
-grant execute on function private.has_course_role(uuid, private.course_membership_role[]) to authenticated;
-grant execute on function private.can_view_profile(uuid) to authenticated;
 grant execute on function public.add_course_roster_allowlist_entry(text, public.course_roster_identifier_kind, text) to authenticated;
 -- ============================================================================
 -- GENERAL MAINTENANCE API
@@ -300,6 +299,7 @@ grant execute on function
   public.list_available_courses(),
   public.list_my_courses(),
   public.get_my_course_membership(text),
+  public.get_my_course_access_state(text),
   public.list_my_activity(bigint, integer),
   public.clear_my_activity(bigint),
   public.get_my_learning_workspace(),
@@ -353,43 +353,6 @@ using (
     from private.course_definition_external_groups as organization
     where organization.course_definition_key = courses.course_definition_key
   )
-);
-
-create policy profiles_select_authorized
-on public.profiles
-for select
-to authenticated
-using ((select private.can_view_profile(id)));
-
-create policy profiles_update_own_display_name
-on public.profiles
-for update
-to authenticated
-using (id = (select private.current_profile_id()))
-with check (id = (select private.current_profile_id()));
-
-create policy courses_select_enrolled
-on public.courses
-for select
-to authenticated
-using (
-  (
-    status = 'published'
-    and (select private.has_course_role(id, array['owner', 'instructor', 'learner']::private.course_membership_role[]))
-  )
-  or (
-    status = 'draft'
-    and (select private.has_course_role(id, array['owner', 'instructor']::private.course_membership_role[]))
-  )
-);
-
-create policy course_memberships_select_authorized
-on public.course_memberships
-for select
-to authenticated
-using (
-  profile_id = (select private.current_profile_id())
-  or (select private.has_course_role(course_id, array['owner', 'instructor']::private.course_membership_role[]))
 );
 
 -- ============================================================================

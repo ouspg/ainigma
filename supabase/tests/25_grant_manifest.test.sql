@@ -291,9 +291,6 @@ select t.role_can_only(
   ],
   p_executes => array[
     'private.can_download_assignment_object(text,text)',
-    'private.can_view_profile(uuid)',
-    'private.current_profile_id()',
-    'private.has_course_role(uuid,private.course_membership_role[])',
     'public.add_course_roster_allowlist_entry(text,public.course_roster_identifier_kind,text)',
     'public.approve_course_access_requests(text,uuid[])',
     'public.clear_my_activity(bigint)',
@@ -308,6 +305,7 @@ select t.role_can_only(
     'public.get_my_assignment_workspace_status(uuid)',
     'public.get_my_challenge_connection_status()',
     'public.get_my_challenge_ticket()',
+    'public.get_my_course_access_state(text)',
     'public.get_my_course_membership(text)',
     'public.get_my_course_progress(text)',
     'public.get_my_course_repository(text)',

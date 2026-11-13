@@ -252,6 +252,80 @@ select t.act('ainigma_artifact_builder',
     t.id('download_build_op'), t.id('download_build_token'), 'artifact://download-only',
     repeat('e',64)
   )$$);
+
+-- Storage boundary. The learner's download is served only through the
+-- Storage policy; each probe below tries to reach it some other way.
+savepoint storage_download_boundary;
+create function t.read_object(p_operation text, p_bucket text, p_name text)
+returns setof jsonb language plpgsql security invoker set search_path = ''
+as $function$
+begin
+  perform pg_catalog.set_config('storage.operation', coalesce(p_operation, ''), true);
+  return query select pg_catalog.to_jsonb(object) - 'metadata' from storage.objects as object
+  where object.bucket_id = p_bucket and object.name = p_name;
+end;
+$function$;
+select t.remember('download_object',
+  private.assignment_download_object_name(t.id('download_generation'), 'archive', repeat('e', 64)));
+insert into storage.objects (bucket_id, name) values ('assignment-downloads', t.ref('download_object'));
+-- Browsers cannot call the check themselves (no USAGE on private); they reach
+-- it only through the Storage policy, so every probe reads through the policy.
+select t.visible_only(
+  $$select * from t.read_object('object.get_authenticated', 'assignment-downloads', t.ref('download_object'))$$,
+  array['memberCourseA', 'service_role'], 'the Storage read policy admits only the owning learner');
+select t.visible_only(
+  $$select 1 where private.can_download_assignment_object('assignment-downloads', t.ref('download_object'))$$,
+  '{}', 'no browser or worker role can call the download check directly');
+select t.visible_only(
+  $$select * from t.read_object(null, 'assignment-downloads', t.ref('download_object'))$$,
+  array['service_role'], 'outside a Storage read operation the object is invisible to browsers');
+select t.visible_only(
+  $$select * from t.read_object('object.list', 'assignment-downloads', t.ref('download_object'))$$,
+  array['service_role'], 'listing is not a download operation');
+insert into storage.buckets (id, name, public) values ('download-boundary-other', 'download-boundary-other', false);
+insert into storage.objects (bucket_id, name)
+select 'assignment-downloads', variant
+from unnest(array[upper(t.ref('download_object')), t.ref('download_object') || '/',
+  './' || t.ref('download_object'), replace(t.ref('download_object'), '/archive/', '/notes/'),
+  split_part(t.ref('download_object'), '/', 1) || '/archive/' || repeat('0', 64)]) as variant
+union all select 'download-boundary-other', t.ref('download_object');
+select t.visible_only(
+  $$select object.* from storage.objects as source
+    cross join lateral t.read_object('object.get_authenticated', source.bucket_id, source.name) as object
+    where source.name <> t.ref('download_object') and source.bucket_id = 'assignment-downloads'
+      and split_part(source.name, '/', 1) ilike split_part(t.ref('download_object'), '/', 1)$$,
+  array['service_role'], 'no altered object name, not even the sibling download, is served');
+select t.visible_only(
+  $$select * from t.read_object('object.get_authenticated', 'download-boundary-other', t.ref('download_object'))$$,
+  array['service_role'], 'the same object name in another bucket is not a download');
+select t.visible_only(
+  $$update storage.objects set name = name || '.copy'
+    where bucket_id = 'assignment-downloads' and name = t.ref('download_object') returning id$$,
+  array['service_role'], 'no browser or worker role can rename a download');
+select t.visible_only(
+  $$insert into storage.objects (bucket_id, name)
+    values ('assignment-downloads', split_part(t.ref('download_object'), '/', 1) || '/forged/' || repeat('1', 64))
+    returning id$$,
+  array['service_role'], 'only the service role can place an object outside an active build lease');
+-- Each loss of standing ends the download.
+savepoint download_standing;
+select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
+  t.profile('memberCourseA'), 'learner', 'suspended', t.profile('owner'), 'download boundary')$$);
+select t.visible_only(
+  $$select * from t.read_object('object.get_authenticated', 'assignment-downloads', t.ref('download_object'))$$,
+  array['service_role'], 'a suspended learner can no longer download');
+rollback to savepoint download_standing;
+update public.courses set status = 'archived' where id = t.course_id('a');
+select t.visible_only(
+  $$select * from t.read_object('object.get_authenticated', 'assignment-downloads', t.ref('download_object'))$$,
+  array['service_role'], 'an archived course serves no downloads');
+rollback to savepoint download_standing;
+update private.assignments set availability = 'disabled' where id = t.id('download_assignment');
+select t.visible_only(
+  $$select * from t.read_object('object.get_authenticated', 'assignment-downloads', t.ref('download_object'))$$,
+  array['service_role'], 'a disabled assignment serves no downloads');
+rollback to savepoint storage_download_boundary;
+release savepoint storage_download_boundary;
 select extensions.is(
   (select count(*)::integer from pgmq.q_build_assignment_artifact
   where message->>'operation_id' = t.ref('build_op')),
@@ -483,6 +557,11 @@ select extensions.ok(
 select t.is('memberCourseA',
   $$select workspace_state::text from public.get_my_assignment_workspace_status(t.id('assignment'))$$,
   'ready', 'a ready instance is exposed as ready to connect');
+select extensions.throws_ok(
+  $$update private.assignment_instances set failure_reason = 'not cleaning up'
+    where instance_id = t.id('instance')$$,
+  '23514', 'new row for relation "assignment_instances" violates check constraint "assignment_instances_failure_reason_check"',
+  'a ready instance cannot carry a failure reason');
 select t.is('memberCourseA',
   $$select activity.activity_kind::text || '/' || activity.is_cleared::text
   from public.list_my_activity(null, 50) as activity

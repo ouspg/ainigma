@@ -78,11 +78,9 @@ begin atomic
       join private.auth_user_links as auth_link
         on auth_link.profile_id = output.profile_id
        and auth_link.auth_user_id = private.request_auth_user_id()
-      join public.course_memberships as membership
+      join private.active_learners as membership
         on membership.course_id = output.course_id
        and membership.profile_id = output.profile_id
-       and membership.role = 'learner'
-       and membership.status = 'active'
       where output.output_kind = 'download'
         and output.object_ref = p_object_name
         and generation.slot = 'current'

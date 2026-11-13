@@ -15,16 +15,19 @@ export type Database = {
           created_at: string
           created_from_access_request_id: string | null
           profile_id: string
+          revocation_source: "course_staff" | "external_provider" | null
           revoked_at: string | null
           role: "owner" | "instructor" | "learner"
           status: "active" | "suspended" | "revoked"
           suspended_at: string | null
         }
+        ComputedFields: never
         Insert: {
           course_id: string
           created_at?: string
           created_from_access_request_id?: string | null
           profile_id: string
+          revocation_source?: "course_staff" | "external_provider" | null
           revoked_at?: string | null
           role: "owner" | "instructor" | "learner"
           status?: "active" | "suspended" | "revoked"
@@ -35,6 +38,7 @@ export type Database = {
           created_at?: string
           created_from_access_request_id?: string | null
           profile_id?: string
+          revocation_source?: "course_staff" | "external_provider" | null
           revoked_at?: string | null
           role?: "owner" | "instructor" | "learner"
           status?: "active" | "suspended" | "revoked"
@@ -69,10 +73,12 @@ export type Database = {
           id: string
           membership_verification: "external_membership" | "approval_only"
           offering_key: string
+          route_key: string
           starts_at: string | null
           status: "draft" | "published" | "archived"
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           code: string
           course_definition_key: string
@@ -84,6 +90,7 @@ export type Database = {
           id?: string
           membership_verification?: "external_membership" | "approval_only"
           offering_key: string
+          route_key?: never
           starts_at?: string | null
           status?: "draft" | "published" | "archived"
           updated_at?: string
@@ -99,6 +106,7 @@ export type Database = {
           id?: string
           membership_verification?: "external_membership" | "approval_only"
           offering_key?: string
+          route_key?: never
           starts_at?: string | null
           status?: "draft" | "published" | "archived"
           updated_at?: string
@@ -112,6 +120,7 @@ export type Database = {
           id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           display_name?: string
@@ -227,21 +236,13 @@ export type Database = {
           current_backend: "static" | "artifact" | "instance"
           current_generation_id: string
           current_status:
-            | "pending"
-            | "ready"
-            | "failed"
-            | "cancelled"
-            | "superseded"
+            "pending" | "ready" | "failed" | "cancelled" | "superseded"
           generation_locked: boolean
           pending_assignment_version: string
           pending_backend: "static" | "artifact" | "instance"
           pending_generation_id: string
           pending_status:
-            | "pending"
-            | "ready"
-            | "failed"
-            | "cancelled"
-            | "superseded"
+            "pending" | "ready" | "failed" | "cancelled" | "superseded"
           started_at: string
         }[]
       }
@@ -359,7 +360,7 @@ export type Database = {
         }[]
       }
       get_my_challenge_connection_status: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           assignment_id: string
           assignment_key: string
@@ -369,10 +370,7 @@ export type Database = {
           connection_port: number
           idle_timeout_seconds: number
           instance_state:
-            | "provisioning"
-            | "ready"
-            | "cleanup_pending"
-            | "stopped"
+            "provisioning" | "ready" | "cleanup_pending" | "stopped"
           last_outcome: string
           last_outcome_at: string
           max_concurrent_sessions: number
@@ -387,13 +385,17 @@ export type Database = {
         }[]
       }
       get_my_challenge_ticket: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           created_at: string
           generation: number
           rotated_at: string
           ticket: string
         }[]
+      }
+      get_my_course_access_state: {
+        Args: { p_course_route_key: string }
+        Returns: Database["public"]["Enums"]["course_access_state"]
       }
       get_my_course_membership: {
         Args: { p_course_route_key: string }
@@ -422,9 +424,12 @@ export type Database = {
         Args: { p_course_route_key: string }
         Returns: Json
       }
-      get_my_learning_workspace: { Args: never; Returns: Json }
+      get_my_learning_workspace: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       get_my_profile: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           created_at: string
           display_name: string
@@ -432,7 +437,7 @@ export type Database = {
         }[]
       }
       list_available_courses: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           code: string
           course_definition_key: string
@@ -452,9 +457,7 @@ export type Database = {
         }
         Returns: {
           authorization_status:
-            | "preauthorized"
-            | "not_preauthorized"
-            | "unverified"
+            "preauthorized" | "not_preauthorized" | "unverified"
           decided_at: string
           display_name: string
           external_access_state:
@@ -635,7 +638,7 @@ export type Database = {
         }[]
       }
       list_my_course_access_requests: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           course_definition_key: string
           decided_at: string
@@ -653,7 +656,7 @@ export type Database = {
           status: Database["public"]["Enums"]["course_access_request_status"]
         }[]
       }
-      list_my_courses: { Args: never; Returns: Json }
+      list_my_courses: { Args: Record<PropertyKey, never>; Returns: Json }
       receive_external_platform_webhook: {
         Args: {
           p_action: unknown
@@ -700,18 +703,11 @@ export type Database = {
           generation_id: string
           instance_id: string
           instance_state:
-            | "provisioning"
-            | "ready"
-            | "cleanup_pending"
-            | "stopped"
+            "provisioning" | "ready" | "cleanup_pending" | "stopped"
           requested_at: string
           successor_generation_id: string
           successor_generation_status:
-            | "pending"
-            | "ready"
-            | "failed"
-            | "cancelled"
-            | "superseded"
+            "pending" | "ready" | "failed" | "cancelled" | "superseded"
         }[]
       }
       request_assignment_instance_stop: {
@@ -724,18 +720,11 @@ export type Database = {
           generation_id: string
           instance_id: string
           instance_state:
-            | "provisioning"
-            | "ready"
-            | "cleanup_pending"
-            | "stopped"
+            "provisioning" | "ready" | "cleanup_pending" | "stopped"
           requested_at: string
           successor_generation_id: string
           successor_generation_status:
-            | "pending"
-            | "ready"
-            | "failed"
-            | "cancelled"
-            | "superseded"
+            "pending" | "ready" | "failed" | "cancelled" | "superseded"
         }[]
       }
       request_course_access: {
@@ -850,15 +839,18 @@ export type Database = {
         | "stopped"
         | "failed"
       course_access_request_status:
+        "pending" | "approved" | "rejected" | "cancelled"
+      course_access_state:
+        | "requestable"
+        | "enrollment_closed"
         | "pending"
-        | "approved"
-        | "rejected"
-        | "cancelled"
+        | "awaiting_external_access"
+        | "active"
+        | "suspended"
+        | "revoked"
       course_enrollment_mode: "approval_required" | "allowlist_auto" | "closed"
       course_roster_identifier_kind:
-        | "email"
-        | "external_user_id"
-        | "student_identifier"
+        "email" | "external_user_id" | "student_identifier"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -901,8 +893,7 @@ export type Tables<
 
 export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
-    | keyof DefaultSchema["Tables"]
-    | { schema: keyof DatabaseWithoutInternals },
+    keyof DefaultSchema["Tables"] | { schema: keyof DatabaseWithoutInternals },
   TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
@@ -926,8 +917,7 @@ export type TablesInsert<
 
 export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
-    | keyof DefaultSchema["Tables"]
-    | { schema: keyof DatabaseWithoutInternals },
+    keyof DefaultSchema["Tables"] | { schema: keyof DatabaseWithoutInternals },
   TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
@@ -951,8 +941,7 @@ export type TablesUpdate<
 
 export type Enums<
   DefaultSchemaEnumNameOrOptions extends
-    | keyof DefaultSchema["Enums"]
-    | { schema: keyof DatabaseWithoutInternals },
+    keyof DefaultSchema["Enums"] | { schema: keyof DatabaseWithoutInternals },
   EnumName extends (DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
@@ -1002,6 +991,15 @@ export const Constants = {
         "rejected",
         "cancelled",
       ],
+      course_access_state: [
+        "requestable",
+        "enrollment_closed",
+        "pending",
+        "awaiting_external_access",
+        "active",
+        "suspended",
+        "revoked",
+      ],
       course_enrollment_mode: ["approval_required", "allowlist_auto", "closed"],
       course_roster_identifier_kind: [
         "email",
@@ -1011,4 +1009,3 @@ export const Constants = {
     },
   },
 } as const
-

@@ -3,7 +3,7 @@ create table private.course_definition_releases (
   id uuid primary key default gen_random_uuid(),
   course_definition_key private.course_definition_key not null,
   source_commit_sha text not null,
-  course_release_digest text not null,
+  course_release_digest private.sha256_hex not null,
   artifact_ref text not null,
   created_at timestamptz not null default clock_timestamp(),
   constraint course_definition_releases_external_group_fkey foreign key (
@@ -11,9 +11,6 @@ create table private.course_definition_releases (
   ) references private.course_definition_external_groups (course_definition_key) on delete restrict,
   constraint course_definition_releases_source_commit_sha_check check (
     source_commit_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'
-  ),
-  constraint course_definition_releases_digest_check check (
-    private.valid_sha256_hex(course_release_digest)
   ),
   constraint course_definition_releases_artifact_ref_check check (
     artifact_ref = btrim(artifact_ref)

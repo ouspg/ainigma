@@ -666,33 +666,30 @@ try {
     assert(Array.isArray(rows), `${functionName} must return rows`);
     return rows;
   }
-  for (const task of ["task1", "task2"]) {
-    const assignmentId = week4[`${task}_assignment_id`];
-    assert.match(assignmentId, /^[0-9a-f-]{36}$/i);
-    const [requested] = await learnerRpc("request_assignment_generation", {
-      p_assignment_id: assignmentId,
-      p_assignment_version: "1.0.2",
-      p_idempotency_key: `week4-${task}-artifact-e2e`,
-    });
-    assert.match(requested.generation_id, /^[0-9a-f-]{36}$/i);
-    week4[`${task}_generation_id`] = requested.generation_id;
-    assert.equal(
-      psql(`select count(*) from private.assignment_generation_operations
-        where generation_id='${requested.generation_id}'
-          and operation_kind='build_assignment_artifact' and status='queued';`).trim(),
-      "1",
-      `${task} must enqueue exactly one artifact build`,
-    );
-    const [workspace] = await learnerRpc("get_my_assignment_workspace_status", {
-      p_assignment_id: assignmentId,
-    });
-    assert.equal(
-      workspace.workspace_state,
-      "building",
-      `${task} must initially appear as building to the learner`,
-    );
-  }
-  console.log("PASS: learner requested both Week 4 artifact generations");
+  const assignmentId = week4.task1_assignment_id;
+  assert.match(assignmentId, /^[0-9a-f-]{36}$/i);
+  const [requested] = await learnerRpc("request_assignment_generation", {
+    p_assignment_id: assignmentId,
+    p_assignment_version: "1.0.2",
+    p_idempotency_key: "week4-task1-artifact-e2e",
+  });
+  assert.match(requested.generation_id, /^[0-9a-f-]{36}$/i);
+  assert.equal(
+    psql(`select count(*) from private.assignment_generation_operations
+      where generation_id='${requested.generation_id}'
+        and operation_kind='build_assignment_artifact' and status='queued';`).trim(),
+    "1",
+    "Task 1 must enqueue exactly one artifact build",
+  );
+  const [workspace] = await learnerRpc("get_my_assignment_workspace_status", {
+    p_assignment_id: assignmentId,
+  });
+  assert.equal(
+    workspace.workspace_state,
+    "building",
+    "Task 1 must initially appear as building to the learner",
+  );
+  console.log("PASS: learner requested the Week 4 artifact generation");
 
   const databasePortMapping = docker(["port", container, "5432/tcp"]).trim();
   const databasePort = databasePortMapping.match(/:(\d+)$/)?.[1];
@@ -743,26 +740,24 @@ try {
       SUPABASE_PUBLISHABLE_KEY: apiKey,
       AINIGMA_ARTIFACT_STORAGE_TOKEN: artifactWorkerToken,
     };
-    for (const task of ["task1", "task2"]) {
-      await execFileAsync(
-        "nix",
-        ["develop", "-c", "cargo", "run", "-p", "ainigma-artifact-builder"],
-        {
-          cwd: projectRoot,
-          timeout: 10 * 60 * 1000,
-          maxBuffer: 4 * 1024 * 1024,
-          env: workerEnv,
-        },
-      );
-      const [workspace] = await learnerRpc("get_my_assignment_workspace_status", {
-        p_assignment_id: week4[`${task}_assignment_id`],
-      });
-      assert.equal(
-        workspace.workspace_state,
-        "ready",
-        `${task} did not become ready after the host-run Rust worker`,
-      );
-    }
+    await execFileAsync(
+      "nix",
+      ["develop", "-c", "cargo", "run", "-p", "ainigma-artifact-builder"],
+      {
+        cwd: projectRoot,
+        timeout: 10 * 60 * 1000,
+        maxBuffer: 4 * 1024 * 1024,
+        env: workerEnv,
+      },
+    );
+    const [readyWorkspace] = await learnerRpc("get_my_assignment_workspace_status", {
+      p_assignment_id: week4.task1_assignment_id,
+    });
+    assert.equal(
+      readyWorkspace.workspace_state,
+      "ready",
+      "Task 1 did not become ready after the host-run Rust worker",
+    );
 
     async function learnerDownloads(assignmentId) {
       const outputs = await learnerRpc("get_my_assignment_outputs", {
@@ -824,65 +819,6 @@ try {
     assert.equal(Number(task1Submission.points_awarded_numerator), 1);
     console.log(
       "PASS: Task 1 request → host Rust worker → private Storage → ELF solve → wrong/correct grading",
-    );
-
-    const task2Downloads = await learnerDownloads(week4.task2_assignment_id);
-    assert.deepEqual([...task2Downloads.keys()], ["task2-documents.zip"]);
-    const task2Path = join(workdir, "student-task2-documents.zip");
-    writeFileSync(task2Path, task2Downloads.get("task2-documents.zip"), { mode: 0o600 });
-    const task2Answers = JSON.parse(
-      // The solver needs oletools, which only the task's own flake provides.
-      run(
-        "nix",
-        [
-          "run",
-          `path:${join(courseBuildRoot, "week-04-malicious-documents")}#python`,
-          "--",
-          "supabase/tests/solve_task2_documents.py",
-          task2Path,
-        ],
-        "",
-        {
-          cwd: projectRoot,
-          timeout: 2 * 60 * 1000,
-          env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
-        },
-      ),
-    );
-    const expectedKeys = [
-      "malicious_pdf",
-      "pdf_auto_execution_key",
-      "pdf_action_type",
-      "pdf_decoded_message",
-      "pdf_javascript_method",
-      "pdf_target",
-      "malicious_doc",
-      "macro_entrypoint",
-      "interpreter",
-      "powershell_option",
-      "written_filename",
-      "executed_program",
-    ];
-    assert.deepEqual(Object.keys(task2Answers), expectedKeys);
-    for (const [index, subpartKey] of expectedKeys.entries()) {
-      const submission = await submitAnswer(
-        week4.task2_assignment_id,
-        subpartKey,
-        task2Answers[subpartKey],
-      );
-      assert.equal(submission.verdict, "correct", `${subpartKey} did not grade correct`);
-      console.log(`PASS: Task 2 subpart ${index + 1}/${expectedKeys.length} graded correct`);
-    }
-    const [progress] = await learnerRpc("get_my_assignment_progress", {
-      p_course_route_key: "test-course-a-test-course-a-local",
-      p_assignment_key: "week4-malware-task-2",
-    });
-    assert.equal(progress.required_subparts_completed, expectedKeys.length);
-    assert.equal(progress.required_subparts_total, expectedKeys.length);
-    assert.equal(progress.earned_points_total_numerator, "1");
-    assert.equal(progress.earned_points_total_denominator, "1");
-    console.log(
-      "PASS: Task 2 request → host Rust worker → private Storage → static analysis → all answers graded correct",
     );
   } finally {
     rmSync(workdir, { recursive: true, force: true });

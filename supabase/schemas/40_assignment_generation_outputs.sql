@@ -26,7 +26,7 @@ create table private.assignment_generation_outputs (
   download_name private.assignment_download_name,
   media_type private.assignment_download_media_type,
   object_ref text,
-  object_digest text,
+  object_digest private.sha256_hex,
   size_bytes bigint,
   instruction_data jsonb,
   unique (generation_id, output_key),
@@ -34,7 +34,7 @@ create table private.assignment_generation_outputs (
   check (
     (output_kind = 'download' and object_ref is not null
       and object_ref = btrim(object_ref) and char_length(object_ref) between 1 and 2048
-      and object_ref !~ '[[:cntrl:]]' and private.valid_sha256_hex(object_digest)
+      and object_ref !~ '[[:cntrl:]]'
       and object_ref = private.assignment_download_object_name(
         generation_id, output_key, object_digest
       )
@@ -199,8 +199,8 @@ declare v_profile_id uuid := private.current_profile_id();
 begin
   if not exists (
     select 1 from private.assignments as assignment
-    join public.course_memberships as membership on membership.course_id = assignment.course_id
-      and membership.profile_id = v_profile_id and membership.role = 'learner' and membership.status = 'active'
+    join private.active_learners as membership on membership.course_id = assignment.course_id
+      and membership.profile_id = v_profile_id
     where assignment.id = p_assignment_id
   ) then raise sqlstate 'PT404' using message = 'assignment_not_found'; end if;
   return query
@@ -211,7 +211,7 @@ begin
     case when output.output_kind = 'download'
       then coalesce(output.media_type::text, 'application/octet-stream')
     end,
-    output.object_digest, output.size_bytes, output.instruction_data
+    output.object_digest::text, output.size_bytes, output.instruction_data
   from private.assignment_generation_outputs as output
   join private.assignment_generations as generation on generation.generation_id = output.generation_id
   join private.assignment_generation_artifacts as artifact on artifact.generation_id = output.generation_id
@@ -249,7 +249,7 @@ begin
          coalesce(output.download_name::text, output.output_key),
          coalesce(output.media_type::text, 'application/octet-stream'),
          output.object_ref,
-         output.object_digest,
+         output.object_digest::text,
          output.size_bytes
   from private.assignment_generation_outputs as output
   join private.assignment_generations as generation
@@ -263,11 +263,9 @@ begin
   join public.courses as course
     on course.id = output.course_id
    and course.status = 'published'
-  join public.course_memberships as membership
+  join private.active_learners as membership
     on membership.course_id = output.course_id
    and membership.profile_id = v_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
   where output.output_id = p_output_id
     and output.assignment_id = p_assignment_id
     and output.output_kind = 'download'

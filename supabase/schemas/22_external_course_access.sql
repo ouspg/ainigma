@@ -21,7 +21,7 @@ create table private.external_course_access (
   last_checked_at timestamptz,
   failure_code text,
   consecutive_membership_absences private.nonnegative_integer not null default 0,
-  work_message_id bigint,
+  work_message_id private.queue_message_id,
   primary key (course_id, profile_id),
   constraint external_course_access_group_shape_check check (
     (state = 'not_started' and external_group_id is null and external_group_handle is null)
@@ -36,6 +36,14 @@ create table private.external_course_access (
     or (external_user_handle = btrim(external_user_handle)
       and char_length(external_user_handle) between 1 and 255
       and external_user_handle !~ '[[:space:]]')
+  ),
+  -- Each state keeps the evidence that reached it: an invitation is dated, an
+  -- active row was accepted, and a failure says why.
+  constraint external_course_access_state_evidence_check check (
+    (state not in ('invitation_pending', 'sso_required') or invited_at is not null)
+    and (state <> 'active' or accepted_at is not null)
+    and (state <> 'failed' or failure_code is not null)
+    and (external_invitation_id is null or invited_at is not null)
   ),
   constraint external_course_access_failure_check check (
     failure_code is null or (failure_code = btrim(failure_code) and char_length(failure_code) between 1 and 255)
@@ -429,6 +437,7 @@ declare
   v_expected_external_group_id text;
   v_expected_external_group_handle text;
   v_failure_code text := nullif(btrim(p_failure_code), '');
+  v_revoked_role private.course_membership_role;
 begin
   if p_state not in ('invitation_pending', 'sso_required', 'failed', 'revoked') then
     raise invalid_parameter_value using message = 'invalid_external_course_access_state';
@@ -504,39 +513,26 @@ begin
       failure_code = v_failure_code
   where course_id = p_course_id and profile_id = p_profile_id;
 
+  -- Each revocation is recorded exactly when it happens, so a learner who
+  -- returns and lapses again gets a second event.
   if p_state = 'revoked' then
     update public.course_memberships
     set status = 'revoked',
-        revoked_at = coalesce(revoked_at, clock_timestamp()),
-        suspended_at = null
+        revoked_at = clock_timestamp(),
+        suspended_at = null,
+        revocation_source = 'external_provider'
     where course_id = p_course_id
       and profile_id = p_profile_id
       and created_from_access_request_id = v_request.id
-      and status = 'active';
+      and status = 'active'
+    returning role into v_revoked_role;
 
-    insert into private.course_membership_events (
-      course_id, profile_id, event_kind, previous_role, previous_status,
-      new_role, new_status, actor_profile_id, reason
-    )
-    select
-      p_course_id, p_profile_id, 'transitioned', membership.role, 'active',
-      membership.role, 'revoked', null,
-      'External provider group membership no longer active'
-    from public.course_memberships as membership
-    where membership.course_id = p_course_id
-      and membership.profile_id = p_profile_id
-      and membership.created_from_access_request_id = v_request.id
-      and membership.status = 'revoked'
-      and membership.revoked_at is not null
-      and not exists (
-        select 1
-        from private.course_membership_events as event_row
-        where event_row.course_id = p_course_id
-          and event_row.profile_id = p_profile_id
-          and event_row.event_kind = 'transitioned'
-          and event_row.new_status = 'revoked'
-          and event_row.reason = 'External provider group membership no longer active'
+    if found then
+      perform private.record_course_membership_event(
+        p_course_id, p_profile_id, v_revoked_role, 'active', v_revoked_role, 'revoked', null,
+        'External provider group membership no longer active'
       );
+    end if;
   end if;
 end
 $function$;

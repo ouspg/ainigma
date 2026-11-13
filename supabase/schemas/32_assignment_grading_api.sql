@@ -62,11 +62,9 @@ begin
   from public.courses as course
   join private.assignments as assignment
     on assignment.course_id = course.id
-  join public.course_memberships as membership
+  join private.active_learners as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
   where assignment.id = p_assignment_id
   for update of course, assignment;
 
@@ -163,7 +161,6 @@ begin
     from private.assignment_version_subparts as subpart
     where subpart.assignment_version_id = v_generation.assignment_version_id
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
-      and subpart.assignment_key = v_generation.assignment_key
       and subpart.subpart_type in ('learner_answer', 'shared_answer');
 
     if v_answer_subpart_count <> 1 then
@@ -175,7 +172,6 @@ begin
     from private.assignment_version_subparts as subpart
     where subpart.assignment_version_id = v_generation.assignment_version_id
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
-      and subpart.assignment_key = v_generation.assignment_key
       and subpart.subpart_type in ('learner_answer', 'shared_answer');
   else
     select subpart.*
@@ -183,7 +179,6 @@ begin
     from private.assignment_version_subparts as subpart
     where subpart.assignment_version_id = v_generation.assignment_version_id
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
-      and subpart.assignment_key = v_generation.assignment_key
       and subpart.subpart_key = v_requested_subpart_key
       and subpart.subpart_type in ('learner_answer', 'shared_answer');
 
@@ -242,8 +237,6 @@ begin
       from private.assignment_verifiers as verifier
       where verifier.verifier_kind = 'shared'
         and verifier.assignment_version_id = v_generation.assignment_version_id
-        and verifier.assignment_definition_id = v_generation.assignment_definition_id
-        and verifier.assignment_key = v_generation.assignment_key
         and verifier.subpart_id = v_subpart.id
         and verifier.subpart_key = v_subpart.subpart_key
         and verifier.generation_id is null;
@@ -253,8 +246,6 @@ begin
       from private.assignment_verifiers as verifier
       where verifier.verifier_kind = 'generated'
         and verifier.assignment_version_id = v_generation.assignment_version_id
-        and verifier.assignment_definition_id = v_generation.assignment_definition_id
-        and verifier.assignment_key = v_generation.assignment_key
         and verifier.subpart_id = v_subpart.id
         and verifier.subpart_key = v_subpart.subpart_key
         and verifier.generation_id = v_generation.generation_id
@@ -353,11 +344,7 @@ begin
     profile_id,
     assignment_id,
     course_id,
-    course_definition_key,
-    course_definition_release_id,
-    assignment_definition_id,
     assignment_version_id,
-    assignment_key,
     generation_id,
     subpart_id,
     subpart_key,
@@ -377,11 +364,7 @@ begin
     v_actor_profile_id,
     v_assignment.id,
     v_assignment.course_id,
-    v_assignment.course_definition_key,
-    v_generation.course_definition_release_id,
-    v_assignment.assignment_definition_id,
     v_generation.assignment_version_id,
-    v_assignment.assignment_key,
     v_generation.generation_id,
     v_subpart.id,
     v_subpart.subpart_key,
@@ -430,11 +413,7 @@ begin
       profile_id,
       assignment_id,
       course_id,
-      course_definition_key,
-      course_definition_release_id,
-      assignment_definition_id,
       assignment_version_id,
-      assignment_key,
       generation_id,
       subpart_id,
       subpart_key,
@@ -450,11 +429,7 @@ begin
       v_actor_profile_id,
       v_assignment.id,
       v_assignment.course_id,
-      v_assignment.course_definition_key,
-      v_generation.course_definition_release_id,
-      v_assignment.assignment_definition_id,
       v_generation.assignment_version_id,
-      v_assignment.assignment_key,
       v_generation.generation_id,
       v_subpart.id,
       v_subpart.subpart_key,
@@ -482,11 +457,7 @@ begin
       profile_id,
       assignment_id,
       course_id,
-      course_definition_key,
-      course_definition_release_id,
-      assignment_definition_id,
       assignment_version_id,
-      assignment_key,
       subpart_id,
       subpart_key,
       source_generation_id,
@@ -498,11 +469,7 @@ begin
       v_actor_profile_id,
       v_assignment.id,
       v_assignment.course_id,
-      v_assignment.course_definition_key,
-      v_generation.course_definition_release_id,
-      v_assignment.assignment_definition_id,
       v_generation.assignment_version_id,
-      v_assignment.assignment_key,
       v_subpart.id,
       v_subpart.subpart_key,
       v_generation.generation_id,
@@ -603,11 +570,9 @@ begin
     on version.id = assignment.assignment_version_id
    and version.assignment_definition_id = assignment.assignment_definition_id
    and version.assignment_key = assignment.assignment_key
-  join public.course_memberships as membership
+  join private.active_learners as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
   where course.route_key = p_course_route_key;
 
   if not found then
@@ -809,11 +774,9 @@ begin
   join private.assignments as assignment
     on assignment.course_id = course.id
    and assignment.assignment_key = p_assignment_key
-  join public.course_memberships as membership
+  join private.active_learners as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
   where course.route_key = p_course_route_key;
 
   if not found then
@@ -826,86 +789,45 @@ begin
   end if;
 
   return query
-  select submission.submission_id,
-         submission.assignment_id,
-         submission.assignment_key::text,
-         version.assignment_version::text,
-         submission.subpart_key::text,
-         submitted_subpart.grading_mode,
-         submission.verdict,
-         submission.points_awarded_numerator::text,
-         submission.points_awarded_denominator::text,
-         submission.attempt_number::integer,
-         submission.generation_id,
-         submission.submitted_at,
-         progress.profile_id is not null,
-         coalesce((private.assignment_version_subpart_points(
-           assignment.assignment_version_id,
-           current_subpart.id,
-           coalesce(progress.credit_numerator, 0),
-           coalesce(progress.credit_denominator, 1)
-         )).numerator::text, '0'),
-         coalesce((private.assignment_version_subpart_points(
-           assignment.assignment_version_id,
-           current_subpart.id,
-           coalesce(progress.credit_numerator, 0),
-           coalesce(progress.credit_denominator, 1)
-         )).denominator::text, '1'),
-         progress.source::text::private.assignment_completion_source,
-         review.grading_event_id,
-         review.review_completed,
-         review.credit_numerator::text,
-         review.credit_denominator::text,
-         review.points_awarded_numerator::text,
-         review.points_awarded_denominator::text,
-         review.feedback,
-         review.reviewer_role,
-         review.created_at
-  from private.assignment_submissions as submission
-  join private.assignment_versions as version
-    on version.id = submission.assignment_version_id
-   and version.assignment_definition_id = submission.assignment_definition_id
-   and version.assignment_key = submission.assignment_key
-  join private.assignment_version_subparts as submitted_subpart
-    on submitted_subpart.id = submission.subpart_id
-   and submitted_subpart.assignment_version_id = submission.assignment_version_id
-   and submitted_subpart.assignment_definition_id = submission.assignment_definition_id
-   and submitted_subpart.assignment_key = submission.assignment_key
-   and submitted_subpart.subpart_key = submission.subpart_key
-  join private.assignments as assignment
-    on assignment.id = submission.assignment_id
-   and assignment.course_id = submission.course_id
-  left join private.assignment_version_subparts as current_subpart
-    on current_subpart.assignment_version_id = assignment.assignment_version_id
-   and current_subpart.assignment_definition_id = assignment.assignment_definition_id
-   and current_subpart.assignment_key = assignment.assignment_key
-   and current_subpart.subpart_key = submission.subpart_key
-  left join private.assignment_subpart_progress as progress
-    on progress.profile_id = submission.profile_id
-   and progress.assignment_id = submission.assignment_id
-   and progress.course_id = submission.course_id
-   and progress.subpart_key = submission.subpart_key
-  left join lateral (
-    select event_row.*
-    from private.assignment_grading_events as event_row
-    where event_row.event_kind = 'review'
-      and event_row.source_submission_id = submission.submission_id
-    order by event_row.grading_event_id desc
-    limit 1
-  ) as review on true
-  where submission.profile_id = v_actor_profile_id
-    and submission.course_id = v_course_id
-    and submission.assignment_id = v_assignment_id
+  select detail.submission_id,
+         detail.assignment_id,
+         detail.assignment_key::text,
+         detail.assignment_version::text,
+         detail.subpart_key::text,
+         detail.grading_mode,
+         detail.verdict,
+         detail.automatic_points_awarded_numerator::text,
+         detail.automatic_points_awarded_denominator::text,
+         detail.attempt_number,
+         detail.generation_id,
+         detail.submitted_at,
+         detail.current_completed,
+         detail.current_points_awarded_numerator::text,
+         detail.current_points_awarded_denominator::text,
+         detail.completion_source,
+         detail.review_event_id,
+         detail.review_completed,
+         detail.review_credit_numerator::text,
+         detail.review_credit_denominator::text,
+         detail.review_points_awarded_numerator::text,
+         detail.review_points_awarded_denominator::text,
+         detail.review_feedback,
+         detail.reviewer_role,
+         detail.reviewed_at
+  from private.assignment_submission_details as detail
+  where detail.profile_id = v_actor_profile_id
+    and detail.course_id = v_course_id
+    and detail.assignment_id = v_assignment_id
     and (
       p_cursor_submitted_at is null
-      or submission.submitted_at < p_cursor_submitted_at
+      or detail.submitted_at < p_cursor_submitted_at
       or (
-        submission.submitted_at = p_cursor_submitted_at
+        detail.submitted_at = p_cursor_submitted_at
         and p_cursor_submission_id is not null
-        and submission.submission_id < p_cursor_submission_id
+        and detail.submission_id < p_cursor_submission_id
       )
     )
-  order by submission.submitted_at desc, submission.submission_id desc
+  order by detail.submitted_at desc, detail.submission_id desc
   limit v_limit;
 end
 $function$;
@@ -978,13 +900,12 @@ begin
          detail.review_feedback,
          detail.reviewer_role,
          detail.reviewed_at
-  from private.assignment_submission_detail(p_submission_id) as detail
-  join public.course_memberships as membership
+  from private.assignment_submission_details as detail
+  join private.active_learners as membership
     on membership.course_id = detail.course_id
    and membership.profile_id = detail.profile_id
-   and membership.role = 'learner'
-   and membership.status = 'active'
-  where detail.profile_id = v_actor_profile_id;
+  where detail.submission_id = p_submission_id
+    and detail.profile_id = v_actor_profile_id;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_submission_not_found';

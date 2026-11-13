@@ -201,14 +201,15 @@ begin
       or (v_host.worker_kind = 'instance_worker' and operation.operation_kind = 'provision_instance'));
   if not found then raise sqlstate 'PT404' using message = 'assignment_work_not_found'; end if;
   return query
-  select 1, generation.generation_id, generation.assignment_key::text,
+  select 1, generation.generation_id, assignment.assignment_key::text,
     version.assignment_version::text, generation.backend::text,
     case when v_host.worker_kind = 'artifact_builder' then release.artifact_ref end,
     case when v_host.worker_kind = 'artifact_builder' then release.course_release_digest end,
     case when v_host.worker_kind = 'instance_worker' then artifact.artifact_ref end,
     case when v_host.worker_kind = 'instance_worker' then artifact.artifact_digest end,
-    generation.course_definition_key::text
+    assignment.course_definition_key::text
   from private.assignment_generations as generation
+  join private.assignments as assignment on assignment.id = generation.assignment_id
   join private.assignment_versions as version on version.id = generation.assignment_version_id
   join private.course_definition_releases as release on release.id = generation.course_definition_release_id
   left join private.assignment_generation_artifacts as artifact on artifact.generation_id = generation.generation_id

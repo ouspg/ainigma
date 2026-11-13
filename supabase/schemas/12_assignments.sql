@@ -49,15 +49,8 @@ create table private.assignments (
     assignment_key
   ) on delete restrict,
   constraint assignments_id_course_unique unique (id, course_id),
-  constraint assignments_id_course_key_unique unique (id, course_id, assignment_key),
   constraint assignments_course_key_unique unique (course_id, assignment_key),
-  constraint assignments_generation_parent_unique unique (
-    id,
-    course_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_key
-  )
+  constraint assignments_generation_parent_unique unique (id, course_id, assignment_definition_id)
 );
 
 create index assignments_course_group_idx

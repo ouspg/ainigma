@@ -80,14 +80,14 @@ create table private.assignment_instances (
   resource_units private.positive_integer not null default 1,
   provider_instance_ref text,
   connection_protocol text,
-  connection_host text,
-  connection_port integer,
+  connection_host private.network_host,
+  connection_port private.network_port,
   authorized_at timestamptz not null default clock_timestamp(),
   provisioning_deadline_at timestamptz not null,
   expires_at timestamptz not null,
   ready_at timestamptz,
   stopped_at timestamptz,
-  failure_reason text,
+  failure_reason private.reason_text,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
   constraint assignment_instances_operation_kind_check check (operation_kind = 'provision_instance'),
@@ -121,17 +121,13 @@ create table private.assignment_instances (
       connection_protocol = btrim(connection_protocol)
       and char_length(connection_protocol) between 1 and 32
       and connection_protocol ~ '^[A-Za-z][A-Za-z0-9+.-]*$'
-      and connection_host = btrim(connection_host)
-      and char_length(connection_host) between 1 and 255
-      and connection_host !~ '[[:cntrl:][:space:]]'
-      and connection_port between 1 and 65535
+      and connection_host is not null
+      and connection_port is not null
     )
   ),
+  -- A reason is recorded only for the cleanup it explains.
   constraint assignment_instances_failure_reason_check check (
-    failure_reason is null or (
-      failure_reason = btrim(failure_reason)
-      and char_length(failure_reason) between 1 and 2000
-    )
+    failure_reason is null or state = 'cleanup_pending'
   ),
   constraint assignment_instances_expiry_check check (
     provisioning_deadline_at > authorized_at and expires_at > authorized_at
@@ -191,14 +187,11 @@ returns boolean language sql stable security definer set search_path = '' begin 
         select 1 from private.assignment_version_subparts as subpart
         where subpart.assignment_version_id = generation.assignment_version_id
           and subpart.assignment_definition_id = generation.assignment_definition_id
-          and subpart.assignment_key = generation.assignment_key
           and subpart.subpart_type in ('learner_answer', 'shared_answer')
           and subpart.grading_mode = 'automatic'
           and not exists (
             select 1 from private.assignment_verifiers as verifier
             where verifier.assignment_version_id = subpart.assignment_version_id
-              and verifier.assignment_definition_id = subpart.assignment_definition_id
-              and verifier.assignment_key = subpart.assignment_key
               and verifier.subpart_id = subpart.id
               and verifier.subpart_key = subpart.subpart_key
               and ((subpart.verifier_kind = 'shared' and verifier.verifier_kind = 'shared'
@@ -362,8 +355,7 @@ begin
         or v_operation.process_generation = p_process_generation))
   then raise sqlstate 'PT409' using message = 'assignment_operation_not_claimable'; end if;
   select state.* into v_state from private.assignment_learner_states as state
-  where state.profile_id = v_operation.profile_id and state.assignment_id = v_operation.assignment_id
-    and state.course_id = v_operation.course_id for update;
+  where state.profile_id = v_operation.profile_id and state.assignment_id = v_operation.assignment_id for update;
   if not found or v_state.generation_locked_at is not null then
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
   end if;
@@ -519,7 +511,7 @@ begin
       v_operation.status::text, v_generation.status::text, v_generation.slot::text,
       v_instance.state::text, v_instance.instance_incarnation, v_instance.expires_at,
       v_instance.provider_instance_ref, v_instance.connection_protocol,
-      v_instance.connection_host, v_instance.connection_port;
+      v_instance.connection_host::text, v_instance.connection_port::integer;
     return;
   end if;
   if v_operation.status <> 'claimed' or v_operation.lease_expires_at <= clock_timestamp()
@@ -533,8 +525,7 @@ begin
     raise sqlstate 'PT409' using message = 'instance_generation_prerequisites_incomplete';
   end if;
   select state.* into v_state from private.assignment_learner_states as state
-  where state.profile_id = v_operation.profile_id and state.assignment_id = v_operation.assignment_id
-    and state.course_id = v_operation.course_id for update;
+  where state.profile_id = v_operation.profile_id and state.assignment_id = v_operation.assignment_id for update;
   if not found or v_state.generation_locked_at is not null then
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
   end if;
@@ -562,7 +553,7 @@ begin
     v_operation.status::text, v_generation.status::text, v_generation.slot::text,
     v_instance.state::text, v_instance.instance_incarnation, v_instance.expires_at,
     v_instance.provider_instance_ref, v_instance.connection_protocol,
-    v_instance.connection_host, v_instance.connection_port;
+    v_instance.connection_host::text, v_instance.connection_port::integer;
 end
 $function$;
 

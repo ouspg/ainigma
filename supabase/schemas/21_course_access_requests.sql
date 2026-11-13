@@ -26,11 +26,15 @@ create table private.course_access_requests (
   requested_at timestamptz not null default clock_timestamp(),
   decided_at timestamptz,
   decided_by uuid references public.profiles (id) on delete restrict,
-  decision_reason text,
+  decision_reason private.reason_text,
   constraint course_access_requests_decision_shape_check check (
     (status in ('pending', 'cancelled') and decided_at is null and decided_by is null)
     or (status = 'approved' and decided_at is not null and (decided_by is not null or decision_source = 'allowlist'))
     or (status = 'rejected' and decided_at is not null and decided_by is not null and decision_source = 'owner')
+  ),
+  -- Only a rejection records a reason.
+  constraint course_access_requests_decision_reason_check check (
+    decision_reason is null or status = 'rejected'
   ),
   constraint course_access_requests_id_course_profile_unique
     unique (id, course_id, requester_profile_id)
@@ -149,33 +153,22 @@ begin
     v_request.course_id, v_request.requester_profile_id, 'learner', 'active', v_request.id
   )
   on conflict (course_id, profile_id) do update
-  set status = 'active', revoked_at = null, suspended_at = null,
+  set status = 'active', revoked_at = null, suspended_at = null, revocation_source = null,
       created_from_access_request_id = excluded.created_from_access_request_id
-  -- Only a NEW approved request can restore revoked membership. Replaying an
-  -- old GitHub confirmation must never undo an instructor's revocation.
+  -- Only a NEW approved request can restore a membership, and only one the
+  -- external group ended. Replaying an old GitHub confirmation or approving a
+  -- request must never undo course staff's revocation.
   where course_memberships.status = 'revoked'
+    and course_memberships.revocation_source = 'external_provider'
     and course_memberships.created_from_access_request_id is distinct from excluded.created_from_access_request_id;
 
   if not found then
     return;
   end if;
 
-  insert into private.course_membership_events (
-    course_id, profile_id, event_kind, previous_role, previous_status,
-    new_role, new_status, actor_profile_id, reason
-  ) values (
-    v_request.course_id,
-    v_request.requester_profile_id,
-    (
-      case when v_previous.profile_id is null then 'created'
-        else 'transitioned' end
-    )::private.course_membership_event_kind,
-    v_previous.role,
-    v_previous.status,
-    coalesce(v_previous.role, 'learner'),
-    'active',
-    null,
-    p_reason
+  perform private.record_course_membership_event(
+    v_request.course_id, v_request.requester_profile_id, v_previous.role, v_previous.status,
+    coalesce(v_previous.role, 'learner'), 'active', null, p_reason
   );
 end
 $function$;

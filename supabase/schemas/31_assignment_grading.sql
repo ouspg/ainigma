@@ -115,8 +115,6 @@ create table private.assignment_verifiers (
   verifier_id uuid primary key default gen_random_uuid(),
   verifier_kind private.assignment_verifier_kind not null,
   assignment_version_id uuid not null,
-  assignment_definition_id uuid not null,
-  assignment_key private.assignment_key not null,
   subpart_id uuid not null,
   subpart_key private.assignment_subpart_key not null,
   generation_id uuid,
@@ -125,41 +123,14 @@ create table private.assignment_verifiers (
   course_id uuid,
   pepper_key_id uuid not null,
   algorithm private.assignment_verifier_algorithm not null,
-  expected_digest bytea not null,
+  expected_digest private.sha256_digest not null,
   created_at timestamptz not null default clock_timestamp(),
-  constraint assignment_verifiers_version_fkey foreign key (
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key
-  ) references private.assignment_versions (
-    id,
-    assignment_definition_id,
-    assignment_key
-  ) on delete restrict,
-  constraint assignment_verifiers_subpart_fkey foreign key (
-    subpart_id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_key
-  ) references private.assignment_version_subparts (
-    id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_key
-  ) on delete restrict,
-  constraint assignment_verifiers_generation_fkey foreign key (
-    generation_id,
-    profile_id,
-    assignment_id,
-    course_id
-  ) references private.assignment_generations (
-    generation_id,
-    profile_id,
-    assignment_id,
-    course_id
-  ) on delete restrict,
+  constraint assignment_verifiers_version_fkey foreign key (assignment_version_id)
+    references private.assignment_versions (id) on delete restrict,
+  constraint assignment_verifiers_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
+    references private.assignment_version_subparts (id, assignment_version_id, subpart_key) on delete restrict,
+  constraint assignment_verifiers_generation_fkey foreign key (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
+    references private.assignment_generations (generation_id, profile_id, assignment_id, course_id, assignment_version_id) on delete restrict,
   constraint assignment_verifiers_pepper_fkey foreign key (pepper_key_id)
     references private.assignment_verifier_peppers (pepper_key_id) on delete restrict,
   constraint assignment_verifiers_scope_check check (
@@ -178,15 +149,7 @@ create table private.assignment_verifiers (
       and course_id is not null
     )
   ),
-  constraint assignment_verifiers_digest_check check (octet_length(expected_digest) = 32),
-  constraint assignment_verifiers_id_tuple_unique unique (
-    verifier_id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_id,
-    subpart_key
-  )
+  constraint assignment_verifiers_id_tuple_unique unique (verifier_id, subpart_id)
 );
 
 create unique index assignment_verifiers_shared_uidx
@@ -286,8 +249,6 @@ begin
   insert into private.assignment_verifiers (
     verifier_kind,
     assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
     subpart_id,
     subpart_key,
     pepper_key_id,
@@ -297,8 +258,6 @@ begin
   values (
     'shared',
     v_subpart.assignment_version_id,
-    v_subpart.assignment_definition_id,
-    v_subpart.assignment_key,
     v_subpart.id,
     v_subpart.subpart_key,
     p_pepper_key_id,
@@ -336,17 +295,13 @@ create table private.assignment_submissions (
   profile_id uuid not null,
   assignment_id uuid not null,
   course_id uuid not null,
-  course_definition_key private.course_definition_key not null,
-  course_definition_release_id uuid not null,
-  assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
-  assignment_key private.assignment_key not null,
   generation_id uuid not null,
   subpart_id uuid not null,
   subpart_key private.assignment_subpart_key not null,
   idempotency_key private.assignment_idempotency_key not null,
   fingerprint_pepper_key_id uuid not null,
-  submission_fingerprint bytea not null,
+  submission_fingerprint private.sha256_digest not null,
   verdict private.assignment_submission_verdict not null,
   verifier_id uuid,
   attempt_number private.positive_integer not null,
@@ -366,62 +321,12 @@ create table private.assignment_submissions (
     course_id,
     profile_id
   ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_submissions_assignment_fkey foreign key (
-    assignment_id,
-    course_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_key
-  ) references private.assignments (
-    id,
-    course_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_key
-  ) on delete restrict,
-  constraint assignment_submissions_generation_fkey foreign key (
-    generation_id,
-    profile_id,
-    assignment_id,
-    course_id,
-    course_definition_key, course_definition_release_id,
-    assignment_definition_id, assignment_version_id, assignment_key
-  ) references private.assignment_generations (
-    generation_id,
-    profile_id,
-    assignment_id,
-    course_id,
-    course_definition_key, course_definition_release_id,
-    assignment_definition_id, assignment_version_id, assignment_key
-  ) on delete restrict,
-  constraint assignment_submissions_subpart_fkey foreign key (
-    subpart_id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_key
-  ) references private.assignment_version_subparts (
-    id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_key
-  ) on delete restrict,
-  constraint assignment_submissions_verifier_fkey foreign key (
-    verifier_id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_id,
-    subpart_key
-  ) references private.assignment_verifiers (
-    verifier_id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_id,
-    subpart_key
-  ) on delete restrict,
+  constraint assignment_submissions_generation_fkey foreign key (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
+    references private.assignment_generations (generation_id, profile_id, assignment_id, course_id, assignment_version_id) on delete restrict,
+  constraint assignment_submissions_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
+    references private.assignment_version_subparts (id, assignment_version_id, subpart_key) on delete restrict,
+  constraint assignment_submissions_verifier_fkey foreign key (verifier_id, subpart_id)
+    references private.assignment_verifiers (verifier_id, subpart_id) on delete restrict,
   constraint assignment_submissions_fingerprint_pepper_fkey foreign key (fingerprint_pepper_key_id)
     references private.assignment_verifier_peppers (pepper_key_id) on delete restrict,
   constraint assignment_submissions_idempotency_unique unique (
@@ -429,7 +334,6 @@ create table private.assignment_submissions (
     assignment_id,
     idempotency_key
   ),
-  constraint assignment_submissions_fingerprint_check check (octet_length(submission_fingerprint) = 32),
   constraint assignment_submissions_verdict_shape_check check (
     (
       verdict in ('correct', 'incorrect')
@@ -504,8 +408,6 @@ begin
   from private.assignment_version_subparts as subpart
   where subpart.id = new.subpart_id
     and subpart.assignment_version_id = new.assignment_version_id
-    and subpart.assignment_definition_id = new.assignment_definition_id
-    and subpart.assignment_key = new.assignment_key
     and subpart.subpart_key = new.subpart_key;
 
   if not found then
@@ -536,11 +438,7 @@ create table private.assignment_grading_events (
   profile_id uuid not null,
   assignment_id uuid not null,
   course_id uuid not null,
-  course_definition_key private.course_definition_key not null,
-  course_definition_release_id uuid not null,
-  assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
-  assignment_key private.assignment_key not null,
   generation_id uuid not null,
   subpart_id uuid not null,
   subpart_key private.assignment_subpart_key not null,
@@ -561,47 +459,10 @@ create table private.assignment_grading_events (
     course_id,
     profile_id
   ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_grading_events_assignment_fkey foreign key (
-    assignment_id,
-    course_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_key
-  ) references private.assignments (
-    id,
-    course_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_key
-  ) on delete restrict,
-  constraint assignment_grading_events_generation_fkey foreign key (
-    generation_id,
-    profile_id,
-    assignment_id,
-    course_id,
-    course_definition_key, course_definition_release_id,
-    assignment_definition_id, assignment_version_id, assignment_key
-  ) references private.assignment_generations (
-    generation_id,
-    profile_id,
-    assignment_id,
-    course_id,
-    course_definition_key, course_definition_release_id,
-    assignment_definition_id, assignment_version_id, assignment_key
-  ) on delete restrict,
-  constraint assignment_grading_events_subpart_fkey foreign key (
-    subpart_id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_key
-  ) references private.assignment_version_subparts (
-    id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_key
-  ) on delete restrict,
+  constraint assignment_grading_events_generation_fkey foreign key (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
+    references private.assignment_generations (generation_id, profile_id, assignment_id, course_id, assignment_version_id) on delete restrict,
+  constraint assignment_grading_events_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
+    references private.assignment_version_subparts (id, assignment_version_id, subpart_key) on delete restrict,
   constraint assignment_grading_events_submission_fkey foreign key (
     source_submission_id,
     profile_id,
@@ -709,11 +570,7 @@ begin
     new.profile_id,
     new.assignment_id,
     new.course_id,
-    new.course_definition_key,
-    new.course_definition_release_id,
-    new.assignment_definition_id,
     new.assignment_version_id,
-    new.assignment_key,
     new.generation_id,
     new.subpart_id,
     new.subpart_key,
@@ -722,11 +579,7 @@ begin
     v_submission.profile_id,
     v_submission.assignment_id,
     v_submission.course_id,
-    v_submission.course_definition_key,
-    v_submission.course_definition_release_id,
-    v_submission.assignment_definition_id,
     v_submission.assignment_version_id,
-    v_submission.assignment_key,
     v_submission.generation_id,
     v_submission.subpart_id,
     v_submission.subpart_key,
@@ -814,11 +667,7 @@ create table private.assignment_subpart_progress (
   profile_id uuid not null,
   assignment_id uuid not null,
   course_id uuid not null,
-  course_definition_key private.course_definition_key not null,
-  course_definition_release_id uuid not null,
-  assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
-  assignment_key private.assignment_key not null,
   subpart_id uuid not null,
   subpart_key private.assignment_subpart_key not null,
   source private.assignment_progress_source not null default 'verification',
@@ -834,47 +683,10 @@ create table private.assignment_subpart_progress (
     course_id,
     profile_id
   ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_subpart_progress_assignment_fkey foreign key (
-    assignment_id,
-    course_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_key
-  ) references private.assignments (
-    id,
-    course_id,
-    course_definition_key,
-    assignment_definition_id,
-    assignment_key
-  ) on delete restrict,
-  constraint assignment_subpart_progress_generation_fkey foreign key (
-    source_generation_id,
-    profile_id,
-    assignment_id,
-    course_id,
-    course_definition_key, course_definition_release_id,
-    assignment_definition_id, assignment_version_id, assignment_key
-  ) references private.assignment_generations (
-    generation_id,
-    profile_id,
-    assignment_id,
-    course_id,
-    course_definition_key, course_definition_release_id,
-    assignment_definition_id, assignment_version_id, assignment_key
-  ) on delete restrict,
-  constraint assignment_subpart_progress_subpart_fkey foreign key (
-    subpart_id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_key
-  ) references private.assignment_version_subparts (
-    id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_key
-  ) on delete restrict,
+  constraint assignment_subpart_progress_generation_fkey foreign key (source_generation_id, profile_id, assignment_id, course_id, assignment_version_id)
+    references private.assignment_generations (generation_id, profile_id, assignment_id, course_id, assignment_version_id) on delete restrict,
+  constraint assignment_subpart_progress_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
+    references private.assignment_version_subparts (id, assignment_version_id, subpart_key) on delete restrict,
   constraint assignment_subpart_progress_grading_event_fkey foreign key (source_grading_event_id)
     references private.assignment_grading_events (grading_event_id) on delete restrict,
   constraint assignment_subpart_progress_credit_check check (
@@ -976,13 +788,10 @@ as $function$
   left join private.assignment_subpart_progress as progress
     on progress.profile_id = p_profile_id and progress.assignment_id = contract.assignment_id
    and progress.subpart_key = contract.subpart_key
-   and progress.assignment_definition_id = contract.assignment_definition_id
-   and progress.assignment_key = contract.assignment_key
   left join private.assignment_bookmarks as bookmark
     on bookmark.profile_id = p_profile_id and bookmark.assignment_id = contract.assignment_id
    and bookmark.subpart_key = contract.subpart_key
    and bookmark.assignment_definition_id = contract.assignment_definition_id
-   and bookmark.assignment_key = contract.assignment_key
   left join private.assignment_learner_states as state
     on state.profile_id = p_profile_id and state.assignment_id = contract.assignment_id
    and state.course_id = contract.course_id
@@ -1004,131 +813,82 @@ as $function$
   ) as earned;
 $function$;
 
--- One private detail projection backs the learner and staff wrappers. Raw
--- answer access remains behind offering-scoped SECURITY DEFINER RPCs.
-create function private.assignment_submission_detail(p_submission_id uuid)
-returns table (
-  submission_id uuid,
-  profile_id uuid,
-  assignment_id uuid,
-  course_id uuid,
-  assignment_key private.assignment_key,
-  assignment_version private.assignment_semver,
-  subpart_key private.assignment_subpart_key,
-  grading_mode private.assignment_grading_mode,
-  verdict private.assignment_submission_verdict,
-  automatic_points_awarded_numerator numeric,
-  automatic_points_awarded_denominator numeric,
-  attempt_number integer,
-  generation_id uuid,
-  submitted_answer text,
-  answer_available boolean,
-  submitted_at timestamptz,
-  current_completed boolean,
-  current_points_awarded_numerator numeric,
-  current_points_awarded_denominator numeric,
-  completion_source private.assignment_completion_source,
-  review_event_id bigint,
-  review_completed boolean,
-  review_credit_numerator numeric,
-  review_credit_denominator numeric,
-  review_points_awarded_numerator numeric,
-  review_points_awarded_denominator numeric,
-  review_feedback text,
-  reviewer_profile_id uuid,
-  reviewer_role private.course_membership_role,
-  reviewed_at timestamptz
-)
-language sql
-stable
-set search_path = ''
-as $function$
-  select submission.submission_id,
-         submission.profile_id,
-         submission.assignment_id,
-         submission.course_id,
-         submission.assignment_key,
-         version.assignment_version,
-         submission.subpart_key,
-         submitted_subpart.grading_mode,
-         submission.verdict,
-         submission.points_awarded_numerator::numeric,
-         submission.points_awarded_denominator::numeric,
-         submission.attempt_number::integer,
-         submission.generation_id,
-         answer.submitted_answer,
-         answer.submission_id is not null,
-         submission.submitted_at,
-         progress.profile_id is not null,
-         coalesce(current_points.numerator, 0),
-         coalesce(current_points.denominator, 1),
-         progress.source::text::private.assignment_completion_source,
-         review.grading_event_id,
-         review.review_completed,
-         review.credit_numerator,
-         review.credit_denominator,
-         review.points_awarded_numerator,
-         review.points_awarded_denominator,
-         review.feedback,
-         review.reviewer_profile_id,
-         review.reviewer_role,
-         review.created_at
-  from private.assignment_submissions as submission
-  join private.assignment_versions as version
-    on version.id = submission.assignment_version_id
-   and version.assignment_definition_id = submission.assignment_definition_id
-   and version.assignment_key = submission.assignment_key
-  join private.assignment_version_subparts as submitted_subpart
-    on submitted_subpart.id = submission.subpart_id
-   and submitted_subpart.assignment_version_id = submission.assignment_version_id
-   and submitted_subpart.assignment_definition_id = submission.assignment_definition_id
-   and submitted_subpart.assignment_key = submission.assignment_key
-   and submitted_subpart.subpart_key = submission.subpart_key
-  join private.assignments as assignment
-    on assignment.id = submission.assignment_id
-   and assignment.course_id = submission.course_id
-  left join private.assignment_versions as current_version
-    on current_version.id = assignment.assignment_version_id
-   and current_version.assignment_definition_id = assignment.assignment_definition_id
-   and current_version.assignment_key = assignment.assignment_key
-  left join private.assignment_version_subparts as current_subpart
-    on current_subpart.assignment_version_id = assignment.assignment_version_id
-   and current_subpart.assignment_definition_id = assignment.assignment_definition_id
-   and current_subpart.assignment_key = assignment.assignment_key
-   and current_subpart.subpart_key = submission.subpart_key
-  left join lateral (
-    select sum(subpart.weight)::numeric as total_weight
-    from private.assignment_version_subparts as subpart
-    where subpart.assignment_version_id = assignment.assignment_version_id
-  ) as current_weights on true
-  left join private.assignment_submission_answers as answer
-    on answer.submission_id = submission.submission_id
-   and answer.profile_id = submission.profile_id
-   and answer.assignment_id = submission.assignment_id
-   and answer.course_id = submission.course_id
-  left join private.assignment_subpart_progress as progress
-    on progress.profile_id = submission.profile_id
-   and progress.assignment_id = submission.assignment_id
-   and progress.course_id = submission.course_id
-   and progress.subpart_key = submission.subpart_key
-  left join lateral private.weighted_points(
-    current_version.points_numerator,
-    current_version.points_denominator,
-    current_subpart.weight,
-    current_weights.total_weight,
-    coalesce(progress.credit_numerator, 0),
-    coalesce(progress.credit_denominator, 1)
-  ) as current_points on true
-  left join lateral (
-    select event_row.*
-    from private.assignment_grading_events as event_row
-    where event_row.event_kind = 'review'
-      and event_row.source_submission_id = submission.submission_id
-    order by event_row.grading_event_id desc
-    limit 1
-  ) as review on true
-  where submission.submission_id = p_submission_id;
-$function$;
+-- One projection of a submission: its automatic grading, the learner's current
+-- credit for the subpart and the latest staff review. Every learner and staff
+-- submission RPC reads it, so both see the same numbers. Raw answers stay
+-- behind the offering-scoped SECURITY DEFINER wrappers.
+create view private.assignment_submission_details
+with (security_invoker = true)
+as
+select submission.submission_id,
+       submission.profile_id,
+       submission.assignment_id,
+       submission.course_id,
+       assignment.assignment_key,
+       version.assignment_version,
+       submission.subpart_key,
+       submitted_subpart.grading_mode,
+       submission.verdict,
+       submission.points_awarded_numerator::numeric as automatic_points_awarded_numerator,
+       submission.points_awarded_denominator::numeric as automatic_points_awarded_denominator,
+       submission.attempt_number::integer as attempt_number,
+       submission.generation_id,
+       answer.submitted_answer,
+       answer.submission_id is not null as answer_available,
+       submission.submitted_at,
+       progress.profile_id is not null as current_completed,
+       coalesce(current_points.numerator, 0) as current_points_awarded_numerator,
+       coalesce(current_points.denominator, 1) as current_points_awarded_denominator,
+       progress.source::text::private.assignment_completion_source as completion_source,
+       review.grading_event_id as review_event_id,
+       review.review_completed,
+       review.credit_numerator as review_credit_numerator,
+       review.credit_denominator as review_credit_denominator,
+       review.points_awarded_numerator as review_points_awarded_numerator,
+       review.points_awarded_denominator as review_points_awarded_denominator,
+       review.feedback as review_feedback,
+       review.reviewer_profile_id,
+       review.reviewer_role,
+       review.created_at as reviewed_at
+from private.assignment_submissions as submission
+join private.assignment_versions as version
+  on version.id = submission.assignment_version_id
+join private.assignment_version_subparts as submitted_subpart
+  on submitted_subpart.id = submission.subpart_id
+ and submitted_subpart.assignment_version_id = submission.assignment_version_id
+ and submitted_subpart.subpart_key = submission.subpart_key
+join private.assignments as assignment
+  on assignment.id = submission.assignment_id
+ and assignment.course_id = submission.course_id
+left join private.assignment_version_subparts as current_subpart
+  on current_subpart.assignment_version_id = assignment.assignment_version_id
+ and current_subpart.assignment_definition_id = assignment.assignment_definition_id
+ and current_subpart.assignment_key = assignment.assignment_key
+ and current_subpart.subpart_key = submission.subpart_key
+left join private.assignment_submission_answers as answer
+  on answer.submission_id = submission.submission_id
+ and answer.profile_id = submission.profile_id
+ and answer.assignment_id = submission.assignment_id
+ and answer.course_id = submission.course_id
+left join private.assignment_subpart_progress as progress
+  on progress.profile_id = submission.profile_id
+ and progress.assignment_id = submission.assignment_id
+ and progress.course_id = submission.course_id
+ and progress.subpart_key = submission.subpart_key
+left join lateral private.assignment_version_subpart_points(
+  assignment.assignment_version_id,
+  current_subpart.id,
+  coalesce(progress.credit_numerator, 0),
+  coalesce(progress.credit_denominator, 1)
+) as current_points on true
+left join lateral (
+  select event_row.*
+  from private.assignment_grading_events as event_row
+  where event_row.event_kind = 'review'
+    and event_row.source_submission_id = submission.submission_id
+  order by event_row.grading_event_id desc
+  limit 1
+) as review on true;
 
 -- Shared by answer submission and publication-time lock refresh. Completion
 -- follows stable keys, while the required set follows the offering contract.
@@ -1168,5 +928,3 @@ comment on function private.register_assignment_verifier_pepper(uuid) is
   'Register an opaque Vault secret reference without exposing Vault access to callers.';
 comment on function private.register_shared_assignment_verifier(uuid, text, text, uuid) is
   'Publisher-only shared verifier registration with Vault-backed HMAC self-test.';
-comment on function private.assignment_submission_detail(uuid) is
-  'Internal raw-answer and latest-review projection used only by authorized learner/staff wrappers.';

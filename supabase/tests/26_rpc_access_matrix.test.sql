@@ -1,11 +1,35 @@
 begin;
 \ir fixtures/toolkit.sql
 
-select extensions.plan(21);
+select extensions.plan(55);
+
+-- A shared scenario for the rows below: published assignments in both
+-- courses, generations and submissions in each, and a learner activity event.
+select t.register_pepper();
+select t.publish_assignments(array['grading-one', 'static-one', 'manual-review-one']);
+select t.publish_assignments(array['grading-b', 'manual-review-b'], 'b');
+select t.remember('grading_generation', t.value('memberCourseA', $$select generation_id::text
+  from public.request_assignment_generation(t.assignment_id('grading-one'), t.assignment_version('grading-one'), 'matrix-generation-grading')$$));
+select t.act('memberCourseA', $$select public.request_assignment_generation(t.assignment_id('manual-review-one'),
+  t.assignment_version('manual-review-one'), 'matrix-generation-manual')$$);
+select t.remember('submission', t.value('memberCourseA', $$select submission_id::text
+  from public.submit_assignment_answer(t.assignment_id('grading-one'), 'wrong', 'matrix-answer-wrong', 'required')$$));
+select t.remember('manual_submission', t.value('memberCourseA', $$select submission_id::text
+  from public.submit_assignment_answer(t.assignment_id('manual-review-one'), 'an essay for review', 'matrix-answer-manual', 'answer')$$));
+select t.remember('activity', coalesce((select max(event_id)::text from private.learner_activity_events
+  where profile_id = t.profile('memberCourseA')), '0'));
+select t.act('memberCourseB', $$select public.request_assignment_generation(t.assignment_id('grading-b', 'b'),
+  t.assignment_version('grading-b'), 'matrix-generation-b')$$);
+select t.act('memberCourseB', $$select public.request_assignment_generation(t.assignment_id('manual-review-b', 'b'),
+  t.assignment_version('manual-review-b'), 'matrix-generation-manual-b')$$);
+select t.remember('b_submission', t.value('memberCourseB', $$select submission_id::text
+  from public.submit_assignment_answer(t.assignment_id('grading-b', 'b'), 'wrong', 'matrix-answer-b', 'required')$$));
+select t.remember('b_manual_submission', t.value('memberCourseB', $$select submission_id::text
+  from public.submit_assignment_answer(t.assignment_id('manual-review-b', 'b'), 'essay b', 'matrix-answer-manual-b', 'answer')$$));
 
 -- The access matrix of the public API. Every public routine has a row, or the
 -- first assertion fails, so an endpoint cannot be added without stating who
--- may call it. A row either gives a call that needs no prior state, with the
+-- may call it. A row either gives a call against the scenario below, with the
 -- actors it must succeed for, or names the suites whose scenarios cover it.
 -- `returns` pins the output columns, so a new column is a visible decision.
 create table t.rpc_access (
@@ -19,33 +43,44 @@ create table t.rpc_access (
 );
 insert into t.rpc_access values
   ('public.add_course_roster_allowlist_entry(text,public.course_roster_identifier_kind,text)', 'jsonb',
-    null, null, null, 'suites 03'),
+    $$select public.add_course_roster_allowlist_entry(t.offering('a'), 'email', 'matrix@student.example.test')$$,
+    array['owner', 'instructor'], null, null),
   ('public.approve_course_access_requests(text,uuid[])', 'integer',
-    null, null, null, 'suites 03, 05'),
+    $$select * from public.approve_course_access_requests(t.offering('a'), null)$$,
+    array['owner', 'instructor'], null, null),
   ('public.clear_my_activity(bigint)', 'bigint',
-    null, null, null, 'suites 18'),
+    $$select * from public.clear_my_activity(t.ref('activity')::bigint)$$,
+    array['memberCourseA'], null, null),
   ('public.extend_assignment_group_deadline(text,text,timestamp with time zone,text,text,uuid)', 'offering_key,group_key,target_profile_id,effective_deadline,event_id,extended_at',
-    null, null, null, 'suites 08, 17'),
+    $$select * from public.extend_assignment_group_deadline(t.offering('a'), 'grading-week', '2100-01-01T00:00:00Z', 'matrix probe', 'matrix-extension-1', null)$$,
+    array['owner', 'instructor'], null, null),
   ('public.get_course_assignment_submission(text,uuid)', 'submission_id,profile_id,learner_display_name,assignment_id,assignment_key,assignment_version,subpart_key,grading_mode,verdict,automatic_points_awarded_numerator,automatic_points_awarded_denominator,attempt_number,generation_id,submitted_answer,answer_available,submitted_at,current_completed,current_points_awarded_numerator,current_points_awarded_denominator,completion_source,review_event_id,review_completed,review_credit_numerator,review_credit_denominator,review_points_awarded_numerator,review_points_awarded_denominator,review_feedback,reviewer_profile_id,reviewer_display_name,reviewer_role,reviewed_at',
-    null, null, null, 'suites 20'),
+    $$select * from public.get_course_assignment_submission(t.offering('a'), t.id('submission'))$$,
+    array['owner', 'instructor'], null, null),
   ('public.get_my_assignment_download(uuid,uuid)', 'output_id,output_key,download_name,media_type,object_ref,object_digest,size_bytes',
     null, null, null, 'suites 18'),
   ('public.get_my_assignment_generation(uuid)', 'assignment_id,assignment_key,current_generation_id,current_status,current_assignment_version,current_backend,pending_generation_id,pending_status,pending_assignment_version,pending_backend,generation_locked,started_at',
-    null, null, null, 'suites 09, 13'),
+    $$select * from public.get_my_assignment_generation(t.assignment_id('grading-one'))$$,
+    array['memberCourseA', 'multiCourseLearner'], null, null),
   ('public.get_my_assignment_instance(uuid)', 'instance_id,assignment_id,assignment_key,assignment_version,state,authorized_at,provisioning_deadline_at,expires_at,ready_at,stopped_at,connection_protocol,connection_host,connection_port',
     null, null, null, 'suites 14, 19'),
   ('public.get_my_assignment_outputs(uuid)', 'generation_id,output_id,output_key,output_kind,download_name,media_type,object_digest,size_bytes,instruction_data',
-    null, null, null, 'suites 18, 19'),
+    $$select * from public.get_my_assignment_outputs(t.assignment_id('grading-one'))$$,
+    array['memberCourseA', 'multiCourseLearner'], null, null),
   ('public.get_my_assignment_progress(text,text)', 'assignment_id,assignment_key,assignment_version,subpart_key,subpart_type,required,weight,available_points_numerator,available_points_denominator,earned_points_numerator,earned_points_denominator,completed,completion_source,bookmarked,effective_deadline,generation_locked,progress_status,required_subparts_completed,required_subparts_total,earned_points_total_numerator,earned_points_total_denominator,available_points_total_numerator,available_points_total_denominator,required_progress_percent',
-    null, null, null, 'suites 10, 17, 19, 20'),
+    $$select * from public.get_my_assignment_progress(t.offering('a'), 'grading-one')$$,
+    array['memberCourseA', 'multiCourseLearner'], null, null),
   ('public.get_my_assignment_submission(uuid)', 'submission_id,assignment_id,assignment_key,assignment_version,subpart_key,grading_mode,verdict,automatic_points_awarded_numerator,automatic_points_awarded_denominator,attempt_number,generation_id,submitted_answer,answer_available,submitted_at,current_completed,current_points_awarded_numerator,current_points_awarded_denominator,completion_source,review_event_id,review_completed,review_credit_numerator,review_credit_denominator,review_points_awarded_numerator,review_points_awarded_denominator,review_feedback,reviewer_role,reviewed_at',
-    null, null, null, 'suites 20'),
+    $$select * from public.get_my_assignment_submission(t.id('submission'))$$,
+    array['memberCourseA'], null, null),
   ('public.get_my_assignment_workspace_status(uuid)', 'assignment_id,assignment_key,assignment_version,has_instance,workspace_state,generation_id,instance_id,requested_at,failure_code,support_reference',
     null, null, null, 'suites 18, 19'),
   ('public.get_my_challenge_connection_status()', 'assignment_id,assignment_key,instance_state,connection_host,connection_port,challenge_enabled,max_concurrent_sessions,remaining_admissions,retry_at,session_duration_seconds,idle_timeout_seconds,max_input_bytes,max_output_bytes,last_outcome,last_outcome_at,bucket_capacity,refill_tokens,refill_period_seconds,rolling_hour_limit',
     $$select * from public.get_my_challenge_connection_status()$$, array['@people'], null, null),
   ('public.get_my_challenge_ticket()', 'ticket,generation,created_at,rotated_at',
     $$select * from public.get_my_challenge_ticket()$$, array['memberCourseA', 'memberCourseB', 'multiCourseLearner', 'revokedLearner', 'suspendedLearner'], array['empty'], null),
+  ('public.get_my_course_access_state(text)', 'course_access_state',
+    $$select * from public.get_my_course_access_state(t.offering('a'))$$, array['@people'], null, null),
   ('public.get_my_course_membership(text)', 'offering_key,course_definition_key,course_definition_release_id',
     $$select * from public.get_my_course_membership(t.offering('a'))$$, array['owner', 'instructor', 'memberCourseA', 'multiCourseLearner'], array['empty'], null),
   ('public.get_my_course_progress(text)', 'offering_key,required_subparts_completed,required_subparts_total,earned_points_numerator,earned_points_denominator,available_points_numerator,available_points_denominator,progress_percent,progress_status,locked_assignments',
@@ -63,7 +98,8 @@ insert into t.rpc_access values
   ('public.list_course_assignment_grades(text,text,bigint,integer)', 'profile_id,learner_display_name,assignment_id,assignment_key,assignment_version,subpart_key,required,weight,available_points_numerator,available_points_denominator,earned_points_numerator,earned_points_denominator,credit_numerator,credit_denominator,completion_source,generation_id,grading_event_id,attempt_number,verified_at,effective_deadline,generation_locked',
     $$select * from public.list_course_assignment_grades(t.offering('a'), null, null, 10)$$, array['owner', 'instructor'], null, null),
   ('public.list_course_assignment_submissions(text,text,timestamp with time zone,uuid,integer)', 'submission_id,profile_id,learner_display_name,assignment_id,assignment_key,assignment_version,subpart_key,grading_mode,verdict,automatic_points_awarded_numerator,automatic_points_awarded_denominator,attempt_number,generation_id,submitted_at,current_completed,current_points_awarded_numerator,current_points_awarded_denominator,completion_source,review_event_id,review_completed,review_credit_numerator,review_credit_denominator,review_points_awarded_numerator,review_points_awarded_denominator,reviewed_at',
-    null, null, null, 'suites 11'),
+    $$select * from public.list_course_assignment_submissions(t.offering('a'), 'grading-one', null, null, 10)$$,
+    array['owner', 'instructor'], null, null),
   ('public.list_course_roster(text)', 'display_name,role,status,created_at,suspended_at,revoked_at',
     $$select * from public.list_course_roster(t.offering('a'))$$, array['owner', 'instructor'], null, null),
   ('public.list_my_activity(bigint,integer)', 'event_id,offering_key,course_definition_key,assignment_id,assignment_key,activity_kind,occurred_at,is_cleared',
@@ -71,35 +107,43 @@ insert into t.rpc_access values
   ('public.list_my_assignment_instances(text,text)', 'instance_id,assignment_id,assignment_key,assignment_version,state,authorized_at,provisioning_deadline_at,expires_at,ready_at,stopped_at,connection_protocol,connection_host,connection_port',
     $$select * from public.list_my_assignment_instances(t.offering('a'), null)$$, array['memberCourseA', 'multiCourseLearner'], null, null),
   ('public.list_my_assignment_submissions(text,text,timestamp with time zone,uuid,integer)', 'submission_id,assignment_id,assignment_key,assignment_version,subpart_key,grading_mode,verdict,automatic_points_awarded_numerator,automatic_points_awarded_denominator,attempt_number,generation_id,submitted_at,current_completed,current_points_awarded_numerator,current_points_awarded_denominator,completion_source,review_event_id,review_completed,review_credit_numerator,review_credit_denominator,review_points_awarded_numerator,review_points_awarded_denominator,review_feedback,reviewer_role,reviewed_at',
-    null, null, null, 'suites 20'),
+    $$select * from public.list_my_assignment_submissions(t.offering('a'), 'grading-one', null, null, 10)$$,
+    array['memberCourseA', 'multiCourseLearner'], null, null),
   ('public.list_my_course_access_requests()', 'offering_key,course_definition_key,request_id,status,reason,requested_at,decided_at,external_access_state',
     $$select * from public.list_my_course_access_requests()$$, array['@people'], null, null),
   ('public.list_my_courses()', 'jsonb',
     $$select public.list_my_courses()$$, array['@people'], null, null),
   ('public.receive_external_platform_webhook(private.external_provider_kind,private.external_webhook_delivery_id,private.external_webhook_event_name,private.external_webhook_action,jsonb)', 'boolean',
-    null, null, null, 'suites 06'),
+    $$select public.receive_external_platform_webhook('github', 'matrix-delivery-1', 'membership', 'added', '{}')$$,
+    array['service_role'], null, null),
   ('public.reject_course_access_requests(text,uuid[],text)', 'integer',
-    null, null, null, 'suites 03, 05'),
+    $$select * from public.reject_course_access_requests(t.offering('a'), null, 'matrix probe')$$,
+    array['owner', 'instructor'], null, null),
   ('public.request_assignment_generation(uuid,text,text)', 'assignment_id,assignment_key,assignment_version,backend,generation_id,status,slot,requested_at,ready_at',
-    null, null, null, 'suites 09, 10, 11, 12, 13, 17, 18, 19, 20'),
+    $$select * from public.request_assignment_generation(t.assignment_id('static-one'), t.assignment_version('static-one'), 'matrix-generation-static')$$,
+    array['memberCourseA', 'multiCourseLearner'], null, null),
   ('public.request_assignment_instance_restart(uuid,text)', 'control_operation_id,instance_id,generation_id,control_kind,control_status,successor_generation_id,successor_generation_status,instance_state,requested_at,completed_at',
     null, null, null, 'suites 14'),
   ('public.request_assignment_instance_stop(uuid,text)', 'control_operation_id,instance_id,generation_id,control_kind,control_status,successor_generation_id,successor_generation_status,instance_state,requested_at,completed_at',
     null, null, null, 'suites 14, 18'),
   ('public.request_course_access(text,text)', 'jsonb',
-    null, null, null, 'suites 03, 05'),
+    $$select * from public.request_course_access(t.offering('b'), 'matrix probe')$$,
+    array['@people'], null, null),
   ('public.request_my_course_repository(text)', 'jsonb',
     null, null, null, 'suites 03, 05'),
   ('public.review_assignment_submission(text,uuid,boolean,integer,integer,text,text)', 'grading_event_id,submission_id,profile_id,assignment_id,subpart_key,completed,points_awarded_numerator,points_awarded_denominator,credit_numerator,credit_denominator,feedback,reviewer_profile_id,reviewer_role,reviewed_at',
-    null, null, null, 'suites 20'),
+    $$select * from public.review_assignment_submission(t.offering('a'), t.id('manual_submission'), true, 1, 1, 'good work', 'matrix-review-1')$$,
+    array['owner', 'instructor'], null, null),
   ('public.rotate_my_challenge_ticket(integer)', 'ticket,generation,created_at,rotated_at',
     $$select * from public.rotate_my_challenge_ticket(1)$$, array['memberCourseA', 'memberCourseB', 'multiCourseLearner', 'revokedLearner', 'suspendedLearner'], null, null),
   ('public.set_course_enrollment_mode(text,public.course_enrollment_mode)', 'course_enrollment_mode',
     $$select * from public.set_course_enrollment_mode(t.offering('a'), 'closed')$$, array['owner', 'instructor'], null, null),
   ('public.set_my_assignment_bookmark(text,text,text,text,boolean)', 'offering_key,assignment_key,assignment_version,subpart_key,completed,updated_at',
-    null, null, null, 'suites 09, 10, 17'),
+    $$select * from public.set_my_assignment_bookmark(t.offering('a'), 'static-one', t.assignment_version('static-one'), 'bookmark', true)$$,
+    array['memberCourseA', 'multiCourseLearner'], null, null),
   ('public.submit_assignment_answer(uuid,text,text,text)', 'submission_id,assignment_id,subpart_key,verdict,points_awarded_numerator,points_awarded_denominator,attempt_number,generation_id,submitted_at',
-    null, null, null, 'suites 10, 11, 12, 13, 17, 18, 19, 20'),
+    $$select * from public.submit_assignment_answer(t.assignment_id('grading-one'), 'letmein', 'matrix-answer-right', 'required')$$,
+    array['memberCourseA'], array['PT404', 'PT409'], null),
   ('public.update_my_profile(text)', 'display_name,created_at,updated_at',
     $$select * from public.update_my_profile('Matrix')$$, array['@people'], null, null);
 
@@ -134,6 +178,62 @@ select t.only(
 from t.rpc_access as access
 where access.call is not null
 order by access.routine::text;
+
+-- Object references from another offering: a caller who is staff or a learner
+-- somewhere must not reach that offering's rows by naming them.
+select t.only($$select * from public.get_course_assignment_submission(t.offering('a'), t.id('b_submission'))$$,
+  '{}', 'staff of one offering cannot read a submission of another by passing their own offering');
+select t.only($$select * from public.review_assignment_submission(t.offering('a'), t.id('b_manual_submission'),
+    true, 1, 1, 'cross-offering', 'matrix-review-cross')$$,
+  '{}', 'staff of one offering cannot review a submission of another');
+select t.only($$select * from public.get_course_assignment_submission(t.offering('b'), t.id('b_submission'))$$,
+  array['owner'], 'only staff of the submission''s own offering can read it');
+select t.only($$select * from public.get_my_assignment_submission(t.id('b_submission'))$$,
+  array['memberCourseB'], 'a learner''s submission is readable only by that learner');
+select t.only($$select * from public.submit_assignment_answer(t.assignment_id('grading-b', 'b'), 'letmein',
+    'matrix-answer-cross', 'required')$$,
+  array['memberCourseB'], 'only the learner holding a generation can answer in that offering',
+  array['PT404', 'PT409']);
+
+-- Writes that name another offering's objects change nothing there. The owner
+-- is staff of both offerings, which makes the confusion possible to try.
+select t.act('emptyLearner', $$select public.request_course_access(t.offering('b'), 'cross-offering target')$$);
+select t.remember('b_request', (select request_row.id::text from private.course_access_requests as request_row
+  where request_row.course_id = t.course_id('b') and request_row.requester_profile_id = t.profile('emptyLearner')
+    and request_row.status = 'pending'));
+select t.act('memberCourseB', $$select public.request_course_access(t.offering('a'), 'own-offering target')$$);
+select t.remember('a_request', (select request_row.id::text from private.course_access_requests as request_row
+  where request_row.course_id = t.course_id('a') and request_row.requester_profile_id = t.profile('memberCourseB')
+    and request_row.status = 'pending'));
+select t.is('owner', $$select public.approve_course_access_requests(t.offering('a'),
+    array[t.id('a_request'), t.id('b_request')])$$,
+  1, 'an approval naming requests of two offerings approves only the one in its own offering');
+select t.row_count('private.course_access_requests', jsonb_build_object('id', t.id('a_request'), 'status', 'approved'),
+  1, 'the request in the approving offering is approved');
+select t.row_count('private.course_access_requests', jsonb_build_object('id', t.id('b_request'), 'status', 'pending'),
+  1, 'naming another offering''s request in an approval leaves it pending');
+select t.is('owner', $$select public.reject_course_access_requests(t.offering('a'), array[t.id('b_request')], 'cross')$$,
+  0, 'a rejection naming another offering''s request rejects nothing');
+select t.row_count('private.course_access_requests', jsonb_build_object('id', t.id('b_request'), 'status', 'pending'),
+  1, 'naming another offering''s request in a rejection leaves it pending');
+select t.only($$select * from public.extend_assignment_group_deadline(t.offering('a'), 'grading-week',
+    '2100-01-01T00:00:00Z', 'cross-offering learner', 'matrix-extension-cross', t.profile('memberCourseB'))$$,
+  '{}', 'a deadline extension cannot target a learner who is not in the offering',
+  array['PT404']);
+
+-- Every row returned to a person is that person's own.
+select t.only_own($$select * from public.list_my_assignment_submissions(t.offering('a'), 'grading-one', null, null, 50)$$,
+  'submission_id', $$select 1 from private.assignment_submissions where submission_id = $1::uuid and profile_id = $2$$,
+  'a learner lists only their own submissions');
+select t.only_own($$select * from public.list_my_assignment_submissions(t.offering('b'), 'grading-b', null, null, 50)$$,
+  'submission_id', $$select 1 from private.assignment_submissions where submission_id = $1::uuid and profile_id = $2$$,
+  'a fellow learner of an offering lists none of its other learners'' submissions');
+select t.only_own($$select * from public.list_my_activity(null, 50)$$,
+  'event_id', $$select 1 from private.learner_activity_events where event_id = $1::bigint and profile_id = $2$$,
+  'a person lists only their own activity');
+select t.only_own($$select * from public.list_my_course_access_requests()$$,
+  'request_id', $$select 1 from private.course_access_requests where id = $1::uuid and requester_profile_id = $2$$,
+  'a person lists only their own access requests');
 
 -- What a caller gets back never reaches beyond their own memberships.
 select extensions.is_empty(

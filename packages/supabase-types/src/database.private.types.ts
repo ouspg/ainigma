@@ -13,10 +13,8 @@ export type Database = {
         Row: {
           assignment_definition_id: string
           assignment_id: string
-          assignment_key: string
           assignment_version_id: string
           completed: boolean
-          course_definition_key: string
           course_definition_release_id: string
           course_id: string
           created_at: string
@@ -25,13 +23,12 @@ export type Database = {
           subpart_key: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           assignment_definition_id: string
           assignment_id: string
-          assignment_key: string
           assignment_version_id: string
           completed: boolean
-          course_definition_key: string
           course_definition_release_id: string
           course_id: string
           created_at?: string
@@ -43,10 +40,8 @@ export type Database = {
         Update: {
           assignment_definition_id?: string
           assignment_id?: string
-          assignment_key?: string
           assignment_version_id?: string
           completed?: boolean
-          course_definition_key?: string
           course_definition_release_id?: string
           course_id?: string
           created_at?: string
@@ -58,60 +53,39 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "assignment_bookmarks_assignment_fkey"
-            columns: [
-              "assignment_id",
-              "course_id",
-              "course_definition_key",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
+            columns: ["assignment_id", "course_id", "assignment_definition_id"]
             isOneToOne: false
             referencedRelation: "assignments"
-            referencedColumns: [
-              "id",
-              "course_id",
-              "course_definition_key",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
+            referencedColumns: ["id", "course_id", "assignment_definition_id"]
+          },
+          {
+            foreignKeyName: "assignment_bookmarks_membership_fkey"
+            columns: ["course_id", "profile_id"]
+            isOneToOne: false
+            referencedRelation: "active_learners"
+            referencedColumns: ["course_id", "profile_id"]
           },
           {
             foreignKeyName: "assignment_bookmarks_release_mapping_fkey"
             columns: [
               "course_definition_release_id",
-              "course_definition_key",
               "assignment_definition_id",
               "assignment_version_id",
-              "assignment_key",
             ]
             isOneToOne: false
             referencedRelation: "course_release_assignments"
             referencedColumns: [
               "course_definition_release_id",
-              "course_definition_key",
               "assignment_definition_id",
               "assignment_version_id",
-              "assignment_key",
             ]
           },
           {
             foreignKeyName: "assignment_bookmarks_subpart_fkey"
-            columns: [
-              "subpart_id",
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-              "subpart_key",
-            ]
+            columns: ["subpart_id", "assignment_version_id", "subpart_key"]
             isOneToOne: false
             referencedRelation: "assignment_version_subparts"
-            referencedColumns: [
-              "id",
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-              "subpart_key",
-            ]
+            referencedColumns: ["id", "assignment_version_id", "subpart_key"]
           },
         ]
       }
@@ -122,6 +96,7 @@ export type Database = {
           created_at: string
           id: string
         }
+        ComputedFields: never
         Insert: {
           assignment_key: string
           course_definition_key: string
@@ -156,6 +131,7 @@ export type Database = {
           operation_kind: Database["private"]["Enums"]["assignment_generation_operation_kind"]
           profile_id: string
         }
+        ComputedFields: never
         Insert: {
           artifact_digest: string
           artifact_ref: string
@@ -240,6 +216,7 @@ export type Database = {
           terminal_reason: string | null
           worker_host_id: string | null
         }
+        ComputedFields: never
         Insert: {
           assignment_id: string
           attempt_count?: number
@@ -325,6 +302,7 @@ export type Database = {
           profile_id: string
           size_bytes: number | null
         }
+        ComputedFields: never
         Insert: {
           assignment_id: string
           course_id: string
@@ -387,11 +365,9 @@ export type Database = {
         Row: {
           assignment_definition_id: string
           assignment_id: string
-          assignment_key: string
           assignment_version_id: string
           backend: Database["private"]["Enums"]["assignment_backend"]
           cancelled_at: string | null
-          course_definition_key: string
           course_definition_release_id: string
           course_id: string
           created_at: string
@@ -402,20 +378,18 @@ export type Database = {
           request_idempotency_key: string
           requested_at: string
           slot:
-            | Database["private"]["Enums"]["assignment_generation_slot"]
-            | null
+            Database["private"]["Enums"]["assignment_generation_slot"] | null
           status: Database["private"]["Enums"]["assignment_generation_status"]
           superseded_at: string | null
           terminal_reason: string | null
         }
+        ComputedFields: never
         Insert: {
           assignment_definition_id: string
           assignment_id: string
-          assignment_key: string
           assignment_version_id: string
           backend: Database["private"]["Enums"]["assignment_backend"]
           cancelled_at?: string | null
-          course_definition_key: string
           course_definition_release_id: string
           course_id: string
           created_at?: string
@@ -426,8 +400,7 @@ export type Database = {
           request_idempotency_key: string
           requested_at?: string
           slot?:
-            | Database["private"]["Enums"]["assignment_generation_slot"]
-            | null
+            Database["private"]["Enums"]["assignment_generation_slot"] | null
           status: Database["private"]["Enums"]["assignment_generation_status"]
           superseded_at?: string | null
           terminal_reason?: string | null
@@ -435,11 +408,9 @@ export type Database = {
         Update: {
           assignment_definition_id?: string
           assignment_id?: string
-          assignment_key?: string
           assignment_version_id?: string
           backend?: Database["private"]["Enums"]["assignment_backend"]
           cancelled_at?: string | null
-          course_definition_key?: string
           course_definition_release_id?: string
           course_id?: string
           created_at?: string
@@ -450,8 +421,7 @@ export type Database = {
           request_idempotency_key?: string
           requested_at?: string
           slot?:
-            | Database["private"]["Enums"]["assignment_generation_slot"]
-            | null
+            Database["private"]["Enums"]["assignment_generation_slot"] | null
           status?: Database["private"]["Enums"]["assignment_generation_status"]
           superseded_at?: string | null
           terminal_reason?: string | null
@@ -459,40 +429,31 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "assignment_generations_assignment_fkey"
-            columns: [
-              "assignment_id",
-              "course_id",
-              "course_definition_key",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
+            columns: ["assignment_id", "course_id", "assignment_definition_id"]
             isOneToOne: false
             referencedRelation: "assignments"
-            referencedColumns: [
-              "id",
-              "course_id",
-              "course_definition_key",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
+            referencedColumns: ["id", "course_id", "assignment_definition_id"]
+          },
+          {
+            foreignKeyName: "assignment_generations_membership_fkey"
+            columns: ["course_id", "profile_id"]
+            isOneToOne: false
+            referencedRelation: "active_learners"
+            referencedColumns: ["course_id", "profile_id"]
           },
           {
             foreignKeyName: "assignment_generations_release_mapping_fkey"
             columns: [
               "course_definition_release_id",
-              "course_definition_key",
               "assignment_definition_id",
               "assignment_version_id",
-              "assignment_key",
             ]
             isOneToOne: false
             referencedRelation: "course_release_assignments"
             referencedColumns: [
               "course_definition_release_id",
-              "course_definition_key",
               "assignment_definition_id",
               "assignment_version_id",
-              "assignment_key",
             ]
           },
           {
@@ -504,30 +465,18 @@ export type Database = {
           },
           {
             foreignKeyName: "assignment_generations_version_fkey"
-            columns: [
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
+            columns: ["assignment_version_id", "assignment_definition_id"]
             isOneToOne: false
             referencedRelation: "assignment_versions"
-            referencedColumns: [
-              "id",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
+            referencedColumns: ["id", "assignment_definition_id"]
           },
         ]
       }
       assignment_grading_events: {
         Row: {
-          assignment_definition_id: string
           assignment_id: string
-          assignment_key: string
           assignment_version_id: string
           attempt_number: number
-          course_definition_key: string
-          course_definition_release_id: string
           course_id: string
           created_at: string
           credit_denominator: number
@@ -544,20 +493,16 @@ export type Database = {
           review_completed: boolean | null
           reviewer_profile_id: string | null
           reviewer_role:
-            | Database["private"]["Enums"]["course_membership_role"]
-            | null
+            Database["private"]["Enums"]["course_membership_role"] | null
           source_submission_id: string | null
           subpart_id: string
           subpart_key: string
         }
+        ComputedFields: never
         Insert: {
-          assignment_definition_id: string
           assignment_id: string
-          assignment_key: string
           assignment_version_id: string
           attempt_number: number
-          course_definition_key: string
-          course_definition_release_id: string
           course_id: string
           created_at?: string
           credit_denominator: number
@@ -574,20 +519,15 @@ export type Database = {
           review_completed?: boolean | null
           reviewer_profile_id?: string | null
           reviewer_role?:
-            | Database["private"]["Enums"]["course_membership_role"]
-            | null
+            Database["private"]["Enums"]["course_membership_role"] | null
           source_submission_id?: string | null
           subpart_id: string
           subpart_key: string
         }
         Update: {
-          assignment_definition_id?: string
           assignment_id?: string
-          assignment_key?: string
           assignment_version_id?: string
           attempt_number?: number
-          course_definition_key?: string
-          course_definition_release_id?: string
           course_id?: string
           created_at?: string
           credit_denominator?: number
@@ -604,32 +544,12 @@ export type Database = {
           review_completed?: boolean | null
           reviewer_profile_id?: string | null
           reviewer_role?:
-            | Database["private"]["Enums"]["course_membership_role"]
-            | null
+            Database["private"]["Enums"]["course_membership_role"] | null
           source_submission_id?: string | null
           subpart_id?: string
           subpart_key?: string
         }
         Relationships: [
-          {
-            foreignKeyName: "assignment_grading_events_assignment_fkey"
-            columns: [
-              "assignment_id",
-              "course_id",
-              "course_definition_key",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
-            isOneToOne: false
-            referencedRelation: "assignments"
-            referencedColumns: [
-              "id",
-              "course_id",
-              "course_definition_key",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
-          },
           {
             foreignKeyName: "assignment_grading_events_generation_fkey"
             columns: [
@@ -637,11 +557,7 @@ export type Database = {
               "profile_id",
               "assignment_id",
               "course_id",
-              "course_definition_key",
-              "course_definition_release_id",
-              "assignment_definition_id",
               "assignment_version_id",
-              "assignment_key",
             ]
             isOneToOne: false
             referencedRelation: "assignment_generations"
@@ -650,11 +566,38 @@ export type Database = {
               "profile_id",
               "assignment_id",
               "course_id",
-              "course_definition_key",
-              "course_definition_release_id",
-              "assignment_definition_id",
               "assignment_version_id",
-              "assignment_key",
+            ]
+          },
+          {
+            foreignKeyName: "assignment_grading_events_membership_fkey"
+            columns: ["course_id", "profile_id"]
+            isOneToOne: false
+            referencedRelation: "active_learners"
+            referencedColumns: ["course_id", "profile_id"]
+          },
+          {
+            foreignKeyName: "assignment_grading_events_reviewer_membership_fkey"
+            columns: ["course_id", "reviewer_profile_id"]
+            isOneToOne: false
+            referencedRelation: "active_learners"
+            referencedColumns: ["course_id", "profile_id"]
+          },
+          {
+            foreignKeyName: "assignment_grading_events_submission_fkey"
+            columns: [
+              "source_submission_id",
+              "profile_id",
+              "assignment_id",
+              "course_id",
+            ]
+            isOneToOne: false
+            referencedRelation: "assignment_submission_details"
+            referencedColumns: [
+              "submission_id",
+              "profile_id",
+              "assignment_id",
+              "course_id",
             ]
           },
           {
@@ -676,22 +619,10 @@ export type Database = {
           },
           {
             foreignKeyName: "assignment_grading_events_subpart_fkey"
-            columns: [
-              "subpart_id",
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-              "subpart_key",
-            ]
+            columns: ["subpart_id", "assignment_version_id", "subpart_key"]
             isOneToOne: false
             referencedRelation: "assignment_version_subparts"
-            referencedColumns: [
-              "id",
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-              "subpart_key",
-            ]
+            referencedColumns: ["id", "assignment_version_id", "subpart_key"]
           },
         ]
       }
@@ -709,6 +640,7 @@ export type Database = {
           reason: string
           target_profile_id: string | null
         }
+        ComputedFields: never
         Insert: {
           actor_profile_id: string
           assignment_group_id: string
@@ -743,6 +675,13 @@ export type Database = {
             referencedRelation: "assignment_groups"
             referencedColumns: ["id", "course_id"]
           },
+          {
+            foreignKeyName: "assignment_group_deadline_events_target_membership_fkey"
+            columns: ["course_id", "target_profile_id"]
+            isOneToOne: false
+            referencedRelation: "active_learners"
+            referencedColumns: ["course_id", "profile_id"]
+          },
         ]
       }
       assignment_group_learner_extensions: {
@@ -754,6 +693,7 @@ export type Database = {
           profile_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           assignment_group_id: string
           course_id: string
@@ -778,6 +718,13 @@ export type Database = {
             referencedRelation: "assignment_groups"
             referencedColumns: ["id", "course_id"]
           },
+          {
+            foreignKeyName: "assignment_group_learner_extensions_membership_fkey"
+            columns: ["course_id", "profile_id"]
+            isOneToOne: false
+            referencedRelation: "active_learners"
+            referencedColumns: ["course_id", "profile_id"]
+          },
         ]
       }
       assignment_groups: {
@@ -789,6 +736,7 @@ export type Database = {
           submission_deadline: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           course_id: string
           created_at?: string
@@ -820,6 +768,7 @@ export type Database = {
           strikes: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           applied_revision: number
           assignment_id: string
@@ -881,6 +830,7 @@ export type Database = {
           session_duration_seconds: number
           strike_decay_seconds: number
         }
+        ComputedFields: never
         Insert: {
           assignment_id: string
           bucket_capacity: number
@@ -939,6 +889,7 @@ export type Database = {
           provisioning_timeout_seconds: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           capacity_key?: boolean
           global_resource_limit?: number
@@ -984,6 +935,7 @@ export type Database = {
           updated_at: string
           worker_host_id: string | null
         }
+        ComputedFields: never
         Insert: {
           assignment_id: string
           attempt_count?: number
@@ -1098,6 +1050,7 @@ export type Database = {
           updated_at: string
           worker_host_id: string
         }
+        ComputedFields: never
         Insert: {
           assignment_id: string
           authorized_at?: string
@@ -1210,6 +1163,7 @@ export type Database = {
           started_at: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           assignment_id: string
           course_id: string
@@ -1236,6 +1190,13 @@ export type Database = {
             referencedRelation: "assignments"
             referencedColumns: ["id", "course_id"]
           },
+          {
+            foreignKeyName: "assignment_learner_states_membership_fkey"
+            columns: ["course_id", "profile_id"]
+            isOneToOne: false
+            referencedRelation: "active_learners"
+            referencedColumns: ["course_id", "profile_id"]
+          },
         ]
       }
       assignment_request_limits: {
@@ -1244,6 +1205,7 @@ export type Database = {
           recent_requests: string[]
           scope_key: string
         }
+        ComputedFields: never
         Insert: {
           profile_id: string
           recent_requests?: string[]
@@ -1266,6 +1228,7 @@ export type Database = {
           submission_id: string
           submitted_answer: string
         }
+        ComputedFields: never
         Insert: {
           assignment_id: string
           course_id: string
@@ -1294,6 +1257,23 @@ export type Database = {
               "course_id",
             ]
             isOneToOne: false
+            referencedRelation: "assignment_submission_details"
+            referencedColumns: [
+              "submission_id",
+              "profile_id",
+              "assignment_id",
+              "course_id",
+            ]
+          },
+          {
+            foreignKeyName: "assignment_submission_answers_submission_fkey"
+            columns: [
+              "submission_id",
+              "profile_id",
+              "assignment_id",
+              "course_id",
+            ]
+            isOneToOne: false
             referencedRelation: "assignment_submissions"
             referencedColumns: [
               "submission_id",
@@ -1307,13 +1287,9 @@ export type Database = {
       assignment_submissions: {
         Row: {
           answer_retention_until: string
-          assignment_definition_id: string
           assignment_id: string
-          assignment_key: string
           assignment_version_id: string
           attempt_number: number
-          course_definition_key: string
-          course_definition_release_id: string
           course_id: string
           credit_awarded_denominator: number
           credit_awarded_numerator: number
@@ -1331,15 +1307,12 @@ export type Database = {
           verdict: Database["private"]["Enums"]["assignment_submission_verdict"]
           verifier_id: string | null
         }
+        ComputedFields: never
         Insert: {
           answer_retention_until: string
-          assignment_definition_id: string
           assignment_id: string
-          assignment_key: string
           assignment_version_id: string
           attempt_number: number
-          course_definition_key: string
-          course_definition_release_id: string
           course_id: string
           credit_awarded_denominator?: number
           credit_awarded_numerator?: number
@@ -1359,13 +1332,9 @@ export type Database = {
         }
         Update: {
           answer_retention_until?: string
-          assignment_definition_id?: string
           assignment_id?: string
-          assignment_key?: string
           assignment_version_id?: string
           attempt_number?: number
-          course_definition_key?: string
-          course_definition_release_id?: string
           course_id?: string
           credit_awarded_denominator?: number
           credit_awarded_numerator?: number
@@ -1385,25 +1354,6 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "assignment_submissions_assignment_fkey"
-            columns: [
-              "assignment_id",
-              "course_id",
-              "course_definition_key",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
-            isOneToOne: false
-            referencedRelation: "assignments"
-            referencedColumns: [
-              "id",
-              "course_id",
-              "course_definition_key",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
-          },
-          {
             foreignKeyName: "assignment_submissions_fingerprint_pepper_fkey"
             columns: ["fingerprint_pepper_key_id"]
             isOneToOne: false
@@ -1417,11 +1367,7 @@ export type Database = {
               "profile_id",
               "assignment_id",
               "course_id",
-              "course_definition_key",
-              "course_definition_release_id",
-              "assignment_definition_id",
               "assignment_version_id",
-              "assignment_key",
             ]
             isOneToOne: false
             referencedRelation: "assignment_generations"
@@ -1430,63 +1376,36 @@ export type Database = {
               "profile_id",
               "assignment_id",
               "course_id",
-              "course_definition_key",
-              "course_definition_release_id",
-              "assignment_definition_id",
               "assignment_version_id",
-              "assignment_key",
             ]
+          },
+          {
+            foreignKeyName: "assignment_submissions_membership_fkey"
+            columns: ["course_id", "profile_id"]
+            isOneToOne: false
+            referencedRelation: "active_learners"
+            referencedColumns: ["course_id", "profile_id"]
           },
           {
             foreignKeyName: "assignment_submissions_subpart_fkey"
-            columns: [
-              "subpart_id",
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-              "subpart_key",
-            ]
+            columns: ["subpart_id", "assignment_version_id", "subpart_key"]
             isOneToOne: false
             referencedRelation: "assignment_version_subparts"
-            referencedColumns: [
-              "id",
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-              "subpart_key",
-            ]
+            referencedColumns: ["id", "assignment_version_id", "subpart_key"]
           },
           {
             foreignKeyName: "assignment_submissions_verifier_fkey"
-            columns: [
-              "verifier_id",
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-              "subpart_id",
-              "subpart_key",
-            ]
+            columns: ["verifier_id", "subpart_id"]
             isOneToOne: false
             referencedRelation: "assignment_verifiers"
-            referencedColumns: [
-              "verifier_id",
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-              "subpart_id",
-              "subpart_key",
-            ]
+            referencedColumns: ["verifier_id", "subpart_id"]
           },
         ]
       }
       assignment_subpart_progress: {
         Row: {
-          assignment_definition_id: string
           assignment_id: string
-          assignment_key: string
           assignment_version_id: string
-          course_definition_key: string
-          course_definition_release_id: string
           course_id: string
           created_at: string
           credit_denominator: number
@@ -1500,13 +1419,10 @@ export type Database = {
           updated_at: string
           verified_at: string
         }
+        ComputedFields: never
         Insert: {
-          assignment_definition_id: string
           assignment_id: string
-          assignment_key: string
           assignment_version_id: string
-          course_definition_key: string
-          course_definition_release_id: string
           course_id: string
           created_at?: string
           credit_denominator: number
@@ -1521,12 +1437,8 @@ export type Database = {
           verified_at?: string
         }
         Update: {
-          assignment_definition_id?: string
           assignment_id?: string
-          assignment_key?: string
           assignment_version_id?: string
-          course_definition_key?: string
-          course_definition_release_id?: string
           course_id?: string
           created_at?: string
           credit_denominator?: number
@@ -1542,36 +1454,13 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "assignment_subpart_progress_assignment_fkey"
-            columns: [
-              "assignment_id",
-              "course_id",
-              "course_definition_key",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
-            isOneToOne: false
-            referencedRelation: "assignments"
-            referencedColumns: [
-              "id",
-              "course_id",
-              "course_definition_key",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
-          },
-          {
             foreignKeyName: "assignment_subpart_progress_generation_fkey"
             columns: [
               "source_generation_id",
               "profile_id",
               "assignment_id",
               "course_id",
-              "course_definition_key",
-              "course_definition_release_id",
-              "assignment_definition_id",
               "assignment_version_id",
-              "assignment_key",
             ]
             isOneToOne: false
             referencedRelation: "assignment_generations"
@@ -1580,11 +1469,7 @@ export type Database = {
               "profile_id",
               "assignment_id",
               "course_id",
-              "course_definition_key",
-              "course_definition_release_id",
-              "assignment_definition_id",
               "assignment_version_id",
-              "assignment_key",
             ]
           },
           {
@@ -1595,23 +1480,25 @@ export type Database = {
             referencedColumns: ["grading_event_id"]
           },
           {
+            foreignKeyName: "assignment_subpart_progress_grading_event_fkey"
+            columns: ["source_grading_event_id"]
+            isOneToOne: false
+            referencedRelation: "assignment_submission_details"
+            referencedColumns: ["review_event_id"]
+          },
+          {
+            foreignKeyName: "assignment_subpart_progress_membership_fkey"
+            columns: ["course_id", "profile_id"]
+            isOneToOne: false
+            referencedRelation: "active_learners"
+            referencedColumns: ["course_id", "profile_id"]
+          },
+          {
             foreignKeyName: "assignment_subpart_progress_subpart_fkey"
-            columns: [
-              "subpart_id",
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-              "subpart_key",
-            ]
+            columns: ["subpart_id", "assignment_version_id", "subpart_key"]
             isOneToOne: false
             referencedRelation: "assignment_version_subparts"
-            referencedColumns: [
-              "id",
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-              "subpart_key",
-            ]
+            referencedColumns: ["id", "assignment_version_id", "subpart_key"]
           },
         ]
       }
@@ -1624,6 +1511,7 @@ export type Database = {
           status: Database["private"]["Enums"]["assignment_verifier_pepper_status"]
           vault_secret_id: string
         }
+        ComputedFields: never
         Insert: {
           algorithm?: Database["private"]["Enums"]["assignment_verifier_algorithm"]
           created_at?: string
@@ -1645,9 +1533,7 @@ export type Database = {
       assignment_verifiers: {
         Row: {
           algorithm: Database["private"]["Enums"]["assignment_verifier_algorithm"]
-          assignment_definition_id: string
           assignment_id: string | null
-          assignment_key: string
           assignment_version_id: string
           course_id: string | null
           created_at: string
@@ -1660,11 +1546,10 @@ export type Database = {
           verifier_id: string
           verifier_kind: Database["private"]["Enums"]["assignment_verifier_kind"]
         }
+        ComputedFields: never
         Insert: {
           algorithm: Database["private"]["Enums"]["assignment_verifier_algorithm"]
-          assignment_definition_id: string
           assignment_id?: string | null
-          assignment_key: string
           assignment_version_id: string
           course_id?: string | null
           created_at?: string
@@ -1679,9 +1564,7 @@ export type Database = {
         }
         Update: {
           algorithm?: Database["private"]["Enums"]["assignment_verifier_algorithm"]
-          assignment_definition_id?: string
           assignment_id?: string | null
-          assignment_key?: string
           assignment_version_id?: string
           course_id?: string | null
           created_at?: string
@@ -1702,6 +1585,7 @@ export type Database = {
               "profile_id",
               "assignment_id",
               "course_id",
+              "assignment_version_id",
             ]
             isOneToOne: false
             referencedRelation: "assignment_generations"
@@ -1710,6 +1594,7 @@ export type Database = {
               "profile_id",
               "assignment_id",
               "course_id",
+              "assignment_version_id",
             ]
           },
           {
@@ -1721,37 +1606,17 @@ export type Database = {
           },
           {
             foreignKeyName: "assignment_verifiers_subpart_fkey"
-            columns: [
-              "subpart_id",
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-              "subpart_key",
-            ]
+            columns: ["subpart_id", "assignment_version_id", "subpart_key"]
             isOneToOne: false
             referencedRelation: "assignment_version_subparts"
-            referencedColumns: [
-              "id",
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-              "subpart_key",
-            ]
+            referencedColumns: ["id", "assignment_version_id", "subpart_key"]
           },
           {
             foreignKeyName: "assignment_verifiers_version_fkey"
-            columns: [
-              "assignment_version_id",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
+            columns: ["assignment_version_id"]
             isOneToOne: false
             referencedRelation: "assignment_versions"
-            referencedColumns: [
-              "id",
-              "assignment_definition_id",
-              "assignment_key",
-            ]
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -1767,15 +1632,14 @@ export type Database = {
           is_required: boolean
           max_answer_bytes: number | null
           normalizer:
-            | Database["private"]["Enums"]["assignment_normalizer"]
-            | null
+            Database["private"]["Enums"]["assignment_normalizer"] | null
           subpart_key: string
           subpart_type: Database["private"]["Enums"]["assignment_subpart_type"]
           verifier_kind:
-            | Database["private"]["Enums"]["assignment_verifier_kind"]
-            | null
+            Database["private"]["Enums"]["assignment_verifier_kind"] | null
           weight: number
         }
+        ComputedFields: never
         Insert: {
           allow_generated_answer_reuse?: boolean
           assignment_definition_id: string
@@ -1787,13 +1651,11 @@ export type Database = {
           is_required?: boolean
           max_answer_bytes?: number | null
           normalizer?:
-            | Database["private"]["Enums"]["assignment_normalizer"]
-            | null
+            Database["private"]["Enums"]["assignment_normalizer"] | null
           subpart_key: string
           subpart_type: Database["private"]["Enums"]["assignment_subpart_type"]
           verifier_kind?:
-            | Database["private"]["Enums"]["assignment_verifier_kind"]
-            | null
+            Database["private"]["Enums"]["assignment_verifier_kind"] | null
           weight?: number
         }
         Update: {
@@ -1807,13 +1669,11 @@ export type Database = {
           is_required?: boolean
           max_answer_bytes?: number | null
           normalizer?:
-            | Database["private"]["Enums"]["assignment_normalizer"]
-            | null
+            Database["private"]["Enums"]["assignment_normalizer"] | null
           subpart_key?: string
           subpart_type?: Database["private"]["Enums"]["assignment_subpart_type"]
           verifier_kind?:
-            | Database["private"]["Enums"]["assignment_verifier_kind"]
-            | null
+            Database["private"]["Enums"]["assignment_verifier_kind"] | null
           weight?: number
         }
         Relationships: [
@@ -1847,8 +1707,9 @@ export type Database = {
           points_denominator: number
           points_numerator: number
           required_capabilities: unknown[]
-          required_labels: Json
+          required_labels: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           assignment_definition_id: string
           assignment_key: string
@@ -1861,7 +1722,7 @@ export type Database = {
           points_denominator: number
           points_numerator: number
           required_capabilities?: unknown[]
-          required_labels?: Json
+          required_labels?: NonNullable<Json>
         }
         Update: {
           assignment_definition_id?: string
@@ -1875,7 +1736,7 @@ export type Database = {
           points_denominator?: number
           points_numerator?: number
           required_capabilities?: unknown[]
-          required_labels?: Json
+          required_labels?: NonNullable<Json>
         }
         Relationships: [
           {
@@ -1906,6 +1767,7 @@ export type Database = {
           ingress_policy_revision: number | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           assignment_definition_id: string
           assignment_group_id: string
@@ -2009,6 +1871,7 @@ export type Database = {
           created_at: string
           profile_id: string
         }
+        ComputedFields: never
         Insert: {
           auth_user_id: string
           created_at?: string
@@ -2067,6 +1930,7 @@ export type Database = {
           worker_output_bytes: number
           worker_process_generation: string | null
         }
+        ComputedFields: never
         Insert: {
           activated_at?: string | null
           admitted_at: string
@@ -2221,6 +2085,7 @@ export type Database = {
           requester_profile_id: string
           status: "pending" | "approved" | "rejected" | "cancelled"
         }
+        ComputedFields: never
         Insert: {
           course_id: string
           decided_at?: string | null
@@ -2258,6 +2123,7 @@ export type Database = {
           published_at: string
           title: string
         }
+        ComputedFields: never
         Insert: {
           announcement_key: string
           course_id: string
@@ -2281,6 +2147,7 @@ export type Database = {
           course_definition_key: string
           domain_suffix: string
         }
+        ComputedFields: never
         Insert: {
           course_definition_key: string
           domain_suffix: string
@@ -2312,6 +2179,7 @@ export type Database = {
           repository_template_name: string
           repository_template_owner: string
         }
+        ComputedFields: never
         Insert: {
           course_definition_key: string
           created_at?: string
@@ -2347,6 +2215,7 @@ export type Database = {
           id: string
           source_commit_sha: string
         }
+        ComputedFields: never
         Insert: {
           artifact_ref: string
           course_definition_key: string
@@ -2378,33 +2247,31 @@ export type Database = {
           actor_profile_id: string | null
           course_id: string
           created_at: string
-          event_kind: Database["private"]["Enums"]["course_membership_event_kind"]
+          event_kind:
+            Database["private"]["Enums"]["course_membership_event_kind"] | null
           id: number
           new_role: Database["private"]["Enums"]["course_membership_role"]
           new_status: Database["private"]["Enums"]["course_membership_status"]
           previous_role:
-            | Database["private"]["Enums"]["course_membership_role"]
-            | null
+            Database["private"]["Enums"]["course_membership_role"] | null
           previous_status:
-            | Database["private"]["Enums"]["course_membership_status"]
-            | null
+            Database["private"]["Enums"]["course_membership_status"] | null
           profile_id: string
           reason: string
         }
+        ComputedFields: never
         Insert: {
           actor_profile_id?: string | null
           course_id: string
           created_at?: string
-          event_kind: Database["private"]["Enums"]["course_membership_event_kind"]
+          event_kind?: never
           id?: never
           new_role: Database["private"]["Enums"]["course_membership_role"]
           new_status: Database["private"]["Enums"]["course_membership_status"]
           previous_role?:
-            | Database["private"]["Enums"]["course_membership_role"]
-            | null
+            Database["private"]["Enums"]["course_membership_role"] | null
           previous_status?:
-            | Database["private"]["Enums"]["course_membership_status"]
-            | null
+            Database["private"]["Enums"]["course_membership_status"] | null
           profile_id: string
           reason: string
         }
@@ -2412,16 +2279,14 @@ export type Database = {
           actor_profile_id?: string | null
           course_id?: string
           created_at?: string
-          event_kind?: Database["private"]["Enums"]["course_membership_event_kind"]
+          event_kind?: never
           id?: never
           new_role?: Database["private"]["Enums"]["course_membership_role"]
           new_status?: Database["private"]["Enums"]["course_membership_status"]
           previous_role?:
-            | Database["private"]["Enums"]["course_membership_role"]
-            | null
+            Database["private"]["Enums"]["course_membership_role"] | null
           previous_status?:
-            | Database["private"]["Enums"]["course_membership_status"]
-            | null
+            Database["private"]["Enums"]["course_membership_status"] | null
           profile_id?: string
           reason?: string
         }
@@ -2436,6 +2301,7 @@ export type Database = {
           course_definition_release_id: string
           created_at: string
         }
+        ComputedFields: never
         Insert: {
           assignment_definition_id: string
           assignment_key: string
@@ -2510,6 +2376,7 @@ export type Database = {
           work_message_id: number | null
           work_receipt: number | null
         }
+        ComputedFields: never
         Insert: {
           access_request_id: string
           attempt_count?: number
@@ -2592,6 +2459,7 @@ export type Database = {
           source: string
           status: Database["private"]["Enums"]["course_roster_allowlist_status"]
         }
+        ComputedFields: never
         Insert: {
           course_id: string
           id?: string
@@ -2642,6 +2510,7 @@ export type Database = {
           state: Database["private"]["Enums"]["external_course_access_state"]
           work_message_id: number | null
         }
+        ComputedFields: never
         Insert: {
           accepted_at?: string | null
           access_request_id: string
@@ -2699,7 +2568,7 @@ export type Database = {
           event_name: string
           last_error: string | null
           lease_token: string | null
-          payload: Json
+          payload: NonNullable<Json>
           processed_at: string | null
           provider_kind: string
           state: Database["private"]["Enums"]["external_platform_webhook_state"]
@@ -2707,6 +2576,7 @@ export type Database = {
           work_message_id: number | null
           work_receipt: number | null
         }
+        ComputedFields: never
         Insert: {
           action?: string | null
           attempt_count?: number
@@ -2715,7 +2585,7 @@ export type Database = {
           event_name: string
           last_error?: string | null
           lease_token?: string | null
-          payload: Json
+          payload: NonNullable<Json>
           processed_at?: string | null
           provider_kind: string
           state?: Database["private"]["Enums"]["external_platform_webhook_state"]
@@ -2731,7 +2601,7 @@ export type Database = {
           event_name?: string
           last_error?: string | null
           lease_token?: string | null
-          payload?: Json
+          payload?: NonNullable<Json>
           processed_at?: string | null
           provider_kind?: string
           state?: Database["private"]["Enums"]["external_platform_webhook_state"]
@@ -2747,6 +2617,7 @@ export type Database = {
           endpoint_id: string
           ingress_host_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           endpoint_id: string
@@ -2786,6 +2657,7 @@ export type Database = {
           status: Database["private"]["Enums"]["ingress_host_status"]
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           current_process_generation?: string | null
@@ -2823,6 +2695,7 @@ export type Database = {
           profile_id: string
           repository_profile_id: string | null
         }
+        ComputedFields: never
         Insert: {
           assignment_id?: string | null
           course_id: string
@@ -2895,6 +2768,7 @@ export type Database = {
           profile_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           cleared_through_event_id: number
           created_at?: string
@@ -2928,6 +2802,7 @@ export type Database = {
           token_digest: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           generation?: number
@@ -2966,6 +2841,7 @@ export type Database = {
           updated_at: string
           verified_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -3012,15 +2888,16 @@ export type Database = {
           assignment_version_range: string
           capabilities: unknown[]
           created_at: string
-          labels: Json
+          labels: NonNullable<Json>
           worker_host_id: string
         }
+        ComputedFields: never
         Insert: {
           assignment_backend: Database["private"]["Enums"]["assignment_backend"]
           assignment_version_range: string
           capabilities?: unknown[]
           created_at?: string
-          labels?: Json
+          labels?: NonNullable<Json>
           worker_host_id: string
         }
         Update: {
@@ -3028,7 +2905,7 @@ export type Database = {
           assignment_version_range?: string
           capabilities?: unknown[]
           created_at?: string
-          labels?: Json
+          labels?: NonNullable<Json>
           worker_host_id?: string
         }
         Relationships: [
@@ -3054,6 +2931,7 @@ export type Database = {
           worker_host_id: string
           worker_kind: Database["private"]["Enums"]["worker_kind"]
         }
+        ComputedFields: never
         Insert: {
           course_id?: string | null
           created_at?: string
@@ -3095,6 +2973,7 @@ export type Database = {
           updated_at: string
           worker_host_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           enabled?: boolean
@@ -3135,16 +3014,82 @@ export type Database = {
       }
     }
     Views: {
+      active_learners: {
+        Row: {
+          course_id: string
+          created_from_access_request_id: string | null
+          profile_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          course_id?: string | null
+          created_from_access_request_id?: string | null
+          profile_id?: string | null
+        }
+        Update: {
+          course_id?: string | null
+          created_from_access_request_id?: string | null
+          profile_id?: string | null
+        }
+        Relationships: []
+      }
+      assignment_submission_details: {
+        Row: {
+          answer_available: boolean | null
+          assignment_id: string
+          assignment_key: string
+          assignment_version: string
+          attempt_number: number | null
+          automatic_points_awarded_denominator: number
+          automatic_points_awarded_numerator: number
+          completion_source:
+            Database["private"]["Enums"]["assignment_completion_source"] | null
+          course_id: string
+          current_completed: boolean | null
+          current_points_awarded_denominator: number | null
+          current_points_awarded_numerator: number | null
+          generation_id: string
+          grading_mode: Database["private"]["Enums"]["assignment_grading_mode"]
+          profile_id: string
+          review_completed: boolean | null
+          review_credit_denominator: number | null
+          review_credit_numerator: number | null
+          review_event_id: number | null
+          review_feedback: string | null
+          review_points_awarded_denominator: number | null
+          review_points_awarded_numerator: number | null
+          reviewed_at: string | null
+          reviewer_profile_id: string | null
+          reviewer_role:
+            Database["private"]["Enums"]["course_membership_role"] | null
+          submission_id: string
+          submitted_answer: string | null
+          submitted_at: string
+          subpart_key: string
+          verdict: Database["private"]["Enums"]["assignment_submission_verdict"]
+        }
+        ComputedFields: never
+        Relationships: [
+          {
+            foreignKeyName: "assignment_submissions_membership_fkey"
+            columns: ["course_id", "profile_id"]
+            isOneToOne: false
+            referencedRelation: "active_learners"
+            referencedColumns: ["course_id", "profile_id"]
+          },
+        ]
+      }
       auth_identities: {
         Row: {
           created_at: string | null
-          id: string | null
-          identity_data: Json | null
-          provider: string | null
-          provider_id: string | null
+          id: string
+          identity_data: NonNullable<Json>
+          provider: string
+          provider_id: string
           updated_at: string | null
-          user_id: string | null
+          user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           id?: string | null
@@ -3169,8 +3114,9 @@ export type Database = {
         Row: {
           created_at: string | null
           deleted_at: string | null
-          id: string | null
+          id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -3291,41 +3237,6 @@ export type Database = {
         Args: { p_assignment_id: string; p_profile_id: string }
         Returns: boolean
       }
-      assignment_submission_detail: {
-        Args: { p_submission_id: string }
-        Returns: {
-          answer_available: boolean
-          assignment_id: string
-          assignment_key: unknown
-          assignment_version: unknown
-          attempt_number: number
-          automatic_points_awarded_denominator: number
-          automatic_points_awarded_numerator: number
-          completion_source: Database["private"]["Enums"]["assignment_completion_source"]
-          course_id: string
-          current_completed: boolean
-          current_points_awarded_denominator: number
-          current_points_awarded_numerator: number
-          generation_id: string
-          grading_mode: Database["private"]["Enums"]["assignment_grading_mode"]
-          profile_id: string
-          review_completed: boolean
-          review_credit_denominator: number
-          review_credit_numerator: number
-          review_event_id: number
-          review_feedback: string
-          review_points_awarded_denominator: number
-          review_points_awarded_numerator: number
-          reviewed_at: string
-          reviewer_profile_id: string
-          reviewer_role: Database["private"]["Enums"]["course_membership_role"]
-          submission_id: string
-          submitted_answer: string
-          submitted_at: string
-          subpart_key: unknown
-          verdict: Database["private"]["Enums"]["assignment_submission_verdict"]
-        }[]
-      }
       assignment_submission_fingerprint: {
         Args: { p_answer: string; p_context: string; p_pepper_key_id: string }
         Returns: string
@@ -3420,7 +3331,6 @@ export type Database = {
         Args: { p_bucket_id: string; p_object_name: string }
         Returns: boolean
       }
-      can_view_profile: { Args: { p_profile_id: string }; Returns: boolean }
       cancel_assignment_instance_generation: {
         Args: { p_generation_id: string; p_reason: string }
         Returns: undefined
@@ -3505,7 +3415,7 @@ export type Database = {
           external_user_handle: string
           external_user_id: unknown
           lease_token: string
-          offering_key: string
+          offering_key: unknown
           profile_id: string
           provider_issuer: unknown
           provider_kind: string
@@ -3708,10 +3618,30 @@ export type Database = {
         }
         Returns: undefined
       }
-      current_challenge_relay_side: { Args: never; Returns: string }
-      current_ingress_host_id: { Args: never; Returns: string }
-      current_profile_id: { Args: never; Returns: string }
-      current_worker_host_id: { Args: never; Returns: string }
+      course_access_state: {
+        Args: { p_course_id: string; p_profile_id: string }
+        Returns:
+          | "requestable"
+          | "enrollment_closed"
+          | "pending"
+          | "awaiting_external_access"
+          | "active"
+          | "suspended"
+          | "revoked"
+      }
+      current_challenge_relay_side: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      current_ingress_host_id: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      current_profile_id: { Args: Record<PropertyKey, never>; Returns: string }
+      current_worker_host_id: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       effective_assignment_deadline: {
         Args: {
           p_assignment_id: string
@@ -3828,6 +3758,35 @@ export type Database = {
         }
         Returns: boolean
       }
+      holds_worker_lease:
+        | {
+            Args: {
+              p_host: Omit<
+                Database["private"]["Tables"]["worker_hosts"]["Row"],
+                Database["private"]["Tables"]["worker_hosts"]["ComputedFields"]
+              >
+              p_lease_token: string
+              p_leased: Omit<
+                Database["private"]["Tables"]["assignment_generation_operations"]["Row"],
+                Database["private"]["Tables"]["assignment_generation_operations"]["ComputedFields"]
+              >
+            }
+            Returns: boolean
+          }
+        | {
+            Args: {
+              p_host: Omit<
+                Database["private"]["Tables"]["worker_hosts"]["Row"],
+                Database["private"]["Tables"]["worker_hosts"]["ComputedFields"]
+              >
+              p_lease_token: string
+              p_leased: Omit<
+                Database["private"]["Tables"]["assignment_instance_control_operations"]["Row"],
+                Database["private"]["Tables"]["assignment_instance_control_operations"]["ComputedFields"]
+              >
+            }
+            Returns: boolean
+          }
       jsonb_is_nonnegative_integer: {
         Args: { p_value: Json }
         Returns: boolean
@@ -3837,7 +3796,7 @@ export type Database = {
         Returns: boolean
       }
       list_external_course_access_to_reconcile: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           access_request_id: string
           course_id: string
@@ -3865,12 +3824,41 @@ export type Database = {
         }
         Returns: undefined
       }
+      lock_assignment_operation: {
+        Args: { p_operation_id: string }
+        Returns: {
+          assignment_id: string
+          attempt_count: number
+          cancelled_at: string | null
+          claimed_at: string | null
+          completed_at: string | null
+          course_id: string
+          failed_at: string | null
+          generation_id: string
+          lease_expires_at: string | null
+          lease_token: string | null
+          operation_id: string
+          operation_kind: Database["private"]["Enums"]["assignment_generation_operation_kind"]
+          process_generation: string | null
+          profile_id: string
+          requested_at: string
+          status: Database["private"]["Enums"]["assignment_generation_operation_status"]
+          terminal_reason: string | null
+          worker_host_id: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "assignment_generation_operations"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       lock_work: {
         Args: { p_message_id: number; p_queue: string; p_receipt: number }
         Returns: boolean
       }
       new_challenge_ticket: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           token: string
           token_digest: string
@@ -3959,7 +3947,7 @@ export type Database = {
         Returns: number
       }
       reconcile_auth_identities: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           auth_identity_id: string
           detail: string
@@ -3967,12 +3955,25 @@ export type Database = {
         }[]
       }
       reconcile_auth_users: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           action: string
           auth_user_id: string
           profile_id: string
         }[]
+      }
+      record_course_membership_event: {
+        Args: {
+          p_actor_profile_id: string
+          p_course_id: string
+          p_new_role: Database["private"]["Enums"]["course_membership_role"]
+          p_new_status: Database["private"]["Enums"]["course_membership_status"]
+          p_previous_role: Database["private"]["Enums"]["course_membership_role"]
+          p_previous_status: Database["private"]["Enums"]["course_membership_status"]
+          p_profile_id: string
+          p_reason: string
+        }
+        Returns: undefined
       }
       record_course_repository_provisioning_failure: {
         Args: {
@@ -4186,7 +4187,7 @@ export type Database = {
         }[]
       }
       report_identity_anomalies: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           anomaly: string
           auth_identity_id: string
@@ -4203,7 +4204,41 @@ export type Database = {
         }
         Returns: string
       }
-      request_auth_user_id: { Args: never; Returns: string }
+      request_auth_user_id: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      require_course: {
+        Args: {
+          p_course_route_key: string
+          p_roles: Database["private"]["Enums"]["course_membership_role"][]
+        }
+        Returns: string
+      }
+      require_worker_host: {
+        Args: {
+          p_process_generation?: string
+          p_worker_kind: Database["private"]["Enums"]["worker_kind"]
+        }
+        Returns: {
+          course_id: string | null
+          created_at: string
+          current_process_generation: string | null
+          database_login_role: unknown
+          host_label: string
+          last_seen_at: string | null
+          status: Database["private"]["Enums"]["worker_host_status"]
+          updated_at: string
+          worker_host_id: string
+          worker_kind: Database["private"]["Enums"]["worker_kind"]
+        }
+        SetofOptions: {
+          from: "*"
+          to: "worker_hosts"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       send_learner_activity_broadcast: {
         Args: { p_event_id: number; p_profile_id: string }
         Returns: undefined
@@ -4338,39 +4373,22 @@ export type Database = {
       assignment_availability: "draft" | "enabled" | "disabled"
       assignment_backend: "static" | "artifact" | "instance"
       assignment_completion_source:
-        | "bookmark"
-        | "verification"
-        | "manual_review"
+        "bookmark" | "verification" | "manual_review"
       assignment_generation_operation_kind:
-        | "build_assignment_artifact"
-        | "provision_instance"
+        "build_assignment_artifact" | "provision_instance"
       assignment_generation_operation_status:
-        | "queued"
-        | "claimed"
-        | "completed"
-        | "failed"
-        | "cancelled"
+        "queued" | "claimed" | "completed" | "failed" | "cancelled"
       assignment_generation_output_kind: "download" | "instruction_data"
       assignment_generation_slot: "current" | "pending"
       assignment_generation_status:
-        | "pending"
-        | "ready"
-        | "failed"
-        | "cancelled"
-        | "superseded"
+        "pending" | "ready" | "failed" | "cancelled" | "superseded"
       assignment_grading_event_kind: "award" | "revoke" | "restore" | "review"
       assignment_grading_mode: "automatic" | "manual"
       assignment_instance_control_kind: "stop" | "restart"
       assignment_instance_control_status:
-        | "queued"
-        | "claimed"
-        | "completed"
-        | "cancelled"
+        "queued" | "claimed" | "completed" | "cancelled"
       assignment_instance_state:
-        | "provisioning"
-        | "ready"
-        | "cleanup_pending"
-        | "stopped"
+        "provisioning" | "ready" | "cleanup_pending" | "stopped"
       assignment_normalizer: "exact-v1" | "trim-v1"
       assignment_progress_source: "verification" | "manual_review"
       assignment_progress_status: "not_started" | "in_progress" | "completed"
@@ -4385,16 +4403,12 @@ export type Database = {
       assignment_verifier_kind: "shared" | "generated"
       assignment_verifier_pepper_status: "active" | "retired"
       challenge_ingress_session_state:
-        | "reserved"
-        | "active"
-        | "closing"
-        | "closed"
+        "reserved" | "active" | "closing" | "closed"
       course_access_authorization_status:
-        | "preauthorized"
-        | "not_preauthorized"
-        | "unverified"
+        "preauthorized" | "not_preauthorized" | "unverified"
       course_access_decision_source: "owner" | "allowlist"
       course_membership_event_kind: "created" | "transitioned"
+      course_membership_revocation_source: "course_staff" | "external_provider"
       course_membership_role: "owner" | "instructor" | "learner"
       course_membership_status: "active" | "suspended" | "revoked"
       course_membership_verification: "external_membership" | "approval_only"
@@ -4409,10 +4423,7 @@ export type Database = {
         | "revoked"
       external_invitation_method: "email" | "external_user_id"
       external_platform_webhook_state:
-        | "queued"
-        | "processing"
-        | "processed"
-        | "blocked"
+        "queued" | "processing" | "processed" | "blocked"
       ingress_host_status: "active" | "draining" | "disabled"
       ingress_transport_kind: "local_unix" | "remote_mtls"
       learner_activity_kind:
@@ -4427,11 +4438,7 @@ export type Database = {
         | "external_user_handle"
         | "student_identifier"
       repository_provisioning_state:
-        | "queued"
-        | "provisioning"
-        | "retry_wait"
-        | "ready"
-        | "blocked"
+        "queued" | "provisioning" | "retry_wait" | "ready" | "blocked"
       worker_host_status: "active" | "draining" | "disabled"
       worker_kind: "artifact_builder" | "instance_worker"
     }
@@ -4439,17 +4446,14 @@ export type Database = {
       assignment_subpart_input: {
         subpart_key: unknown
         subpart_type:
-          | Database["private"]["Enums"]["assignment_subpart_type"]
-          | null
+          Database["private"]["Enums"]["assignment_subpart_type"] | null
         weight: unknown
         is_required: boolean | null
         grading_mode:
-          | Database["private"]["Enums"]["assignment_grading_mode"]
-          | null
+          Database["private"]["Enums"]["assignment_grading_mode"] | null
         normalizer: Database["private"]["Enums"]["assignment_normalizer"] | null
         verifier_kind:
-          | Database["private"]["Enums"]["assignment_verifier_kind"]
-          | null
+          Database["private"]["Enums"]["assignment_verifier_kind"] | null
         max_answer_bytes: unknown
         shared_answer: string | null
         pepper_id: string | null
@@ -4469,7 +4473,10 @@ export type Database = {
 
 type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">
 
-type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">]
+type DefaultSchema = DatabaseWithoutInternals[Extract<
+  keyof Database,
+  "private"
+>]
 
 export type Tables<
   DefaultSchemaTableNameOrOptions extends
@@ -4502,8 +4509,7 @@ export type Tables<
 
 export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
-    | keyof DefaultSchema["Tables"]
-    | { schema: keyof DatabaseWithoutInternals },
+    keyof DefaultSchema["Tables"] | { schema: keyof DatabaseWithoutInternals },
   TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
@@ -4527,8 +4533,7 @@ export type TablesInsert<
 
 export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
-    | keyof DefaultSchema["Tables"]
-    | { schema: keyof DatabaseWithoutInternals },
+    keyof DefaultSchema["Tables"] | { schema: keyof DatabaseWithoutInternals },
   TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
@@ -4552,8 +4557,7 @@ export type TablesUpdate<
 
 export type Enums<
   DefaultSchemaEnumNameOrOptions extends
-    | keyof DefaultSchema["Enums"]
-    | { schema: keyof DatabaseWithoutInternals },
+    keyof DefaultSchema["Enums"] | { schema: keyof DatabaseWithoutInternals },
   EnumName extends (DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
@@ -4656,6 +4660,10 @@ export const Constants = {
       ],
       course_access_decision_source: ["owner", "allowlist"],
       course_membership_event_kind: ["created", "transitioned"],
+      course_membership_revocation_source: [
+        "course_staff",
+        "external_provider",
+      ],
       course_membership_role: ["owner", "instructor", "learner"],
       course_membership_status: ["active", "suspended", "revoked"],
       course_membership_verification: ["external_membership", "approval_only"],
@@ -4703,4 +4711,3 @@ export const Constants = {
     },
   },
 } as const
-

@@ -279,22 +279,8 @@ begin
   insert into public.course_memberships (course_id, profile_id, role, status)
   values (v_course_id, v_owner_profile_id, 'owner', 'active');
 
-  insert into private.course_membership_events (
-    course_id,
-    profile_id,
-    event_kind,
-    new_role,
-    new_status,
-    actor_profile_id,
-    reason
-  )
-  values (
-    v_course_id,
-    v_owner_profile_id,
-    'created',
-    'owner',
-    'active',
-    v_owner_profile_id,
+  perform private.record_course_membership_event(
+    v_course_id, v_owner_profile_id, null, null, 'owner', 'active', v_owner_profile_id,
     'initial rolling course owner'
   );
 
@@ -366,22 +352,8 @@ begin
   insert into public.course_memberships (course_id, profile_id, role, status)
   values (v_course_id, p_owner_profile_id, 'owner', 'active');
 
-  insert into private.course_membership_events (
-    course_id,
-    profile_id,
-    event_kind,
-    new_role,
-    new_status,
-    actor_profile_id,
-    reason
-  )
-  values (
-    v_course_id,
-    p_owner_profile_id,
-    'created',
-    'owner',
-    'active',
-    p_owner_profile_id,
+  perform private.record_course_membership_event(
+    v_course_id, p_owner_profile_id, null, null, 'owner', 'active', p_owner_profile_id,
     'initial course owner'
   );
 

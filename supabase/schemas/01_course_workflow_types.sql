@@ -30,6 +30,19 @@ create type public.course_access_request_status as enum (
   'cancelled'
 );
 
+-- What a person may do about one offering. The access request RPC and the
+-- course page both read it from private.course_access_state, so the browser
+-- never derives it from memberships and requests itself.
+create type public.course_access_state as enum (
+  'requestable',
+  'enrollment_closed',
+  'pending',
+  'awaiting_external_access',
+  'active',
+  'suspended',
+  'revoked'
+);
+
 -- The authenticated allowlist RPC accepts only identifier kinds that can
 -- establish course-roster membership. Keep this narrower than the private
 -- profile identifier enum, which also contains display-only provider handles.
@@ -49,6 +62,14 @@ create type private.course_membership_status as enum (
   'active',
   'suspended',
   'revoked'
+);
+
+-- Who ended a revoked membership. Course staff decided, so only they can
+-- restore it; a lapsed external group membership is a fact the learner can
+-- correct by requesting access again.
+create type private.course_membership_revocation_source as enum (
+  'course_staff',
+  'external_provider'
 );
 
 create type private.course_membership_role as enum (
@@ -121,6 +142,41 @@ check (
   value = btrim(value)
   and char_length(value) between 1 and 512
 );
+
+-- A 32-byte SHA-256 or HMAC-SHA-256 digest.
+create domain private.sha256_digest as bytea
+check (octet_length(value) = 32);
+
+-- An operator label for a registered host.
+create domain private.host_label as text
+check (value = btrim(value) and char_length(value) between 1 and 128);
+
+-- The database LOGIN role a registered host connects as.
+create domain private.database_login_role as name
+check (
+  value::text = btrim(value::text)
+  and value::text !~ '[[:space:]]'
+  and char_length(value::text) between 1 and 63
+);
+
+-- A Unix user id, as reported by a peer credential check.
+create domain private.unix_uid as bigint
+check (value between 0 and 4294967295);
+
+-- A host name or address a client connects to: no whitespace or control characters.
+create domain private.network_host as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 255
+  and value !~ '[[:cntrl:][:space:]]'
+);
+
+create domain private.network_port as integer
+check (value between 1 and 65535);
+
+-- A PGMQ message id; its receipt is the message's read count, a positive integer.
+create domain private.queue_message_id as bigint
+check (value > 0);
 
 create domain private.positive_integer as integer
 check (value > 0);
@@ -216,6 +272,9 @@ language sql immutable set search_path = ''
 as $function$
   select coalesce(p_value ~ '^[0-9a-f]{64}$', false);
 $function$;
+
+create domain private.sha256_hex as text
+check (value is null or private.valid_sha256_hex(value));
 
 create domain private.assignment_semver as text
 check (

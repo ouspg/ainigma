@@ -246,12 +246,12 @@ begin
   select instance.instance_id, instance.assignment_id, assignment.assignment_key::text,
     version.assignment_version::text, instance.state, instance.authorized_at,
     instance.provisioning_deadline_at, instance.expires_at, instance.ready_at, instance.stopped_at,
-    instance.connection_protocol, instance.connection_host, instance.connection_port
+    instance.connection_protocol, instance.connection_host::text, instance.connection_port::integer
   from private.assignment_instances as instance
   join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.course_id = instance.course_id
   join private.assignment_versions as version on version.id = assignment.assignment_version_id
-  join public.course_memberships as membership on membership.course_id = instance.course_id
-    and membership.profile_id = instance.profile_id and membership.role = 'learner' and membership.status = 'active'
+  join private.active_learners as membership on membership.course_id = instance.course_id
+    and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
 end
@@ -279,7 +279,7 @@ begin
   select instance.instance_id, instance.assignment_id, assignment.assignment_key::text,
     version.assignment_version::text, instance.state, instance.authorized_at,
     instance.provisioning_deadline_at, instance.expires_at, instance.ready_at, instance.stopped_at,
-    instance.connection_protocol, instance.connection_host, instance.connection_port
+    instance.connection_protocol, instance.connection_host::text, instance.connection_port::integer
   from private.assignment_instances as instance
   join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.course_id = instance.course_id
   join private.assignment_versions as version on version.id = assignment.assignment_version_id
@@ -319,8 +319,8 @@ begin
   v_profile_id := private.current_profile_id();
   v_key := p_idempotency_key::private.assignment_idempotency_key;
   select instance.* into v_instance from private.assignment_instances as instance
-  join public.course_memberships as membership on membership.course_id = instance.course_id
-    and membership.profile_id = instance.profile_id and membership.role = 'learner' and membership.status = 'active'
+  join private.active_learners as membership on membership.course_id = instance.course_id
+    and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
   select control.* into v_existing from private.assignment_instance_control_operations as control
@@ -407,8 +407,8 @@ begin
   v_profile_id := private.current_profile_id();
   v_key := p_idempotency_key::private.assignment_idempotency_key;
   select instance.* into v_instance from private.assignment_instances as instance
-  join public.course_memberships as membership on membership.course_id = instance.course_id
-    and membership.profile_id = instance.profile_id and membership.role = 'learner' and membership.status = 'active'
+  join private.active_learners as membership on membership.course_id = instance.course_id
+    and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
   select control.* into v_existing from private.assignment_instance_control_operations as control

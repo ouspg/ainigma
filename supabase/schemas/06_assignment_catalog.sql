@@ -67,6 +67,14 @@ begin atomic
     );
 end;
 
+-- Capability and label sets are the matching contract between an assignment
+-- version and the workers that may run it.
+create domain private.assignment_capability_set as private.assignment_capability[]
+check (private.valid_assignment_capabilities(value));
+
+create domain private.assignment_label_map as jsonb
+check (private.valid_assignment_labels(value));
+
 create table private.assignment_definitions (
   id uuid primary key default gen_random_uuid(),
   course_definition_key private.course_definition_key not null,
@@ -88,24 +96,15 @@ create table private.assignment_versions (
   backend private.assignment_backend not null,
   points_numerator private.exact_fraction_numerator not null,
   points_denominator private.exact_fraction_denominator not null,
-  required_capabilities private.assignment_capability[] not null default '{}',
-  required_labels jsonb not null default '{}'::jsonb,
-  content_digest text,
+  required_capabilities private.assignment_capability_set not null default '{}',
+  required_labels private.assignment_label_map not null default '{}'::jsonb,
+  content_digest private.sha256_hex,
   created_at timestamptz not null default clock_timestamp(),
   constraint assignment_versions_definition_fkey foreign key (
     assignment_definition_id,
     course_definition_key,
     assignment_key
   ) references private.assignment_definitions (id, course_definition_key, assignment_key) on delete restrict,
-  constraint assignment_versions_capabilities_check check (
-    private.valid_assignment_capabilities(required_capabilities)
-  ),
-  constraint assignment_versions_labels_check check (
-    private.valid_assignment_labels(required_labels)
-  ),
-  constraint assignment_versions_content_digest_check check (
-    content_digest is null or private.valid_sha256_hex(content_digest)
-  ),
   constraint assignment_versions_points_check check (
     private.valid_reduced_fraction(points_numerator, points_denominator)
   ),
@@ -117,7 +116,8 @@ create table private.assignment_versions (
     id,
     assignment_definition_id,
     assignment_key
-  )
+  ),
+  constraint assignment_versions_definition_unique unique (id, assignment_definition_id)
 );
 
 create table private.assignment_version_subparts (
@@ -156,12 +156,7 @@ create table private.assignment_version_subparts (
     assignment_version_id,
     subpart_key
   ),
-  constraint assignment_version_subparts_id_tuple_unique unique (
-    id,
-    assignment_version_id,
-    assignment_definition_id,
-    subpart_key
-  )
+  constraint assignment_version_subparts_version_key_unique unique (id, assignment_version_id, subpart_key)
 );
 
 create table private.course_release_assignments (
@@ -196,19 +191,10 @@ create table private.course_release_assignments (
     assignment_definition_id,
     assignment_version_id,
     assignment_key
-  )
+  ),
+  constraint course_release_assignments_version_unique unique (course_definition_release_id, assignment_definition_id, assignment_version_id)
 );
 
--- The natural-key UNIQUE constraints already index definition/version/subpart
--- lookups. The larger tuple below is retained as a historical-evidence FK target.
-create unique index assignment_version_subparts_id_tuple_key_unique
-  on private.assignment_version_subparts (
-    id,
-    assignment_version_id,
-    assignment_definition_id,
-    assignment_key,
-    subpart_key
-  );
 create index course_release_assignments_definition_idx
   on private.course_release_assignments (assignment_definition_id, course_definition_release_id);
 
@@ -645,24 +631,15 @@ for each row execute function private.validate_assignment_release_publication();
 
 create table private.worker_hosts (
   worker_host_id uuid primary key,
-  database_login_role name not null unique,
+  database_login_role private.database_login_role not null unique,
   worker_kind private.worker_kind not null,
   course_id uuid references public.courses (id) on delete restrict,
-  host_label text not null,
+  host_label private.host_label not null,
   status private.worker_host_status not null default 'active',
   current_process_generation uuid,
   last_seen_at timestamptz,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
-  constraint worker_hosts_role_name_check check (
-    database_login_role::text = pg_catalog.btrim(database_login_role::text)
-    and database_login_role::text !~ '[[:space:]]'
-    and pg_catalog.char_length(database_login_role::text) between 1 and 63
-  ),
-  constraint worker_hosts_label_check check (
-    host_label = pg_catalog.btrim(host_label)
-    and pg_catalog.char_length(host_label) between 1 and 128
-  ),
   constraint worker_hosts_offering_scope_check check (
     worker_kind = 'instance_worker'
     or (worker_kind = 'artifact_builder' and course_id is null)
@@ -673,16 +650,10 @@ create table private.worker_assignment_support (
   worker_host_id uuid not null references private.worker_hosts (worker_host_id) on delete restrict,
   assignment_backend private.assignment_backend not null,
   assignment_version_range private.assignment_semver_range not null,
-  capabilities private.assignment_capability[] not null default '{}',
-  labels jsonb not null default '{}'::jsonb,
+  capabilities private.assignment_capability_set not null default '{}',
+  labels private.assignment_label_map not null default '{}'::jsonb,
   created_at timestamptz not null default clock_timestamp(),
   primary key (worker_host_id, assignment_backend, assignment_version_range),
-  constraint worker_assignment_support_capabilities_check check (
-    private.valid_assignment_capabilities(capabilities)
-  ),
-  constraint worker_assignment_support_labels_check check (
-    private.valid_assignment_labels(labels)
-  ),
   constraint worker_assignment_support_range_check check (
     private.valid_assignment_semver_range(assignment_version_range::text)
   )

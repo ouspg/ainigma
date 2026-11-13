@@ -278,6 +278,7 @@ insert into private.external_course_access (
   external_user_id,
   external_user_handle,
   state,
+  accepted_at,
   last_checked_at
 )
 select
@@ -289,6 +290,7 @@ select
   'stale-external-id',
   'stale-external-handle',
   'active',
+  clock_timestamp(),
   clock_timestamp()
 from public.courses as course
 join private.course_definition_external_groups as organization

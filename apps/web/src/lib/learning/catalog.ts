@@ -285,8 +285,8 @@ export function getCoursePageData(input: CoursePageInput): CoursePageData {
         );
   const course = snapshot ? buildCourse(offering, snapshot) : availableCourse;
 
-  if (accessState === "accepted" && !course.learner) {
-    throw new Error(`Accepted course access is missing learner state: ${offering.offeringKey}`);
+  if (accessState === "active" && !course.learner) {
+    throw new Error(`Active course access is missing learner state: ${offering.offeringKey}`);
   }
 
   return {

@@ -58,20 +58,20 @@ ainigma offering create \
   --owner github-id:12345678
 ```
 
-| Option                                              | Required | Default               | Notes                                                               |
-| --------------------------------------------------- | -------- | --------------------- | ------------------------------------------------------------------- |
-| `--offering KEY`                                    | yes      | —                     | must match `^[a-z][a-z0-9-]{2,127}$` (`courses_offering_key_check`) |
-| `--definition PATH\|KEY`                            | yes      | —                     | a `courses/` directory, or a bare definition key                    |
-| `--owner SELECTOR`                                  | yes      | —                     | scheme-prefixed; an offering without an owner can't be administered |
-| `--code CODE`                                       | no       | frontmatter `code`    | 1–32 chars, trimmed                                                 |
-| `--release latest\|UUID\|none`                      | no       | `latest`              | `none` = live-content (NULL release)                                |
-| `--status draft\|published`                         | no       | `published`           |                                                                     |
-| `--enrollment-mode MODE`                            | no       | **`closed`**          |                                                                     |
-| `--verification external_membership\|approval_only` | no       | `external_membership` |                                                                     |
-| `--starts-at` / `--ends-at`                         | no       | null                  | ISO 8601                                                            |
-| `--external-url URL`                                | no       | null                  | `^https?://`, ≤2048                                                 |
-| `--dry-run`                                         | no       | false                 | resolve + print, no writes                                          |
-| `--json` / `--pretty`                               | no       | human                 | mirrors `course check`                                              |
+| Option                                              | Required | Default               | Notes                                                                |
+| --------------------------------------------------- | -------- | --------------------- | -------------------------------------------------------------------- |
+| `--offering KEY`                                    | yes      | —                     | must match `^[a-z][a-z0-9-]{2,127}$` (`private.course_offering_key`) |
+| `--definition PATH\|KEY`                            | yes      | —                     | a `courses/` directory, or a bare definition key                     |
+| `--owner SELECTOR`                                  | yes      | —                     | scheme-prefixed; an offering without an owner can't be administered  |
+| `--code CODE`                                       | no       | frontmatter `code`    | 1–32 chars, trimmed                                                  |
+| `--release latest\|UUID\|none`                      | no       | `latest`              | `none` = live-content (NULL release)                                 |
+| `--status draft\|published`                         | no       | `published`           |                                                                      |
+| `--enrollment-mode MODE`                            | no       | **`closed`**          |                                                                      |
+| `--verification external_membership\|approval_only` | no       | `external_membership` |                                                                      |
+| `--starts-at` / `--ends-at`                         | no       | null                  | ISO 8601                                                             |
+| `--external-url URL`                                | no       | null                  | `^https?://`, ≤2048                                                  |
+| `--dry-run`                                         | no       | false                 | resolve + print, no writes                                           |
+| `--json` / `--pretty`                               | no       | human                 | mirrors `course check`                                               |
 
 **Why `--definition` takes a directory.** `courses/<slug>/index.mdx` frontmatter already carries `courseDefinitionKey` and `code` (`courses/software-hardware-security/index.mdx` has `code: IC00AJ74`), and `apps/web/scripts/build-course-manifest.ts` already validates them at build time. Reading them keeps the definition directory as the single source, so `--code` becomes an override rather than a value the operator must retype. Accept a bare key too, for definitions admitted without a local directory (the `test-course-a`-style fixtures).
 

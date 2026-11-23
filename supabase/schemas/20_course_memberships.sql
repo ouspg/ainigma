@@ -202,7 +202,7 @@ begin
     raise invalid_parameter_value using message = 'invalid_course_membership_role';
   end if;
 
-  perform 1 from public.courses as course where course.id = p_course_id for update;
+  perform 1 from public.courses as course where course.id = p_course_id for no key update;
   if not found then
     raise no_data_found using message = 'course_not_found';
   end if;
@@ -258,7 +258,7 @@ begin
     raise object_not_in_prerequisite_state using message = 'course_owner_transfer_required';
   end if;
 
-  perform 1 from public.courses as course where course.id = p_course_id for update;
+  perform 1 from public.courses as course where course.id = p_course_id for no key update;
   if not found then
     raise no_data_found using message = 'course_not_found';
   end if;
@@ -381,7 +381,7 @@ begin
   perform 1
   from public.courses as course
   where course.id = p_course_id
-  for update;
+  for no key update;
 
   if not found then
     raise no_data_found using message = 'course_not_found';

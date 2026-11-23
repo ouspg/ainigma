@@ -13,7 +13,7 @@ const locale = getLocale(Astro.currentLocale);
 const { courseRouteKey } = Astro.props;
 ---
 
-{accessState === "accepted" ? (
+{accessState === "active" ? (
   <slot />
 ) : (
   <CourseAccessGate

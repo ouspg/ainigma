@@ -124,7 +124,7 @@ begin
   join private.course_access_requests as request_row
     on request_row.course_id = course.id
   where request_row.id = p_access_request_id
-  for update of course;
+  for no key update of course;
 
   select request_row.*
   into v_request

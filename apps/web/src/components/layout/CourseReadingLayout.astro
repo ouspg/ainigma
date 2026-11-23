@@ -61,7 +61,7 @@ const courseRouteKey = buildCourseRouteKey(page.course.courseDefinitionKey, page
     {summary}
     {locale}
     {courseRouteKey}
-    isMember={page.accessState === "accepted"}
+    isMember={page.accessState === "active"}
     {...(deadline ? { deadline } : {})}
     {...(workspaces ? { workspaces } : {})}
     {...(meta ? { meta } : {})}

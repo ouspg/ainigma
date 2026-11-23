@@ -30,7 +30,7 @@ declare
   v_state private.assignment_learner_states%rowtype;
   v_assignment_version private.assignment_versions%rowtype;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_learner(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -157,7 +157,7 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_learner(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -223,7 +223,7 @@ declare
   v_previous private.assignment_verifiers%rowtype;
   v_previous_digest bytea;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_learner(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -436,7 +436,7 @@ declare
   v_state private.assignment_learner_states%rowtype;
   v_artifact private.assignment_generation_artifacts%rowtype;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_learner(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -688,7 +688,7 @@ declare
   v_generation private.assignment_generations%rowtype;
   v_reason text;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  perform private.lock_learner(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 

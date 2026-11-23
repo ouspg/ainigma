@@ -25,11 +25,14 @@ describe("course identifier grammar", () => {
     expect(isCourseDefinitionReleaseId("60000000-0000-0000-0000-000000000001")).toBe(true);
   });
 
-  it("keeps frontend identifier patterns aligned with database constraints", () => {
+  it("keeps frontend identifier patterns aligned with the database domains", () => {
     const workflowTypes = readFileSync(schemaPath("01_course_workflow_types.sql"), "utf8");
-    const courseOfferings = readFileSync(schemaPath("10_course_offerings.sql"), "utf8");
+    const domainPattern = (domain: string) =>
+      new RegExp(
+        `create domain private\\.${domain} as text\\s+check \\(\\s+value ~ '([^']+)'`,
+      ).exec(workflowTypes)?.[1];
 
-    expect(workflowTypes).toContain(`value ~ '${COURSE_DEFINITION_KEY_PATTERN_SOURCE}'`);
-    expect(courseOfferings).toContain(`offering_key ~ '${COURSE_OFFERING_KEY_PATTERN_SOURCE}'`);
+    expect(domainPattern("course_definition_key")).toBe(COURSE_DEFINITION_KEY_PATTERN_SOURCE);
+    expect(domainPattern("course_offering_key")).toBe(COURSE_OFFERING_KEY_PATTERN_SOURCE);
   });
 });

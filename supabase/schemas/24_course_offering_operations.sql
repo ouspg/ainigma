@@ -72,6 +72,16 @@ begin
     raise no_data_found using message = 'course_definition_release_not_found';
   end if;
 
+  -- One statement updates several offerings. Lock them first, in lock order
+  -- (24_assignment_operations), as the update itself takes rows in any order.
+  perform 1
+  from public.courses as course
+  where course.course_definition_key = v_course_definition_key
+    and course.status <> 'archived'
+    and course.course_definition_release_id is distinct from p_course_definition_release_id
+  order by course.id
+  for no key update;
+
   update public.courses as course
   set course_definition_release_id = p_course_definition_release_id
   where course.course_definition_key = v_course_definition_key
@@ -231,7 +241,7 @@ begin
   from public.courses as course
   where course.offering_key = p_offering_key
     and course.course_definition_key = p_course_definition_key
-  for update;
+  for no key update;
 
   if found then
     select membership.profile_id

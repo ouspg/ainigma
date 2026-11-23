@@ -63,7 +63,7 @@ begin
     on group_row.course_id = course.id
    and group_row.group_key = v_group_key
   where course.route_key = p_course_route_key
-  for update of course, group_row;
+  for no key update of course, group_row;
 
   if v_course_id is null
     or not private.has_course_role(

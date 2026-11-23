@@ -183,12 +183,13 @@ async fn independent_id_membership_confirms_without_invitation_audit() {
     );
 }
 
-/// Existing organization membership skips invitation delivery. Local revocation
-/// defeats stale confirmations and an in-flight repository job; only a NEW
-/// owner-approved request restores access. No GitHub removal is required.
+/// Existing organization membership skips invitation delivery. A staff
+/// revocation defeats stale confirmations and an in-flight repository job, and
+/// the learner cannot ask again; only staff restore access. No GitHub removal
+/// is required.
 #[tokio::test]
 #[ignore = "requires a disposable local Supabase database"]
-async fn existing_member_revocation_and_fresh_reapproval() {
+async fn existing_member_revocation_and_staff_restore() {
     let h = harness().await;
     let (auth_id, course_id, profile_id) = learner(&h).await;
     let external_user_id = auth_id.to_string();
@@ -211,7 +212,7 @@ async fn existing_member_revocation_and_fresh_reapproval() {
     .await
     .unwrap()
     .unwrap();
-    revoke_membership(&h.admin, course_id, profile_id).await;
+    transition_membership(&h.admin, course_id, profile_id, "revoked").await;
     let (group_id, group_handle) = fixture_group(OFFERING_KEY);
     database::confirm_access(
         &h.worker,
@@ -242,19 +243,20 @@ async fn existing_member_revocation_and_fresh_reapproval() {
         .await
         .is_err()
     );
-    request_and_approve(&h, auth_id).await;
-    invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
-        .await
-        .unwrap();
+    assert_eq!(
+        request_refusal(&h, auth_id).await,
+        "course_membership_revoked"
+    );
+    transition_membership(&h.admin, course_id, profile_id, "active").await;
     assert_eq!(
         membership_status(&h.admin, course_id, profile_id)
             .await
             .as_deref(),
         Some("active")
     );
-    enqueue_repository_job(&h.admin, course_id, profile_id)
-        .await
-        .unwrap();
+    // The job whose completion the revocation refused is retried once its
+    // lease expires, now for an active membership.
+    expire_repository_lease(&h.admin, course_id, profile_id).await;
     assert_eq!(
         provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
             .await

@@ -39,7 +39,7 @@ begin
     or (select count(*) <> count(distinct value->>'assignment_key') from jsonb_array_elements(p_assignments)) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_publication';
   end if;
-  select * into v_course from public.courses where route_key = p_course_route_key for update;
+  select * into v_course from public.courses where route_key = p_course_route_key for no key update;
   if not found then raise sqlstate 'PT404' using message = 'course_not_found'; end if;
   if v_course.status = 'archived' then
     raise sqlstate 'PT409' using message = 'course_offering_archived';

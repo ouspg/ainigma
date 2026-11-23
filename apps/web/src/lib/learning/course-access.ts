@@ -1,6 +1,6 @@
 import { z } from "astro/zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { type CourseRouteKey, buildCourseRouteKey, findOfferingForRouteKey } from "./identifiers";
+import { type CourseRouteKey, buildCourseRouteKey } from "./identifiers";
 import {
   courseDefinitionKeySchema,
   courseDefinitionReleaseIdSchema,
@@ -10,7 +10,6 @@ import type { Database } from "@ainigma/supabase-types/public";
 import { exhaustiveStringEnumSchema, type PublicRpcRow } from "../supabase/rpc-contract";
 import { throwRpcError } from "../supabase/rpc";
 
-type CourseAccessRequestStatus = PublicRpcRow<"list_my_course_access_requests">["status"];
 type CourseMembershipRow = PublicRpcRow<"get_my_course_membership", "course_definition_release_id">;
 
 const courseOfferingRowSchema = z.object({
@@ -32,40 +31,24 @@ const courseOfferingReferenceSchema = courseOfferingRowSchema.transform((row) =>
 }));
 const membershipResponseSchema = z.array(courseOfferingReferenceSchema).max(1);
 
-const courseAccessRequestStatusSchema = exhaustiveStringEnumSchema<CourseAccessRequestStatus>()([
+type DatabaseCourseAccessState = Database["public"]["Enums"]["course_access_state"];
+const courseAccessStateSchema = exhaustiveStringEnumSchema<DatabaseCourseAccessState>()([
+  "requestable",
+  "enrollment_closed",
   "pending",
-  "approved",
-  "rejected",
-  "cancelled",
+  "awaiting_external_access",
+  "active",
+  "suspended",
+  "revoked",
 ]);
 
 const availableCourseResponseSchema = z.array(courseOfferingReferenceSchema);
 
-const accessRequestResponseSchema = z.array(
-  (
-    z.object({
-      offering_key: courseOfferingKeySchema,
-      course_definition_key: courseDefinitionKeySchema,
-      status: courseAccessRequestStatusSchema,
-    }) satisfies z.ZodType<
-      Pick<
-        PublicRpcRow<"list_my_course_access_requests">,
-        "offering_key" | "course_definition_key" | "status"
-      >
-    >
-  ).transform((row) => ({
-    offeringKey: row.offering_key,
-    courseDefinitionKey: row.course_definition_key,
-    status: row.status,
-  })),
-);
-
 export type CourseOfferingReference = z.output<typeof courseOfferingReferenceSchema>;
 export type CourseMembership = CourseOfferingReference;
 export type AvailableCourseOffering = CourseOfferingReference;
-export type CourseAccessRequest = z.output<typeof accessRequestResponseSchema>[number];
-
-export type CourseAccessState = "anonymous" | "empty" | "pending" | "accepted";
+/** The database decides every signed-in state; only "anonymous" is the web's own. */
+export type CourseAccessState = "anonymous" | DatabaseCourseAccessState;
 
 export async function listAvailableCourseOfferings(
   supabase: SupabaseClient<Database>,
@@ -92,31 +75,13 @@ export async function loadCourseMembership(
   return course;
 }
 
-export async function listCourseAccessRequests(
+export async function loadCourseAccessState(
   supabase: SupabaseClient<Database>,
-): Promise<CourseAccessRequest[]> {
-  const { data, error } = await supabase.rpc("list_my_course_access_requests");
-  if (error) throwRpcError("Unable to load course access requests.", error);
-  return parseCourseAccessRequests(data);
-}
-
-export function parseCourseAccessRequests(data: unknown): CourseAccessRequest[] {
-  return accessRequestResponseSchema.parse(data);
-}
-
-export function getCourseAccessState(
-  memberships: readonly CourseMembership[],
-  requests: readonly CourseAccessRequest[],
   courseRouteKey: CourseRouteKey,
-): Exclude<CourseAccessState, "anonymous"> {
-  const membership = findOfferingForRouteKey(memberships, courseRouteKey);
-  if (membership) return "accepted";
-
-  const hasPendingRequest = requests.some(
-    (request) =>
-      buildCourseRouteKey(request.courseDefinitionKey, request.offeringKey) === courseRouteKey &&
-      (request.status === "pending" || request.status === "approved"),
-  );
-
-  return hasPendingRequest ? "pending" : "empty";
+): Promise<DatabaseCourseAccessState> {
+  const { data, error } = await supabase.rpc("get_my_course_access_state", {
+    p_course_route_key: courseRouteKey,
+  });
+  if (error) throwRpcError("Unable to load course access.", error);
+  return courseAccessStateSchema.parse(data);
 }

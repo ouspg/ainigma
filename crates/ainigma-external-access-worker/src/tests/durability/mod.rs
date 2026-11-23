@@ -282,21 +282,31 @@ async fn learner(h: &Harness) -> (Uuid, Uuid, Uuid) {
     (auth_id, course_id, profile_id)
 }
 
-/// Approve the learner's request through the real public RPCs.
-async fn request_and_approve(h: &Harness, auth_id: Uuid) {
-    let mut tx = h.admin.begin().await.unwrap();
+/// The fixture offering's course route key.
+fn course_route_key() -> String {
+    format!("{OFFERING_KEY}-definition-{OFFERING_KEY}")
+}
+
+/// Act as a signed-in learner for the rest of the transaction.
+async fn become_learner(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, auth_id: Uuid) {
     sqlx::query("select set_config('request.jwt.claim.sub', $1, true)")
         .bind(auth_id.to_string())
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .unwrap();
     sqlx::query("set local role authenticated")
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .unwrap();
+}
+
+/// Approve the learner's request through the real public RPCs.
+async fn request_and_approve(h: &Harness, auth_id: Uuid) {
+    let mut tx = h.admin.begin().await.unwrap();
+    become_learner(&mut tx, auth_id).await;
     let request: Value =
         sqlx::query_scalar("select public.request_course_access($1, 'durability test')")
-            .bind(format!("{OFFERING_KEY}-definition-{OFFERING_KEY}"))
+            .bind(course_route_key())
             .fetch_one(&mut *tx)
             .await
             .unwrap();
@@ -307,7 +317,7 @@ async fn request_and_approve(h: &Harness, auth_id: Uuid) {
         .await
         .unwrap();
     sqlx::query("select public.approve_course_access_requests($1, array[$2::uuid])")
-        .bind(format!("{OFFERING_KEY}-definition-{OFFERING_KEY}"))
+        .bind(course_route_key())
         .bind(request["request_id"].as_str().unwrap())
         .execute(&mut *tx)
         .await
@@ -315,17 +325,35 @@ async fn request_and_approve(h: &Harness, auth_id: Uuid) {
     tx.commit().await.unwrap();
 }
 
-/// Revoke a localized course membership through the real transition RPC.
-async fn revoke_membership(database: &PgPool, course_id: Uuid, profile_id: Uuid) {
+/// The message with which the database refuses the learner's access request.
+async fn request_refusal(h: &Harness, auth_id: Uuid) -> String {
+    let mut tx = h.admin.begin().await.unwrap();
+    become_learner(&mut tx, auth_id).await;
+    let error = sqlx::query("select public.request_course_access($1, 'durability test')")
+        .bind(course_route_key())
+        .execute(&mut *tx)
+        .await
+        .expect_err("the access request must be refused");
+    error
+        .as_database_error()
+        .expect("a database refusal")
+        .message()
+        .to_owned()
+}
+
+/// Move a localized learner membership to `status` as the course owner,
+/// through the real transition RPC.
+async fn transition_membership(database: &PgPool, course_id: Uuid, profile_id: Uuid, status: &str) {
     sqlx::query(
-        "select private.transition_course_membership($1, $2, 'learner', 'revoked', (select profile_id from private.auth_user_links where auth_user_id = $3), 'durability test revocation')",
+        "select private.transition_course_membership($1, $2, 'learner', $4::private.course_membership_status, (select profile_id from private.auth_user_links where auth_user_id = $3), 'durability test transition')",
     )
     .bind(course_id)
     .bind(profile_id)
     .bind(fixture_owner_auth_id())
+    .bind(status)
     .execute(database)
     .await
-    .expect("membership revocation");
+    .expect("membership transition");
 }
 
 /// Simulate a crashed worker's invitation lease expiring.
@@ -367,12 +395,10 @@ async fn enqueue_repository_job(
     let mut tx = database.begin().await?;
     sqlx::query("select set_config('request.jwt.claim.sub', auth_user_id::text, true) from private.auth_user_links where profile_id = $1")
         .bind(profile_id).execute(&mut *tx).await?;
-    let offering: String = sqlx::query_scalar(
-        "select course_definition_key || '-' || offering_key from public.courses where id = $1",
-    )
-    .bind(course_id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let offering: String = sqlx::query_scalar("select route_key from public.courses where id = $1")
+        .bind(course_id)
+        .fetch_one(&mut *tx)
+        .await?;
     sqlx::query("set local role authenticated")
         .execute(&mut *tx)
         .await?;

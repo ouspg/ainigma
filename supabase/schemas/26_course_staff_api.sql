@@ -23,7 +23,7 @@ begin
   into v_course_id
   from public.courses as course
   where course.route_key = p_course_route_key
-  for update;
+  for no key update;
 
   if v_course_id is null
     or not private.has_course_role(
@@ -212,7 +212,7 @@ begin
   join private.course_definition_external_groups as organization
     on organization.course_definition_key = course.course_definition_key
   where course.route_key = p_course_route_key
-  for update of course;
+  for no key update of course;
 
   if v_course_id is null
     or not private.has_course_role(
@@ -358,7 +358,7 @@ begin
   join private.course_definition_external_groups as organization
     on organization.course_definition_key = course.course_definition_key
   where course.route_key = p_course_route_key
-  for update of course;
+  for no key update of course;
   if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
     raise sqlstate 'PT404' using message = 'course_not_found';
   end if;

@@ -1,7 +1,7 @@
 import type { APIContext } from "astro";
 import { defineMiddleware } from "astro:middleware";
 import { getLocale } from "../i18n";
-import { getCourseAccessState, listCourseAccessRequests } from "../learning/course-access";
+import { loadCourseAccessState } from "../learning/course-access";
 import { findOfferingForRouteKey } from "../learning/identifiers";
 import { loadStudentProfile } from "../learning/profile";
 import { loadCourseCatalogForRequest } from "../learning/course-catalog-cache";
@@ -128,9 +128,9 @@ async function loadPublicCourseContext(
     };
     return null;
   }
-  const [profile, accessRequests, learning] = await Promise.all([
+  const [profile, accessState, learning] = await Promise.all([
     loadStudentProfile(viewer.supabase),
-    listCourseAccessRequests(viewer.supabase),
+    loadCourseAccessState(viewer.supabase, route.params.courseRouteKey),
     loadLearningSnapshot(viewer.supabase),
   ]);
   context.locals.routeContext = {
@@ -140,11 +140,7 @@ async function loadPublicCourseContext(
     offerings,
     profile,
     learning,
-    accessState: getCourseAccessState(
-      learning.courseOfferings,
-      accessRequests,
-      route.params.courseRouteKey,
-    ),
+    accessState,
   };
   return null;
 }

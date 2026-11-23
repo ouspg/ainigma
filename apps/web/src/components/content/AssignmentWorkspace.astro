@@ -42,7 +42,7 @@ const locale = getLocale(Astro.currentLocale);
       {...(worksheet ? { worksheet } : {})}
     />
   </CourseInteraction>
-  {worksheet && accessState !== "accepted" && (
+  {worksheet && accessState !== "active" && (
     <AssignmentIsland title={worksheet.title} description={worksheet.description} status={null}>
       <AssignmentWorksheet {worksheet} {locale} />
     </AssignmentIsland>

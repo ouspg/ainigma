@@ -285,7 +285,7 @@ begin
   from public.courses as course
   where course.route_key = p_course_route_key
     and course.status = 'published'
-  for update of course;
+  for no key update of course;
 
   if v_course.id is null then
     raise sqlstate 'PT404' using message = 'course_not_found';
@@ -474,7 +474,7 @@ begin
   into v_course_id
   from public.courses as course
   where course.route_key = p_course_route_key
-  for update;
+  for no key update;
 
   if v_course_id is null then
     raise sqlstate 'PT403' using message = 'course_repository_request_not_allowed';

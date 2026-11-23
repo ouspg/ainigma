@@ -86,7 +86,9 @@ begin
     raise sqlstate 'PT404' using message = 'course_not_found';
   end if;
 
-  perform private.lock_assignment_execution(v_course_id, v_actor_profile_id, false);
+  -- Reviews are course-wide: they serialize with each other, so a retried
+  -- idempotency key replays, and with the reviewer's own membership changes.
+  perform 1 from public.courses as course where course.id = v_course_id for no key update;
 
   select course.status, membership.role
   into v_course_status, v_reviewer_role

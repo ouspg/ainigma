@@ -62,7 +62,7 @@ const compactAlignment = compact ? { vAlign: "center" as const } : {};
       >
         {!compact ? <KeyRound slot="icon" size={16} aria-hidden="true" /> : null}
       </Button>
-    ) : accessState === "empty" ? (
+    ) : accessState === "requestable" ? (
       <form
         class={compact ? "course-access-gate-action" : undefined}
         action={routes.courseAccessRequest.path({ courseRouteKey })}

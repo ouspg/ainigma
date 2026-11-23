@@ -14,7 +14,7 @@ import { z } from "zod";
  * that module must be consolidated onto these schemas.
  */
 
-/** Mirrors public.courses_offering_key_check. */
+/** Mirrors the private.course_offering_key domain. */
 export const courseOfferingKeySchema = z
   .string()
   .regex(/^[a-z][a-z0-9-]{2,127}$/)

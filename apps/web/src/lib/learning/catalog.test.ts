@@ -285,7 +285,7 @@ describe("getLearningWorkspace", () => {
   it("rejects content state from a different compiler release", () => {
     expect(() =>
       getCoursePageData({
-        accessState: "accepted",
+        accessState: "active",
         availableOfferings: [courseAOffering],
         learning: learningSnapshot([
           courseSnapshot(courseAOfferingKey, {
@@ -311,7 +311,7 @@ describe("getCoursePageData", () => {
       offering,
     });
     const empty = getCoursePageData({
-      accessState: "empty",
+      accessState: "requestable",
       availableOfferings: [offering],
       learning: learningSnapshot(),
       offering,
@@ -336,7 +336,7 @@ describe("getCoursePageData", () => {
 
   it("adds learner state only for accepted membership", () => {
     const accepted = getCoursePageData({
-      accessState: "accepted",
+      accessState: "active",
       availableOfferings: [offering],
       learning: learningSnapshot([courseSnapshot()]),
       offering,

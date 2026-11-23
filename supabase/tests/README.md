@@ -5,6 +5,10 @@ Run `vp run supabase:test` against the local database. It runs, in order:
 - `supabase:test:drift`: fails when `supabase/schemas` and the migrations
   differ. The CLI writes the difference as a migration; review it and apply it
   locally with `vp exec supabase migration up --local`.
+- `supabase:test:contract`: `error-contract.mjs` checks that every database
+  error a client branches on, listed in `error-contract.json`, is still raised
+  with the SQLSTATE the client expects and still used by that client. When a
+  client starts matching a database error, add it to that list.
 - `supabase:test:plpgsql`: type-checks every application function body.
 - `supabase:test:db`: `lint.mjs`, which rejects the patterns the toolkit
   replaces and names the helper to use, then every suite. Suites roll back.
@@ -126,6 +130,13 @@ database into a disposable one and never write to the development database.
   the Rust artifact builder against the clone, then grades the downloads.
 - `vp run supabase:test:concurrency` drives separate, restricted database
   logins to check lock ordering and lease renewal across real connections.
+  It proves the lock order in `24_assignment_operations.sql`: learners in one
+  course run in parallel, while one learner's work and course-wide changes
+  wait for each other.
+  Challenge admission, claim, renewal and close identify the relay by its
+  database login, which a suite cannot change, so their ownership and deadline
+  rules are tested here. Suite 18 covers the session-closing triggers, which do
+  not depend on the login.
 
 Both reuse `18_assignment_worker_delivery.test.sql` as committed setup, up to a
 named marker comment in that suite (`-- STORAGE_E2E_BUILD_CLAIM_READY`,

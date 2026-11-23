@@ -126,7 +126,7 @@ begin
        v_release_id
   from public.courses as course
   where course.route_key = p_course_route_key
-  for update;
+  for no key update;
 
   if v_course_id is null then
     raise sqlstate 'PT404' using message = 'course_not_found';

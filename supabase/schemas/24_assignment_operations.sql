@@ -1,29 +1,73 @@
 -- Durable generation work ownership. Queue delivery is only a hint; these
--- rows, the learner-assignment lock, and the worker lease own authority.
+-- rows, the learner lock, and the worker lease own authority.
 
--- Course membership transitions take this same lock. Always acquire it before
--- operation, learner-state, generation, or instance locks, then read authorization
--- again in a fresh statement. Cleanup is allowed after access is revoked.
-create function private.lock_assignment_execution(
-  p_course_id uuid,
-  p_profile_id uuid,
-  p_require_active boolean default true
-)
+-- Lock order. Every transaction that reads or changes a course's memberships,
+-- configuration or learner work takes its locks in this order, so no two wait
+-- on each other in a cycle:
+--   1. The course row. A change to the course itself, its memberships, access
+--      or assignment configuration locks it FOR NO KEY UPDATE. Work for one
+--      learner shares it, through lock_learner.
+--   2. The learner's membership row, through lock_learner. One learner's work
+--      runs one transaction at a time; different learners run in parallel.
+--   3. That learner's operations, states, generations, instances and sessions.
+--   4. Rows every course shares: instance capacity, hosts and queues.
+-- A transaction that locks several courses or learners takes them in
+-- (course_id, profile_id) order, and one that shares a course never asks for
+-- it exclusively. A course-wide change thus waits for the learner work in
+-- flight and keeps new learner work out until it commits, so it may change any
+-- of the course's learner rows without taking their learner locks.
+
+-- Locks one learner's work and returns whether the profile is an active
+-- learner. Membership changes are course-wide, so the answer holds until the
+-- transaction ends. Cleanup locks a learner whose access has already ended.
+create function private.lock_learner(p_course_id uuid, p_profile_id uuid)
+returns boolean
+language plpgsql
+set search_path = ''
+as $function$
+declare
+  v_active boolean;
+begin
+  perform 1 from public.courses as course where course.id = p_course_id for share;
+  select membership.role = 'learner' and membership.status = 'active'
+  into v_active
+  from public.course_memberships as membership
+  where membership.course_id = p_course_id and membership.profile_id = p_profile_id
+  for no key update;
+  return coalesce(v_active, false);
+end
+$function$;
+
+-- Locks one learner's work that only an active learner may start or continue.
+create function private.lock_active_learner(p_course_id uuid, p_profile_id uuid)
 returns void
 language plpgsql
 set search_path = ''
 as $function$
 begin
-  if p_course_id is null then
-    return;
-  end if;
-  perform 1 from public.courses where id = p_course_id for update;
-  if p_require_active and not exists (
-    select 1 from private.active_learners
-    where course_id = p_course_id and profile_id = p_profile_id
-  ) then
+  if not private.lock_learner(p_course_id, p_profile_id) then
     raise sqlstate 'PT403' using message = 'assignment_membership_inactive';
   end if;
+end
+$function$;
+
+-- lock_learner without waiting, for workers choosing their next delivery: false
+-- when a course-wide change or another transaction holds the learner, so the
+-- worker moves on instead of queueing behind it. The claim checks activity.
+create function private.try_lock_learner(p_course_id uuid, p_profile_id uuid)
+returns boolean
+language plpgsql
+set search_path = ''
+as $function$
+begin
+  perform 1 from public.courses as course where course.id = p_course_id for share skip locked;
+  if not found then
+    return false;
+  end if;
+  perform 1 from public.course_memberships as membership
+  where membership.course_id = p_course_id and membership.profile_id = p_profile_id
+  for no key update skip locked;
+  return found;
 end
 $function$;
 

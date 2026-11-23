@@ -166,7 +166,7 @@ begin
           and access_row.external_group_handle = organization.external_group_handle
       )
     )
-  for update of course;
+  for no key update of course;
 
   if v_access_request_id is null then
     return false;

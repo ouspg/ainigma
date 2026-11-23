@@ -7,11 +7,7 @@ import {
   parseCourseOfferingKey,
   parseCourseDefinitionReleaseId,
 } from "./identifiers";
-import {
-  getCourseAccessState,
-  loadCourseMembership,
-  parseCourseAccessRequests,
-} from "./course-access";
+import { loadCourseAccessState, loadCourseMembership } from "./course-access";
 
 const offeringKey = parseCourseOfferingKey("spring-2026");
 const definitionKey = parseCourseDefinitionKey("security-fundamentals");
@@ -62,27 +58,27 @@ describe("course access", () => {
     ).resolves.toEqual({ ...membership, courseDefinitionReleaseId: null });
   });
 
-  it("maps empty, pending, approved, and accepted records to UI access states", () => {
-    expect(getCourseAccessState([], [], courseRouteKey)).toBe("empty");
-    for (const status of ["pending", "approved", "rejected", "cancelled"] as const) {
-      const requests = parseCourseAccessRequests([
-        { offering_key: offeringKey, course_definition_key: definitionKey, status },
-      ]);
-      expect(getCourseAccessState([], requests, courseRouteKey)).toBe(
-        status === "pending" || status === "approved" ? "pending" : "empty",
-      );
+  it("takes the access state from the database for the requested course only", async () => {
+    for (const state of [
+      "requestable",
+      "enrollment_closed",
+      "pending",
+      "awaiting_external_access",
+      "active",
+      "suspended",
+      "revoked",
+    ] as const) {
+      const { rpc, supabase } = client(state);
+      await expect(loadCourseAccessState(supabase, courseRouteKey)).resolves.toBe(state);
+      expect(rpc).toHaveBeenCalledWith("get_my_course_access_state", {
+        p_course_route_key: courseRouteKey,
+      });
     }
-    expect(getCourseAccessState([membership], [], courseRouteKey)).toBe("accepted");
   });
 
-  it("does not reuse access from another definition with the same offering key", () => {
-    const otherRouteKey = buildCourseRouteKey(
-      parseCourseDefinitionKey("network-security"),
-      offeringKey,
-    );
-    const requests = parseCourseAccessRequests([
-      { offering_key: offeringKey, course_definition_key: definitionKey, status: "pending" },
-    ]);
-    expect(getCourseAccessState([membership], requests, otherRouteKey)).toBe("empty");
+  it("rejects an access state the web does not know", async () => {
+    for (const data of ["accepted", "anonymous", null, ["active"]]) {
+      await expect(loadCourseAccessState(client(data).supabase, courseRouteKey)).rejects.toThrow();
+    }
   });
 });

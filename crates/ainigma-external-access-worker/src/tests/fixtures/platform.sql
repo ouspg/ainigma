@@ -233,7 +233,7 @@ insert into private.external_course_access (
   external_group_id, external_group_handle,
   external_user_id, external_user_handle,
   external_invitation_id, invitation_method, invitation_target,
-  state, last_checked_at
+  state, invited_at, accepted_at, failure_code, last_checked_at
 )
 select
   course.id,
@@ -247,6 +247,11 @@ select
   s.method::private.external_invitation_method,
   s.email,
   s.state::private.external_course_access_state,
+  -- Each state carries the evidence the database requires of it.
+  case when s.external_invitation_id is not null
+    or s.state in ('invitation_pending', 'sso_required') then clock_timestamp() end,
+  case when s.state = 'active' then clock_timestamp() end,
+  case when s.state = 'failed' then 'fixture_failure' end,
   clock_timestamp()
 from fake_scenarios as s
 join public.courses as course on course.offering_key = s.offering_key

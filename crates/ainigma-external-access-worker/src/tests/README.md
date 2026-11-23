@@ -328,9 +328,12 @@ Repository jobs (`private.course_repository_provisioning.last_error`):
 | `repository_collaborator_transport`          | Grant transport failure                   | Yes   |
 | `repository_completion_failed`               | Database failure after provider success   | Yes   |
 | `repository_name_collision`                  | The repository exists but is not ours     | No    |
-| `course_membership_revoked`                  | Local access was revoked before recording | No    |
+| `course_membership_revoked`                  | Local access was revoked before recording | No¹   |
 | `unsupported_external_provider`              | No adapter supports the provider instance | No    |
 | `rate_limited`                               | Provider rate limit                       | Yes   |
+
+¹ Not retried automatically. After staff restore the membership, the
+learner's next repository request revives the job.
 
 Access records (`private.external_course_access.failure_code`):
 

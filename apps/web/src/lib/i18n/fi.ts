@@ -222,11 +222,18 @@ export const fi = {
           "Kirjaudu GitHub-tunnuksella, johon yliopiston sähköpostiosoitteesi on liitetty.",
         action: "Kirjaudu jatkaaksesi",
       },
-      empty: {
+      requestable: {
         eyebrow: "Interaktiivinen tehtävä",
         title: "Kurssin käyttöoikeus vaaditaan",
         description: "Pyydä kurssin käyttöoikeutta ennen interaktiivisten tehtävien aloittamista.",
         action: "Pyydä kurssin käyttöoikeutta",
+      },
+      enrollment_closed: {
+        eyebrow: "Interaktiivinen tehtävä",
+        title: "Kurssi ei ota vastaan pyyntöjä",
+        description:
+          "Kurssi ei ota vastaan käyttöoikeuspyyntöjä. Ota yhteyttä kurssin henkilökuntaan, jos tämä on mielestäsi virhe.",
+        action: "",
       },
       pending: {
         eyebrow: "Interaktiivinen tehtävä",
@@ -234,7 +241,28 @@ export const fi = {
         description: "Kurssin henkilökunnan on hyväksyttävä pyyntösi ennen tehtävän avaamista.",
         action: "Pyyntö odottaa",
       },
-      accepted: {
+      awaiting_external_access: {
+        eyebrow: "Interaktiivinen tehtävä",
+        title: "Odottaa GitHub-käyttöoikeutta",
+        description:
+          "Pyyntösi hyväksyttiin. Hyväksy kurssin GitHub-organisaation kutsu avataksesi tehtävän.",
+        action: "",
+      },
+      suspended: {
+        eyebrow: "Interaktiivinen tehtävä",
+        title: "Kurssin käyttöoikeus on keskeytetty",
+        description:
+          "Käyttöoikeutesi tähän kurssiin on keskeytetty. Ota yhteyttä kurssin henkilökuntaan, jos tämä on mielestäsi virhe.",
+        action: "",
+      },
+      revoked: {
+        eyebrow: "Interaktiivinen tehtävä",
+        title: "Kurssin käyttöoikeus on peruttu",
+        description:
+          "Käyttöoikeutesi tähän kurssiin on peruttu. Ota yhteyttä kurssin henkilökuntaan, jos tämä on mielestäsi virhe.",
+        action: "",
+      },
+      active: {
         eyebrow: "Interaktiivinen tehtävä",
         title: "Interaktiivinen tehtävä",
         description: "",

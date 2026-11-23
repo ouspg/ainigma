@@ -435,7 +435,7 @@ async fn revoked_membership_after_provider_success_blocks_the_job() {
     .await
     .expect("claim")
     .expect("the fixture job is claimable");
-    revoke_membership(&h.admin, course_id, profile_id).await;
+    transition_membership(&h.admin, course_id, profile_id, "revoked").await;
 
     let recorded = provision_repository(&h.worker, &fake, &claimed_job)
         .await
@@ -466,6 +466,17 @@ async fn revoked_membership_after_provider_success_blocks_the_job() {
         .await
         .expect("later provisioning pass");
     assert_eq!(summary.ready + summary.failed, 0);
+
+    // Staff restoring the membership lets the learner's next request revive
+    // the job the revocation blocked; it completes with the existing repository.
+    transition_membership(&h.admin, course_id, profile_id, "active").await;
+    enqueue_repository_job(&h.admin, course_id, profile_id)
+        .await
+        .expect("the learner requests the repository again");
+    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+        .await
+        .expect("provisioning after restore");
+    assert_eq!(summary.ready, 1);
 }
 
 /// A worker whose lease was reclaimed finishes its provider work late. It

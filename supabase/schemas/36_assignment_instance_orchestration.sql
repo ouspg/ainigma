@@ -216,7 +216,7 @@ declare
   v_host private.worker_hosts%rowtype;
   v_lease_expires_at timestamptz;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_learner(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -268,7 +268,7 @@ declare
   v_expires_at timestamptz;
   v_lease_token uuid;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_learner(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -467,7 +467,7 @@ declare
   v_state private.assignment_learner_states%rowtype;
   v_instance private.assignment_instances%rowtype;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_learner(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_provider_instance_ref is null
@@ -576,7 +576,7 @@ declare
   v_instance private.assignment_instances%rowtype;
   v_reason text;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  perform private.lock_learner(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_reason is null

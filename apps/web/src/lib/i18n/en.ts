@@ -220,11 +220,18 @@ export const en = {
         description: "Sign in with the GitHub account linked to your university email.",
         action: "Sign in to continue",
       },
-      empty: {
+      requestable: {
         eyebrow: "Interactive activity",
         title: "Course access required",
         description: "Request access to this course before starting its interactive activities.",
         action: "Request course access",
+      },
+      enrollment_closed: {
+        eyebrow: "Interactive activity",
+        title: "Course not accepting requests",
+        description:
+          "This course is not accepting access requests. Contact course staff if you think this is a mistake.",
+        action: "",
       },
       pending: {
         eyebrow: "Interactive activity",
@@ -233,7 +240,28 @@ export const en = {
           "Course staff must accept your request before this interactive activity opens.",
         action: "Request pending",
       },
-      accepted: {
+      awaiting_external_access: {
+        eyebrow: "Interactive activity",
+        title: "Waiting for GitHub access",
+        description:
+          "Your request was accepted. Accept the course's GitHub organization invitation to open this activity.",
+        action: "",
+      },
+      suspended: {
+        eyebrow: "Interactive activity",
+        title: "Course access suspended",
+        description:
+          "Your access to this course is suspended. Contact course staff if you think this is a mistake.",
+        action: "",
+      },
+      revoked: {
+        eyebrow: "Interactive activity",
+        title: "Course access revoked",
+        description:
+          "Your access to this course was revoked. Contact course staff if you think this is a mistake.",
+        action: "",
+      },
+      active: {
         eyebrow: "Interactive activity",
         title: "Interactive activity",
         description: "",

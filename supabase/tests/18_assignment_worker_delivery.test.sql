@@ -587,6 +587,148 @@ select t.is('memberCourseA',
   $$select public.clear_my_activity(t.ref('activity_event')::bigint)$$,
   t.ref('activity_event')::bigint, 'clearing the same cursor is idempotent');
 -- CONCURRENCY_INSTANCE_READY
+-- Challenge sessions end with the access that admitted them. Admission needs a
+-- relay's own database login, which only the concurrency harness has, so live
+-- and finished sessions on the learner's ready lab are written directly here.
+-- Every closing path must end the live ones and leave the finished one as it was.
+savepoint challenge_session_closing;
+select t.remember('closing_ingress', pg_catalog.gen_random_uuid()::text),
+  t.remember('closing_endpoint', pg_catalog.gen_random_uuid()::text),
+  t.remember('closing_endpoint_generation', pg_catalog.gen_random_uuid()::text),
+  t.remember('closing_worker_host',
+    (select worker_host_id::text from private.assignment_instances where instance_id = t.id('instance')));
+insert into private.ingress_hosts (ingress_host_id, database_login_role, expected_peer_uid, host_label)
+values (t.id('closing_ingress'), 'ingress_closing_probe', 700, 'closing-probe');
+select t.act('ainigma_maintenance',
+  $$select private.register_worker_ingress_endpoint(t.id('closing_endpoint'), t.id('closing_worker_host'),
+    t.id('closing_endpoint_generation'), 'local_unix', '/run/ainigma-challenge/closing.sock', 701)$$);
+select private.ensure_learner_challenge_credential(t.profile('memberCourseA'));
+
+create function t.challenge_session(
+  p_name text, p_state private.challenge_ingress_session_state,
+  p_ingress_lease interval, p_worker_lease interval, p_time_limit interval default '5 minutes'
+)
+returns void language plpgsql security invoker set search_path = ''
+as $function$
+declare
+  v_instance private.assignment_instances%rowtype;
+  v_now timestamptz := pg_catalog.clock_timestamp();
+begin
+  perform t.remember(p_name, pg_catalog.gen_random_uuid()::text);
+  select instance.* into strict v_instance
+  from private.assignment_instances as instance where instance.instance_id = t.id('instance');
+  insert into private.challenge_ingress_sessions (
+    session_id, profile_id, assignment_id, course_id, credential_generation,
+    instance_id, instance_incarnation, generation_id, ingress_host_id, ingress_process_generation,
+    worker_host_id, worker_process_generation, endpoint_id, endpoint_generation, policy_revision,
+    state, admitted_at, activated_at, hard_deadline_at, idle_timeout_seconds,
+    max_input_bytes, max_output_bytes, ingress_lease_expires_at, worker_lease_expires_at,
+    closed_at, outcome, close_reason
+  )
+  select t.id(p_name), v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
+    credential.generation, v_instance.instance_id, v_instance.instance_incarnation, v_instance.generation_id,
+    t.id('closing_ingress'), pg_catalog.gen_random_uuid(), v_instance.worker_host_id,
+    case when p_state <> 'reserved' then pg_catalog.gen_random_uuid() end,
+    t.id('closing_endpoint'), t.id('closing_endpoint_generation'), assignment.ingress_policy_revision,
+    p_state, v_now, case when p_state <> 'reserved' then v_now end, v_now + p_time_limit, 120,
+    1048576, 8388608, v_now + p_ingress_lease,
+    case when p_state <> 'reserved' then v_now + p_worker_lease end,
+    case when p_state = 'closed' then v_now end,
+    case when p_state = 'closed' then 'relay_closed' end,
+    case when p_state = 'closed' then 'finished before the change' end
+  from private.learner_challenge_credentials as credential
+  cross join private.assignments as assignment
+  where credential.profile_id = v_instance.profile_id and assignment.id = v_instance.assignment_id;
+end
+$function$;
+
+-- Each named session as `name=state/outcome`, in name order.
+create function t.challenge_session_states(p_names text[])
+returns text language sql stable security invoker set search_path = ''
+as $function$
+  select pg_catalog.string_agg(
+    name || '=' || session.state::text || '/' || coalesce(session.outcome, '-'), ' ' order by name)
+  from pg_catalog.unnest(p_names) as name
+  join private.challenge_ingress_sessions as session on session.session_id = t.id(name)
+$function$;
+
+select t.challenge_session('finished', 'closed', '-1 minute', '-1 minute');
+select t.challenge_session('live_active', 'active', '30 seconds', '30 seconds');
+select t.challenge_session('live_reserved', 'reserved', '30 seconds', null);
+
+savepoint closing_path;
+select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
+  t.profile('memberCourseA'), 'learner', 'revoked', t.profile('owner'), 'session closing test')$$);
+select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
+  'finished=closed/relay_closed live_active=closing/membership_revoked live_reserved=closing/membership_revoked',
+  'revoking a learner closes their live challenge sessions and leaves finished ones');
+select t.row_count('private.assignment_instances',
+  jsonb_build_object('instance_id', t.id('instance'), 'state', 'cleanup_pending'), 1,
+  'revoking a learner also sends their lab to cleanup');
+rollback to savepoint closing_path;
+
+select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
+  t.profile('memberCourseA'), 'learner', 'suspended', t.profile('owner'), 'session closing test')$$);
+select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
+  'finished=closed/relay_closed live_active=closing/membership_revoked live_reserved=closing/membership_revoked',
+  'suspending a learner closes their live challenge sessions');
+rollback to savepoint closing_path;
+
+select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
+  t.profile('instructor'), 'instructor', 'suspended', t.profile('owner'), 'unrelated change')$$);
+select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
+  'finished=closed/relay_closed live_active=active/- live_reserved=reserved/-',
+  'another person''s membership change leaves the learner''s sessions running');
+rollback to savepoint closing_path;
+
+update private.assignment_learner_states
+set generation_locked_at = clock_timestamp()
+where profile_id = t.profile('memberCourseA') and assignment_id = t.id('assignment');
+select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
+  'finished=closed/relay_closed live_active=closing/access_closed live_reserved=closing/access_closed',
+  'completing the assignment closes its live challenge sessions');
+select t.row_count('private.assignment_instances',
+  jsonb_build_object('instance_id', t.id('instance'), 'state', 'cleanup_pending', 'failure_reason', 'assignment completed'),
+  1, 'completing the assignment sends its lab to cleanup');
+rollback to savepoint closing_path;
+
+update public.courses set status = 'archived' where id = t.course_id('a');
+select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
+  'finished=closed/relay_closed live_active=closing/offering_archived live_reserved=closing/offering_archived',
+  'archiving the offering closes its live challenge sessions');
+select t.row_count('private.assignment_instances',
+  jsonb_build_object('instance_id', t.id('instance'), 'state', 'cleanup_pending'), 1,
+  'archiving the offering sends its labs to cleanup');
+rollback to savepoint closing_path;
+
+select t.remember('ticket_generation', (select generation::text
+  from private.learner_challenge_credentials where profile_id = t.profile('memberCourseA')));
+select t.act('memberCourseA', $$select * from public.rotate_my_challenge_ticket(t.ref('ticket_generation')::integer)$$);
+select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
+  'finished=closed/relay_closed live_active=closing/credential_rotated live_reserved=closing/credential_rotated',
+  'rotating the ticket closes the sessions it admitted');
+rollback to savepoint closing_path;
+
+-- The reaper ends exactly the sessions whose authorization lapsed.
+select t.challenge_session('lapsed_reservation', 'reserved', '-1 second', null);
+select t.challenge_session('lapsed_both', 'active', '-1 second', '-1 second');
+select t.challenge_session('lapsed_ingress', 'active', '-1 second', '30 seconds');
+select t.challenge_session('out_of_time', 'active', '30 seconds', '30 seconds', '-1 second');
+select extensions.is(
+  private.reap_challenge_ingress_sessions(t.profile('memberCourseA'), t.id('assignment')), 4,
+  'the reaper ends every lapsed session and nothing else');
+select extensions.is(t.challenge_session_states(array[
+    'finished', 'lapsed_both', 'lapsed_ingress', 'lapsed_reservation', 'live_active', 'live_reserved', 'out_of_time']),
+  'finished=closed/relay_closed lapsed_both=closed/authorization_expired lapsed_ingress=closing/authorization_expired'
+  || ' lapsed_reservation=closed/reservation_expired live_active=active/- live_reserved=reserved/-'
+  || ' out_of_time=closing/authorization_expired',
+  'a session closes once both relays are gone and waits in closing while one relay may still report');
+rollback to savepoint closing_path;
+
+select extensions.throws_ok(
+  $$select private.end_challenge_assignment_execution(t.profile('memberCourseA'), t.id('assignment'), ' padded ')$$,
+  'PT400', 'invalid_assignment_execution_end', 'ending an execution needs a trimmed reason');
+rollback to savepoint challenge_session_closing;
 update private.assignment_instances
 set expires_at = clock_timestamp()
 where instance_id = t.id('instance');

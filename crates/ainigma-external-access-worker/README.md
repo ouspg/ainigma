@@ -204,8 +204,12 @@ request cannot undo that remote side effect.
 Existing organization members are confirmed without sending invitations.
 Three consecutive complete snapshots missing an active member revoke local
 course access; provider errors do not count as absence. Local revocation does
-not delete GitHub membership. Only a new approved request restores revoked
-access. Repository creation is never implicitly coupled to confirmation.
+not delete GitHub membership. A learner the snapshots revoked may request
+access again, and only a new approved request restores it. A revocation by
+course staff is final for the learner: their requests are refused and only
+staff restore the membership. The learner's next repository request then
+revives a job the revocation blocked. Repository creation is never implicitly
+coupled to confirmation.
 
 `invitation_retention_days` on the external-group configuration defaults to 7.
 Unaccepted invitations become locally terminal after that deadline. This does

@@ -133,7 +133,7 @@ begin
       'provider_kind', p_provider_kind, 'course_id', p_course_id, 'profile_id', p_profile_id)));
     if not found then return; end if;
     -- Match the outcome RPC's queue -> course -> access lock order.
-    perform 1 from public.courses where id = (v_work.payload->>'course_id')::uuid for update;
+    perform 1 from public.courses where id = (v_work.payload->>'course_id')::uuid for no key update;
     select a.* into v_access from private.external_course_access a
       join private.course_access_requests r on r.id = a.access_request_id and r.status = 'approved'
       join public.courses c on c.id = a.course_id and c.status = 'published' and c.membership_verification = 'external_membership'
@@ -168,7 +168,7 @@ returns void language plpgsql security definer set search_path = '' as $$
 declare v_access private.external_course_access%rowtype; v_group record;
 begin
   if not private.lock_work('course_invitations', p_message_id, p_receipt) then return; end if;
-  perform 1 from public.courses where id = p_course_id for update;
+  perform 1 from public.courses where id = p_course_id for no key update;
   select * into v_access from private.external_course_access
     where course_id = p_course_id and profile_id = p_profile_id for update;
   if not found or v_access.work_message_id is distinct from p_message_id
@@ -335,7 +335,7 @@ begin
   into v_membership_verification
   from public.courses as course
   where course.id = p_course_id
-  for update;
+  for no key update;
 
   if not found then
     raise no_data_found using message = 'course_not_found';
@@ -450,7 +450,7 @@ begin
   perform 1
   from public.courses as course
   where course.id = p_course_id
-  for update;
+  for no key update;
 
   if not found then
     raise no_data_found using message = 'course_not_found';
@@ -596,7 +596,7 @@ begin
   from public.courses as course
   where course.id = p_course_id
     and course.status = 'published'
-  for update;
+  for no key update;
 
   if not found then
     raise no_data_found using message = 'published_course_not_found';
@@ -696,7 +696,7 @@ begin
     on organization.course_definition_key = course.course_definition_key
   where course.id = p_course_id
     and course.status = 'published'
-  for update of course;
+  for no key update of course;
 
   if not found then
     raise object_not_in_prerequisite_state using message = 'course_offering_not_reconcilable';

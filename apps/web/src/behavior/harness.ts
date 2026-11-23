@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, vi } from "vite-plus/test";
 const dependencies = vi.hoisted(() => ({
   createSignedUrl: vi.fn(),
   getServerSupabaseClient: vi.fn(),
-  listCourseAccessRequests: vi.fn(),
+  loadCourseAccessState: vi.fn(),
   loadCourseMembership: vi.fn(),
   loadAssignmentProgress: vi.fn(),
   loadAssignmentWorkspaceStatus: vi.fn(),
@@ -30,7 +30,7 @@ vi.mock("../lib/learning/course-access", async (importOriginal) => {
   const original = await importOriginal<typeof import("../lib/learning/course-access")>();
   return {
     ...original,
-    listCourseAccessRequests: dependencies.listCourseAccessRequests,
+    loadCourseAccessState: dependencies.loadCourseAccessState,
     loadCourseMembership: dependencies.loadCourseMembership,
   };
 });
@@ -293,7 +293,7 @@ export function useBehaviorHarness(): void {
       supabaseContext = context;
       return supabase;
     });
-    dependencies.listCourseAccessRequests.mockResolvedValue([]);
+    dependencies.loadCourseAccessState.mockResolvedValue("active");
     dependencies.loadCourseMembership.mockResolvedValue(membership);
     dependencies.loadAssignmentProgress.mockResolvedValue(assignmentProgress);
     dependencies.loadAssignmentWorkspaceStatus.mockResolvedValue({

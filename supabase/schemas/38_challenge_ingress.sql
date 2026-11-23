@@ -423,10 +423,24 @@ declare
   v_profile_id uuid := private.current_profile_id();
   v_credential private.learner_challenge_credentials%rowtype;
   v_ticket record;
+  v_course_id uuid;
 begin
   if p_expected_generation is null or p_expected_generation < 1 then
     raise sqlstate 'PT400' using message = 'invalid_challenge_ticket_generation';
   end if;
+  -- Rotation closes the profile's live sessions in every course, so it locks
+  -- those learners first, in lock order (24_assignment_operations), and the
+  -- credential after them, as admission does. An admission that then waits
+  -- for the credential sees it rotated.
+  for v_course_id in
+    select distinct session.course_id
+    from private.challenge_ingress_sessions as session
+    where session.profile_id = v_profile_id
+      and session.state in ('reserved', 'active')
+    order by session.course_id
+  loop
+    perform private.lock_learner(v_course_id, v_profile_id);
+  end loop;
   select credential.* into v_credential
   from private.learner_challenge_credentials as credential
   where credential.profile_id = v_profile_id
@@ -544,8 +558,13 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_ingress_policy';
   end if;
 
-  perform 1 from private.assignments as assignment
-  where assignment.id = p_assignment_id for update;
+  -- A policy is course configuration: publishing it waits for, and then
+  -- excludes, the course's admissions and renewals.
+  perform 1
+  from public.courses as course
+  join private.assignments as assignment on assignment.course_id = course.id
+  where assignment.id = p_assignment_id
+  for no key update of course;
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
   end if;
@@ -629,15 +648,20 @@ begin
   if p_limit is null or p_limit not between 1 and 1000 then
     raise sqlstate 'PT400' using message = 'invalid_backfill_limit';
   end if;
+  -- The page is the next assignments by ID. Publishing locks each one's
+  -- course, so the page is processed in lock order (24_assignment_operations).
   for v_assignment_id in
-    select assignment.id from private.assignments as assignment
-    where assignment.ingress_policy_revision is null
-      and (p_after_assignment_id is null or assignment.id > p_after_assignment_id)
-    order by assignment.id limit p_limit
+    select page.id from (
+      select assignment.id, assignment.course_id from private.assignments as assignment
+      where assignment.ingress_policy_revision is null
+        and (p_after_assignment_id is null or assignment.id > p_after_assignment_id)
+      order by assignment.id limit p_limit
+    ) as page
+    order by page.course_id, page.id
   loop
     perform private.publish_assignment_ingress_policy(v_assignment_id, '{}'::jsonb);
     v_processed := v_processed + 1;
-    v_last := v_assignment_id;
+    v_last := greatest(v_last, v_assignment_id);
   end loop;
   return query select v_processed, v_last;
 end
@@ -1173,6 +1197,26 @@ begin
 end
 $function$;
 
+-- Relay reports cross the transport boundary as JSON. Each must name its
+-- session and carry nonnegative bigint byte counters; p_shape lists the fields.
+-- A valid batch converts to typed rows with jsonb_to_recordset.
+create function private.valid_challenge_relay_reports(p_reports jsonb, p_shape jsonb)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $function$
+  select coalesce(pg_catalog.bool_and(
+    private.jsonb_matches_object_shape(report.value, p_shape)
+    and private.jsonb_is_nonnegative_integer(report.value->'input_bytes')
+    and private.jsonb_is_nonnegative_integer(report.value->'output_bytes')
+    and pg_catalog.pg_input_is_valid(report.value->>'session_id', 'uuid')
+    and pg_catalog.pg_input_is_valid(report.value->>'input_bytes', 'bigint')
+    and pg_catalog.pg_input_is_valid(report.value->>'output_bytes', 'bigint')
+  ), false)
+  from pg_catalog.jsonb_array_elements(p_reports) as report(value)
+$function$;
+
 create function private.renew_challenge_sessions(
   p_process_generation uuid,
   p_reports jsonb
@@ -1196,8 +1240,9 @@ declare
   v_ingress_id uuid;
   v_worker_id uuid;
   v_current_generation uuid;
-  v_report jsonb;
   v_session_id uuid;
+  v_course_id uuid;
+  v_profile_id uuid;
   v_input_bytes bigint;
   v_output_bytes bigint;
   v_session private.challenge_ingress_sessions%rowtype;
@@ -1229,52 +1274,50 @@ begin
     raise sqlstate 'PT409' using message = 'relay_process_fenced';
   end if;
 
-  for v_report in
-    select value from pg_catalog.jsonb_array_elements(p_reports) as report(value)
-  loop
-    if not private.jsonb_matches_object_shape(
-      v_report,
-      '{"session_id":"string","input_bytes":"number","output_bytes":"number"}'::jsonb
-    ) or not private.jsonb_is_nonnegative_integer(v_report->'input_bytes')
-      or not private.jsonb_is_nonnegative_integer(v_report->'output_bytes')
-    then
-      raise sqlstate 'PT400' using message = 'invalid_challenge_renewal_report';
-    end if;
-    begin
-      v_session_id := (v_report->>'session_id')::uuid;
-      v_input_bytes := (v_report->>'input_bytes')::bigint;
-      v_output_bytes := (v_report->>'output_bytes')::bigint;
-    exception when invalid_text_representation or numeric_value_out_of_range then
-      raise sqlstate 'PT400' using message = 'invalid_challenge_renewal_report';
-    end;
+  if not private.valid_challenge_relay_reports(p_reports,
+    '{"session_id":"string","input_bytes":"number","output_bytes":"number"}')
+  then
+    raise sqlstate 'PT400' using message = 'invalid_challenge_renewal_report';
+  end if;
 
-    select session.* into v_session
-    from private.challenge_ingress_sessions as session
-    where session.session_id = v_session_id;
-    if not found then
+  -- Learners are locked in lock order (24_assignment_operations), whatever
+  -- order the relay sent, so concurrent batches never wait on each other in a
+  -- cycle. Each result row names its session and comes back in that order.
+  for v_session_id, v_course_id, v_profile_id, v_input_bytes, v_output_bytes in
+    select report.session_id, session.course_id, session.profile_id,
+      report.input_bytes, report.output_bytes
+    from pg_catalog.jsonb_to_recordset(p_reports)
+      as report(session_id uuid, input_bytes bigint, output_bytes bigint)
+    left join private.challenge_ingress_sessions as session
+      on session.session_id = report.session_id
+    order by session.course_id, session.profile_id, report.session_id
+  loop
+    if v_course_id is null then
       return query select v_session_id, false, 'session_not_found'::text,
         null::timestamptz, null::timestamptz, null::integer, null::bigint, null::bigint;
       continue;
     end if;
-    perform 1 from public.courses as course where course.id = v_session.course_id for update;
-    -- Cleanup takes the same course/instance locks. Once it changes the state,
-    -- no renewal may extend or revive that incarnation.
+    perform private.lock_learner(v_course_id, v_profile_id);
+    select session.* into strict v_session
+    from private.challenge_ingress_sessions as session
+    where session.session_id = v_session_id for update;
+    -- Cleanup takes the same learner and instance locks. Once it changes the
+    -- state, no renewal may extend or revive that incarnation.
     select instance.* into v_instance
     from private.assignment_instances as instance
     where instance.instance_id = v_session.instance_id
       and instance.instance_incarnation = v_session.instance_incarnation
     for update;
     v_now := clock_timestamp();
-    select session.* into strict v_session
-    from private.challenge_ingress_sessions as session
-    where session.session_id = v_session_id for update;
 
+    -- A worker owns a session only once it has claimed it; an unclaimed
+    -- reservation has no worker process, so it never matches.
     if (v_side = 'ingress' and (
-        v_session.ingress_host_id <> v_ingress_id
-        or v_session.ingress_process_generation <> p_process_generation
+        v_session.ingress_host_id is distinct from v_ingress_id
+        or v_session.ingress_process_generation is distinct from p_process_generation
       )) or (v_side = 'worker' and (
-        v_session.worker_host_id <> v_worker_id
-        or v_session.worker_process_generation <> p_process_generation
+        v_session.worker_host_id is distinct from v_worker_id
+        or v_session.worker_process_generation is distinct from p_process_generation
       ))
     then
       return query select v_session_id, false, 'session_owner_mismatch'::text,
@@ -1320,13 +1363,12 @@ begin
       continue;
     end if;
 
-    -- Tightening is monotonic for a live session. Relaxed limits never enlarge it.
+    -- Policy limits only tighten for a live session; relaxed limits never
+    -- enlarge it. The assignment deadline is not a session limit: eligibility
+    -- above rechecks it and the lab expiry caps every lease.
     v_session.hard_deadline_at := least(
       v_session.hard_deadline_at,
-      v_session.admitted_at + pg_catalog.make_interval(secs => v_policy.session_duration_seconds),
-      private.effective_assignment_deadline(
-        v_session.assignment_id, v_session.course_id, v_session.profile_id
-      )
+      v_session.admitted_at + pg_catalog.make_interval(secs => v_policy.session_duration_seconds)
     );
     v_session.idle_timeout_seconds := least(
       v_session.idle_timeout_seconds::integer, v_policy.idle_timeout_seconds::integer
@@ -1436,8 +1478,9 @@ declare
   v_ingress_id uuid;
   v_worker_id uuid;
   v_current_generation uuid;
-  v_report jsonb;
   v_session_id uuid;
+  v_course_id uuid;
+  v_profile_id uuid;
   v_input_bytes bigint;
   v_output_bytes bigint;
   v_outcome text;
@@ -1467,32 +1510,34 @@ begin
     raise sqlstate 'PT409' using message = 'relay_process_fenced';
   end if;
 
-  for v_report in
-    select value from pg_catalog.jsonb_array_elements(p_reports) as report(value)
-  loop
-    if not private.jsonb_matches_object_shape(
-      v_report,
-      '{"session_id":"string","input_bytes":"number","output_bytes":"number","outcome":"string","reason":"string"}'::jsonb
-    ) or not private.jsonb_is_nonnegative_integer(v_report->'input_bytes')
-      or not private.jsonb_is_nonnegative_integer(v_report->'output_bytes')
-    then
-      raise sqlstate 'PT400' using message = 'invalid_challenge_closure_report';
-    end if;
-    begin
-      v_session_id := (v_report->>'session_id')::uuid;
-      v_input_bytes := (v_report->>'input_bytes')::bigint;
-      v_output_bytes := (v_report->>'output_bytes')::bigint;
-    exception when invalid_text_representation or numeric_value_out_of_range then
-      raise sqlstate 'PT400' using message = 'invalid_challenge_closure_report';
-    end;
-    v_outcome := v_report->>'outcome';
-    v_reason := v_report->>'reason';
-    if v_outcome <> btrim(v_outcome) or char_length(v_outcome) not between 1 and 64
-      or v_reason <> btrim(v_reason) or char_length(v_reason) not between 1 and 255
-    then
-      raise sqlstate 'PT400' using message = 'invalid_challenge_closure_report';
-    end if;
+  if not private.valid_challenge_relay_reports(p_reports,
+    '{"session_id":"string","input_bytes":"number","output_bytes":"number","outcome":"string","reason":"string"}')
+    or exists (
+      select 1
+      from pg_catalog.jsonb_to_recordset(p_reports) as report(outcome text, reason text)
+      where report.outcome <> pg_catalog.btrim(report.outcome)
+        or pg_catalog.char_length(report.outcome) not between 1 and 64
+        or report.reason <> pg_catalog.btrim(report.reason)
+        or pg_catalog.char_length(report.reason) not between 1 and 255
+    )
+  then
+    raise sqlstate 'PT400' using message = 'invalid_challenge_closure_report';
+  end if;
 
+  -- Learners are locked in lock order, as in renew_challenge_sessions.
+  for v_session_id, v_course_id, v_profile_id, v_input_bytes, v_output_bytes, v_outcome, v_reason in
+    select report.session_id, session.course_id, session.profile_id,
+      report.input_bytes, report.output_bytes, report.outcome, report.reason
+    from pg_catalog.jsonb_to_recordset(p_reports)
+      as report(session_id uuid, input_bytes bigint, output_bytes bigint, outcome text, reason text)
+    left join private.challenge_ingress_sessions as session
+      on session.session_id = report.session_id
+    order by session.course_id, session.profile_id, report.session_id
+  loop
+    if v_course_id is null then
+      continue;
+    end if;
+    perform private.lock_learner(v_course_id, v_profile_id);
     select session.* into v_session
     from private.challenge_ingress_sessions as session
     where session.session_id = v_session_id for update;
@@ -1500,10 +1545,10 @@ begin
       continue;
     end if;
     if (v_side = 'ingress' and (
-        v_session.ingress_host_id <> v_ingress_id
-        or v_session.ingress_process_generation <> p_process_generation
+        v_session.ingress_host_id is distinct from v_ingress_id
+        or v_session.ingress_process_generation is distinct from p_process_generation
       )) or (v_side = 'worker' and (
-        v_session.worker_host_id <> v_worker_id
+        v_session.worker_host_id is distinct from v_worker_id
         or v_session.worker_process_generation is distinct from p_process_generation
       ))
     then
@@ -1606,7 +1651,7 @@ declare
   v_rate_retry timestamptz;
   v_cooldown_seconds integer;
   v_elapsed_seconds numeric;
-  v_deadline timestamptz;
+  v_hard_deadline timestamptz;
 begin
   if p_token_digest is null or octet_length(p_token_digest) <> 32
     or p_session_id is null or p_process_generation is null
@@ -1624,8 +1669,8 @@ begin
     raise sqlstate 'PT409' using message = 'ingress_process_fenced';
   end if;
 
-  -- These first reads discover the course lock. They establish no authority;
-  -- every value is re-read after the course row is locked.
+  -- These first reads discover the learner to lock. They establish no
+  -- authority; every value is re-read after the learner is locked.
   select credential.* into v_credential
   from private.learner_challenge_credentials as credential
   where credential.token_digest = p_token_digest
@@ -1643,8 +1688,7 @@ begin
     admitted := false; result_code := 'backend_unavailable'; return next; return;
   end if;
 
-  perform 1 from public.courses as course
-  where course.id = v_instance.course_id for update;
+  perform private.lock_learner(v_instance.course_id, v_credential.profile_id);
   v_now := clock_timestamp();
   select credential.* into v_credential
   from private.learner_challenge_credentials as credential
@@ -1658,6 +1702,7 @@ begin
   select instance.* into v_instance
   from private.assignment_instances as instance
   where instance.profile_id = v_credential.profile_id
+    and instance.course_id = v_instance.course_id
     and instance.state = 'ready'
   for update;
   if not found or v_instance.expires_at <= v_now then
@@ -1667,8 +1712,7 @@ begin
   select assignment.* into strict v_assignment
   from private.assignments as assignment
   where assignment.id = v_instance.assignment_id
-    and assignment.course_id = v_instance.course_id
-  for update;
+    and assignment.course_id = v_instance.course_id;
   if not private.challenge_execution_eligible(
     v_credential.profile_id, v_assignment.id, v_assignment.course_id, v_now
   ) then
@@ -1856,12 +1900,11 @@ begin
   where accounting.profile_id = v_account.profile_id
     and accounting.assignment_id = v_account.assignment_id;
 
-  -- The session/assignment deadline only tightens. The renewable leases enforce
-  -- the lab's adjustable expiry separately, so an extension keeps live sessions.
-  v_deadline := least(
-    v_now + pg_catalog.make_interval(secs => v_policy.session_duration_seconds),
-    private.effective_assignment_deadline(v_assignment.id, v_assignment.course_id, v_credential.profile_id)
-  );
+  -- A session lasts its policy duration. The assignment deadline is enforced
+  -- live instead: the lab never outlives it, leases never outlive the lab, and
+  -- every renewal rechecks eligibility. An extension thus reaches live sessions;
+  -- a deadline moved earlier ends them at their next renewal, within one lease.
+  v_hard_deadline := v_now + pg_catalog.make_interval(secs => v_policy.session_duration_seconds);
   insert into private.challenge_ingress_sessions (
     session_id, profile_id, assignment_id, course_id, credential_generation,
     instance_id, instance_incarnation, generation_id, ingress_host_id, ingress_process_generation,
@@ -1874,14 +1917,14 @@ begin
     v_instance.generation_id,
     v_ingress.ingress_host_id, p_process_generation, v_instance.worker_host_id,
     v_endpoint.endpoint_id, v_endpoint.endpoint_generation, v_policy.revision,
-    v_now, v_deadline, v_policy.idle_timeout_seconds,
+    v_now, v_hard_deadline, v_policy.idle_timeout_seconds,
     v_policy.max_input_bytes, v_policy.max_output_bytes,
-    least(v_now + interval '30 seconds', v_deadline, v_instance.expires_at)
+    least(v_now + interval '30 seconds', v_hard_deadline, v_instance.expires_at)
   );
 
   return query select true, 'admitted'::text, null::timestamptz,
     p_session_id, v_endpoint.endpoint_id, v_endpoint.endpoint_generation,
-    v_endpoint.unix_socket_path, v_endpoint.expected_peer_uid::bigint, v_deadline,
+    v_endpoint.unix_socket_path, v_endpoint.expected_peer_uid::bigint, v_hard_deadline,
     v_policy.idle_timeout_seconds::integer, v_policy.max_input_bytes,
     v_policy.max_output_bytes, v_policy.revision::integer;
 end
@@ -1932,8 +1975,7 @@ begin
   if not found then
     raise sqlstate 'PT404' using message = 'challenge_session_not_found';
   end if;
-  perform 1 from public.courses as course
-  where course.id = v_session.course_id for update;
+  perform private.lock_learner(v_session.course_id, v_session.profile_id);
   select instance.* into v_instance
   from private.assignment_instances as instance
   where instance.instance_id = v_session.instance_id

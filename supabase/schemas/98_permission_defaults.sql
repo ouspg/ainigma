@@ -241,7 +241,9 @@ alter function private.claim_course_repository_provisioning(integer, uuid, uuid,
 alter function private.repository_provisioning_identity(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.complete_course_repository_provisioning(uuid, uuid, uuid, text, text, text) owner to ainigma_function_owner;
 alter function private.record_course_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) owner to ainigma_function_owner;
-alter function private.lock_assignment_execution(uuid, uuid, boolean) owner to ainigma_function_owner;
+alter function private.lock_learner(uuid, uuid) owner to ainigma_function_owner;
+alter function private.lock_active_learner(uuid, uuid) owner to ainigma_function_owner;
+alter function private.try_lock_learner(uuid, uuid) owner to ainigma_function_owner;
 alter function private.assignment_version_satisfies_range(private.assignment_semver, private.assignment_semver_range) owner to ainigma_function_owner;
 alter function private.enqueue_assignment_generation_operation(uuid) owner to ainigma_function_owner;
 alter function private.holds_worker_lease(private.worker_hosts, private.assignment_generation_operations, uuid) owner to ainigma_function_owner;
@@ -345,6 +347,7 @@ alter function private.close_membership_challenge_sessions() owner to ainigma_fu
 alter function private.close_completed_challenge_execution() owner to ainigma_function_owner;
 alter function private.close_archived_offering_execution() owner to ainigma_function_owner;
 alter function private.current_challenge_relay_side() owner to ainigma_function_owner;
+alter function private.valid_challenge_relay_reports(jsonb, jsonb) owner to ainigma_function_owner;
 alter function private.renew_challenge_sessions(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.close_challenge_sessions(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.admit_challenge_connection(bytea, uuid, uuid) owner to ainigma_function_owner;
@@ -451,7 +454,9 @@ revoke all on function
   private.repository_provisioning_identity(uuid, uuid, uuid),
   private.complete_course_repository_provisioning(uuid, uuid, uuid, text, text, text),
   private.record_course_repository_provisioning_failure(uuid, uuid, uuid, text, boolean),
-  private.lock_assignment_execution(uuid, uuid, boolean),
+  private.lock_learner(uuid, uuid),
+  private.lock_active_learner(uuid, uuid),
+  private.try_lock_learner(uuid, uuid),
   private.assignment_version_satisfies_range(private.assignment_semver, private.assignment_semver_range),
   private.enqueue_assignment_generation_operation(uuid),
   private.holds_worker_lease(private.worker_hosts, private.assignment_generation_operations, uuid),
@@ -555,6 +560,7 @@ revoke all on function
   private.close_completed_challenge_execution(),
   private.close_archived_offering_execution(),
   private.current_challenge_relay_side(),
+  private.valid_challenge_relay_reports(jsonb, jsonb),
   private.renew_challenge_sessions(uuid, jsonb),
   private.close_challenge_sessions(uuid, jsonb),
   private.admit_challenge_connection(bytea, uuid, uuid),

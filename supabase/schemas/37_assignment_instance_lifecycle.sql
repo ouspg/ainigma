@@ -311,7 +311,7 @@ declare
   v_existing private.assignment_instance_control_operations%rowtype;
   v_pending_generation_id uuid;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  perform private.lock_learner(target.course_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   if p_instance_id is null or p_idempotency_key is null then
     raise sqlstate 'PT400' using message = 'instance_stop_request_required';
@@ -399,7 +399,7 @@ declare
   v_successor_generation_id uuid;
   v_successor_key private.assignment_idempotency_key;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_learner(target.course_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   if p_instance_id is null or p_idempotency_key is null then
     raise sqlstate 'PT400' using message = 'instance_restart_request_required';
@@ -485,7 +485,7 @@ create function private.renew_assignment_instance_cleanup(
 returns timestamptz language plpgsql security definer set search_path = '' as $function$
 declare v_host private.worker_hosts%rowtype; v_expires_at timestamptz;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  perform private.lock_learner(target.course_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -517,7 +517,7 @@ declare
   v_control private.assignment_instance_control_operations%rowtype;
   v_instance private.assignment_instances%rowtype;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  perform private.lock_learner(target.course_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -601,7 +601,7 @@ declare
   v_control private.assignment_instance_control_operations%rowtype;
   v_instance private.assignment_instances%rowtype;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  perform private.lock_learner(target.course_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null or p_instance_id is null or p_instance_incarnation is null
   then raise sqlstate 'PT400' using message = 'instance_cleanup_completion_required'; end if;
@@ -640,13 +640,14 @@ $function$;
 
 -- Revocation is a synchronous domain event. Its cleanup delivery is durable
 -- even when the worker is offline; the PGMQ visibility timeout handles retry.
+-- A membership change holds its course exclusively (24_assignment_operations),
+-- so no learner work runs concurrently and none created before it is missed.
 create function private.revoke_assignment_execution()
 returns trigger language plpgsql security definer set search_path = '' as $function$
 begin
   if old.role = 'learner' and old.status = 'active'
     and (new.role <> 'learner' or new.status <> 'active')
   then
-    perform private.lock_assignment_execution(new.course_id, new.profile_id, false);
     with cancelled as (
       update private.assignment_generations as generation
       set slot = null, status = 'cancelled', cancelled_at = clock_timestamp(),

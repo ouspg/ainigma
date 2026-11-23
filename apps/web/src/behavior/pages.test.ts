@@ -146,14 +146,32 @@ describe("page behavior baseline", () => {
     expect(context.locals.routeContext).toEqual({
       kind: "course",
       viewer: { kind: "authenticated", userId: "user-1" },
-      accessState: "accepted",
+      accessState: "active",
       profile,
       learning,
       offering,
       offerings: [offering],
     });
-    expect(dependencies.listCourseAccessRequests).toHaveBeenCalledOnce();
+    expect(dependencies.loadCourseAccessState).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      courseRouteKey,
+    );
     expect(dependencies.loadCourseMembership).not.toHaveBeenCalled();
+  });
+
+  it("shows a learner staff revoked the database's state instead of a request", async () => {
+    authenticate();
+    dependencies.loadCourseAccessState.mockResolvedValue("revoked");
+    dependencies.loadLearningSnapshot.mockResolvedValue({ ...learning, courseOfferings: [] });
+
+    const { context, response } = await renderAuthenticatedPage(
+      `/courses/${courseRouteKey}/`,
+      routes.course.pattern,
+      { offering: courseRouteKey },
+    );
+
+    expect(response.status).toBe(200);
+    expect(context.locals.routeContext).toMatchObject({ kind: "course", accessState: "revoked" });
   });
 
   it("rewrites Supabase failures to a private 503 response", async () => {

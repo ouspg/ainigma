@@ -52,21 +52,18 @@ declare
   v_submission private.assignment_submissions%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_assignment_execution(assignment.course_id, v_actor_profile_id, false)
+  perform private.lock_learner(assignment.course_id, v_actor_profile_id)
   from private.assignments as assignment where assignment.id = p_assignment_id;
 
   -- Assignment and active learner membership are resolved before validating
   -- any answer, idempotency, or subpart input.
   select assignment.*
   into v_assignment
-  from public.courses as course
-  join private.assignments as assignment
-    on assignment.course_id = course.id
+  from private.assignments as assignment
   join private.active_learners as membership
-    on membership.course_id = course.id
+    on membership.course_id = assignment.course_id
    and membership.profile_id = v_actor_profile_id
-  where assignment.id = p_assignment_id
-  for update of course, assignment;
+  where assignment.id = p_assignment_id;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';

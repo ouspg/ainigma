@@ -87,6 +87,15 @@ in
       default = "podman";
       description = "Process-wide sandbox runtime; a state directory never mixes runtimes.";
     };
+    smolvmEngine = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      description = ''
+        The `smolvm` engine binary the SmolVM runtime drives, of the same minor
+        version as the worker's `smolmachines` SDK. Required by that runtime:
+        the worker never downloads an engine at runtime.
+      '';
+    };
     isolationProfile = lib.mkOption {
       type = lib.types.enum [
         "standard"
@@ -240,6 +249,10 @@ in
       {
         assertion = cfg.sandboxWorkerPackage != null;
         message = "ainigma.challengeWorkers.sandboxWorkerPackage is required";
+      }
+      {
+        assertion = cfg.runtime != "smolvm" || cfg.smolvmEngine != null;
+        message = "ainigma.challengeWorkers.smolvmEngine is required by the smolvm runtime";
       }
       {
         assertion = ingressUsesSops != (cfg.ingressEnvironmentFile != null);
@@ -399,6 +412,8 @@ in
         }";
       }
       // lib.optionalAttrs (cfg.runtime == "smolvm") {
+        SMOLVM = toString cfg.smolvmEngine;
+        SMOLMACHINES_NO_DOWNLOAD = "1";
         SMOLVM_DATA_DIR = "/var/lib/ainigma-sandbox-worker";
       }
       // lib.optionalAttrs cfg.localTarArtifacts {

@@ -1,165 +1,198 @@
-// Run manually after applying the local declarative schema migration:
+// Real-VM test of the SmolVM sandbox worker against the database contract.
 //
+// Run inside `nix develop`, with the local Supabase running, after building
+// the worker and the demo image:
+//
+//   cargo build -p ainigma-sandbox-worker --features smolvm
+//   (cd crates/ainigma-sandbox-worker && demo/build.sh)
 //   vp exec node crates/ainigma-sandbox-worker/scripts/e2e_database_worker.mjs
 //
-// This is intentionally outside `supabase/tests/`: it boots real SmolVMs and
-// needs the host virtualization entitlement. It clones the local Supabase
-// database into a disposable database, creates a dedicated restricted LOGIN,
-// and drops both the clone and LOGIN afterwards. It does not reset or modify
-// development application data.
+// Everything is disposable: a clone of the local database, a restricted worker
+// LOGIN, and a private SmolVM engine data directory, all removed afterwards.
+// The worker's `smolmachines` SDK supplies the engine of its own version. A
+// batch of learners receive real microVMs, then every way a lab ends is
+// exercised against the database's lifecycle rules: capacity, learner stop,
+// membership revocation, lab restart, worker crashes before and during a
+// provision, a lab dying underneath the worker, and lifetime expiry. After
+// every step the engine must run exactly the labs the database calls ready;
+// at the end nothing may be left: no VM, no open operation, no queued
+// delivery.
 
 import assert from "node:assert/strict";
-import { randomUUID, createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import net from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cloneDatabase, psql, sqlWithIncludes } from "../../../supabase/tests/harness.mjs";
 
-const scriptDirectory = dirname(fileURLToPath(import.meta.url));
-const root = resolve(scriptDirectory, "../../..");
-const container = process.env.SUPABASE_DB_CONTAINER || "supabase_db_supabase";
-const databaseHost = process.env.SUPABASE_DB_HOST || "127.0.0.1";
-const databasePort = process.env.SUPABASE_DB_PORT || "54322";
-const databasePassword = process.env.SUPABASE_DB_PASSWORD || "postgres";
-const database = `ainigma_instance_worker_e2e_${process.pid}`;
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const learnerCount = 4;
+// One lab fewer than learners, so the last one has to wait for capacity.
+const capacity = learnerCount - 1;
+const image = resolve(root, "crates/ainigma-sandbox-worker/demo-image.tar");
+const binary =
+  process.env.AINIGMA_SANDBOX_WORKER_BIN ||
+  resolve(process.env.CARGO_TARGET_DIR || resolve(root, "target"), "debug/ainigma-sandbox-worker");
+for (const [path, hint] of [
+  [binary, "cargo build -p ainigma-sandbox-worker --features smolvm"],
+  [image, "cd crates/ainigma-sandbox-worker && demo/build.sh"],
+]) {
+  if (!existsSync(path)) throw new Error(`${path} is missing; run: ${hint}`);
+}
+
+const run = `${process.pid}_${Date.now()}`;
+const database = `ainigma_vm_e2e_${process.pid}`;
 const workerLogin = `ainigma_vm_e2e_${process.pid}`;
 const password = randomUUID();
-const run = `${process.pid}_${Date.now()}`;
-const assignmentKey = `e2e-vm-${run}`;
 const workerHostId = randomUUID();
-const builderHostId = randomUUID();
-const builderProcessGeneration = randomUUID();
-const image = resolve(root, "crates/ainigma-sandbox-worker/demo-image.tar");
-const migration = resolve(
-  root,
-  "supabase/migrations/20260916154037_instance_worker_notifications_and_recovery.sql",
-);
-const imageDigest = createHash("sha256").update(readFileSync(image)).digest("hex");
+const builderProcess = randomUUID();
 const artifactRef = `file://${image}`;
-// Only Ainigma's manifest/bindings live here. SmolVM retains its normal host
-// cache and version-matched templates, while the unique VM is destroyed by
-// the cleanup event before this directory is removed.
-const stateDirectory = mkdtempSync(resolve(tmpdir(), "ainigma-sandbox-worker-e2e-"));
-const binary = resolve(root, "target/debug/ainigma-sandbox-worker");
-const agentRootfs =
-  process.env.SMOLVM_AGENT_ROOTFS ||
-  resolve(homedir(), "Library/Application Support/smolvm/agent-rootfs");
-const libDir = process.env.SMOLVM_LIB_DIR || resolve(root, "vendor/smolvm/lib");
+const imageDigest = createHash("sha256").update(readFileSync(image)).digest("hex");
+const scratch = mkdtempSync(resolve(tmpdir(), "ainigma-vm-e2e-"));
+const engineData = resolve(scratch, "engine");
+const toolkit = resolve(root, "supabase/tests/fixtures/toolkit.sql");
 
-if (!existsSync(binary)) {
-  throw new Error(
-    `Build the worker first: cargo build -p ainigma-sandbox-worker (${binary} is missing)`,
-  );
-}
-if (!existsSync(image)) {
-  throw new Error(`The real-VM fixture is missing: ${image}`);
-}
-if (!existsSync(migration)) {
-  throw new Error(`The worker-notification migration is missing: ${migration}`);
-}
-if (!agentRootfs || !existsSync(agentRootfs)) {
-  throw new Error(
-    "Install SmolVM agent rootfs or set SMOLVM_AGENT_ROOTFS before running this real-VM harness",
-  );
-}
-if (!existsSync(libDir)) {
-  throw new Error(`SmolVM runtime library directory is missing: ${libDir}`);
-}
-const dockerArgs = (...args) => ["exec", "-i", "-e", `PGPASSWORD=${password}`, container, ...args];
-
-function runDocker(args, input = "") {
-  const result = spawnSync("docker", dockerArgs(...args), {
-    input,
-    encoding: "utf8",
-    maxBuffer: 128 * 1024 * 1024,
-  });
-  if (result.status !== 0) {
-    throw new Error(result.stderr || `docker ${args.join(" ")} failed`);
-  }
-  return result.stdout;
-}
-
-function sql(query, db = database, user = "postgres") {
-  const passwordForUser = user === workerLogin ? password : databasePassword;
-  const result = spawnSync(
-    "psql",
-    [
-      "-h",
-      databaseHost,
-      "-p",
-      databasePort,
-      "-X",
-      "-qAt",
-      "-U",
-      user,
-      "-d",
-      db,
-      "-v",
-      "ON_ERROR_STOP=1",
-    ],
-    {
-      input: query,
-      encoding: "utf8",
-      maxBuffer: 128 * 1024 * 1024,
-      env: { ...process.env, PGPASSWORD: passwordForUser },
-    },
-  );
-  if (result.status !== 0) {
-    throw new Error(result.stderr || `psql as ${user} against ${db} failed`);
-  }
-  return result.stdout;
-}
-
-function queryJson(query) {
+const sql = (query) => psql(query, database, "postgres");
+const json = (query) => {
   const output = sql(query).trim();
   return output ? JSON.parse(output) : null;
-}
-
-async function waitFor(read, description, timeoutMs = 180_000, timeoutContext = () => "") {
+};
+const pause = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+async function until(read, description, timeoutMs = 180_000, intervalMs = 500) {
   const deadline = Date.now() + timeoutMs;
-  let lastError;
+  let last;
   while (Date.now() < deadline) {
     try {
       const value = await read();
       if (value) return value;
     } catch (error) {
-      if (error?.fatal) throw error;
-      lastError = error;
+      if (error.fatal) throw error;
+      last = error;
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await pause(intervalMs);
   }
-  const context = timeoutContext();
-  throw new Error(
-    `${description} timed out${lastError ? `: ${lastError.message}` : ""}` +
-      `${context ? `\n${context}` : ""}`,
+  throw new Error(`${description} timed out${last ? `: ${last.message}` : ""}`);
+}
+const pass = (message) => console.log(`PASS: ${message}`);
+// A contract the system does not keep yet. The run continues, then fails.
+const gaps = [];
+const gap = (message) => {
+  gaps.push(message);
+  console.log(`GAP: ${message}`);
+};
+
+// ---------------------------------------------------------------- workers
+
+const workers = [];
+function startWorker() {
+  const worker = { output: "", exit: null };
+  worker.child = spawn(binary, [], {
+    cwd: root,
+    env: {
+      ...process.env,
+      AINIGMA_SANDBOX_WORKER_DATABASE_URL: `postgresql://${workerLogin}:${password}@127.0.0.1:54322/${database}?sslmode=disable`,
+      AINIGMA_SANDBOX_RUNTIME: "smolvm",
+      AINIGMA_SANDBOX_ARTIFACT_ROOT: dirname(image),
+      AINIGMA_SANDBOX_INGRESS_HOST: "tasks.e2e.test",
+      AINIGMA_SANDBOX_INGRESS_PORT: "31337",
+      AINIGMA_SANDBOX_STATE_DIR: resolve(scratch, "state"),
+      AINIGMA_SANDBOX_WORKER_BINDINGS_PATH: resolve(scratch, "state/bindings.json"),
+      AINIGMA_SANDBOX_WORKER_POLL_SECS: "2",
+      SMOLVM_DATA_DIR: engineData,
+      RUST_LOG: "info",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const record = (data) => (worker.output += data.toString());
+  worker.child.stdout.on("data", record);
+  worker.child.stderr.on("data", record);
+  worker.exited = new Promise((resolvePromise) =>
+    worker.child.on("exit", (code, signal) => resolvePromise((worker.exit = { code, signal }))),
+  );
+  workers.push(worker);
+  return worker;
+}
+const current = () => workers.at(-1);
+const workerLog = () =>
+  workers
+    .map((worker, index) => `--- worker ${index} ${JSON.stringify(worker.exit)}:\n${worker.output}`)
+    .join("\n");
+async function listening(worker) {
+  await until(
+    () => {
+      if (worker.exit) throw Object.assign(new Error("the worker exited"), { fatal: true });
+      return worker.output.includes("database sandbox worker is listening");
+    },
+    "worker startup",
+    60_000,
   );
 }
+async function crash(worker) {
+  worker.child.kill("SIGKILL");
+  await worker.exited;
+}
 
-function echo(port, payload) {
+// ---------------------------------------------------------------- engine
+
+// The engine the first worker resolved, so the harness inspects exactly the
+// engine version and data directory the workers use.
+function engine(...args) {
+  const path = workers[0]?.output.match(/^SmolVM engine: (.+)$/m)?.[1];
+  assert(path, "the worker must report its SmolVM engine");
+  const result = spawnSync(path, args, {
+    encoding: "utf8",
+    env: { ...process.env, SMOLVM_DATA_DIR: engineData },
+  });
+  if (result.status !== 0) throw new Error(`smolvm ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout;
+}
+const machines = () => JSON.parse(engine("machine", "ls", "--json"));
+const managed = () =>
+  machines().filter((machine) => machine.labels?.["io.ainigma.sandbox.managed"] === "v1");
+const running = () => managed().filter((machine) => machine.state === "running");
+// The worker names an instance's VM after its instance ID.
+const vmName = (instanceId) => `sandbox-${instanceId.replaceAll("-", "")}`;
+const vmOf = (instanceId) => machines().find((machine) => machine.name === vmName(instanceId));
+const hasMachine = (name) => machines().some((machine) => machine.name === name);
+// What the engine runs beside what the database says, for a failure report.
+function snapshot() {
+  const vms = machines().map(({ name, state, pid, labels }) => ({
+    name,
+    state,
+    pid,
+    managed: labels?.["io.ainigma.sandbox.managed"] === "v1",
+  }));
+  const instances = json(`select coalesce(json_agg(json_build_object('instance_id', instance_id,
+    'state', state, 'profile_id', profile_id) order by authorized_at), '[]')
+    from private.assignment_instances`);
+  return JSON.stringify({ vms, instances }, null, 2);
+}
+
+function echo(port) {
+  const payload = `vm-e2e ${randomUUID()}\n`;
   return new Promise((resolvePromise, reject) => {
     const socket = net.createConnection({ host: "127.0.0.1", port });
-    const received = [];
+    let received = "";
     socket.setTimeout(10_000);
     socket.once("connect", () => socket.write(payload));
     socket.on("data", (data) => {
-      received.push(data);
-      const all = Buffer.concat(received);
-      if (all.length >= payload.length) {
+      received += data.toString();
+      if (received.length >= payload.length) {
         socket.end();
-        resolvePromise(all.subarray(0, payload.length));
+        resolvePromise(received === payload);
       }
     });
     socket.once("timeout", () => {
       socket.destroy();
-      reject(new Error("echo socket timed out"));
+      reject(new Error(`echo on ${port} timed out`));
     });
     socket.once("error", reject);
   });
 }
-
-function connectionFails(port) {
+function closed(port) {
   return new Promise((resolvePromise) => {
     const socket = net.createConnection({ host: "127.0.0.1", port });
     socket.setTimeout(2_000);
@@ -174,298 +207,430 @@ function connectionFails(port) {
     });
   });
 }
-
-function launchedTestVmNames() {
-  try {
-    const contents = JSON.parse(readFileSync(resolve(stateDirectory, "bindings.json"), "utf8"));
-    return Object.values(contents.bindings)
-      .filter((binding) => binding.launch_intent)
-      .map((binding) => binding.local_instance_id);
-  } catch {
-    return [];
-  }
+// The loopback port the worker forwards to an instance's VM.
+function loopbackPort(instanceId) {
+  const bindings = JSON.parse(readFileSync(resolve(scratch, "state/bindings.json"), "utf8"));
+  const port = Object.values(bindings.bindings).find(
+    (binding) => binding.instance_id === instanceId,
+  )?.local_host_port;
+  assert(port, `the worker binds a loopback port for ${instanceId}`);
+  return port;
 }
 
-function stopLaunchedTestVm(name) {
-  // Service shutdown deliberately preserves VMs for a replacement worker.
-  // This disposable harness instead owns a unique name and must stop it
-  // before it removes the only test-local binding file on an error path.
-  const result = spawnSync(
-    process.env.SMOLVM_BIN || "smolvm",
-    ["machine", "stop", "--name", name],
-    { encoding: "utf8" },
-  );
-  if (result.status === 0) return true;
-  console.error(
-    `warning: could not stop disposable test VM ${name}: ${result.stderr || result.error || "unknown error"}`,
-  );
-  return false;
+// ---------------------------------------------------------------- database
+
+let world;
+function as(userId, query) {
+  return sql(`begin;
+    set local role authenticated;
+    set local "request.jwt.claim.sub" = '${userId}';
+    ${query}
+    commit;`);
 }
-
-let databaseCreated = false;
-let loginCreated = false;
-let worker;
-let workerOutput = "";
-let workerExit;
-
-function recordWorkerOutput(data) {
-  const text = data.toString();
-  workerOutput += text;
-  appendFileSync(resolve(stateDirectory, "worker.log"), text);
-}
-
-try {
-  assert.equal(
-    sql(`select count(*) from pg_database where datname = '${database}'`, "postgres"),
-    "0\n",
+const instancesOf = (learner) =>
+  json(`select coalesce(json_agg(row_to_json(instance) order by instance.authorized_at), '[]')
+    from private.assignment_instances as instance where instance.profile_id = '${learner.profileId}'`);
+const liveInstance = (learner) =>
+  instancesOf(learner).find((instance) => instance.state !== "stopped") ?? null;
+const readyInstance = (learner) => {
+  const instance = liveInstance(learner);
+  return instance?.state === "ready" ? instance : null;
+};
+const instanceState = (instanceId) =>
+  sql(`select state from private.assignment_instances where instance_id = '${instanceId}'`).trim();
+// The invariant every step must keep: the engine runs exactly the labs the
+// database says are ready, by name.
+function assertEngineMatchesDatabase(step) {
+  const readyVms = json(`select coalesce(json_agg(instance_id), '[]')
+    from private.assignment_instances where state = 'ready'`).map(vmName);
+  assert.deepEqual(
+    running()
+      .map((machine) => machine.name)
+      .sort(),
+    readyVms.sort(),
+    `after ${step}, the engine runs exactly the ready labs`,
   );
-  sql(`create database ${database};`, "postgres", "supabase_admin");
-  databaseCreated = true;
-  const dump = runDocker([
-    "pg_dump",
-    "-U",
-    "supabase_admin",
-    "-d",
-    "postgres",
-    "--exclude-schema=cron",
-    "--exclude-extension=pg_cron",
-    "--no-publications",
-    "--no-subscriptions",
-  ]);
-  sql(dump, database, "supabase_admin");
-  // The development DB intentionally stays untouched. Apply the generated
-  // forward migration only to this clone, so the test proves the migration
-  // as well as the worker code it requires.
-  sql(readFileSync(migration, "utf8"), database, "supabase_admin");
+}
+const openInstances = () =>
+  Number(sql(`select count(*) from private.assignment_instances where state <> 'stopped'`));
 
-  sql(
+// The fake artifact builder: every queued build of the instance assignment
+// commits the real demo image, as the artifact builder would after building.
+function completeBuilds() {
+  return Number(
+    sql(`begin;
+    set local role ainigma_artifact_builder;
+    do $build$
+    declare
+      v record;
+      v_built integer := 0;
+    begin
+      loop
+        select * into v from private.claim_next_assignment_work(
+          '${builderProcess}', 'build_assignment_artifact');
+        exit when not found;
+        perform private.register_generated_assignment_verifier(v.operation_id,
+          (v.claim->>'lease_token')::uuid, 'answer', 'vm-e2e-' || v.operation_id, '${world.pepper}');
+        perform private.complete_assignment_artifact_build(v.operation_id,
+          (v.claim->>'lease_token')::uuid, '${artifactRef}', '${imageDigest}');
+        v_built := v_built + 1;
+      end loop;
+      perform set_config('e2e.built', v_built::text, true);
+    end $build$;
+    select current_setting('e2e.built');
+    commit;`).trim(),
+  );
+}
+const requestLab = (learner) =>
+  as(
+    learner.userId,
+    `select public.request_assignment_generation('${world.assignmentId}', '${world.version}',
+      'lab-${learner.key}-${randomUUID()}');`,
+  );
+const workspaceState = (learner) =>
+  as(
+    learner.userId,
+    `select workspace_state from public.get_my_assignment_workspace_status('${world.assignmentId}');`,
+  ).trim();
+
+function buildWorld() {
+  const output = sql(`begin;
+    ${sqlWithIncludes(toolkit)}
+    select t.register_pepper();
+    select t.publish_assignments(array['delivery-instance']);
+    select t.new_person(learner.key),
+      t.act('ainigma_maintenance', format(
+        'select private.add_course_membership(t.course_id(''a''), t.profile(%1$L), ''learner'','
+        ' t.profile(''owner''), ''VM e2e learner'')', learner.key))
+    from (select 'vm_learner_' || n as key from generate_series(1, ${learnerCount}) as n) as learner;
+    select 'WORLD|' || json_build_object(
+      'courseId', t.course_id('a'), 'courseRouteKey', t.offering('a'),
+      'assignmentId', t.assignment_id('delivery-instance'),
+      'version', t.assignment_version('delivery-instance'),
+      'pepper', t.id('pepper'), 'ownerUserId', t.user_id('owner'),
+      'ownerProfileId', t.profile('owner'),
+      'learners', (select json_agg(json_build_object(
+          'key', person.key, 'userId', person.user_id, 'profileId', t.profile(person.key))
+        order by person.key) from t.people as person where person.key like 'vm_learner_%'));
+    drop schema t cascade;
+    commit;`);
+  world = JSON.parse(output.match(/^WORLD\|(.+)$/m)[1]);
+  sql(`select private.configure_assignment_instance_capacity(${capacity}, 2, 300, 3600, 7200);
+    insert into private.worker_hosts (worker_host_id, database_login_role, worker_kind, host_label)
+    values ('${randomUUID()}', 'postgres', 'artifact_builder', 'vm-e2e-builder');
+    select private.register_worker_assignment_support(host.worker_host_id, 'instance', '${world.version}')
+    from private.worker_hosts as host where host.database_login_role = 'postgres';
+    set role ainigma_artifact_builder;
+    select private.start_worker_process('${builderProcess}');
+    reset role;`);
+  psql(
     `create role ${workerLogin} login password '${password}';
      grant ainigma_instance_worker to ${workerLogin};`,
     "postgres",
     "supabase_admin",
   );
-  loginCreated = true;
-  sql(`
-    select private.register_worker_host(
-      '${workerHostId}', '${workerLogin}', 'instance_worker', 'e2e-${run}',
-      (select id from public.courses where offering_key = 'test-course-a-local')
-    );
-    select private.register_worker_assignment_support(
-      '${workerHostId}', 'instance', '1.0.0'
-    );
-  `);
+  sql(`select private.register_worker_host('${workerHostId}', '${workerLogin}', 'instance_worker',
+      'vm-e2e-${run}', '${world.courseId}');
+    select private.register_worker_assignment_support('${workerHostId}', 'instance', '${world.version}');`);
+}
 
-  worker = spawn(binary, [], {
-    cwd: root,
-    env: {
-      ...process.env,
-      AINIGMA_SANDBOX_WORKER_DATABASE_URL: `postgresql://${workerLogin}:${password}@127.0.0.1:54322/${database}?sslmode=disable`,
-      AINIGMA_SANDBOX_ARTIFACT_ROOT: dirname(image),
-      AINIGMA_SANDBOX_INGRESS_HOST: "tasks.e2e.test",
-      AINIGMA_SANDBOX_INGRESS_PORT: "31337",
-      // This local host's signed libkrun bundle has a known-good 10/10 GiB
-      // template profile. It stays within the supervisor's default per-VM
-      // storage cap; production retains the shellcoding 2/2 GiB defaults.
-      AINIGMA_SANDBOX_STORAGE_GIB: "10",
-      AINIGMA_SANDBOX_OVERLAY_GIB: "10",
-      AINIGMA_SANDBOX_WORKER_BINDINGS_PATH: resolve(stateDirectory, "bindings.json"),
-      // The installed agent rootfs and normal SmolVM cache are trusted host
-      // prerequisites. Ainigma's own state is isolated by the bindings path.
-      SMOLVM_AGENT_ROOTFS: agentRootfs,
-      // Cargo development binaries are not a packaged SmolVM distribution;
-      // point the boot subprocess at this repository's bundled libkrun.
-      SMOLVM_LIB_DIR: libDir,
-      RUST_LOG: "debug",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  worker.stdout.on("data", recordWorkerOutput);
-  worker.stderr.on("data", recordWorkerOutput);
-  worker.on("exit", (code, signal) => {
-    workerExit = { code, signal };
-  });
-
-  await waitFor(
-    () => workerOutput.includes("database sandbox worker is listening"),
-    "worker PostgreSQL LISTEN startup",
-    30_000,
-  );
-
-  // Fake the artifact-builder output, but preserve the real committed
-  // artifact -> provision event chain. The sandbox worker never builds it.
-  sql(`
-    begin;
-    select set_config('e2e.pepper', private.register_assignment_verifier_pepper(
-      vault.create_secret('e2e-pepper-${run}', null, 'sandbox worker e2e', null)
-    )::text, true);
-    set local role ainigma_publisher;
-    select set_config('e2e.version', private.register_assignment_version(
-      private.register_assignment_definition('test-course-a', '${assignmentKey}'),
-      '1.0.0', 'instance'
-    )::text, true);
-    select private.register_assignment_version_subpart(
-      current_setting('e2e.version')::uuid, 'answer', 'learner_answer', 1,
-      true, 'trim-v1', 'generated', 128
+// Nothing a lab owned may outlive it: no worker-owned VM, no open control or
+// provision operation, no delivery left in a queue, no reserved capacity.
+function assertNothingLeft() {
+  assert.deepEqual(managed(), [], "every worker-owned VM is deleted");
+  assert.equal(openInstances(), 0, "every instance is stopped");
+  for (const [table, kind] of [
+    ["assignment_instance_control_operations", null],
+    ["assignment_generation_operations", "provision_instance"],
+  ]) {
+    const filter = kind ? `and operation_kind = '${kind}'` : "";
+    assert.equal(
+      sql(
+        `select count(*) from private.${table} where status in ('queued', 'claimed') ${filter}`,
+      ).trim(),
+      "0",
+      `no ${kind ?? "cleanup"} is still open`,
     );
-    select private.publish_course_release_assignments(
-      '60000000-0000-0000-0000-000000000001',
-      jsonb_build_array(jsonb_build_object(
-        'assignment_key', '${assignmentKey}', 'assignment_version', '1.0.0'
-      ))
-    );
-    select private.publish_course_offering_assignments(
-      'test-course-a-test-course-a-local',
-      jsonb_build_array(jsonb_build_object(
-        'assignment_key', '${assignmentKey}',
-        'group_key', 'e2e-${run}',
-        'submission_deadline', '2099-01-01T00:00:00Z'
-      ))
-    );
-    reset role;
-    select set_config('e2e.assignment', (
-      select id::text from private.assignments where assignment_key = '${assignmentKey}'
-    ), true);
-    select set_config('request.jwt.claim.sub',
-      '50000000-0000-0000-0000-000000000002', true);
-    set local role authenticated;
-    select set_config('e2e.generation', (
-      select generation_id::text from public.request_assignment_generation(
-        current_setting('e2e.assignment')::uuid, '1.0.0', 'e2e-${run}'
-      )
-    ), true);
-    reset role;
-    insert into private.worker_hosts (
-      worker_host_id, database_login_role, worker_kind, host_label
-    ) values ('${builderHostId}', 'postgres', 'artifact_builder', 'e2e-builder-${run}');
-    select private.register_worker_assignment_support('${builderHostId}', 'instance', '1.0.0');
-    set local role ainigma_artifact_builder;
-    select private.start_worker_process('${builderProcessGeneration}');
-    select set_config('e2e.build_op', operation_id::text, true),
-      set_config('e2e.build_token', claim->>'lease_token', true)
-    from private.claim_next_assignment_work(
-      '${builderProcessGeneration}', 'build_assignment_artifact'
-    );
-    select private.register_generated_assignment_verifier(
-      current_setting('e2e.build_op')::uuid,
-      current_setting('e2e.build_token')::uuid,
-      'answer', 'e2e-answer', current_setting('e2e.pepper')::uuid
-    );
-    select private.complete_assignment_artifact_build(
-      current_setting('e2e.build_op')::uuid,
-      current_setting('e2e.build_token')::uuid,
-      '${artifactRef}', '${imageDigest}'
-    );
-    reset role;
-    commit;
-  `);
-
-  // End-to-end test 1: the listener receives the provision wake-up, the
-  // worker launches a real microVM, verifies its guest service, and commits
-  // only the public ingress descriptor (never its loopback forward).
-  const ready = await waitFor(
-    () => {
-      if (workerOutput.includes("VM start failed")) {
-        const error = new Error(`worker rejected the real VM launch:\n${workerOutput}`);
-        error.fatal = true;
-        throw error;
-      }
-      const instance = queryJson(`
-      select row_to_json(instance)
-      from private.assignment_instances as instance
-      join private.assignments as assignment on assignment.id = instance.assignment_id
-      where assignment.assignment_key = '${assignmentKey}'
-    `);
-      return instance?.state === "ready" ? instance : null;
-    },
-    "real VM readiness",
-    180_000,
-    () =>
-      [
-        `worker exit: ${workerExit ? JSON.stringify(workerExit) : "still running"}`,
-        `worker output:\n${workerOutput || "(none)"}`,
-      ].join("\n"),
-  );
-  assert.equal(ready.provider_instance_ref, `smolvm:${ready.instance_id}`);
-  assert.equal(ready.connection_protocol, "tcp");
-  assert.equal(ready.connection_host, "tasks.e2e.test");
-  assert.equal(ready.connection_port, 31337);
-  const binding = await waitFor(() => {
-    const contents = JSON.parse(readFileSync(resolve(stateDirectory, "bindings.json"), "utf8"));
-    return Object.values(contents.bindings).find(
-      (item) => item.instance_id === ready.instance_id && item.local_host_port,
-    );
-  }, "worker-private loopback binding");
-  const payload = Buffer.from("e2e real VM echo\n");
-  assert.deepEqual(await echo(binding.local_host_port, payload), payload);
-  console.log("PASS: LISTEN -> provision -> real VM -> committed public ingress descriptor + echo");
-
-  // End-to-end test 2: an authenticated stop event wakes the same listener;
-  // the worker strongly destroys the real VM and atomically completes cleanup.
-  sql(`
-    begin;
-    select set_config('request.jwt.claim.sub',
-      '50000000-0000-0000-0000-000000000002', true);
-    set local role authenticated;
-    select public.request_assignment_instance_stop('${ready.instance_id}', 'e2e-cleanup-${run}');
-    commit;
-  `);
-  const stopped = await waitFor(
-    () => {
-      const instance = queryJson(`
-      select row_to_json(instance)
-      from private.assignment_instances as instance
-      where instance.instance_id = '${ready.instance_id}'
-    `);
-      return instance?.state === "stopped" ? instance : null;
-    },
-    "real VM cleanup",
-    180_000,
-    () =>
-      [
-        `worker exit: ${workerExit ? JSON.stringify(workerExit) : "still running"}`,
-        `worker output:\n${workerOutput || "(none)"}`,
-      ].join("\n"),
-  );
-  assert.equal(stopped.state, "stopped");
-  assert.equal(await connectionFails(binding.local_host_port), true);
-  assert.equal(
-    sql(`select count(*) from private.assignment_instance_control_operations
-         where instance_id='${ready.instance_id}' and status='completed'`).trim(),
-    "1",
-  );
-  assert.ok(
-    (workerOutput.match(/assignment work wake-up received/g) || []).length >= 2,
-    "the worker must receive separate provision and cleanup PostgreSQL wake-ups",
-  );
-  console.log("PASS: LISTEN -> cleanup event -> real VM stopped -> cleanup archived");
-} finally {
-  const launchedVmNames = launchedTestVmNames();
-  if (worker?.exitCode === null) {
-    worker.kill("SIGINT");
-    await Promise.race([
-      new Promise((resolvePromise) => worker.once("exit", resolvePromise)),
-      new Promise((resolvePromise) => setTimeout(resolvePromise, 10_000)),
-    ]);
-    if (worker.exitCode === null) worker.kill("SIGKILL");
   }
-  const testVmTeardownFailed = launchedVmNames.some((name) => !stopLaunchedTestVm(name));
-  if (databaseCreated) {
-    try {
-      sql(`drop database ${database} with (force);`, "postgres", "supabase_admin");
-    } catch (error) {
-      console.error(`warning: could not drop disposable database ${database}: ${error.message}`);
-    }
-  }
-  if (loginCreated) {
-    try {
-      sql(`drop role ${workerLogin};`, "postgres", "supabase_admin");
-    } catch (error) {
-      console.error(`warning: could not drop disposable login ${workerLogin}: ${error.message}`);
-    }
-  }
-  if (testVmTeardownFailed) {
-    console.error(`preserving test-local VM bindings for manual recovery: ${stateDirectory}`);
-  } else {
-    rmSync(stateDirectory, { recursive: true, force: true });
+  for (const queue of ["provision_instance", "cleanup_instance"]) {
+    assert.equal(sql(`select count(*) from pgmq.q_${queue}`).trim(), "0", `${queue} is drained`);
   }
 }
+
+// ---------------------------------------------------------------- scenarios
+
+let clone;
+let failed = false;
+try {
+  clone = cloneDatabase(database);
+  buildWorld();
+  const learners = world.learners;
+
+  await listening(startWorker());
+  // A machine this worker did not create shares its engine. The worker must
+  // never adopt, stop or delete it.
+  const foreign = `foreign-${run}`;
+  engine("machine", "create", "--name", foreign, "--image", image);
+  pass("a worker with the SmolVM runtime starts on the engine its SDK resolved");
+
+  // 1. A batch of learners request labs; capacity admits all but one.
+  for (const learner of learners) requestLab(learner);
+  assert.equal(completeBuilds(), learnerCount, "every learner's build is committed");
+  await until(() => learners.filter(readyInstance).length === capacity, `${capacity} labs ready`);
+  await pause(5_000);
+  const ready = learners.filter(readyInstance);
+  assert.equal(ready.length, capacity, "capacity bounds the batch");
+  const waiting = learners.find((learner) => !readyInstance(learner));
+  assert.equal(liveInstance(waiting), null, "the learner over capacity has no lab yet");
+  assert.equal(workspaceState(waiting), "waiting_for_capacity");
+  assertEngineMatchesDatabase("the batch");
+  for (const learner of ready) {
+    const instance = readyInstance(learner);
+    assert.equal(instance.connection_host, "tasks.e2e.test");
+    assert.equal(instance.connection_port, 31337);
+    assert.equal(instance.provider_instance_ref, `smolvm:${instance.instance_id}`);
+    assert(await echo(loopbackPort(instance.instance_id)), "each lab serves its learner");
+  }
+  pass(
+    `${capacity} of ${learnerCount} labs boot concurrently and serve; the last waits for capacity`,
+  );
+
+  // 2. A learner stops their lab: its VM is destroyed and the waiting learner
+  //    gets the freed capacity without asking again.
+  const stopped = readyInstance(ready[0]);
+  const stoppedPort = loopbackPort(stopped.instance_id);
+  as(
+    ready[0].userId,
+    `select public.request_assignment_instance_stop('${stopped.instance_id}', 'stop-${run}');`,
+  );
+  await until(() => instanceState(stopped.instance_id) === "stopped", "stopped lab cleanup");
+  assert.equal(vmOf(stopped.instance_id), undefined, "the stopped lab's VM is deleted");
+  assert(await closed(stoppedPort), "its loopback port is closed");
+  const admitted = await until(() => readyInstance(waiting), "the waiting learner's lab");
+  assert(await echo(loopbackPort(admitted.instance_id)));
+  assertEngineMatchesDatabase("the stop");
+  pass("a stopped lab is destroyed and its capacity goes to the waiting learner");
+
+  // 3. A learner's membership is revoked: their lab ends with it.
+  const revoked = readyInstance(ready[1]);
+  sql(`select private.transition_course_membership('${world.courseId}', '${ready[1].profileId}',
+    'learner', 'revoked', '${world.ownerProfileId}', 'VM e2e revocation');`);
+  assert.equal(instanceState(revoked.instance_id), "cleanup_pending", "revocation ends the lab");
+  await until(() => instanceState(revoked.instance_id) === "stopped", "revoked lab cleanup");
+  assert.equal(vmOf(revoked.instance_id), undefined, "the revoked lab's VM is deleted");
+  assertEngineMatchesDatabase("the revocation");
+  pass("revoking a membership destroys that learner's lab");
+
+  // 4. The worker crashes with labs running. The VMs survive, and the next
+  //    worker process adopts them without booting anything again.
+  const survivors = learners.filter(readyInstance);
+  const pids = Object.fromEntries(
+    survivors.map((learner) => {
+      const instanceId = readyInstance(learner).instance_id;
+      return [instanceId, vmOf(instanceId).pid];
+    }),
+  );
+  await crash(current());
+  assert.equal(running().length, survivors.length, "the VMs outlive the crashed worker");
+  await listening(startWorker());
+  await pause(8_000);
+  for (const learner of survivors) {
+    const instance = readyInstance(learner);
+    assert(instance, "the lab stays ready across the crash");
+    const machine = vmOf(instance.instance_id);
+    assert.equal(machine.state, "running");
+    assert.equal(machine.pid, pids[instance.instance_id], "the adopted VM is the same process");
+    assert(await echo(loopbackPort(instance.instance_id)));
+  }
+  assertEngineMatchesDatabase("the crash");
+  pass("labs survive a worker crash and the next worker adopts them as they are");
+
+  // 5. A learner restarts their lab and the worker crashes while the new lab
+  //    is provisioning. The next worker completes or fails it; nothing leaks.
+  const restarting = survivors[0];
+  const oldLab = readyInstance(restarting);
+  as(
+    restarting.userId,
+    `select public.request_assignment_instance_restart('${oldLab.instance_id}', 'restart-${run}');`,
+  );
+  await until(() => instanceState(oldLab.instance_id) === "stopped", "old lab cleanup on restart");
+  assert.equal(vmOf(oldLab.instance_id), undefined, "the replaced lab's VM is deleted");
+  assert.equal(completeBuilds(), 1, "the restart's successor build is committed");
+  const successor = await until(() => liveInstance(restarting), "the successor lab");
+  const interrupted = successor.state === "provisioning";
+  await crash(current());
+  await listening(startWorker());
+  const resolved = await until(() => {
+    const instance = instancesOf(restarting).find(
+      (candidate) => candidate.instance_id === successor.instance_id,
+    );
+    return ["ready", "stopped"].includes(instance?.state) ? instance : null;
+  }, "the successor resolving after the crash");
+  if (resolved.state === "ready") {
+    assert(await echo(loopbackPort(resolved.instance_id)), "the recovered lab serves");
+  } else {
+    assert.equal(vmOf(resolved.instance_id), undefined, "a failed provision leaves no VM");
+  }
+  const live = learners.filter(readyInstance);
+  assertEngineMatchesDatabase("the interrupted restart");
+  pass(
+    `a restart replaces the lab; a crash ${interrupted ? "during" : "after"} its provision ` +
+      `leaves it ${resolved.state} with no stray VM`,
+  );
+
+  // 6. A lab dies underneath the worker. Observe what the database says.
+  const dying = readyInstance(live.at(-1));
+  process.kill(vmOf(dying.instance_id).pid, "SIGKILL");
+  const dyingState = await until(
+    () => instanceState(dying.instance_id) !== "ready" && instanceState(dying.instance_id),
+    "the dead lab leaving ready",
+    60_000,
+  ).catch(() => "ready");
+  if (dyingState === "ready") gap("a lab whose VM was killed is still 'ready' 60 seconds later");
+  else pass(`a lab whose VM was killed leaves ready (now '${dyingState}')`);
+
+  // 7. A lab reaches its lifetime and is destroyed then, with no one asking.
+  //    Restarting the lab stopped in step 2 boots it under a 60-second cap.
+  sql(`select private.configure_assignment_instance_capacity(${capacity}, 2, 300, 60, 7200);`);
+  as(
+    ready[0].userId,
+    `select public.request_assignment_instance_restart('${stopped.instance_id}', 'relaunch-${run}');`,
+  );
+  assert.equal(completeBuilds(), 1, "the relaunch build is committed");
+  const shortLived = await until(() => readyInstance(ready[0]), "the short-lived lab");
+  assert(
+    Date.parse(shortLived.expires_at) - Date.parse(shortLived.authorized_at) <= 60_000,
+    "the lifetime cap bounds the lab",
+  );
+  await until(
+    () => instanceState(shortLived.instance_id) === "stopped",
+    "the lab ending at its expiry",
+    120_000,
+  );
+  assert.equal(vmOf(shortLived.instance_id), undefined, "the expired lab's VM is deleted");
+  pass("a lab is destroyed at its expiry without anyone asking");
+
+  // 8. The worker is down when the learners stop what remains, including the
+  //    lab whose VM died. The cleanups wait durably and run once a worker is up.
+  sql(`select private.configure_assignment_instance_capacity(${capacity}, 2, 300, 3600, 7200);`);
+  await crash(current());
+  const remaining = learners
+    .filter(liveInstance)
+    .map((learner) => [learner, liveInstance(learner)]);
+  for (const [learner, lab] of remaining) {
+    as(
+      learner.userId,
+      `select public.request_assignment_instance_stop('${lab.instance_id}', 'offline-${learner.key}');`,
+    );
+    assert.equal(instanceState(lab.instance_id), "cleanup_pending", "the stop waits for a worker");
+  }
+  await pause(3_000);
+  assert(remaining.every(([, lab]) => instanceState(lab.instance_id) === "cleanup_pending"));
+  await listening(startWorker());
+  await until(() => openInstances() === 0, "the offline cleanups", 120_000);
+  for (const [, lab] of remaining) {
+    assert.equal(vmOf(lab.instance_id), undefined, "each stopped lab's VM is deleted");
+  }
+  pass("stops requested while no worker runs wait durably, and run when one starts");
+
+  // 9. The worker crashes in the middle of destroying a lab. The next worker
+  //    takes the interrupted cleanup over and finishes it.
+  const relaunch = (key) => {
+    const lab = instancesOf(ready[0]).at(-1);
+    as(
+      ready[0].userId,
+      `select public.request_assignment_instance_restart('${lab.instance_id}', '${key}-${run}');`,
+    );
+    assert.equal(completeBuilds(), 1, "the relaunch build is committed");
+  };
+  relaunch("before-cleanup-crash");
+  const doomed = await until(() => readyInstance(ready[0]), "a lab to destroy");
+  as(
+    ready[0].userId,
+    `select public.request_assignment_instance_stop('${doomed.instance_id}', 'cleanup-crash-${run}');`,
+  );
+  const claimedCleanup = await until(
+    () =>
+      sql(`select status from private.assignment_instance_control_operations
+        where instance_id = '${doomed.instance_id}' and status in ('claimed', 'completed')
+        order by requested_at desc limit 1`).trim(),
+    "the cleanup being claimed",
+    60_000,
+    50,
+  );
+  await crash(current());
+  await listening(startWorker());
+  await until(() => instanceState(doomed.instance_id) === "stopped", "the taken-over cleanup");
+  assert.equal(vmOf(doomed.instance_id), undefined, "the interrupted cleanup still deletes the VM");
+  assertEngineMatchesDatabase("the cleanup crash");
+  pass(
+    claimedCleanup === "claimed"
+      ? "a cleanup interrupted by a worker crash is taken over and finished"
+      : "a cleanup finished before the crash stays finished across it",
+  );
+
+  assertNothingLeft();
+  assert(hasMachine(foreign), "the foreign machine is untouched");
+  pass("nothing is left behind, and a machine the worker does not own is never touched");
+
+  // 10. The membership is revoked while the learner's lab is still being
+  //     provisioned. The lab must not survive the revocation.
+  relaunch("before-revocation");
+  const booting = await until(
+    () => liveInstance(ready[0]),
+    "the lab entering provisioning",
+    60_000,
+    50,
+  );
+  const bootingState = booting.state;
+  sql(`select private.transition_course_membership('${world.courseId}', '${ready[0].profileId}',
+    'learner', 'revoked', '${world.ownerProfileId}', 'VM e2e revocation during provisioning');`);
+  const revokedState = await until(
+    () => instanceState(booting.instance_id) === "stopped" && "stopped",
+    "the revoked lab ending",
+    90_000,
+  ).catch(() => instanceState(booting.instance_id));
+  if (revokedState === "stopped" && !vmOf(booting.instance_id)) {
+    pass(`revoking a membership while its lab is ${bootingState} leaves no lab and no VM`);
+  } else {
+    gap(
+      `revoking a membership while its lab is ${bootingState} leaves it '${revokedState}' ` +
+        `after 90 seconds${vmOf(booting.instance_id) ? ", with its VM" : ""}`,
+    );
+  }
+
+  if (gaps.length) {
+    failed = true;
+    console.log(
+      `${gaps.length} lifecycle gap(s) remain:\n${gaps.map((text) => `  - ${text}`).join("\n")}`,
+    );
+  }
+} catch (error) {
+  failed = true;
+  console.error(error);
+  try {
+    console.error(snapshot());
+  } catch (snapshotError) {
+    console.error(`no snapshot: ${snapshotError.message}`);
+  }
+  console.error(workerLog());
+} finally {
+  for (const worker of workers) if (!worker.exit) await crash(worker);
+  // Everything in the private engine data directory belongs to this run.
+  try {
+    if (workers.length) {
+      for (const machine of machines())
+        engine("machine", "delete", "--name", machine.name, "--force");
+    }
+  } catch (error) {
+    console.error(`warning: could not clear the test engine: ${error.message}`);
+  }
+  try {
+    clone?.drop();
+    psql(`drop role if exists ${workerLogin};`, "postgres", "supabase_admin");
+  } catch (error) {
+    console.error(`warning: could not remove the disposable database: ${error.message}`);
+  }
+  rmSync(scratch, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);

@@ -2,11 +2,10 @@
 //! real backend, in two phases that simulate a worker crash.
 //!
 //! Phase `provision`: `run_worker` (the real loop) with an
-//! `InMemoryCommandSource` provisions two real VMs through the loop
-//! (the boot subprocess is a re-exec of this binary — the `_boot-vm`
-//! delegation is exercised), then the process exits *without* stopping
-//! them (a simulated crash — the VMs survive, the manifest is flushed
-//! by the loop's `poll_completions`/`tick`).
+//! `InMemoryCommandSource` provisions two real VMs through the loop, then
+//! the process exits *without* stopping them (a simulated crash — the
+//! engine's VMs survive, the manifest is flushed by the loop's
+//! `poll_completions`/`tick`).
 //!
 //! Phase `recover-drain`: a fresh supervisor (a worker restart) loads the
 //! manifest, `recover()` re-adopts both VMs, and `drain_shutdown`
@@ -28,23 +27,13 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // SmolVM launches the VM in a re-exec of this binary (`_boot-vm
-    // <config>`); delegate exactly like the worker (main.rs) does.
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("_boot-vm")) {
-        let config = std::env::args_os()
-            .nth(2)
-            .ok_or("missing boot configuration path")?;
-        smolvm::internal_boot::run(std::path::PathBuf::from(config))
-            .map_err(|error| format!("boot VM: {error}"))?;
-        return Ok(());
-    }
-
     let args: Vec<String> = std::env::args().collect();
-    let image = std::path::PathBuf::from(
+    // The engine reads only absolute paths as local images.
+    let image = std::path::absolute(
         args.get(1)
-            .cloned()
-            .unwrap_or_else(|| "crates/ainigma-sandbox-worker/demo-image.tar".to_string()),
-    );
+            .map(String::as_str)
+            .unwrap_or("crates/ainigma-sandbox-worker/demo-image.tar"),
+    )?;
     let phase = args
         .get(2)
         .cloned()

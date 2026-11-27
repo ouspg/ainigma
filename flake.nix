@@ -54,10 +54,6 @@
             "supabase/supavisor" = "sha256:464b93a60ba8c96bc06dad7f241562d6613b2a994922307717b05f432ae415c2";
           };
         };
-        smolvm = {
-          version = "1.16.1";
-          cargoHash = "sha256-1iLHpN1lBSyfRFtcbdLB3ueJQVFE7lk05/lN0yd2gKQ=";
-        };
         podmanCompose.minimumVersion = "1.6.0";
         orbstack.nixosImage = "nixos:25.11";
         web = {
@@ -154,7 +150,6 @@
           inherit crane;
           pkgs = unstablePackages.${workerSystem};
           root = ./.;
-          inherit (pins) smolvm;
           inherit (pins.web) nodejs;
         }
       );

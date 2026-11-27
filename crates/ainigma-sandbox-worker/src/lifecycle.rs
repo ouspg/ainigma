@@ -72,7 +72,7 @@ impl ProvisionedSandbox {
     /// exercised without a real sandbox.
     ///
     /// `on_boot` is called (synchronously, on the calling thread) as soon as
-    /// the boot subprocess is spawned — before the pull/ready phase — with
+    /// the backend has a boot process — before the service is ready — with
     /// its pid (the supervisor persists it to the record so a worker
     /// restart mid-provisioning can kill the orphaned boot in `recover()`).
     ///
@@ -1178,71 +1178,5 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(env.guards.dir()).ok();
-    }
-
-    #[test]
-    #[cfg(unix)]
-    #[cfg(feature = "smolvm")]
-    // Intentional: the test creates a zombie (a SIGKILL'd child that is
-    // not waited on) to verify the reaper removes it.
-    #[allow(clippy::zombie_processes)]
-    fn reap_pid_file_reaps_an_exited_child_but_not_a_running_one() {
-        use std::process::{Command, Stdio};
-        use std::time::Duration;
-
-        // A child we SIGKILL and do NOT wait on becomes a zombie: visible
-        // to `kill(pid, 0)` until reaped — exactly what the stop's
-        // liveness check sees.
-        let dead = Command::new("sleep")
-            .arg("30")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .expect("spawn child");
-        let dead_pid = dead.id() as i32;
-        unsafe {
-            libc::kill(dead_pid, 9);
-        }
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(
-            unsafe { libc::kill(dead_pid, 0) },
-            0,
-            "the zombie is still visible before the reap"
-        );
-
-        let dir = std::env::temp_dir().join(format!(
-            "ainigma-reap-{}-{}",
-            std::process::id(),
-            temp_counter()
-        ));
-        std::fs::create_dir_all(&dir).expect("create dir");
-        let pid_file = dir.join("agent.pid");
-        std::fs::write(&pid_file, format!("{dead_pid}\n12345\n")).expect("write pid file");
-
-        crate::sandbox::smolvm::reap_pid_file(&pid_file);
-        assert_eq!(
-            unsafe { libc::kill(dead_pid, 0) },
-            -1,
-            "the zombie was reaped (kill(pid, 0) now fails)"
-        );
-
-        // A still-running child is untouched (waitpid WNOHANG returns 0).
-        let mut live = Command::new("sleep")
-            .arg("30")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .expect("spawn child");
-        let live_pid = live.id() as i32;
-        std::fs::write(&pid_file, format!("{live_pid}\n")).expect("write pid file");
-        crate::sandbox::smolvm::reap_pid_file(&pid_file);
-        assert_eq!(
-            unsafe { libc::kill(live_pid, 0) },
-            0,
-            "a running child is untouched"
-        );
-        live.kill().ok();
-        live.wait().ok();
-        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -216,8 +216,8 @@ enum Completion {
         incarnation: u64,
         result: std::result::Result<ProvisionedSandbox, WorkerError>,
     },
-    /// The boot subprocess's pid, reported as soon as the boot is spawned
-    /// (before the pull/ready phase). Persisted to the record so a worker
+    /// The boot process's pid, reported as soon as the backend has it
+    /// (before the service is ready). Persisted to the record so a worker
     /// restart mid-provisioning can kill the orphaned boot in `recover()`
     /// (a late boot must not start an untracked sandbox on a released port).
     BootPid {
@@ -958,8 +958,8 @@ impl SandboxSupervisor {
             };
             if record.state == SandboxState::Starting {
                 // Orphaned: the start thread died with the previous
-                // process. The boot subprocess survives the worker's
-                // death (reparented to init) and may still be booting —
+                // process. The boot process survives the worker's
+                // death (detached from it) and may still be booting —
                 // resolve it (adopt the running sandbox, or kill the boot +
                 // `Failed`).
                 self.resolve_orphaned_starting(&id, &mut report);
@@ -1054,8 +1054,8 @@ impl SandboxSupervisor {
     }
 
     /// Resolve an orphaned `Starting` record (the provisioning thread died
-    /// with the previous process). The boot subprocess survives the
-    /// worker's death (reparented to init) and may still be booting: a
+    /// with the previous process). The boot process survives the
+    /// worker's death (detached from it) and may still be booting: a
     /// running sandbox is adopted with full fidelity; a dead one has its boot
     /// killed (a late boot must not start an untracked sandbox on a released
     /// port) and the record is `Failed`.
@@ -1084,9 +1084,9 @@ impl SandboxSupervisor {
         }
         // 2. Dead (or unknown — the agent is not reachable: the sandbox is
         //    dead or still booting, and killing the boot is correct in
-        //    both cases): kill the boot subprocess (the record's pid,
-        //    falling back to the backend's pid file — it is written as
-        //    soon as the boot is spawned, before the agent is ready).
+        //    both cases): kill the boot process (the record's pid,
+        //    falling back to the pid in the backend's own record, which
+        //    exists as soon as the boot does, before the agent is ready).
         let boot_pid = record
             .boot_pid
             .or_else(|| self.backend.boot_pid(&record.spec));
@@ -1748,12 +1748,10 @@ impl SandboxSupervisor {
         }
     }
 
-    /// A live liveness probe: re-attach by name, ping the agent, and detach
-    /// the manager before drop. `None` = probe error (unknown).
-    /// Liveness probe: whether the sandbox's process is alive (the pid file's
-    /// process, after reaping). A vsock reachability probe would mark a
-    /// sandbox with a busy agent as dead — and a false `Died` would let a
-    /// `provision` command restart (kill) a running sandbox.
+    /// Liveness probe: whether the sandbox's process is alive, as its backend
+    /// observes the process itself. `None` = unknown. A vsock reachability
+    /// probe would mark a sandbox with a busy agent as dead — and a false
+    /// `Died` would let a `provision` command restart (kill) a running sandbox.
     fn probe_alive(&self, spec: &SandboxSpec) -> Option<bool> {
         self.backend.process_alive(&spec.instance_id)
     }

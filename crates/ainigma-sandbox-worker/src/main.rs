@@ -6,10 +6,6 @@
 //!
 //! Read-only subcommands: `list`, `info <instance-id>` (the production
 //! mutation path is the database coordinator; the CLI never mutates).
-//!
-//! The first check in `main` is the `_boot-vm` re-exec delegation — the
-//! boot subprocess is a re-exec of this binary; without it every sandbox boot
-//! breaks.
 
 use ainigma_sandbox_worker::{
     DatabaseWorkerConfig, Result, SandboxSupervisor, WorkerConfig, WorkerError, run_database_worker,
@@ -41,22 +37,18 @@ struct Arguments {
 }
 
 fn main() {
-    // This must run before creating Tokio's multithreaded runtime. The
-    // SmolVM `_boot-vm` child is the dedicated VMM process; constructing a
-    // runtime first can leave extra threads in that process before libkrun
-    // enters the hypervisor.
+    // A missing or incompatible SmolVM engine stops the worker here, before it
+    // claims work. This runs before Tokio starts: a first-use fetch blocks.
     #[cfg(feature = "smolvm")]
-    {
-        if ainigma_sandbox_worker::sandbox::smolvm::is_boot_subprocess() {
-            init_logging();
-            if let Err(error) = ainigma_sandbox_worker::sandbox::smolvm::run_boot_subprocess() {
-                eprintln!("Error: {error}");
+    if std::env::var("AINIGMA_SANDBOX_RUNTIME").as_deref() == Ok("smolvm") {
+        match ainigma_sandbox_worker::sandbox::smolvm::engine() {
+            Ok(engine) => println!("SmolVM engine: {}", engine.display()),
+            Err(error) => {
+                eprintln!("error: {error}");
                 std::process::exit(1);
             }
-            return;
         }
     }
-
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -68,10 +60,6 @@ fn main() {
 }
 
 async fn run() -> Result<()> {
-    #[cfg(feature = "smolvm")]
-    if std::env::var("AINIGMA_SANDBOX_RUNTIME").as_deref() == Ok("smolvm") {
-        ainigma_sandbox_worker::sandbox::smolvm::initialize_process_data_root();
-    }
     init_logging();
     let arguments = Arguments::parse();
     match arguments.command {

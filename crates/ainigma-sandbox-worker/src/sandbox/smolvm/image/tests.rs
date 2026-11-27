@@ -160,7 +160,7 @@ fn repeated_preparation_and_worker_restart_reuse_the_holder_and_mount() {
         host: store.host.clone(),
     };
     let again = restarted.prepare(&id, &reference).unwrap();
-    assert_eq!(image.reference, again.reference);
+    assert_eq!(image.source, again.source);
     let state = store.host.state.lock().unwrap();
     for operation in ["pull", "create"] {
         assert_eq!(state.calls.iter().filter(|v| v[0] == operation).count(), 1);
@@ -190,10 +190,7 @@ fn concurrent_instances_retain_independent_mounts_over_cached_images() {
                 .prepare(&InstanceId::from("vm-b"), &reference)
                 .unwrap()
         });
-        assert_ne!(
-            a.join().unwrap().packed_layers_dir,
-            b.join().unwrap().packed_layers_dir
-        );
+        assert_ne!(a.join().unwrap().source, b.join().unwrap().source);
     });
     store
         .release(&InstanceId::from("vm-a"), &reference)
@@ -276,15 +273,12 @@ fn real_podman_mount_is_read_only_and_recoverable() {
     let result = (|| -> Result<()> {
         let first = store.prepare(&id, &reference)?;
         let again = store.prepare(&id, &reference)?;
-        if first.packed_layers_dir != again.packed_layers_dir {
+        if first.source != again.source {
             return Err(WorkerError::Image(
                 "repeated preparation changed the mount".into(),
             ));
         }
-        for target in [
-            &first.packed_layers_dir,
-            &first.packed_layers_dir.join("rootfs"),
-        ] {
+        for target in [&first.source, &first.source.join("rootfs")] {
             match fs::write(target.join("ainigma-readonly-probe"), b"test") {
                 Err(error) if error.raw_os_error() == Some(libc::EROFS) => {}
                 other => {

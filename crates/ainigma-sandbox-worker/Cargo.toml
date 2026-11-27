@@ -24,8 +24,9 @@ sqlx = { version = "0.9.0", default-features = false, features = [
   "tls-rustls",
   "uuid",
 ] }
-# smolvm = { path = "../../vendor/smolvm" }
-smolvm = { git = "https://github.com/smol-machines/smolvm.git", tag = "v1.16.1", optional = true }
+# The SmolVM SDK. It drives a separate `smolvm` engine of its own minor version,
+# never one linked into this binary; see src/sandbox/smolvm.rs.
+smolmachines = { version = "1.36.1", optional = true }
 
 thiserror.workspace = true
 tokio = { version = "1.54.1", features = [
@@ -43,7 +44,7 @@ uuid = { version = "1.29.2", features = ["serde", "v4"] }
 [features]
 # The VM backend. Off by default: a build without it refuses the `smolvm` runtime
 # instead of falling back to another isolation model.
-smolvm = ["dep:smolvm"]
+smolvm = ["dep:smolmachines"]
 
 [[example]]
 name = "real_smolvm_fleet"

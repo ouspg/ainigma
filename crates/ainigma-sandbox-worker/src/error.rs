@@ -32,7 +32,7 @@ pub enum WorkerError {
 
     #[cfg(feature = "smolvm")]
     #[error("SmolVM operation failed: {0}")]
-    SmolVm(#[from] smolvm::Error),
+    SmolVm(#[from] smolmachines::Error),
 
     #[error("{runtime} sandbox operation failed: {detail}")]
     SandboxRuntime {

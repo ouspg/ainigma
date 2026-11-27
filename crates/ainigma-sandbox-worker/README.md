@@ -6,7 +6,8 @@ runtime-neutral. `SandboxBackend` currently supports:
 
 - hardened rootless Podman containers for the temporary shared-VM teaching
   deployment; and
-- SmolVM through `AgentManager` for hosts with native KVM.
+- SmolVM microVMs through the `smolmachines` SDK, for hosts with native KVM
+  or the macOS Hypervisor framework.
 
 Both map the declared TCP service to a worker-owned loopback port in the
 reserved range `40000`–`40099`. OCI references are digest-pinned; local
@@ -237,35 +238,49 @@ worker-owned Unix socket and loopback publications belong to the Linux host.
 
 ### SmolVM backend
 
-The SmolVM backend retains the existing host-side OCI preparation path. Podman
-creates a never-started image holder, the merged root is exposed through a
-read-only bind view, and SmolVM imports that local view without exposing
-registry credentials to the guest. Local archives and unpacked roots use
-SmolVM's content-addressed image preparation directly. Image-holder mounts are
-released only after confirmed VM termination.
+The backend drives machines through the `smolmachines` SDK, which runs the
+`smolvm` engine as a separate program: `SMOLVM` names it, or the SDK uses an
+installed engine of its own minor version, or it fetches that release and
+checks it against the release's checksum list. `SMOLMACHINES_NO_DOWNLOAD=1`
+forbids the fetch; deployments set it with `SMOLVM`. The worker resolves the
+engine at startup and prints it as `SmolVM engine: <path>`, so a missing or
+incompatible engine stops it before it claims work. Machines run detached from
+the worker, which keeps no VM process or PID file of its own.
 
-SmolVM requires native KVM and the matching agent rootfs/libkrun runtime. Its
-backend contains all AgentManager, guest-agent, boot-process, port-mapping, and
-image-launch translation; none of those types leak into the shared supervisor
-contract.
+The worker owns only machines labelled `io.ainigma.sandbox.managed=v1`; it
+never adopts, stops or deletes any other. Each machine also carries the
+digest of the specification it was created from (`io.ainigma.sandbox.spec`),
+so a running machine is reused only when its resources, ports and image match.
+
+The backend retains the host-side OCI preparation path. Podman creates a
+never-started image holder, and the merged root is exposed through a read-only
+bind view that the engine boots without seeing registry credentials. Local
+archives and unpacked roots must be absolute paths: the engine treats any other
+value as a registry reference. Image-holder mounts are released only after
+confirmed VM termination. The SDK's types stay inside the backend and never
+leak into the shared supervisor contract.
 
 ## Validation and local SmolVM smoke test
 
-The manual real-VM harness builds a disposable database clone and restricted
-worker login, boots the echo image, verifies its loopback service, sends a
-durable cleanup event, and removes its test resources:
+The manual real-VM harness runs the worker against a disposable clone of the
+local database, with a restricted worker login and a private SmolVM engine data
+directory. It boots a batch of echo-image labs for several learners and then
+ends them every way a lab can end: capacity, learner stop, membership
+revocation, restart, lifetime expiry, worker crashes before, during and after
+provisions and cleanups, and a VM dying underneath the worker. After every
+step the engine must run exactly the labs the database calls ready, and at the
+end nothing may remain. A contract the system does not keep yet is reported as
+a `GAP` and fails the run. Run it inside `nix develop` with Supabase running:
 
-    cargo build -p ainigma-sandbox-worker
-    codesign --force --sign - \
-      --entitlements vendor/smolvm/smolvm.entitlements \
-      target/debug/ainigma-sandbox-worker
+    cargo build -p ainigma-sandbox-worker --features smolvm
+    (cd crates/ainigma-sandbox-worker && demo/build.sh)
     vp exec node crates/ainigma-sandbox-worker/scripts/e2e_database_worker.mjs
 
 For a database-free local VM check, build the raw-TCP echo image and run the
 example rather than the production worker binary:
 
     cd crates/ainigma-sandbox-worker/demo && ./build.sh
-    cargo run -p ainigma-sandbox-worker --example single_smolvm_demo -- \
+    cargo run -p ainigma-sandbox-worker --features smolvm --example single_smolvm_demo -- \
       --image crates/ainigma-sandbox-worker/demo-image.tar \
       --service 31337:40000
 

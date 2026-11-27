@@ -4,8 +4,8 @@
 
 use super::{ImageLaunch, validate_oci_reference};
 use crate::sandbox::podman_cli::{CommandOutput, run_podman};
-use crate::sandbox::smolvm::{PreparedImage, resolve_local_image};
-use crate::{ImageRef, InstanceId, Result, WorkerError};
+use crate::sandbox::smolvm::PreparedImage;
+use crate::{InstanceId, Result, WorkerError};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -51,7 +51,7 @@ struct Store<H> {
 impl Store<SystemHost> {
     fn production() -> Self {
         Self {
-            root: smolvm::agent::vm_cache_root().join(".ainigma-oci"),
+            root: crate::sandbox::state_dir().join("smolvm-oci"),
             host: SystemHost,
         }
     }
@@ -194,9 +194,10 @@ impl<H: Host> Store<H> {
         // Export a read-only view of the wrapper as well: guest root must not
         // be able to add more lower directories or replace launch metadata.
         self.host.mount_readonly(&layers, &view)?;
-        let mut resolved = resolve_local_image(&ImageRef::RootfsDir(view))?;
-        resolved.launch = Some(launch);
-        Ok(resolved)
+        Ok(PreparedImage {
+            source: view,
+            launch: Some(launch),
+        })
     }
 
     fn release(&self, instance: &InstanceId, reference: &str) -> Result<()> {

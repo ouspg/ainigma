@@ -4,7 +4,6 @@ use ainigma_sandbox_worker::{
     ServiceSpec, WorkerError,
 };
 use clap::Parser;
-use std::path::PathBuf;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -60,15 +59,6 @@ struct Arguments {
 }
 
 fn main() {
-    if is_boot_subprocess() {
-        init_logging();
-        if let Err(error) = run_boot_subprocess() {
-            eprintln!("Error: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
-
     if let Err(error) = run() {
         eprintln!("error: {error}");
         std::process::exit(1);
@@ -76,9 +66,12 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    smolvm::process::apply_system_data_root(false);
     init_logging();
     let arguments = Arguments::parse();
+    println!(
+        "SmolVM engine: {}",
+        ainigma_sandbox_worker::sandbox::smolvm::engine()?.display()
+    );
     let lifetime = Duration::from_secs(arguments.lifetime_seconds);
     let service = arguments
         .service
@@ -91,7 +84,7 @@ fn run() -> Result<()> {
         assignment_id: ainigma_sandbox_worker::AssignmentId::new(arguments.assignment_id),
         runtime: ainigma_sandbox_worker::SandboxRuntime::SmolVm,
         isolation: ainigma_sandbox_worker::IsolationProfile::Standard,
-        image: parse_image_ref(&arguments.image),
+        image: parse_image_ref(&arguments.image)?,
         resources: ResourceSpec {
             cpus: arguments.cpus,
             memory_mib: arguments.memory_mib,
@@ -144,34 +137,26 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn is_boot_subprocess() -> bool {
-    std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("_boot-vm"))
-}
-
-fn run_boot_subprocess() -> smolvm::Result<()> {
-    let config = std::env::args_os()
-        .nth(2)
-        .ok_or_else(|| smolvm::Error::config("boot VM", "missing boot configuration path"))?;
-    smolvm::internal_boot::run(PathBuf::from(config))
-}
-
 fn init_logging() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .try_init();
 }
 
-/// OCI images are prepared on the host; local sources remain a fallback.
-fn parse_image_ref(image: &str) -> ImageRef {
+/// OCI images are prepared on the host; local sources remain a fallback. The
+/// engine reads only absolute paths as local images.
+fn parse_image_ref(image: &str) -> Result<ImageRef> {
     if image.contains("@sha256:") {
-        return ImageRef::Oci(image.strip_prefix("docker://").unwrap_or(image).to_owned());
+        return Ok(ImageRef::Oci(
+            image.strip_prefix("docker://").unwrap_or(image).to_owned(),
+        ));
     }
-    let path = std::path::Path::new(image);
-    if path.is_dir() {
-        ImageRef::RootfsDir(path.to_path_buf())
+    let path = std::path::absolute(image)?;
+    Ok(if path.is_dir() {
+        ImageRef::RootfsDir(path)
     } else {
-        ImageRef::Tar(path.to_path_buf())
-    }
+        ImageRef::Tar(path)
+    })
 }
 
 /// Parse a `--service GUEST_PORT:HOST_PORT` value into a `ServiceSpec`. The

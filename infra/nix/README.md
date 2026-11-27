@@ -40,13 +40,11 @@ Rust builds follow the `nixpkgs-unstable` input, while deployment and runtime pa
 stay on the pinned stable channel. `nix flake update nixpkgs-unstable` moves the
 toolchain; update `rust-toolchain.toml` in the same change so the check keeps passing.
 
-`smolvm` is a git dependency whose submodules use SSH remotes that cannot be fetched
-here. The flake fetches the submodule-free checkout pinned by `pins.smolvm.cargoHash`,
-which must be updated together with `pins.smolvm.version`.
-
 The sandbox worker is built without its `smolvm` feature, so the deployed worker runs
 the `podman` runtime. Re-enabling the VM backend requires a separately named package
-that enables `--features smolvm` and deliberately supplies its VM runtime.
+that enables `--features smolvm`, and a `smolvm` engine binary of the same minor
+version as the crate's `smolmachines` SDK, given as `ainigma.challengeWorkers.smolvmEngine`.
+The module sets `SMOLMACHINES_NO_DOWNLOAD=1`, so the worker never fetches an engine.
 
 [crane]: https://crane.dev
 

@@ -1,15 +1,12 @@
 //! Manual real-VM verification of the `SandboxSupervisor` fleet manager.
 //!
 //! This is a verification tool, **not part of the production build** — it is
-//! an example, never shipped, and must be run explicitly. The binary must be
-//! codesigned with the Hypervisor entitlement first (see the crate README):
+//! an example, never shipped, and must be run explicitly. The `smolmachines`
+//! SDK supplies the engine of its own version (see the crate README):
 //!
 //! ```sh
-//! cargo build -p ainigma-sandbox-worker --example real_smolvm_fleet
-//! codesign --force --sign - --entitlements vendor/smolvm/smolvm.entitlements \
-//!     target/debug/real_smolvm_fleet
-//! SMOLVM_LIB_DIR=$PWD/vendor/smolvm/lib \
-//!     ./target/debug/real_smolvm_fleet crates/ainigma-sandbox-worker/demo-image.tar
+//! cargo run -p ainigma-sandbox-worker --features smolvm --example real_smolvm_fleet -- \
+//!     crates/ainigma-sandbox-worker/demo-image.tar
 //! ```
 //!
 //! Scenario:
@@ -18,7 +15,7 @@
 //!    `poll_completions`)
 //! 2. `tick()` → healthy (no events)
 //! 3. **worker restart**: the supervisor ("worker") dies; the VMs survive
-//!    (their boot subprocesses are reparented to init); a fresh
+//!    (the engine runs them detached from this process); a fresh
 //!    supervisor loads the manifest and `recover()` re-adopts both with
 //!    full fidelity
 //! 4. kill B's VM process out-of-band → `tick()` → `Died` (kept reserved)
@@ -57,31 +54,17 @@ fn spec(id: &str, image: &Path, host_port: u16) -> SandboxSpec {
     }
 }
 
-/// Kill a VM's process out-of-band (crash simulation): find the VM's data
-/// dir by its `name` file and SIGKILL the recorded agent PID.
+/// Kill a VM's process out-of-band (crash simulation): SIGKILL the PID the
+/// engine records for the machine.
 fn kill_vm_process(name: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let vms = smolvm::agent::vm_cache_root();
-    for entry in std::fs::read_dir(&vms)? {
-        let entry = entry?;
-        let name_file = entry.path().join("name");
-        let is_target = std::fs::read_to_string(&name_file)
-            .map(|n| n.trim() == name)
-            .unwrap_or(false);
-        if is_target {
-            let pid: i32 = std::fs::read_to_string(entry.path().join("agent.pid"))?
-                .lines()
-                .next()
-                .unwrap_or("")
-                .trim()
-                .parse()?;
-            unsafe {
-                libc::kill(pid, 9);
-            }
-            println!("  killed {name} (pid {pid})");
-            return Ok(());
-        }
+    let pid = smolmachines::Machine::attach(name)?
+        .pid()
+        .ok_or_else(|| format!("the engine records no VM process for {name}"))?;
+    unsafe {
+        libc::kill(pid, 9);
     }
-    Err(format!("VM data dir for {name} not found under {}", vms.display()).into())
+    println!("  killed {name} (pid {pid})");
+    Ok(())
 }
 
 /// Wait until the given records are no longer `Starting` (the real-VM
@@ -113,22 +96,12 @@ fn wait_until_resolved(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // SmolVM launches the VM in a re-exec of this binary (`_boot-vm
-    // <config>`); delegate exactly like the CLI (main.rs) does.
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("_boot-vm")) {
-        let config = std::env::args_os()
-            .nth(2)
-            .ok_or("missing boot configuration path")?;
-        smolvm::internal_boot::run(std::path::PathBuf::from(config))
-            .map_err(|error| format!("boot VM: {error}"))?;
-        return Ok(());
-    }
-
-    let image = std::path::PathBuf::from(
+    // The engine reads only absolute paths as local images.
+    let image = std::path::absolute(
         std::env::args()
             .nth(1)
             .unwrap_or_else(|| "crates/ainigma-sandbox-worker/demo-image.tar".to_string()),
-    );
+    )?;
     assert!(image.exists(), "image not found: {}", image.display());
 
     let guards = StopGuardStore::default();

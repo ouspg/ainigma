@@ -43,7 +43,7 @@ pub(crate) fn validate_local_image_id(reference: &str) -> Result<()> {
     if id.len() != 64
         || !id
             .bytes()
-            .all(|c| (b'0'..=b'9').contains(&c) || (b'a'..=b'f').contains(&c))
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
     {
         return Err(invalid());
     }

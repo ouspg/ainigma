@@ -97,10 +97,10 @@ pub struct SandboxRecord {
     pub created_at: SystemTime,
     /// Last `note_activity` (or start) — drives the inactivity bound.
     pub last_activity: SystemTime,
-    /// The boot subprocess's pid while a start is in flight (set as soon as
-    /// the boot is spawned; cleared when the start resolves). A worker
+    /// The boot process's pid while a start is in flight (set as soon as
+    /// the backend reports it; cleared when the start resolves). A worker
     /// restart mid-provisioning orphans the boot (it survives the worker's
-    /// death, reparented to init, and may still be booting) — `recover()`
+    /// death, detached from it, and may still be booting) — `recover()`
     /// kills it so a late boot cannot start an untracked sandbox on a released
     /// port.
     #[serde(default)]
@@ -183,8 +183,8 @@ impl SandboxRecord {
 #[derive(Debug, Clone)]
 pub struct SandboxInfo {
     pub record: SandboxRecord,
-    /// Whether the sandbox's process is alive (the pid file's process, after
-    /// reaping — even if the guest agent is busy/unreachable).
+    /// Whether the sandbox's process is alive, as its backend observes the
+    /// process itself — even if the guest agent is busy/unreachable.
     pub alive: bool,
 }
 

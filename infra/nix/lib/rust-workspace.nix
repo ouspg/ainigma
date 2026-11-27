@@ -2,7 +2,6 @@
   crane,
   pkgs,
   root,
-  smolvm,
   nodejs,
 }: let
   lib = pkgs.lib;
@@ -74,41 +73,10 @@
     );
   };
 
-  lock = builtins.fromTOML (builtins.readFile (root + "/Cargo.lock"));
-  smolvmSource =
-    (lib.findFirst (
-        package: package.name == "smolvm" && package.version == smolvm.version
-      ) (throw "Cargo.lock does not lock smolvm ${smolvm.version}")
-      lock.package).source;
-
-  # Cargo.lock spells git sources as `git+<url>?<query>#<revision>`.
-  smolvmLocked = lib.removePrefix "git+" smolvmSource;
-  smolvmRevision = lib.last (lib.splitString "#" smolvmLocked);
-  smolvmUrl = lib.head (lib.splitString "?" (lib.head (lib.splitString "#" smolvmLocked)));
-
-  # smolvm declares its submodules with SSH remotes, which this build cannot fetch.
-  # Its crates compile from the submodule-free checkout, so vendor that same tree.
-  smolvmCheckout = pkgs.fetchgit {
-    url = smolvmUrl;
-    rev = smolvmRevision;
-    hash = smolvm.cargoHash;
-    fetchSubmodules = false;
-  };
-
-  vendoredDeps = craneLib.vendorCargoDeps {
-    src = rustSource;
-    outputHashes."${smolvmSource}" = smolvm.cargoHash;
-    overrideVendorGitCheckout = _: drv:
-      drv.overrideAttrs (_: {
-        src = smolvmCheckout;
-      });
-  };
-
   # Keyed by manifests, lock file and toolchain only. Every derivation below shares
   # this one dependency build, and editing crate sources never invalidates it.
   commonArgs = {
     src = rustSource;
-    cargoVendorDir = vendoredDeps;
     env.SQLX_OFFLINE = "true";
     cargoExtraArgs = "--locked";
     strictDeps = true;

@@ -255,16 +255,22 @@ leak into the shared supervisor contract.
 ## Validation and local SmolVM smoke test
 
 The manual real-VM harness runs the worker against a disposable clone of the
-local database, with a restricted worker login and a private SmolVM engine data
-directory. It boots a batch of echo-image labs for several learners and then
-ends them every way a lab can end: capacity, learner stop, membership
-revocation, restart, lifetime expiry, worker crashes before, during and after
-provisions and cleanups, and a VM dying underneath the worker. After every
-step the engine must run exactly the labs the database calls ready, and at the
-end nothing may remain. A contract the system does not keep yet is reported as
-a `GAP` and fails the run. Run it inside `nix develop` with Supabase running:
+local database, with restricted worker and ingress logins and a private SmolVM
+engine data directory. It boots a batch of echo-image labs for several
+learners, and one learner reaches its lab the way a learner would: through
+`ainigma-ingress-worker` with the ticket the database issued, across the
+worker's challenge socket to the VM, while a wrong ticket is refused. Both
+services run as one account there, so their UID checks pass by equality; the
+two-user separation still needs Linux. The harness then ends labs every way a
+lab can end: capacity, learner stop, membership revocation, restart, lifetime
+expiry, worker crashes before, during and after provisions and cleanups, and a
+VM dying underneath the worker. After every step the engine must run exactly
+the labs the database calls ready, and at the end nothing may remain. A
+contract the system does not keep yet is reported as a `GAP` and fails the run.
+Run it inside `nix develop` with Supabase running:
 
     cargo build -p ainigma-sandbox-worker --features smolvm
+    cargo build -p ainigma-ingress-worker
     (cd crates/ainigma-sandbox-worker && demo/build.sh)
     vp exec node crates/ainigma-sandbox-worker/scripts/e2e_database_worker.mjs
 

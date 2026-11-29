@@ -1,16 +1,20 @@
 // Real-VM test of the SmolVM sandbox worker against the database contract.
 //
 // Run inside `nix develop`, with the local Supabase running, after building
-// the worker and the demo image:
+// the workers and the demo image:
 //
 //   cargo build -p ainigma-sandbox-worker --features smolvm
+//   cargo build -p ainigma-ingress-worker
 //   (cd crates/ainigma-sandbox-worker && demo/build.sh)
 //   vp exec node crates/ainigma-sandbox-worker/scripts/e2e_database_worker.mjs
 //
-// Everything is disposable: a clone of the local database, a restricted worker
-// LOGIN, and a private SmolVM engine data directory, all removed afterwards.
-// The worker's `smolmachines` SDK supplies the engine of its own version. A
-// batch of learners receive real microVMs, then every way a lab ends is
+// Everything is disposable: a clone of the local database, restricted worker
+// and ingress LOGINs, and a private SmolVM engine data directory, all removed
+// afterwards. The worker's `smolmachines` SDK supplies the engine of its own
+// version. A batch of learners receive real microVMs, and one reaches its lab
+// as a learner would: through the ingress worker, with the ticket the database
+// issued. Both workers run as this one account, so the ingress and worker UID
+// checks pass by equality; their separation needs Linux. Then every way a lab ends is
 // exercised against the database's lifecycle rules: capacity, learner stop
 // (also while provisioning and straight after a restart), membership
 // revocation, lab restart, worker crashes before and during a provision, a lab
@@ -21,7 +25,15 @@
 
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  chownSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -34,11 +46,14 @@ const learnerCount = 4;
 // One lab fewer than learners, so the last one has to wait for capacity.
 const capacity = learnerCount - 1;
 const image = resolve(root, "crates/ainigma-sandbox-worker/demo-image.tar");
+const targetDir = process.env.CARGO_TARGET_DIR || resolve(root, "target");
 const binary =
-  process.env.AINIGMA_SANDBOX_WORKER_BIN ||
-  resolve(process.env.CARGO_TARGET_DIR || resolve(root, "target"), "debug/ainigma-sandbox-worker");
+  process.env.AINIGMA_SANDBOX_WORKER_BIN || resolve(targetDir, "debug/ainigma-sandbox-worker");
+const ingressBinary =
+  process.env.AINIGMA_INGRESS_WORKER_BIN || resolve(targetDir, "debug/ainigma-ingress-worker");
 for (const [path, hint] of [
   [binary, "cargo build -p ainigma-sandbox-worker --features smolvm"],
+  [ingressBinary, "cargo build -p ainigma-ingress-worker"],
   [image, "cd crates/ainigma-sandbox-worker && demo/build.sh"],
 ]) {
   if (!existsSync(path)) throw new Error(`${path} is missing; run: ${hint}`);
@@ -47,13 +62,26 @@ for (const [path, hint] of [
 const run = `${process.pid}_${Date.now()}`;
 const database = `ainigma_vm_e2e_${process.pid}`;
 const workerLogin = `ainigma_vm_e2e_${process.pid}`;
+const ingressLogin = `ainigma_vm_e2e_ingress_${process.pid}`;
 const password = randomUUID();
 const workerHostId = randomUUID();
+const ingressHostId = randomUUID();
+const endpointId = randomUUID();
+// Both services run as this account here; in deployment they are two users.
+const uid = process.getuid();
 const builderProcess = randomUUID();
 const artifactRef = `file://${image}`;
 const imageDigest = createHash("sha256").update(readFileSync(image)).digest("hex");
 const scratch = mkdtempSync(resolve(tmpdir(), "ainigma-vm-e2e-"));
 const engineData = resolve(scratch, "engine");
+// The worker's challenge socket. macOS gives a new directory its parent's
+// group, so the harness creates the directory with the worker's own group,
+// the ownership the worker requires of it.
+const socketDir = resolve(scratch, "s");
+const socketPath = resolve(socketDir, "worker.sock");
+mkdirSync(socketDir);
+chmodSync(socketDir, 0o750);
+chownSync(socketDir, uid, process.getgid());
 const toolkit = resolve(root, "supabase/tests/fixtures/toolkit.sql");
 
 const sql = (query) => psql(query, database, "postgres");
@@ -87,52 +115,119 @@ const gap = (message) => {
 
 // ---------------------------------------------------------------- workers
 
-const workers = [];
-function startWorker() {
-  const worker = { output: "", exit: null };
-  worker.child = spawn(binary, [], {
+// One service process with its output kept for a failure report.
+function spawnService(path, env) {
+  const service = { output: "", exit: null };
+  service.child = spawn(path, [], {
     cwd: root,
-    env: {
-      ...process.env,
-      AINIGMA_SANDBOX_WORKER_DATABASE_URL: `postgresql://${workerLogin}:${password}@127.0.0.1:54322/${database}?sslmode=disable`,
-      AINIGMA_SANDBOX_RUNTIME: "smolvm",
-      AINIGMA_SANDBOX_ARTIFACT_ROOT: dirname(image),
-      AINIGMA_SANDBOX_INGRESS_HOST: "tasks.e2e.test",
-      AINIGMA_SANDBOX_INGRESS_PORT: "31337",
-      AINIGMA_SANDBOX_STATE_DIR: resolve(scratch, "state"),
-      AINIGMA_SANDBOX_WORKER_POLL_SECS: "2",
-      SMOLVM_DATA_DIR: engineData,
-      RUST_LOG: "info",
-    },
+    env: { ...process.env, RUST_LOG: "info", ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const record = (data) => (worker.output += data.toString());
-  worker.child.stdout.on("data", record);
-  worker.child.stderr.on("data", record);
-  worker.exited = new Promise((resolvePromise) =>
-    worker.child.on("exit", (code, signal) => resolvePromise((worker.exit = { code, signal }))),
+  const record = (data) => (service.output += data.toString());
+  service.child.stdout.on("data", record);
+  service.child.stderr.on("data", record);
+  service.exited = new Promise((resolvePromise) =>
+    service.child.on("exit", (code, signal) => resolvePromise((service.exit = { code, signal }))),
   );
+  return service;
+}
+// Wait until a service prints its ready line; one that exits first fails the run.
+async function awaitReady(service, line, description) {
+  await until(
+    () => {
+      if (service.exit) throw Object.assign(new Error(`${description} exited`), { fatal: true });
+      return service.output.includes(line);
+    },
+    `${description} startup`,
+    60_000,
+  );
+}
+async function crash(service) {
+  service.child.kill("SIGKILL");
+  await service.exited;
+}
+
+const workers = [];
+function startWorker() {
+  const worker = spawnService(binary, {
+    AINIGMA_SANDBOX_WORKER_DATABASE_URL: `postgresql://${workerLogin}:${password}@127.0.0.1:54322/${database}?sslmode=disable`,
+    AINIGMA_SANDBOX_RUNTIME: "smolvm",
+    AINIGMA_SANDBOX_ARTIFACT_ROOT: dirname(image),
+    AINIGMA_SANDBOX_INGRESS_HOST: "tasks.e2e.test",
+    AINIGMA_SANDBOX_INGRESS_PORT: "31337",
+    AINIGMA_SANDBOX_STATE_DIR: resolve(scratch, "state"),
+    AINIGMA_SANDBOX_WORKER_POLL_SECS: "2",
+    AINIGMA_SANDBOX_CHALLENGE_SOCKET: socketPath,
+    AINIGMA_SANDBOX_EXPECTED_INGRESS_UID: String(uid),
+    SMOLVM_DATA_DIR: engineData,
+  });
   workers.push(worker);
   return worker;
 }
 const current = () => workers.at(-1);
-const workerLog = () =>
-  workers
-    .map((worker, index) => `--- worker ${index} ${JSON.stringify(worker.exit)}:\n${worker.output}`)
-    .join("\n");
-async function listening(worker) {
-  await until(
-    () => {
-      if (worker.exit) throw Object.assign(new Error("the worker exited"), { fatal: true });
-      return worker.output.includes("database sandbox worker is listening");
-    },
-    "worker startup",
-    60_000,
-  );
+const listening = (worker) =>
+  awaitReady(worker, "database sandbox worker is listening", "the worker");
+
+// The challenge ingress, on a free loopback port in place of the public 31337.
+let ingress;
+async function startIngress() {
+  const probe = net.createServer();
+  await new Promise((resolvePromise) => probe.listen(0, "127.0.0.1", resolvePromise));
+  const { port } = probe.address();
+  await new Promise((resolvePromise) => probe.close(resolvePromise));
+  const service = spawnService(ingressBinary, {
+    AINIGMA_INGRESS_DATABASE_URL: `postgresql://${ingressLogin}:${password}@127.0.0.1:54322/${database}?sslmode=disable`,
+    AINIGMA_INGRESS_PUBLIC_AUTHORITY: "tasks.e2e.test:31337",
+    AINIGMA_INGRESS_LISTEN: `127.0.0.1:${port}`,
+  });
+  service.port = port;
+  await awaitReady(service, "challenge ingress ready", "the ingress");
+  return service;
 }
-async function crash(worker) {
-  worker.child.kill("SIGKILL");
-  await worker.exited;
+const workerLog = () =>
+  [
+    ...workers.map(
+      (worker, index) => `--- worker ${index} ${JSON.stringify(worker.exit)}:\n${worker.output}`,
+    ),
+    ingress && `--- ingress ${JSON.stringify(ingress.exit)}:\n${ingress.output}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+// A learner's connection: the raw `AINIGMA/1 <ticket>` handshake, then bytes
+// that the lab's echo service must return. Resolves with the ingress greeting
+// line and whether the payload came back.
+function throughIngress(ticket) {
+  const payload = `ingress-e2e ${randomUUID()}\n`;
+  return new Promise((resolvePromise, reject) => {
+    const socket = net.createConnection({ host: "127.0.0.1", port: ingress.port });
+    let received = "";
+    let greeting = null;
+    const finish = (echoed) => {
+      socket.destroy();
+      resolvePromise({ greeting, echoed });
+    };
+    socket.setTimeout(15_000);
+    socket.once("connect", () => socket.write(`AINIGMA/1 ${ticket}\r\n`));
+    socket.on("data", (data) => {
+      received += data.toString();
+      if (greeting === null) {
+        const end = received.indexOf("\n");
+        if (end < 0) return;
+        greeting = received.slice(0, end);
+        received = received.slice(end + 1);
+        if (greeting !== "OK") return finish(false);
+        socket.write(payload);
+      }
+      if (received.length >= payload.length) finish(received === payload);
+    });
+    socket.once("close", () => finish(false));
+    socket.once("timeout", () => {
+      socket.destroy();
+      reject(new Error("the ingress connection timed out"));
+    });
+    socket.once("error", reject);
+  });
 }
 
 // ---------------------------------------------------------------- engine
@@ -331,7 +426,23 @@ function buildWorld() {
   sql(`select private.register_worker_host('${workerHostId}', '${workerLogin}', 'instance_worker',
       'vm-e2e-${run}', '${world.courseId}');
     select private.register_worker_assignment_support('${workerHostId}', 'instance', '${world.version}');`);
+  // The ingress, and the one worker endpoint it may open: this worker's socket.
+  psql(
+    `create role ${ingressLogin} login password '${password}';
+     grant ainigma_ingress to ${ingressLogin};`,
+    "postgres",
+    "supabase_admin",
+  );
+  sql(`select private.register_ingress_host('${ingressHostId}', '${ingressLogin}',
+      'vm-e2e-ingress-${run}', ${uid});
+    select private.register_worker_ingress_endpoint('${endpointId}', '${workerHostId}',
+      '${randomUUID()}', 'local_unix', '${socketPath}', ${uid}, null, null, null, true);
+    select private.bind_ingress_worker_endpoint('${ingressHostId}', '${endpointId}');`);
 }
+const ingressSessions = (learner) =>
+  json(`select coalesce(json_agg(row_to_json(session) order by session.admitted_at), '[]')
+    from private.challenge_ingress_sessions as session
+    where session.profile_id = '${learner.profileId}'`);
 
 // Nothing a lab owned may outlive it: no worker-owned VM, no open control or
 // provision operation, no delivery left in a queue, no reserved capacity.
@@ -394,7 +505,31 @@ try {
     `${capacity} of ${learnerCount} labs boot concurrently and serve; the last waits for capacity`,
   );
 
-  // 2. A learner stops their lab: its VM is destroyed and the waiting learner
+  // 2. A learner reaches their lab the way they would: through the ingress,
+  //    with the ticket the database issued them. The bytes cross the ingress,
+  //    the worker's challenge socket and the VM. A wrong ticket gets nothing.
+  ingress = await startIngress();
+  const visitor = ready.at(-1);
+  const visited = readyInstance(visitor);
+  const ticket = as(visitor.userId, `select ticket from public.get_my_challenge_ticket();`).trim();
+  assert.match(ticket, /^ain1_/, "the learner holds a challenge ticket");
+  const connection = await throughIngress(ticket);
+  assert.equal(connection.greeting, "OK", "the ingress admits the learner's ticket");
+  assert(connection.echoed, "the learner's bytes reach the lab and come back");
+  const session = ingressSessions(visitor).at(-1);
+  assert.equal(session?.instance_id, visited.instance_id, "the session serves the learner's lab");
+  await until(
+    () => ingressSessions(visitor).at(-1)?.state === "closed",
+    "the ingress session closing",
+    30_000,
+  );
+  const forged = `${ticket.slice(0, -1)}${ticket.endsWith("A") ? "B" : "A"}`;
+  const refused = await throughIngress(forged);
+  assert.match(refused.greeting ?? "", /^ERR unauthorized/, "a wrong ticket is refused");
+  assert(!refused.echoed);
+  pass("a learner reaches their lab through the ingress with their ticket; a wrong one is refused");
+
+  // 3. A learner stops their lab: its VM is destroyed and the waiting learner
   //    gets the freed capacity without asking again.
   const stopped = readyInstance(ready[0]);
   const stoppedPort = loopbackPort(stopped.instance_id);
@@ -410,7 +545,7 @@ try {
   assertEngineMatchesDatabase("the stop");
   pass("a stopped lab is destroyed and its capacity goes to the waiting learner");
 
-  // 3. A learner's membership is revoked: their lab ends with it.
+  // 4. A learner's membership is revoked: their lab ends with it.
   const revoked = readyInstance(ready[1]);
   sql(`select private.transition_course_membership('${world.courseId}', '${ready[1].profileId}',
     'learner', 'revoked', '${world.ownerProfileId}', 'VM e2e revocation');`);
@@ -425,7 +560,7 @@ try {
   assertEngineMatchesDatabase("the revocation");
   pass("revoking a membership destroys that learner's lab");
 
-  // 4. The worker crashes with labs running. The VMs survive, and the next
+  // 5. The worker crashes with labs running. The VMs survive, and the next
   //    worker process adopts them without booting anything again.
   const survivors = learners.filter(readyInstance);
   const pids = Object.fromEntries(
@@ -449,7 +584,7 @@ try {
   assertEngineMatchesDatabase("the crash");
   pass("labs survive a worker crash and the next worker adopts them as they are");
 
-  // 5. A learner restarts their lab and the worker crashes while the new lab
+  // 6. A learner restarts their lab and the worker crashes while the new lab
   //    is provisioning. The next worker completes or fails it; nothing leaks.
   const restarting = survivors[0];
   const oldLab = readyInstance(restarting);
@@ -482,7 +617,7 @@ try {
       `leaves it ${resolved.state} with no stray VM`,
   );
 
-  // 6. A lab dies underneath the worker. Its next liveness pass reports it,
+  // 7. A lab dies underneath the worker. Its next liveness pass reports it,
   //    and the cleanup that releases the learner's capacity runs at once.
   const dying = readyInstance(live.at(-1));
   process.kill(vmOf(dying.instance_id).pid, "SIGKILL");
@@ -495,8 +630,8 @@ try {
   assertEngineMatchesDatabase("the dead lab");
   pass("a lab whose VM was killed is reported and cleaned up");
 
-  // 7. A lab reaches its lifetime and is destroyed then, with no one asking.
-  //    Restarting the lab stopped in step 2 boots it under a 60-second cap.
+  // 8. A lab reaches its lifetime and is destroyed then, with no one asking.
+  //    Restarting the lab stopped in step 3 boots it under a 60-second cap.
   sql(`select private.configure_assignment_instance_capacity(${capacity}, 2, 300, 60, 7200);`);
   as(
     ready[0].userId,
@@ -516,7 +651,7 @@ try {
   assert.equal(vmOf(shortLived.instance_id), undefined, "the expired lab's VM is deleted");
   pass("a lab is destroyed at its expiry without anyone asking");
 
-  // 8. The worker is down when the learners stop what remains. The cleanups
+  // 9. The worker is down when the learners stop what remains. The cleanups
   //    wait durably and run once a worker is up.
   sql(`select private.configure_assignment_instance_capacity(${capacity}, 2, 300, 3600, 7200);`);
   await crash(current());
@@ -540,7 +675,7 @@ try {
   }
   pass("stops requested while no worker runs wait durably, and run when one starts");
 
-  // 9. The worker crashes in the middle of destroying a lab. The next worker
+  // 10. The worker crashes in the middle of destroying a lab. The next worker
   //    takes the interrupted cleanup over and finishes it.
   const relaunch = (key, learner = ready[0]) => {
     const lab = instancesOf(learner).at(-1);
@@ -580,10 +715,10 @@ try {
   assert(hasMachine(foreign), "the foreign machine is untouched");
   pass("nothing is left behind, and a machine the worker does not own is never touched");
 
-  // 10. A learner stops their lab while it is still provisioning. The stop
+  // 11. A learner stops their lab while it is still provisioning. The stop
   //     ends the provision, and the lab's cleanup removes whatever was booted.
-  // The learner who waited in step 2 runs these two, so the one whose
-  // membership step 12 revokes stays under the lab request rate limit.
+  // The learner who waited in step 3 runs these two, so the one whose
+  // membership step 13 revokes stays under the lab request rate limit.
   relaunch("before-provisioning-stop", waiting);
   const provisioning = await until(
     () => liveInstance(waiting),
@@ -608,7 +743,7 @@ try {
   assertEngineMatchesDatabase("the stop during provisioning");
   pass(`a lab stopped while ${provisioning.state} leaves no lab and no VM`);
 
-  // 11. A learner restarts a ready lab and stops it straight away, while the
+  // 12. A learner restarts a ready lab and stops it straight away, while the
   //     restart's cleanup may already be running. The stop joins that cleanup
   //     and no replacement lab starts.
   // The lab stopped while provisioning never had a ready generation to
@@ -635,7 +770,7 @@ try {
   assertEngineMatchesDatabase("the stop after a restart");
   pass("a stop right after a restart ends the lab, and no replacement starts");
 
-  // 12. The membership is revoked while the learner's lab is still being
+  // 13. The membership is revoked while the learner's lab is still being
   //     provisioned. The lab must not survive the revocation.
   relaunch("before-revocation");
   const booting = await until(
@@ -678,6 +813,7 @@ try {
   console.error(workerLog());
 } finally {
   for (const worker of workers) if (!worker.exit) await crash(worker);
+  if (ingress && !ingress.exit) await crash(ingress);
   // Everything in the private engine data directory belongs to this run.
   try {
     if (workers.length) {
@@ -689,7 +825,11 @@ try {
   }
   try {
     clone?.drop();
-    psql(`drop role if exists ${workerLogin};`, "postgres", "supabase_admin");
+    psql(
+      `drop role if exists ${workerLogin}; drop role if exists ${ingressLogin};`,
+      "postgres",
+      "supabase_admin",
+    );
   } catch (error) {
     console.error(`warning: could not remove the disposable database: ${error.message}`);
   }

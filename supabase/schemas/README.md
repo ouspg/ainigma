@@ -149,10 +149,24 @@ do not displace it. Generated answers cannot reuse any previous answer for the s
 assignment, and subpart, including across pepper rotation; historical pepper secrets must
 remain available to check this. Missing historical pepper material fails closed.
 
+Every way an instance ends (learner stop or restart, membership revocation, assignment
+completion, offering archive, expiry, loss, provisioning failure or deadline) moves it to
+`cleanup_pending`, and that one transition owns the rest
+(`schedule_assignment_instance_cleanup`). A provision still running ends with the instance
+(cancelled, or failed by a path that fails it first), and the instance's one durable cleanup
+becomes due now. Nothing cancels or replaces that cleanup: a stop or restart joins it, so a
+worker holding it always finishes it, and a stop during a restart cancels the successor and
+turns the cleanup into a plain stop. The worker holding an ended provision gets
+`instance_provision_superseded` from renew, complete or fail, which is not a lost lease: it
+drops the provision and the cleanup removes the sandbox.
+
 Membership revocation cancels pending work and immediately releases the instance's one durable
 cleanup event. A ready instance gets exactly one delayed PGMQ cleanup event at `expires_at`; when
 the owning worker claims that due event, the instance changes to `cleanup_pending` in the
-same transaction. There is no instance-health reporting or lifecycle reconciliation job. PGMQ
+same transaction. The only health report is loss: the owning host's current process may call
+`report_assignment_instance_lost` for a ready instance whose sandbox it confirmed gone, which moves
+it to `cleanup_pending` and releases that same cleanup event at once. There is no lifecycle
+reconciliation job. PGMQ
 visibility timeout/redelivery retries unacknowledged cleanup, and only the owning host may
 confirm physical cleanup. Worker mutations and membership changes acquire the course lock
 before assignment-domain locks, and authorization is re-read after locking. Cleanup remains

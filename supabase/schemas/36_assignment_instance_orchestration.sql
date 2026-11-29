@@ -213,22 +213,26 @@ create function private.renew_assignment_instance_provision(
 )
 returns timestamptz language plpgsql security definer set search_path = '' as $function$
 declare
+  v_active boolean;
   v_host private.worker_hosts%rowtype;
+  v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
-  perform private.lock_active_learner(target.course_id, target.profile_id)
+  select private.lock_learner(target.course_id, target.profile_id) into v_active
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_instance_provision_renewal'; end if;
   v_host := private.require_worker_host('instance_worker');
-  if v_host.course_id is distinct from (
-    select operation.course_id
-    from private.assignment_generation_operations as operation
-    where operation.operation_id = p_operation_id
-  ) then
+  select operation.* into v_operation from private.assignment_generation_operations as operation
+  where operation.operation_id = p_operation_id for update;
+  if v_host.course_id is distinct from v_operation.course_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
+  -- Its lab ended (schedule_assignment_instance_cleanup): not a lost lease.
+  if v_operation.status = 'cancelled' and private.holds_worker_lease(v_host, v_operation, p_provision_lease_token)
+  then raise sqlstate 'PT409' using message = 'instance_provision_superseded'; end if;
+  if not v_active then raise sqlstate 'PT403' using message = 'assignment_membership_inactive'; end if;
   update private.assignment_generation_operations as operation
   set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
   where operation.operation_id = p_operation_id and operation.operation_kind = 'provision_instance'
@@ -298,9 +302,6 @@ begin
     if v_instance.provisioning_deadline_at <= clock_timestamp()
       or v_instance.expires_at <= clock_timestamp()
     then
-      update private.assignment_instances as instance
-      set state = 'cleanup_pending', failure_reason = 'instance_provisioning_deadline_expired'
-      where instance.instance_id = v_instance.instance_id;
       update private.assignment_generations as generation
       set slot = null, status = 'failed', failed_at = clock_timestamp(),
           terminal_reason = 'instance_provisioning_deadline_expired'
@@ -310,6 +311,9 @@ begin
       set status = 'failed', failed_at = clock_timestamp(),
           terminal_reason = 'instance_provisioning_deadline_expired'
       where operation.operation_id = v_operation.operation_id;
+      update private.assignment_instances as instance
+      set state = 'cleanup_pending', failure_reason = 'instance_provisioning_deadline_expired'
+      where instance.instance_id = v_instance.instance_id;
       return;
     end if;
     if v_operation.status = 'claimed' and v_operation.worker_host_id = v_worker_host_id
@@ -466,8 +470,9 @@ declare
   v_generation private.assignment_generations%rowtype;
   v_state private.assignment_learner_states%rowtype;
   v_instance private.assignment_instances%rowtype;
+  v_active boolean;
 begin
-  perform private.lock_active_learner(target.course_id, target.profile_id)
+  select private.lock_learner(target.course_id, target.profile_id) into v_active
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_provider_instance_ref is null
@@ -494,6 +499,11 @@ begin
   if v_operation.operation_kind <> 'provision_instance'
     or not private.holds_worker_lease(v_host, v_operation, p_provision_lease_token)
   then raise sqlstate 'PT409' using message = 'assignment_operation_lease_conflict'; end if;
+  -- Its lab ended (schedule_assignment_instance_cleanup): not a lost lease.
+  if v_operation.status = 'cancelled' then
+    raise sqlstate 'PT409' using message = 'instance_provision_superseded';
+  end if;
+  if not v_active then raise sqlstate 'PT403' using message = 'assignment_membership_inactive'; end if;
   select instance.* into v_instance from private.assignment_instances as instance
   where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
     and instance.operation_id = v_operation.operation_id for update;
@@ -599,6 +609,10 @@ begin
   if not found then raise sqlstate 'PT409' using message = 'instance_instance_not_found'; end if;
   select generation.* into v_generation from private.assignment_generations as generation
   where generation.generation_id = v_operation.generation_id for update;
+  -- Its lab ended (schedule_assignment_instance_cleanup): not a lost lease.
+  if v_operation.status = 'cancelled' then
+    raise sqlstate 'PT409' using message = 'instance_provision_superseded';
+  end if;
   if v_operation.status = 'failed' then
     return query select v_instance.instance_id, v_operation.operation_id, v_operation.generation_id,
       v_operation.status::text, v_generation.status::text, v_instance.state::text;
@@ -607,15 +621,15 @@ begin
   if v_operation.status <> 'claimed' or v_operation.lease_expires_at <= clock_timestamp()
     or v_instance.state <> 'provisioning'
   then raise sqlstate 'PT409' using message = 'assignment_operation_not_claimed'; end if;
-  update private.assignment_instances as instance
-  set state = 'cleanup_pending', failure_reason = v_reason
-  where instance.instance_id = v_instance.instance_id returning instance.* into v_instance;
   update private.assignment_generations as generation
   set slot = null, status = 'failed', failed_at = clock_timestamp(), terminal_reason = v_reason
   where generation.generation_id = v_generation.generation_id returning generation.* into v_generation;
   update private.assignment_generation_operations as operation
   set status = 'failed', failed_at = clock_timestamp(), terminal_reason = v_reason
   where operation.operation_id = v_operation.operation_id returning operation.* into v_operation;
+  update private.assignment_instances as instance
+  set state = 'cleanup_pending', failure_reason = v_reason
+  where instance.instance_id = v_instance.instance_id returning instance.* into v_instance;
   return query select v_instance.instance_id, v_operation.operation_id, v_operation.generation_id,
     v_operation.status::text, v_generation.status::text, v_instance.state::text;
 end

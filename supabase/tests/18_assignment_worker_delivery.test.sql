@@ -513,6 +513,53 @@ select extensions.ok(
   'expired reclaim atomically fails provision, archives delivery and queues cleanup');
 rollback to savepoint expired_reclaimed_provision;
 release savepoint expired_reclaimed_provision;
+
+-- However a provisioning lab ends, its provision ends with it, and the worker
+-- holding it learns that apart from a lost lease: the lab's cleanup owns the
+-- sandbox from here.
+savepoint ended_provision;
+select t.is('memberCourseA',
+  $$select control_kind::text || '/' || control_status::text
+  from public.request_assignment_instance_stop(t.id('instance'), 'provisioning-stop')$$,
+  'stop/queued', 'a learner can stop a lab that is still provisioning');
+select extensions.ok(
+  (select status = 'cancelled' from private.assignment_generation_operations
+   where operation_id = t.id('instance_op'))
+  and (select count(*) = 1 and bool_and(message.vt <= clock_timestamp())
+       from private.assignment_instance_control_operations as control
+       join pgmq.q_cleanup_instance as message
+         on message.message->>'control_operation_id' = control.control_operation_id::text
+       where control.instance_id = t.id('instance') and control.status = 'queued'),
+  'the stop ends the provision and makes the lab''s one cleanup due now');
+select t.denied('ainigma_instance_worker', $$select private.renew_assignment_instance_provision(t.id('instance_op'), t.id('instance_token'), 300)$$,
+  'PT409', 'instance_provision_superseded', 'renewing the provision of a stopped lab is not a lost lease');
+select t.denied('ainigma_instance_worker', $$select private.complete_assignment_instance_provision(t.id('instance_op'), t.id('instance_token'),
+    t.id('instance'), t.id('incarnation'), 'provider-delivery')$$,
+  'PT409', 'instance_provision_superseded', 'a stopped lab never becomes ready');
+select t.denied('ainigma_instance_worker',
+  $$select private.fail_assignment_instance_provision(t.id('instance_op'), t.id('instance_token'),
+    t.id('instance'), t.id('incarnation'), 'late failure')$$,
+  'PT409', 'instance_provision_superseded', 'nor is its provision failed afterwards');
+select t.denied('ainigma_instance_worker',
+  $$select private.renew_assignment_instance_provision(t.id('instance_op'), t.id('instance_token_old'), 300)$$,
+  'PT409', 'assignment_operation_lease_conflict', 'only the holder of the provision learns it was superseded');
+rollback to savepoint ended_provision;
+update private.assignment_learner_states set generation_locked_at = clock_timestamp()
+where profile_id = t.profile('memberCourseA') and assignment_id = t.id('assignment');
+select t.denied('ainigma_instance_worker', $$select private.complete_assignment_instance_provision(t.id('instance_op'), t.id('instance_token'),
+    t.id('instance'), t.id('incarnation'), 'provider-delivery')$$,
+  'PT409', 'instance_provision_superseded', 'completing the assignment ends the provision of its lab');
+rollback to savepoint ended_provision;
+update public.courses set status = 'archived' where id = t.course_id('a');
+select t.denied('ainigma_instance_worker', $$select private.renew_assignment_instance_provision(t.id('instance_op'), t.id('instance_token'), 300)$$,
+  'PT409', 'instance_provision_superseded', 'archiving the offering ends the provision of its labs');
+rollback to savepoint ended_provision;
+select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
+  t.profile('memberCourseA'), 'learner', 'suspended', t.profile('owner'), 'provisioning revocation')$$);
+select t.denied('ainigma_instance_worker', $$select private.renew_assignment_instance_provision(t.id('instance_op'), t.id('instance_token'), 300)$$,
+  'PT409', 'instance_provision_superseded', 'revoking a learner ends the provision of their lab');
+rollback to savepoint ended_provision;
+release savepoint ended_provision;
 select t.is('memberCourseA',
   $$select workspace_state::text from public.get_my_assignment_workspace_status(t.id('assignment'))$$,
   'provisioning', 'a claimed instance operation is exposed as starting the lab environment');
@@ -557,6 +604,59 @@ select extensions.ok(
 select t.is('memberCourseA',
   $$select workspace_state::text from public.get_my_assignment_workspace_status(t.id('assignment'))$$,
   'ready', 'a ready instance is exposed as ready to connect');
+-- A lab whose VM died: only the owning host's current process may report it,
+-- and the report makes its scheduled cleanup due at once.
+savepoint lost_instance;
+select t.denied('ainigma_instance_worker',
+  $$select private.report_assignment_instance_lost(
+    t.id('instance_process'), t.id('instance'), t.id('incarnation'))$$,
+  'PT409', 'worker_process_fenced', 'a fenced process cannot report a lab lost');
+select t.denied('ainigma_instance_worker',
+  $$select private.report_assignment_instance_lost(
+    t.id('replacement_process'), t.id('instance'), pg_catalog.gen_random_uuid())$$,
+  'PT404', 'instance_instance_not_found', 'a report names the exact incarnation');
+select t.lives('ainigma_instance_worker',
+  $$select private.report_assignment_instance_lost(
+    t.id('replacement_process'), t.id('instance'), t.id('incarnation'))$$,
+  'the owning process reports a lost lab');
+select t.lives('ainigma_instance_worker',
+  $$select private.report_assignment_instance_lost(
+    t.id('replacement_process'), t.id('instance'), t.id('incarnation'))$$,
+  'repeating the report is harmless');
+select extensions.ok(
+  (select state = 'cleanup_pending' from private.assignment_instances
+   where instance_id = t.id('instance'))
+  and (select count(*) = 1 and bool_and(vt <= clock_timestamp()) from pgmq.q_cleanup_instance
+       where message->>'instance_id' = t.ref('instance')),
+  'a lost lab gets exactly one cleanup delivery, due now');
+rollback to savepoint lost_instance;
+release savepoint lost_instance;
+
+-- A restart takes over the lab's one cleanup. A stop while a worker holds it
+-- turns it into a plain stop and cancels the replacement lab; the worker keeps
+-- its lease.
+savepoint restart_then_stop;
+select t.remember('restart', t.value('memberCourseA',
+  $$select control_operation_id::text
+  from public.request_assignment_instance_restart(t.id('instance'), 'delivery-restart')$$));
+select t.remember('restart_token', result ->> 'lease_token')
+from t.rows('ainigma_instance_worker',
+  $$select * from private.claim_assignment_instance_cleanup(t.id('restart'), t.id('replacement_process'))$$
+) as result;
+select t.is('memberCourseA',
+  $$select control_operation_id::text || '/' || control_kind::text || '/' || control_status::text
+    || '/' || coalesce(successor_generation_id::text, 'none')
+  from public.request_assignment_instance_stop(t.id('instance'), 'delivery-restart-stop')$$,
+  t.ref('restart') || '/stop/claimed/none', 'a stop during a restart joins its cleanup as a plain stop');
+select extensions.ok(
+  not exists (select 1 from private.assignment_generations
+              where profile_id = t.profile('memberCourseA') and slot = 'pending'),
+  'the stop cancels the replacement lab');
+select t.lives('ainigma_instance_worker',
+  $$select private.renew_assignment_instance_cleanup(t.id('restart'), t.id('restart_token'))$$,
+  'the worker holding the restart keeps its lease through the stop');
+rollback to savepoint restart_then_stop;
+release savepoint restart_then_stop;
 select extensions.throws_ok(
   $$update private.assignment_instances set failure_reason = 'not cleaning up'
     where instance_id = t.id('instance')$$,
@@ -797,17 +897,22 @@ select t.denied('memberCourseB',
   t.id('assignment'),
   t.id('download_output'))$$,
   'PT404', 'assignment_output_not_found', 'another learner cannot resolve the download');
+-- A stop during the claimed expiry cleanup joins it: the worker keeps its
+-- lease and finishes the lab's one cleanup.
 select t.remember('stop',
   t.value('memberCourseA', $$select control_operation_id::text from public.request_assignment_instance_stop(
     t.id('instance'), 'delivery-stop')$$));
-select t.remember('cleanup_token', result -> 'claim' ->> 'lease_token')
-from t.rows(
-  'ainigma_instance_worker',
-  $$select * from private.claim_next_assignment_work(t.id('replacement_process'), 'cleanup_instance')$$
-) as result;
+select extensions.is(t.ref('stop'), t.ref('expiry_control'), 'a stop joins the cleanup in flight');
+select t.is('memberCourseA',
+  $$select control_kind::text || '/' || control_status::text || '/' || control_operation_id::text
+  from public.request_assignment_instance_stop(t.id('instance'), 'delivery-stop')$$,
+  'stop/claimed/' || t.ref('expiry_control'), 'repeating the stop joins the same cleanup');
+select t.lives('ainigma_instance_worker',
+  $$select private.renew_assignment_instance_cleanup(t.id('expiry_control'), t.id('expiry_token'))$$,
+  'the worker holding the cleanup keeps its lease through a stop');
 select t.act('ainigma_instance_worker',
   $$select private.complete_assignment_instance_cleanup(t.id('stop'),
-  t.id('cleanup_token'), t.id('instance'),
+  t.id('expiry_token'), t.id('instance'),
   t.id('incarnation'))$$);
 select extensions.is(
   (select count(*)::integer from pgmq.a_cleanup_instance

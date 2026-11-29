@@ -798,6 +798,32 @@ impl SandboxSupervisor {
         }
     }
 
+    /// Liveness only, for an owner that enforces lifetimes itself (the
+    /// database worker); `tick` adds the local bounds. A definite "not
+    /// running" marks a running sandbox `Died`, as in `tick`; an unknown
+    /// answer keeps it. Returns every dead sandbox that is not cleaned up yet.
+    pub fn observe_deaths(&mut self) -> Vec<crate::config::InstanceId> {
+        let gone: Vec<crate::config::InstanceId> = self
+            .registry
+            .values()
+            .filter(|record| {
+                record.state == SandboxState::Running
+                    && self.probe_alive(&record.spec) == Some(false)
+            })
+            .map(|record| record.spec.instance_id.clone())
+            .collect();
+        for id in &gone {
+            self.mark_died(id);
+        }
+        // A failed save stays dirty and is reported through `drain_events`.
+        let _ = self.flush_manifest();
+        self.registry
+            .values()
+            .filter(|record| record.state == SandboxState::Died)
+            .map(|record| record.spec.instance_id.clone())
+            .collect()
+    }
+
     /// Periodic liveness observation + bound enforcement. For every running
     /// sandbox: detect a dead sandbox (`Died`, kept reserved), enforce the per-sandbox
     /// lifetime and inactivity bounds (background destroy op). For every

@@ -120,6 +120,10 @@
       "message": "instance_provisioning_deadline_expired"
     },
     {
+      "client": "crates/ainigma-sandbox-worker/src/database_worker.rs",
+      "message": "instance_provision_superseded"
+    },
+    {
       "client": "crates/ainigma-external-access-worker/src/repositories.rs",
       "message": "course_membership_revoked",
       "recorded": true

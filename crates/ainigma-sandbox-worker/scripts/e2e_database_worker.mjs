@@ -11,9 +11,10 @@
 // LOGIN, and a private SmolVM engine data directory, all removed afterwards.
 // The worker's `smolmachines` SDK supplies the engine of its own version. A
 // batch of learners receive real microVMs, then every way a lab ends is
-// exercised against the database's lifecycle rules: capacity, learner stop,
-// membership revocation, lab restart, worker crashes before and during a
-// provision, a lab dying underneath the worker, and lifetime expiry. After
+// exercised against the database's lifecycle rules: capacity, learner stop
+// (also while provisioning and straight after a restart), membership
+// revocation, lab restart, worker crashes before and during a provision, a lab
+// dying underneath the worker, and lifetime expiry. After
 // every step the engine must run exactly the labs the database calls ready;
 // at the end nothing may be left: no VM, no open operation, no queued
 // delivery.
@@ -478,16 +479,18 @@ try {
       `leaves it ${resolved.state} with no stray VM`,
   );
 
-  // 6. A lab dies underneath the worker. Observe what the database says.
+  // 6. A lab dies underneath the worker. Its next liveness pass reports it,
+  //    and the cleanup that releases the learner's capacity runs at once.
   const dying = readyInstance(live.at(-1));
   process.kill(vmOf(dying.instance_id).pid, "SIGKILL");
-  const dyingState = await until(
-    () => instanceState(dying.instance_id) !== "ready" && instanceState(dying.instance_id),
-    "the dead lab leaving ready",
+  await until(
+    () => instanceState(dying.instance_id) === "stopped",
+    "the dead lab being cleaned up",
     60_000,
-  ).catch(() => "ready");
-  if (dyingState === "ready") gap("a lab whose VM was killed is still 'ready' 60 seconds later");
-  else pass(`a lab whose VM was killed leaves ready (now '${dyingState}')`);
+  );
+  assert.equal(vmOf(dying.instance_id), undefined, "the dead lab's VM is deleted");
+  assertEngineMatchesDatabase("the dead lab");
+  pass("a lab whose VM was killed is reported and cleaned up");
 
   // 7. A lab reaches its lifetime and is destroyed then, with no one asking.
   //    Restarting the lab stopped in step 2 boots it under a 60-second cap.
@@ -510,13 +513,14 @@ try {
   assert.equal(vmOf(shortLived.instance_id), undefined, "the expired lab's VM is deleted");
   pass("a lab is destroyed at its expiry without anyone asking");
 
-  // 8. The worker is down when the learners stop what remains, including the
-  //    lab whose VM died. The cleanups wait durably and run once a worker is up.
+  // 8. The worker is down when the learners stop what remains. The cleanups
+  //    wait durably and run once a worker is up.
   sql(`select private.configure_assignment_instance_capacity(${capacity}, 2, 300, 3600, 7200);`);
   await crash(current());
   const remaining = learners
     .filter(liveInstance)
     .map((learner) => [learner, liveInstance(learner)]);
+  assert(remaining.length > 0, "labs remain to stop while no worker runs");
   for (const [learner, lab] of remaining) {
     as(
       learner.userId,
@@ -535,10 +539,10 @@ try {
 
   // 9. The worker crashes in the middle of destroying a lab. The next worker
   //    takes the interrupted cleanup over and finishes it.
-  const relaunch = (key) => {
-    const lab = instancesOf(ready[0]).at(-1);
+  const relaunch = (key, learner = ready[0]) => {
+    const lab = instancesOf(learner).at(-1);
     as(
-      ready[0].userId,
+      learner.userId,
       `select public.request_assignment_instance_restart('${lab.instance_id}', '${key}-${run}');`,
     );
     assert.equal(completeBuilds(), 1, "the relaunch build is committed");
@@ -573,7 +577,62 @@ try {
   assert(hasMachine(foreign), "the foreign machine is untouched");
   pass("nothing is left behind, and a machine the worker does not own is never touched");
 
-  // 10. The membership is revoked while the learner's lab is still being
+  // 10. A learner stops their lab while it is still provisioning. The stop
+  //     ends the provision, and the lab's cleanup removes whatever was booted.
+  // The learner who waited in step 2 runs these two, so the one whose
+  // membership step 12 revokes stays under the lab request rate limit.
+  relaunch("before-provisioning-stop", waiting);
+  const provisioning = await until(
+    () => liveInstance(waiting),
+    "the lab entering provisioning",
+    60_000,
+    50,
+  );
+  as(
+    waiting.userId,
+    `select public.request_assignment_instance_stop('${provisioning.instance_id}', 'provisioning-stop-${run}');`,
+  );
+  await until(
+    () => instanceState(provisioning.instance_id) === "stopped",
+    "the lab stopped while provisioning",
+    90_000,
+  );
+  assert.equal(
+    vmOf(provisioning.instance_id),
+    undefined,
+    "a stopped provisioning lab leaves no VM",
+  );
+  assertEngineMatchesDatabase("the stop during provisioning");
+  pass(`a lab stopped while ${provisioning.state} leaves no lab and no VM`);
+
+  // 11. A learner restarts a ready lab and stops it straight away, while the
+  //     restart's cleanup may already be running. The stop joins that cleanup
+  //     and no replacement lab starts.
+  // The lab stopped while provisioning never had a ready generation to
+  // restart, so the learner asks for a new lab.
+  requestLab(waiting);
+  assert.equal(completeBuilds(), 1, "the new lab's build is committed");
+  const restarted = await until(() => readyInstance(waiting), "a lab to restart");
+  as(
+    waiting.userId,
+    `select public.request_assignment_instance_restart('${restarted.instance_id}', 'restart-then-stop-${run}');`,
+  );
+  as(
+    waiting.userId,
+    `select public.request_assignment_instance_stop('${restarted.instance_id}', 'stop-after-restart-${run}');`,
+  );
+  await until(
+    () => instanceState(restarted.instance_id) === "stopped",
+    "the restarted lab stopping",
+    90_000,
+  );
+  await pause(5_000);
+  assert.equal(liveInstance(waiting), null, "the stop cancels the replacement lab");
+  assert.equal(vmOf(restarted.instance_id), undefined, "the stopped lab leaves no VM");
+  assertEngineMatchesDatabase("the stop after a restart");
+  pass("a stop right after a restart ends the lab, and no replacement starts");
+
+  // 12. The membership is revoked while the learner's lab is still being
   //     provisioned. The lab must not survive the revocation.
   relaunch("before-revocation");
   const booting = await until(

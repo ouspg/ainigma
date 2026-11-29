@@ -117,6 +117,7 @@ select t.role_can_only(
     'private.renew_assignment_instance_cleanup(uuid,uuid,integer)',
     'private.renew_assignment_instance_provision(uuid,uuid,integer)',
     'private.renew_challenge_sessions(uuid,jsonb)',
+    'private.report_assignment_instance_lost(uuid,uuid,uuid)',
     'private.start_worker_process(uuid)'
   ]::regprocedure[],
   p_reads => '{}',

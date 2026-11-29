@@ -119,18 +119,26 @@ PGMQ visibility, fenced operation leases, and terminal database transactions
 remain authoritative.
 
 The synchronous `SandboxSupervisor` stays on one dedicated thread and communicates
-with the async coordinator through channels. It records a local binding before
-launching a sandbox. A provision is committed only after the one-time readiness
+with the async coordinator through channels. It records a local binding as soon
+as a provision is claimed, before anything can fail, so a cleanup arriving at
+any later point finds the lab. A provision is committed only after the one-time readiness
 check succeeds; cleanup is committed only after strong termination is
 confirmed. Completion transactions archive their PGMQ delivery—there is no
 generic worker-side acknowledgement. Transient provider or local failures
 stop lease renewal and redeliver; deterministic artifact/configuration
-failures use the fenced terminal-failure RPC.
+failures use the fenced terminal-failure RPC. A provision whose lab ended
+meanwhile (`instance_provision_superseded`) is dropped, not treated as a lost
+lease: the lab's cleanup, which the database always queues, removes its
+sandbox.
 
 The database describes event outcomes, not continuous VM health. `ready`
 means the worker verified readiness during provisioning. A delayed durable
 `cleanup_instance` event enforces expiry, while explicit stop/revocation events make
-the cleanup immediately visible. The worker stores the public ingress
+the cleanup immediately visible. The one health event is loss: every 15
+seconds the worker probes its ready labs, and a sandbox the backend confirms
+is not running (it died, or did not survive a host restart) is reported with
+`report_assignment_instance_lost`. Its cleanup then runs at once, freeing the
+learner's capacity. An unknown probe answer reports nothing. The worker stores the public ingress
 descriptor in the database, never its private loopback forward.
 
 After opening the backend and every ten seconds while connected, the worker
@@ -205,7 +213,9 @@ loopback port can be released or reused; a stop deferred behind that drain
 resumes once the last relay of the instance has dropped (a resume that cannot
 proceed is retried on a bounded interval), with the ordinary stop event or
 durable redelivery owning the rest, and a local sandbox that is already gone
-reports its terminal event without issuing a stop.
+reports its terminal event without issuing a stop. A cleanup that arrives while
+its sandbox is still starting (a stop or revocation during provisioning) waits
+the same way and stops the sandbox once the start resolves.
 
 Normal SIGINT/SIGTERM preserves detached sandboxes and bindings for a replacement
 worker to recover. Losing the database process-generation fence stops local

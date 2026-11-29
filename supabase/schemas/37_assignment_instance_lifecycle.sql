@@ -219,6 +219,14 @@ begin
     ))::integer);
     perform private.ensure_assignment_instance_cleanup(new.instance_id, v_delay_seconds);
   elsif new.state = 'cleanup_pending' and old.state is distinct from 'cleanup_pending' then
+    -- Whatever ended the lab, its provision ends with it, so its worker learns
+    -- the provision was superseded rather than fenced. A path that fails the
+    -- provision does so first, and this then changes nothing.
+    if old.state = 'provisioning' then
+      perform private.cancel_assignment_instance_generation(
+        new.generation_id, coalesce(new.failure_reason, 'instance stopped')
+      );
+    end if;
     perform private.ensure_assignment_instance_cleanup(new.instance_id, 0);
   end if;
   return new;
@@ -346,28 +354,15 @@ begin
       v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'completed', v_key, clock_timestamp()
     ) returning * into v_control;
   else
-    for v_existing in select control.* from private.assignment_instance_control_operations as control
-      where control.instance_id = v_instance.instance_id and control.instance_incarnation = v_instance.instance_incarnation
-        and control.status in ('queued', 'claimed') for update
-    loop
-      if v_existing.successor_generation_id is not null then
-        perform private.cancel_assignment_instance_generation(v_existing.successor_generation_id, 'superseded by stop request');
-      end if;
-      update private.assignment_instance_control_operations as control
-      set status = 'cancelled', cancelled_at = clock_timestamp(), terminal_reason = 'superseded by stop request'
-      where control.control_operation_id = v_existing.control_operation_id;
-    end loop;
-    insert into private.assignment_instance_control_operations (
-      generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
-      control_kind, status, request_idempotency_key
-    ) values (
-      v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
-      v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'queued', v_key
-    ) returning * into v_control;
-    update private.assignment_instances as instance
-    set state = 'cleanup_pending'
-    where instance.instance_id = v_instance.instance_id;
-    perform private.emit_assignment_instance_cleanup(v_control.control_operation_id, 0);
+    -- A stop joins the lab's one cleanup, due now, and never replaces it: a
+    -- worker that holds it finishes it. A restart in flight becomes a plain
+    -- stop, as its successor was cancelled above.
+    update private.assignment_instances as instance set state = 'cleanup_pending'
+    where instance.instance_id = v_instance.instance_id and instance.state <> 'cleanup_pending';
+    v_control.control_operation_id := private.ensure_assignment_instance_cleanup(v_instance.instance_id, 0);
+    update private.assignment_instance_control_operations as control
+    set control_kind = 'stop', successor_generation_id = null
+    where control.control_operation_id = v_control.control_operation_id and control.control_kind = 'restart';
   end if;
   return query select * from private.assignment_instance_control_result(v_control.control_operation_id, v_profile_id);
 end
@@ -453,25 +448,15 @@ begin
       v_successor_generation_id, v_key, clock_timestamp()
     ) returning * into v_control;
   else
-    for v_existing in select control.* from private.assignment_instance_control_operations as control
-      where control.instance_id = v_instance.instance_id and control.instance_incarnation = v_instance.instance_incarnation
-        and control.status in ('queued', 'claimed') for update
-    loop
-      update private.assignment_instance_control_operations as control
-      set status = 'cancelled', cancelled_at = clock_timestamp(), terminal_reason = 'superseded by restart request'
-      where control.control_operation_id = v_existing.control_operation_id;
-    end loop;
-    insert into private.assignment_instance_control_operations (
-      generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
-      control_kind, status, successor_generation_id, request_idempotency_key
-    ) values (
-      v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
-      v_instance.instance_id, v_instance.instance_incarnation, 'restart', 'queued',
-      v_successor_generation_id, v_key
-    ) returning * into v_control;
+    -- A ready lab's one cleanup is queued for its expiry. The restart takes it
+    -- over and makes it due now; the successor waits for it to finish.
     update private.assignment_instances as instance set state = 'cleanup_pending'
     where instance.instance_id = v_instance.instance_id;
-    perform private.emit_assignment_instance_cleanup(v_control.control_operation_id, 0);
+    v_control.control_operation_id := private.ensure_assignment_instance_cleanup(v_instance.instance_id, 0);
+    update private.assignment_instance_control_operations as control
+    set control_kind = 'restart', successor_generation_id = v_successor_generation_id,
+        request_idempotency_key = v_key
+    where control.control_operation_id = v_control.control_operation_id;
   end if;
   return query select * from private.assignment_instance_control_result(v_control.control_operation_id, v_profile_id);
 end
@@ -635,6 +620,38 @@ begin
   return query select v_control.control_operation_id, v_instance.instance_id, v_instance.generation_id,
     v_control.control_kind::text, v_control.status::text, v_instance.state::text,
     v_control.successor_generation_id;
+end
+$function$;
+
+-- The owning host's current process reports that a ready lab is gone (its VM
+-- died, or the host restarted). Cleanup becomes due at once
+-- (schedule_assignment_instance_cleanup), which frees the learner's capacity
+-- and lets them start a new lab. Any other state already has an owner, so a
+-- repeated or early report changes nothing.
+create function private.report_assignment_instance_lost(
+  p_process_generation uuid,
+  p_instance_id uuid,
+  p_instance_incarnation uuid
+)
+returns void language plpgsql security definer set search_path = '' as $function$
+declare
+  v_host private.worker_hosts%rowtype;
+  v_instance private.assignment_instances%rowtype;
+begin
+  if p_process_generation is null or p_instance_id is null or p_instance_incarnation is null
+  then raise sqlstate 'PT400' using message = 'instance_loss_report_required'; end if;
+  perform private.lock_learner(target.course_id, target.profile_id)
+  from private.assignment_instances as target where target.instance_id = p_instance_id;
+  v_host := private.require_worker_host('instance_worker', p_process_generation);
+  select instance.* into v_instance from private.assignment_instances as instance
+  where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
+    and instance.worker_host_id = v_host.worker_host_id
+  for update;
+  if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
+  if v_instance.state = 'ready' then
+    update private.assignment_instances as instance set state = 'cleanup_pending'
+    where instance.instance_id = v_instance.instance_id;
+  end if;
 end
 $function$;
 

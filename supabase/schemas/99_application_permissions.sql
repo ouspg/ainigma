@@ -232,6 +232,7 @@ grant execute on function private.normalize_assignment_answer(private.assignment
   private.renew_assignment_instance_cleanup(uuid, uuid, integer),
   private.claim_assignment_instance_cleanup(uuid, uuid, integer),
   private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid),
+  private.report_assignment_instance_lost(uuid, uuid, uuid),
   public.get_my_assignment_instance(uuid),
   public.list_my_assignment_instances(text, text),
   public.request_assignment_instance_stop(uuid, text),
@@ -253,7 +254,8 @@ grant execute on function
   private.fail_assignment_instance_provision(uuid, uuid, uuid, uuid, text),
   private.renew_assignment_instance_cleanup(uuid, uuid, integer),
   private.claim_assignment_instance_cleanup(uuid, uuid, integer),
-  private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid)
+  private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid),
+  private.report_assignment_instance_lost(uuid, uuid, uuid)
 to ainigma_instance_worker;
 
 -- ============================================================================

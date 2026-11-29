@@ -323,6 +323,7 @@ alter function public.request_assignment_instance_restart(uuid, text) owner to a
 alter function private.renew_assignment_instance_cleanup(uuid, uuid, integer) owner to ainigma_function_owner;
 alter function private.claim_assignment_instance_cleanup(uuid, uuid, integer) owner to ainigma_function_owner;
 alter function private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid) owner to ainigma_function_owner;
+alter function private.report_assignment_instance_lost(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.revoke_assignment_execution() owner to ainigma_function_owner;
 alter function private.new_challenge_ticket() owner to ainigma_function_owner;
 alter function private.ensure_learner_challenge_credential(uuid) owner to ainigma_function_owner;
@@ -536,6 +537,7 @@ revoke all on function
   private.renew_assignment_instance_cleanup(uuid, uuid, integer),
   private.claim_assignment_instance_cleanup(uuid, uuid, integer),
   private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid),
+  private.report_assignment_instance_lost(uuid, uuid, uuid),
   private.revoke_assignment_execution(),
   private.new_challenge_ticket(),
   private.ensure_learner_challenge_credential(uuid),

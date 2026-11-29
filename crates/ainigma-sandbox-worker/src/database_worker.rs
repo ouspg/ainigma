@@ -62,6 +62,10 @@ const CHALLENGE_DATABASE_TIMEOUT: Duration = Duration::from_secs(5);
 /// attempt observes the local sandbox through the backend, so it must not run
 /// on every 100 ms supervisor-thread iteration.
 const DEFERRED_CLEANUP_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+/// How often ready labs are probed for a sandbox that died on its own (or did
+/// not survive a host restart). Each probe asks the backend, so it is not
+/// part of every supervisor-thread iteration.
+const LIVENESS_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Configuration for the production database bridge.
 ///
@@ -1114,12 +1118,33 @@ impl Database {
         claim: &ProvisionClaim,
         reason: &str,
     ) -> Result<(), DatabaseWorkerError> {
-        sqlx::query("select 1 from private.fail_assignment_instance_provision($1, $2, $3, $4, $5)")
-            .bind(claim.operation_id)
-            .bind(claim.lease_token)
-            .bind(claim.instance_id)
-            .bind(claim.instance_incarnation)
-            .bind(reason)
+        let result = sqlx::query(
+            "select 1 from private.fail_assignment_instance_provision($1, $2, $3, $4, $5)",
+        )
+        .bind(claim.operation_id)
+        .bind(claim.lease_token)
+        .bind(claim.instance_id)
+        .bind(claim.instance_incarnation)
+        .bind(reason)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(DatabaseWorkerError::from);
+        match result {
+            // The lab already ended, so there is no provision left to fail.
+            Err(error) if is_provision_superseded(&error) => Ok(()),
+            result => result.map(drop),
+        }
+    }
+
+    async fn report_lost(
+        &self,
+        instance_id: Uuid,
+        instance_incarnation: Uuid,
+    ) -> Result<(), DatabaseWorkerError> {
+        sqlx::query("select 1 from private.report_assignment_instance_lost($1, $2, $3)")
+            .bind(self.process_generation)
+            .bind(instance_id)
+            .bind(instance_incarnation)
             .fetch_optional(&self.pool)
             .await?;
         Ok(())
@@ -1561,6 +1586,11 @@ async fn start_provision(
         instance_id = %claim.instance_id,
         "starting claimed sandbox provision"
     );
+    // Record the lab before anything can fail, so a cleanup that arrives at any
+    // later point finds it; one that was never launched cleans up at once.
+    supervisor
+        .record_unlaunched_binding(SandboxBinding::from_provision(&claim))
+        .await?;
     let input = match database.work_input(&claim).await {
         Ok(input) => input,
         Err(error) if is_fence_loss(&error) => return Err(error),
@@ -1580,9 +1610,6 @@ async fn start_provision(
             // This is a committed input/content error, not a temporary sandbox or
             // database outage.  Its terminal DB outcome atomically archives
             // the provision delivery and creates any necessary cleanup event.
-            supervisor
-                .record_unlaunched_binding(SandboxBinding::from_provision(&claim))
-                .await?;
             database.fail_provision(&claim, &reason).await?;
             return Ok(());
         }
@@ -1706,7 +1733,19 @@ async fn handle_supervisor_signal(
     active: &mut HashMap<String, ActiveWork>,
     signal: SupervisorSignal,
 ) -> Result<(), DatabaseWorkerError> {
-    let SupervisorSignal::Event(event) = signal;
+    let event = match signal {
+        SupervisorSignal::Event(event) => event,
+        SupervisorSignal::Lost {
+            instance_id,
+            instance_incarnation,
+        } => {
+            database
+                .report_lost(instance_id, instance_incarnation)
+                .await?;
+            tracing::warn!(%instance_id, "lab sandbox is gone; reported it for cleanup");
+            return Ok(());
+        }
+    };
     tracing::debug!(event = ?event, "received local sandbox supervisor event");
     let local_instance_id = match &event {
         SandboxEvent::Started { instance_id, .. }
@@ -1714,9 +1753,8 @@ async fn handle_supervisor_signal(
         | SandboxEvent::Destroyed { instance_id, .. }
         | SandboxEvent::Failed { instance_id, .. }
         | SandboxEvent::StopFailed { instance_id, .. } => instance_id.as_str().to_string(),
-        // Recovery/liveness events are intentionally not continuous DB health
-        // reporting.  The startup/recovery binding will be claimed again if a
-        // durable operation still needs a terminal result.
+        // A dead lab reaches the database as `SupervisorSignal::Lost`; other
+        // recovery and liveness events need no database result.
         _ => return Ok(()),
     };
 
@@ -1809,6 +1847,10 @@ async fn commit_provision(
         .complete_provision(&claim, &config.ingress_host, config.ingress_port)
         .await
     {
+        if is_provision_superseded(&error) {
+            drop_superseded_provision(active, local_instance_id);
+            return Ok(());
+        }
         if is_provision_deadline(&error) {
             database
                 .fail_provision(&claim, "instance_provisioning_deadline_expired")
@@ -1902,40 +1944,67 @@ async fn renew_active_work(
     database: &Database,
     active: &mut HashMap<String, ActiveWork>,
 ) -> Result<(), DatabaseWorkerError> {
-    let work: Vec<ActiveWork> = active.values().cloned().collect();
-    for work in work {
+    let work: Vec<(String, ActiveWork)> = active
+        .iter()
+        .map(|(id, work)| (id.clone(), work.clone()))
+        .collect();
+    for (local_instance_id, work) in work {
         match work {
-            ActiveWork::Provision { claim, .. } => database.renew_provision(&claim).await?,
+            ActiveWork::Provision { claim, .. } => match database.renew_provision(&claim).await {
+                Err(error) if is_provision_superseded(&error) => {
+                    drop_superseded_provision(active, &local_instance_id);
+                }
+                result => result?,
+            },
             ActiveWork::Cleanup { claim, .. } => database.renew_cleanup(&claim).await?,
         }
     }
     Ok(())
 }
 
-fn is_fence_loss(error: &DatabaseWorkerError) -> bool {
+/// The message of an error the database raised, which names its outcome.
+fn database_message(error: &DatabaseWorkerError) -> Option<&str> {
     let DatabaseWorkerError::Database(error) = error else {
-        return false;
+        return None;
     };
-    let Some(database_error) = error.as_database_error() else {
-        return false;
-    };
+    error
+        .as_database_error()
+        .map(|database_error| database_error.message())
+}
+
+fn is_fence_loss(error: &DatabaseWorkerError) -> bool {
     matches!(
-        database_error.message(),
-        "worker_process_fenced"
-            | "assignment_operation_lease_conflict"
-            | "assignment_operation_not_claimed"
-            | "instance_cleanup_lease_conflict"
-            | "instance_cleanup_lease_expired"
+        database_message(error),
+        Some(
+            "worker_process_fenced"
+                | "assignment_operation_lease_conflict"
+                | "assignment_operation_not_claimed"
+                | "instance_cleanup_lease_conflict"
+                | "instance_cleanup_lease_expired"
+        )
     )
 }
 
 fn is_provision_deadline(error: &DatabaseWorkerError) -> bool {
-    let DatabaseWorkerError::Database(error) = error else {
-        return false;
-    };
-    error.as_database_error().is_some_and(|database_error| {
-        database_error.message() == "instance_provisioning_deadline_expired"
-    })
+    database_message(error) == Some("instance_provisioning_deadline_expired")
+}
+
+/// The provision's lab ended while this worker held it (a stop, revocation,
+/// completion or archive). This is not a lost lease: the database queued the
+/// lab's cleanup, which removes the sandbox.
+fn is_provision_superseded(error: &DatabaseWorkerError) -> bool {
+    database_message(error) == Some("instance_provision_superseded")
+}
+
+/// Drop a superseded provision; the lab's cleanup takes over its sandbox.
+fn drop_superseded_provision(active: &mut HashMap<String, ActiveWork>, local_instance_id: &str) {
+    if matches!(
+        active.get(local_instance_id),
+        Some(ActiveWork::Provision { .. })
+    ) {
+        active.remove(local_instance_id);
+        tracing::info!(instance_id = %local_instance_id, "the lab ended during its provision; its cleanup removes the sandbox");
+    }
 }
 
 // -------------------------------------------------------------------------
@@ -2154,6 +2223,12 @@ impl SupervisorReply {
 
 enum SupervisorSignal {
     Event(SandboxEvent),
+    /// A ready lab whose sandbox is gone. Sent on every liveness pass until a
+    /// cleanup claims it, so a failed report is retried.
+    Lost {
+        instance_id: Uuid,
+        instance_incarnation: Uuid,
+    },
 }
 
 struct ChallengePin {
@@ -2218,6 +2293,7 @@ fn supervisor_thread_loop(
 ) {
     let mut challenge_pins = ChallengePins::default();
     let mut retry_deferred_cleanups_at: Option<Instant> = None;
+    let mut observe_liveness_at = Instant::now();
     while pump_supervisor_thread(
         &mut supervisor,
         &mut bindings,
@@ -2230,7 +2306,28 @@ fn supervisor_thread_loop(
             // A normal restart must preserve detached sandboxes for recovery.
             break;
         }
+        if Instant::now() >= observe_liveness_at {
+            observe_liveness_at = Instant::now() + LIVENESS_INTERVAL;
+            for (instance_id, instance_incarnation) in lost_labs(&mut supervisor, &bindings) {
+                let _ = events.send(SupervisorSignal::Lost {
+                    instance_id,
+                    instance_incarnation,
+                });
+            }
+        }
     }
+}
+
+/// The ready labs whose sandbox is confirmed dead, either now or by startup
+/// recovery, and that no cleanup has claimed yet.
+fn lost_labs(supervisor: &mut SandboxSupervisor, bindings: &BindingStore) -> Vec<(Uuid, Uuid)> {
+    supervisor
+        .observe_deaths()
+        .iter()
+        .filter_map(|id| bindings.get(id.as_str()))
+        .filter(|binding| matches!(binding.state, BindingState::Ready) && binding.cleanup.is_none())
+        .map(|binding| (binding.instance_id, binding.instance_incarnation))
+        .collect()
 }
 
 /// One supervisor iteration: apply at most one command, resolve the cleanups
@@ -2306,8 +2403,17 @@ fn handle_supervisor_command(
                         // or to durable redelivery.
                         if matches!(response, SupervisorReply::Pending | SupervisorReply::Gone) {
                             challenge_pins.resumed.insert(local_instance_id);
+                            response
+                        } else if supervisor
+                            .info(&local_instance_id.into())
+                            .is_some_and(|info| info.record.state == SandboxState::Starting)
+                        {
+                            // A booting sandbox cannot stop yet, but its claim is stored:
+                            // the resume pass stops it once the start resolves.
+                            SupervisorReply::Pending
+                        } else {
+                            response
                         }
-                        response
                     }
                 }
                 _ => SupervisorReply::Transient(
@@ -2606,7 +2712,8 @@ fn resumable_deferred_cleanups(
 ///
 /// A cleanup that arrives while relays are pinned cancels them and defers the
 /// stop (`SupervisorReply::Pending`) so each relay closes cleanly before the
-/// loopback service disappears.  Nothing else re-issues that stop: the durable
+/// loopback service disappears; one that arrives while its sandbox is still
+/// starting is deferred the same way.  Nothing else re-issues that stop: the durable
 /// claim stays renewed, so its PGMQ delivery never retries.  The handoff
 /// therefore happens here, once the last relay has dropped.  What follows is
 /// the ordinary path: a real stop's terminal event (or durable redelivery, if
@@ -3191,7 +3298,7 @@ mod tests {
     }
 
     #[test]
-    fn a_transiently_refused_cleanup_stays_resumable() {
+    fn a_cleanup_of_a_starting_sandbox_is_deferred_to_the_resume_pass() {
         let dir = temporary_dir("resume-transient");
         let instance_id = Uuid::new_v4();
         let instance_incarnation = Uuid::new_v4();
@@ -3203,7 +3310,7 @@ mod tests {
             lease_token: Uuid::new_v4(),
         };
         let (backend, _state) = resume_backend();
-        // An in-flight local start refuses the cleanup for now.
+        // An in-flight local start cannot stop yet, so the cleanup waits.
         let mut record = SandboxRecord::new_running(resume_spec(&local_instance_id), 1);
         record.state = SandboxState::Starting;
         let mut supervisor = resume_supervisor(Arc::clone(&backend), &dir, vec![record]);
@@ -3222,11 +3329,11 @@ mod tests {
         ));
         assert!(matches!(
             reply_rx.try_recv().expect("cleanup reply"),
-            SupervisorReply::Transient(_)
+            SupervisorReply::Pending
         ));
         assert!(
             !pins.resumed.contains(&local_instance_id),
-            "a refusal is not a handoff"
+            "a deferral is not a handoff"
         );
         assert_eq!(
             resumable_deferred_cleanups(&pins, &bindings).len(),
@@ -3234,6 +3341,34 @@ mod tests {
             "the resume pass owns the refused claim"
         );
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_superseded_provision_drops_only_provision_work() {
+        let (root, _store, provision, claim) = deferred_cleanup_store("superseded-provision");
+        let local_instance_id = provision.local_instance_id();
+        let mut active = HashMap::from([(
+            local_instance_id.clone(),
+            ActiveWork::Cleanup {
+                claim,
+                stage: CleanupStage::Stopping,
+            },
+        )]);
+        drop_superseded_provision(&mut active, &local_instance_id);
+        assert!(
+            active.contains_key(&local_instance_id),
+            "a cleanup that took the lab over keeps running"
+        );
+        active.insert(
+            local_instance_id.clone(),
+            ActiveWork::Provision {
+                claim: provision,
+                stage: ProvisionStage::Starting,
+            },
+        );
+        drop_superseded_provision(&mut active, &local_instance_id);
+        assert!(active.is_empty(), "the superseded provision is dropped");
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]
@@ -3687,6 +3822,57 @@ mod tests {
             state.lock().unwrap().calls.is_empty(),
             "no stop is issued for a sandbox that is already gone"
         );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn only_a_confirmed_dead_ready_lab_without_cleanup_is_lost() {
+        let dir = temporary_dir("lost-labs");
+        let lab = || CleanupClaim {
+            control_operation_id: Uuid::new_v4(),
+            instance_id: Uuid::new_v4(),
+            instance_incarnation: Uuid::new_v4(),
+            lease_token: Uuid::new_v4(),
+        };
+        let (alive, unknown, dead, cleaning) = (lab(), lab(), lab(), lab());
+        let labs = [&alive, &unknown, &dead, &cleaning];
+        let (backend, state) = resume_backend();
+        {
+            let running = &mut state.lock().unwrap().running;
+            running.insert(alive.local_instance_id(), true);
+            running.insert(dead.local_instance_id(), false);
+            running.insert(cleaning.local_instance_id(), false);
+        }
+        let records = labs
+            .iter()
+            .map(|lab| SandboxRecord::new_running(resume_spec(&lab.local_instance_id()), 1))
+            .collect();
+        let mut supervisor = resume_supervisor(backend, &dir, records);
+        let mut bindings = BindingStore::load(dir.join("bindings.json")).expect("load bindings");
+        for lab in labs {
+            let mut binding = SandboxBinding::from_provision(&ProvisionClaim {
+                operation_id: Uuid::new_v4(),
+                instance_id: lab.instance_id,
+                instance_incarnation: lab.instance_incarnation,
+                lease_token: Uuid::new_v4(),
+                assignment_id: Uuid::new_v4(),
+                expires_at: "2099-01-01T00:00:00Z".to_string(),
+            });
+            binding.state = BindingState::Ready;
+            bindings.upsert_provision(binding).expect("persist binding");
+        }
+        bindings
+            .set_cleanup(&cleaning.local_instance_id(), &cleaning)
+            .expect("record cleanup");
+
+        let expected = vec![(dead.instance_id, dead.instance_incarnation)];
+        assert_eq!(lost_labs(&mut supervisor, &bindings), expected);
+        // Repeated until a cleanup claims it, so a failed report is retried.
+        assert_eq!(lost_labs(&mut supervisor, &bindings), expected);
+        bindings
+            .set_cleanup(&dead.local_instance_id(), &dead)
+            .expect("record cleanup");
+        assert!(lost_labs(&mut supervisor, &bindings).is_empty());
         fs::remove_dir_all(dir).ok();
     }
 

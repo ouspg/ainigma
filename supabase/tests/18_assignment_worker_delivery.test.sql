@@ -611,18 +611,18 @@ select t.denied('ainigma_instance_worker',
   $$select private.report_assignment_instance_lost(
     t.id('instance_process'), t.id('instance'), t.id('incarnation'))$$,
   'PT409', 'worker_process_fenced', 'a fenced process cannot report a lab lost');
-select t.denied('ainigma_instance_worker',
+select t.is('ainigma_instance_worker',
   $$select private.report_assignment_instance_lost(
-    t.id('replacement_process'), t.id('instance'), pg_catalog.gen_random_uuid())$$,
-  'PT404', 'instance_instance_not_found', 'a report names the exact incarnation');
-select t.lives('ainigma_instance_worker',
+    t.id('replacement_process'), t.id('instance'), pg_catalog.gen_random_uuid())::text$$,
+  'false', 'a sandbox of another incarnation belongs to no open lab');
+select t.is('ainigma_instance_worker',
   $$select private.report_assignment_instance_lost(
-    t.id('replacement_process'), t.id('instance'), t.id('incarnation'))$$,
-  'the owning process reports a lost lab');
-select t.lives('ainigma_instance_worker',
+    t.id('replacement_process'), t.id('instance'), t.id('incarnation'))::text$$,
+  'true', 'the owning process reports a lost lab, which still owns its sandbox');
+select t.is('ainigma_instance_worker',
   $$select private.report_assignment_instance_lost(
-    t.id('replacement_process'), t.id('instance'), t.id('incarnation'))$$,
-  'repeating the report is harmless');
+    t.id('replacement_process'), t.id('instance'), t.id('incarnation'))::text$$,
+  'true', 'repeating the report is harmless');
 select extensions.ok(
   (select state = 'cleanup_pending' from private.assignment_instances
    where instance_id = t.id('instance'))
@@ -921,6 +921,10 @@ select extensions.is(
 select t.is('memberCourseA',
   $$select workspace_state::text from public.get_my_assignment_workspace_status(t.id('assignment'))$$,
   'stopped', 'a cleaned-up instance allows the UI to offer a new lab');
+select t.is('ainigma_instance_worker',
+  $$select private.report_assignment_instance_lost(
+    t.id('replacement_process'), t.id('instance'), t.id('incarnation'))::text$$,
+  'false', 'a stopped lab owns no sandbox, so the worker removes a leftover one itself');
 
 -- The domain intentionally permits only one live instance per learner. Test
 -- the instance-only shape after the combined instance has been stopped.

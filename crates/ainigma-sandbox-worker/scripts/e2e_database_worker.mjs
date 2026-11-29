@@ -100,7 +100,6 @@ function startWorker() {
       AINIGMA_SANDBOX_INGRESS_HOST: "tasks.e2e.test",
       AINIGMA_SANDBOX_INGRESS_PORT: "31337",
       AINIGMA_SANDBOX_STATE_DIR: resolve(scratch, "state"),
-      AINIGMA_SANDBOX_WORKER_BINDINGS_PATH: resolve(scratch, "state/bindings.json"),
       AINIGMA_SANDBOX_WORKER_POLL_SECS: "2",
       SMOLVM_DATA_DIR: engineData,
       RUST_LOG: "info",
@@ -208,12 +207,11 @@ function closed(port) {
     });
   });
 }
-// The loopback port the worker forwards to an instance's VM.
+// The loopback port the worker forwards to an instance's VM, from the
+// specification the VM records on itself (the worker keeps no file of its own).
 function loopbackPort(instanceId) {
-  const bindings = JSON.parse(readFileSync(resolve(scratch, "state/bindings.json"), "utf8"));
-  const port = Object.values(bindings.bindings).find(
-    (binding) => binding.instance_id === instanceId,
-  )?.local_host_port;
+  const recorded = vmOf(instanceId)?.labels?.["io.ainigma.sandbox.spec"];
+  const port = recorded && JSON.parse(recorded).service?.host_port;
   assert(port, `the worker binds a loopback port for ${instanceId}`);
   return port;
 }
@@ -416,7 +414,12 @@ try {
   const revoked = readyInstance(ready[1]);
   sql(`select private.transition_course_membership('${world.courseId}', '${ready[1].profileId}',
     'learner', 'revoked', '${world.ownerProfileId}', 'VM e2e revocation');`);
-  assert.equal(instanceState(revoked.instance_id), "cleanup_pending", "revocation ends the lab");
+  // The revocation ends the lab in the same transaction; a fast worker may
+  // already have finished its cleanup.
+  assert(
+    ["cleanup_pending", "stopped"].includes(instanceState(revoked.instance_id)),
+    "revocation ends the lab",
+  );
   await until(() => instanceState(revoked.instance_id) === "stopped", "revoked lab cleanup");
   assert.equal(vmOf(revoked.instance_id), undefined, "the revoked lab's VM is deleted");
   assertEngineMatchesDatabase("the revocation");

@@ -623,17 +623,20 @@ begin
 end
 $function$;
 
--- The owning host's current process reports that a ready lab is gone (its VM
--- died, or the host restarted). Cleanup becomes due at once
+-- The owning host's current process reports that a lab's sandbox is gone (its
+-- VM died, or the host restarted). A ready lab's cleanup becomes due at once
 -- (schedule_assignment_instance_cleanup), which frees the learner's capacity
--- and lets them start a new lab. Any other state already has an owner, so a
--- repeated or early report changes nothing.
+-- and lets them start a new lab; any other open state already has an owner, so
+-- a repeated or early report changes nothing. The result says whether an open
+-- lab of this host still owns that sandbox: false means none does (the lab
+-- ended, or the sandbox names another incarnation), so the worker removes the
+-- sandbox itself.
 create function private.report_assignment_instance_lost(
   p_process_generation uuid,
   p_instance_id uuid,
   p_instance_incarnation uuid
 )
-returns void language plpgsql security definer set search_path = '' as $function$
+returns boolean language plpgsql security definer set search_path = '' as $function$
 declare
   v_host private.worker_hosts%rowtype;
   v_instance private.assignment_instances%rowtype;
@@ -647,11 +650,12 @@ begin
   where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
     and instance.worker_host_id = v_host.worker_host_id
   for update;
-  if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
+  if not found then return false; end if;
   if v_instance.state = 'ready' then
     update private.assignment_instances as instance set state = 'cleanup_pending'
     where instance.instance_id = v_instance.instance_id;
   end if;
+  return v_instance.state in ('provisioning', 'ready', 'cleanup_pending');
 end
 $function$;
 

@@ -13,9 +13,11 @@
 //! Every SmolVM-specific type is contained here; the supervisor sees only the
 //! runtime-neutral sandbox traits.
 
-use super::{SandboxBackend, SandboxInstance, wait_for_loopback_service};
+use super::{
+    ListedSandbox, MANAGED_LABEL, SPEC_LABEL, SandboxBackend, SandboxInstance, spec_label,
+    wait_for_loopback_service,
+};
 use crate::{ImageRef, InstanceId, Result, SandboxRuntime, SandboxSpec, WorkerError};
-use sha2::{Digest, Sha256};
 use smolmachines::{ConnectOptions, ErrorKind, Machine, MachineState, Port};
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -24,11 +26,6 @@ pub(crate) use crate::image::validate_oci_reference;
 
 #[path = "smolvm/image.rs"]
 mod image;
-
-/// Marks the machines this worker owns.
-const MANAGED_LABEL: (&str, &str) = ("io.ainigma.sandbox.managed", "v1");
-/// Digest of the immutable specification a machine was created from.
-const SPEC_LABEL: &str = "io.ainigma.sandbox.spec";
 
 pub struct SmolVmBackend;
 
@@ -96,30 +93,6 @@ fn ports(spec: &SandboxSpec) -> Vec<Port> {
 
 /// Everything a machine is created from that must not differ when a running
 /// machine is reused, as one digest.
-fn spec_digest(spec: &SandboxSpec) -> String {
-    let image = match &spec.image {
-        ImageRef::Oci(reference) => format!("oci:{reference}"),
-        ImageRef::Local(id) => format!("local:{id}"),
-        ImageRef::Tar(path) => format!("tar:{}", path.display()),
-        ImageRef::RootfsDir(path) => format!("dir:{}", path.display()),
-    };
-    let resources = &spec.resources;
-    let ports: Vec<String> = ports(spec)
-        .iter()
-        .map(|port| format!("{}:{}", port.host, port.guest))
-        .collect();
-    let canonical = format!(
-        "image={image}\ncpus={}\nmemory_mib={}\nnetwork={}\nstorage_gib={}\noverlay_gib={}\nports={}",
-        resources.cpus,
-        resources.memory_mib,
-        resources.network,
-        resources.storage_gib,
-        resources.overlay_gib,
-        ports.join(","),
-    );
-    base16ct::lower::encode_string(&Sha256::digest(canonical.as_bytes()))
-}
-
 /// The engine arguments that create this sandbox's machine. The SDK's
 /// builder drops the overlay size for local machines (smolmachines 1.36.1),
 /// which would leave the engine's larger default overlay in place of the
@@ -136,7 +109,7 @@ fn create_args(spec: &SandboxSpec, image: &PreparedImage) -> Result<Vec<String>>
         "machine",
         "create",
         "--name",
-        spec.instance_id.as_str(),
+        spec.instance_id().as_str(),
         "--image",
         source,
     ]
@@ -151,7 +124,7 @@ fn create_args(spec: &SandboxSpec, image: &PreparedImage) -> Result<Vec<String>>
             "--label",
             format!("{}={}", MANAGED_LABEL.0, MANAGED_LABEL.1),
         ),
-        ("--label", format!("{SPEC_LABEL}={}", spec_digest(spec))),
+        ("--label", format!("{SPEC_LABEL}={}", spec_label(spec)?)),
     ] {
         args.extend([flag.to_string(), value]);
     }
@@ -193,7 +166,7 @@ fn create_machine(spec: &SandboxSpec, image: &PreparedImage) -> Result<Machine> 
             ),
         });
     }
-    Ok(Machine::attach(spec.instance_id.as_str())?)
+    Ok(Machine::attach(spec.instance_id().as_str())?)
 }
 
 /// This worker's machine of that name, from the engine's record. `None` means
@@ -210,13 +183,18 @@ fn vm_pid(pid: Option<i32>) -> Option<u32> {
         .filter(|pid| *pid > 0)
 }
 
+/// Whether a process of the engine-reported VM PID exists.
+fn is_pid_alive(pid: u32) -> bool {
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
 /// Whether the machine's VM process runs: `None` when the engine reports a
 /// state it cannot vouch for, so callers retain the resource.
 fn liveness(machine: &smolmachines::MachineSummary) -> Option<bool> {
     match machine.state {
         MachineState::Stopped | MachineState::Deleted => Some(false),
         MachineState::Unknown => None,
-        _ => vm_pid(machine.pid).map(crate::lifecycle::is_pid_alive),
+        _ => vm_pid(machine.pid).map(is_pid_alive),
     }
 }
 
@@ -229,49 +207,41 @@ fn idempotent(result: smolmachines::Result<()>, done: &[ErrorKind]) -> Result<()
     }
 }
 
+/// Whether this worker's machine of that name runs, as the engine reports it.
+fn machine_alive(instance_id: &InstanceId) -> Option<bool> {
+    match managed_machine(instance_id).ok()? {
+        Some(machine) => liveness(&machine),
+        None => Some(false),
+    }
+}
+
 impl SandboxBackend for SmolVmBackend {
     fn runtime(&self) -> SandboxRuntime {
         SandboxRuntime::SmolVm
     }
 
-    fn attach(&self, spec: &SandboxSpec) -> Result<Box<dyn SandboxInstance>> {
-        if spec.runtime != SandboxRuntime::SmolVm {
-            return Err(WorkerError::InvalidSpec(format!(
-                "SmolVM backend cannot attach {:?} specification",
-                spec.runtime
-            )));
-        }
+    fn attach(&self, name: &InstanceId) -> Result<Box<dyn SandboxInstance>> {
         Ok(Box::new(SmolVmInstance {
-            instance_id: spec.instance_id.clone(),
-            image: spec.image.clone(),
+            instance_id: name.clone(),
         }))
     }
 
-    fn enumerate_running(&self) -> Result<Vec<InstanceId>> {
-        let mut names: Vec<InstanceId> = Machine::list(&ConnectOptions::local(), &[MANAGED_LABEL])?
+    fn list(&self) -> Result<Vec<ListedSandbox>> {
+        Ok(Machine::list(&ConnectOptions::local(), &[MANAGED_LABEL])?
             .into_iter()
-            .filter(|machine| liveness(machine) == Some(true))
-            .map(|machine| InstanceId::from(machine.name))
-            .collect();
-        names.sort();
-        Ok(names)
-    }
-
-    fn process_alive(&self, instance_id: &InstanceId) -> Option<bool> {
-        match managed_machine(instance_id).ok()? {
-            Some(machine) => liveness(&machine),
-            None => Some(false),
-        }
-    }
-
-    fn boot_pid(&self, spec: &SandboxSpec) -> Option<u32> {
-        vm_pid(managed_machine(&spec.instance_id).ok()??.pid)
+            .map(|machine| {
+                ListedSandbox::new(
+                    machine.name.clone(),
+                    machine.labels.get(SPEC_LABEL).map(String::as_str),
+                    liveness(&machine),
+                )
+            })
+            .collect())
     }
 }
 
 struct SmolVmInstance {
     instance_id: InstanceId,
-    image: ImageRef,
 }
 
 impl SmolVmInstance {
@@ -289,6 +259,31 @@ impl SmolVmInstance {
             None => Ok(None),
         }
     }
+
+    /// The specification recorded on this sandbox's machine.
+    fn recorded_spec(&self) -> Result<Option<SandboxSpec>> {
+        Ok(managed_machine(&self.instance_id)?.and_then(|machine| {
+            ListedSandbox::new(
+                machine.name.clone(),
+                machine.labels.get(SPEC_LABEL).map(String::as_str),
+                None,
+            )
+            .spec
+        }))
+    }
+
+    /// Release an OCI image view, once no VM process can read it.
+    fn release_oci(&self, image: &ImageRef) -> Result<()> {
+        if let ImageRef::Oci(reference) = image {
+            if machine_alive(&self.instance_id) != Some(false) {
+                return Err(WorkerError::Image(
+                    "SmolVM process is not confirmed absent; retaining Podman mount".into(),
+                ));
+            }
+            image::release(&self.instance_id, reference)?;
+        }
+        Ok(())
+    }
 }
 
 impl SandboxInstance for SmolVmInstance {
@@ -300,39 +295,33 @@ impl SandboxInstance for SmolVmInstance {
     }
 
     fn validate_reuse(&self, spec: &SandboxSpec) -> Result<()> {
-        let machine = managed_machine(&spec.instance_id)?.ok_or_else(|| {
-            WorkerError::InvalidSpec(format!(
-                "SmolVM {} is not a machine this worker created",
-                spec.instance_id
-            ))
-        })?;
-        if machine.labels.get(SPEC_LABEL) != Some(&spec_digest(spec)) {
+        if self.recorded_spec()?.as_ref() != Some(spec) {
             return Err(WorkerError::InvalidSpec(format!(
-                "SmolVM {} was created from a different specification",
-                spec.instance_id
+                "SmolVM {} was not created from this specification",
+                self.instance_id
             )));
         }
         Ok(())
     }
 
-    fn provision(
-        &self,
-        spec: &SandboxSpec,
-        on_boot: Option<Box<dyn FnOnce(Option<u32>) + Send>>,
-    ) -> Result<()> {
+    fn provision(&self, spec: &SandboxSpec) -> Result<()> {
+        // A stopped machine of this lab is removed like any other, never
+        // restarted from its old disk.
+        self.stop()?;
+        self.release_image()?;
+        self.cleanup_storage()?;
         let image = self.prepare_image(&spec.image)?;
-        // A stopped machine of this sandbox starts again with its own disks.
-        let machine = match managed_machine(&spec.instance_id)? {
-            Some(_) => {
-                self.validate_reuse(spec)?;
-                Machine::attach(spec.instance_id.as_str())?
+        let machine = match create_machine(spec, &image) {
+            Ok(machine) => machine,
+            Err(error) => {
+                // No machine records the image, so release its view here.
+                if let Err(release) = self.release_oci(&spec.image) {
+                    tracing::warn!(%release, "could not release the image of a machine that was never created");
+                }
+                return Err(error);
             }
-            None => create_machine(spec, &image)?,
         };
         machine.start()?;
-        if let Some(on_boot) = on_boot {
-            on_boot(vm_pid(machine.pid()));
-        }
         wait_for_loopback_service(spec, "SmolVM")
     }
 
@@ -341,7 +330,7 @@ impl SandboxInstance for SmolVmInstance {
         if !self.try_connect_existing() {
             return Err(WorkerError::SandboxRuntime {
                 runtime: "SmolVM",
-                detail: format!("machine {} is not running", spec.instance_id),
+                detail: format!("machine {} is not running", self.instance_id),
             });
         }
         wait_for_loopback_service(spec, "SmolVM")
@@ -358,16 +347,12 @@ impl SandboxInstance for SmolVmInstance {
     }
 
     fn release_image(&self) -> Result<()> {
-        if let ImageRef::Oci(reference) = &self.image {
-            // The VM reads the mounted root until its process is gone.
-            if SmolVmBackend.process_alive(&self.instance_id) != Some(false) {
-                return Err(WorkerError::Image(
-                    "SmolVM process is not confirmed absent; retaining Podman mount".into(),
-                ));
-            }
-            image::release(&self.instance_id, reference)?;
+        // The VM reads the mounted root until its process is gone; the machine
+        // records which image that is until it is deleted.
+        match self.recorded_spec()? {
+            Some(spec) => self.release_oci(&spec.image),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     fn cleanup_storage(&self) -> Result<()> {
@@ -381,13 +366,15 @@ impl SandboxInstance for SmolVmInstance {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AssignmentId, IsolationProfile, ResourceSpec, ServiceSpec};
-    use std::time::Duration;
+    use crate::{IsolationProfile, LabId, ResourceSpec, ServiceSpec};
+    use uuid::Uuid;
 
     fn spec() -> SandboxSpec {
         SandboxSpec {
-            instance_id: InstanceId::from("vm-one"),
-            assignment_id: AssignmentId::from("assignment"),
+            lab: LabId {
+                instance: Uuid::from_u128(1),
+                incarnation: Uuid::from_u128(2),
+            },
             runtime: SandboxRuntime::SmolVm,
             isolation: IsolationProfile::Standard,
             image: ImageRef::Oci(format!(
@@ -399,8 +386,6 @@ mod tests {
                 guest_port: 31337,
                 host_port: Some(40000),
             }),
-            lifetime: Duration::from_secs(60),
-            warn_ahead: Duration::ZERO,
         }
     }
 
@@ -417,14 +402,15 @@ mod tests {
             }),
         };
         let args = create_args(&spec, &image).unwrap();
-        let spec_label = format!("{SPEC_LABEL}={}", spec_digest(&spec));
+        let recorded = format!("{SPEC_LABEL}={}", spec_label(&spec).unwrap());
+        let name = spec.instance_id();
         assert_eq!(
             args,
             [
                 "machine",
                 "create",
                 "--name",
-                "vm-one",
+                name.as_str(),
                 "--image",
                 "/var/lib/ainigma-sandbox-worker/oci/view",
                 "--cpus",
@@ -438,7 +424,7 @@ mod tests {
                 "--label",
                 "io.ainigma.sandbox.managed=v1",
                 "--label",
-                spec_label.as_str(),
+                recorded.as_str(),
                 "-p",
                 "40000:31337",
                 "--env",
@@ -452,41 +438,13 @@ mod tests {
                 "--port=31337",
             ]
         );
-    }
-
-    #[test]
-    fn every_immutable_field_changes_the_specification_digest() {
-        let base = spec();
-        let digest = spec_digest(&base);
-        let mut changed = Vec::new();
-        let mut next = base.clone();
-        next.image = ImageRef::RootfsDir("/rootfs".into());
-        changed.push(next);
-        let mut next = base.clone();
-        next.resources.cpus += 1;
-        changed.push(next);
-        let mut next = base.clone();
-        next.resources.memory_mib += 1;
-        changed.push(next);
-        let mut next = base.clone();
-        next.resources.network = !next.resources.network;
-        changed.push(next);
-        let mut next = base.clone();
-        next.resources.storage_gib += 1;
-        changed.push(next);
-        let mut next = base.clone();
-        next.resources.overlay_gib += 1;
-        changed.push(next);
-        let mut next = base.clone();
-        next.service = None;
-        changed.push(next);
-        for spec in changed {
-            assert_ne!(spec_digest(&spec), digest, "{spec:?}");
-        }
-        // The lifetime is supervised by the worker, not part of the machine.
-        let mut next = base.clone();
-        next.lifetime = Duration::from_secs(120);
-        assert_eq!(spec_digest(&next), digest);
+        // The recorded label alone restores the specification.
+        let listed = ListedSandbox::new(
+            name.as_str(),
+            recorded.strip_prefix(&format!("{SPEC_LABEL}=")),
+            Some(true),
+        );
+        assert_eq!(listed.spec, Some(spec));
     }
 
     #[test]

@@ -7,25 +7,22 @@
 //! exactly one thread.  Tokio/SQLx never borrow it.
 
 use crate::{
-    AssignmentId, DEFAULT_LIFETIME, ImageRef, IsolationProfile, JsonFileManifestStore,
-    ResourceSpec, SandboxEvent, SandboxRuntime, SandboxSpec, SandboxState, SandboxSupervisor,
-    ServiceSpec, StopReason, SupervisorConfig,
+    ImageRef, InstanceId, IsolationProfile, LabId, ResourceSpec, SandboxEvent, SandboxRuntime,
+    SandboxSpec, SandboxState, SandboxSupervisor, ServiceSpec, SupervisorConfig,
 };
 use ainigma_ingress_worker::relay::{RelayAuthorization, RelayMeter, RelayReport};
 use ainigma_ingress_worker::{
     relay::{RelayCloseReason, relay_buffered_metered},
     worker_protocol::{read_session_prelude, write_worker_error, write_worker_ready},
 };
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{
     PgPool, Row,
     postgres::{PgListener, PgPoolOptions},
 };
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
-    io::Write,
     net::IpAddr,
     os::fd::AsRawFd,
     os::unix::{
@@ -58,13 +55,9 @@ const DEFAULT_INGRESS_PORT: u16 = 31_337;
 const DEFAULT_GUEST_PORT: u16 = 31_337;
 const DEFAULT_MAX_INGRESS_SESSIONS: usize = 1_024;
 const CHALLENGE_DATABASE_TIMEOUT: Duration = Duration::from_secs(5);
-/// The retry interval for a deferred cleanup that could not resume: the
-/// attempt observes the local sandbox through the backend, so it must not run
-/// on every 100 ms supervisor-thread iteration.
-const DEFERRED_CLEANUP_RETRY_INTERVAL: Duration = Duration::from_secs(1);
-/// How often ready labs are probed for a sandbox that died on its own (or did
-/// not survive a host restart). Each probe asks the backend, so it is not
-/// part of every supervisor-thread iteration.
+/// How often the engine is asked which sandboxes still run, to find the ones
+/// that died on their own (or did not survive a host restart). One engine list
+/// per pass, on a background thread.
 const LIVENESS_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Configuration for the production database bridge.
@@ -88,7 +81,6 @@ pub struct DatabaseWorkerConfig {
     max_ingress_sessions: usize,
     isolation: IsolationProfile,
     resources: ResourceSpec,
-    bindings_path: PathBuf,
     supervisor: SupervisorConfig,
 }
 
@@ -260,12 +252,6 @@ impl DatabaseWorkerConfig {
         })?;
         validate_resource_profile(resources, &supervisor)?;
 
-        let default_bindings =
-            JsonFileManifestStore::default_path().with_file_name("bindings.json");
-        let bindings_path = std::env::var_os("AINIGMA_SANDBOX_WORKER_BINDINGS_PATH")
-            .map(PathBuf::from)
-            .unwrap_or(default_bindings);
-
         Ok(Self {
             database_url,
             artifact_root,
@@ -280,13 +266,12 @@ impl DatabaseWorkerConfig {
             max_ingress_sessions,
             isolation,
             resources,
-            bindings_path,
             supervisor,
         })
     }
 
     #[cfg(test)]
-    fn for_test(artifact_root: PathBuf, bindings_path: PathBuf) -> Self {
+    fn for_test(artifact_root: PathBuf) -> Self {
         Self {
             database_url: "postgresql://worker:password@example.invalid/postgres".to_string(),
             artifact_root: Some(artifact_root),
@@ -301,7 +286,6 @@ impl DatabaseWorkerConfig {
             max_ingress_sessions: 8,
             isolation: IsolationProfile::Standard,
             resources: ResourceSpec::default(),
-            bindings_path,
             supervisor: SupervisorConfig::default(),
         }
     }
@@ -425,26 +409,18 @@ fn env_usize(name: &str, default: usize) -> Result<usize, DatabaseWorkerError> {
 }
 
 /// Run the durable, notification-driven sandbox worker until `shutdown` becomes
-/// true.  Normal shutdown leaves detached sandboxes running so a replacement worker
-/// can recover them; only an explicit database fence loss stops local sandboxes.
+/// true.  Normal shutdown leaves running sandboxes for the next worker process,
+/// which adopts them; only an explicit database fence loss stops local sandboxes.
 pub async fn run_database_worker(
     config: DatabaseWorkerConfig,
     shutdown: Arc<AtomicBool>,
 ) -> Result<(), DatabaseWorkerError> {
+    // One worker process per engine: the engine's list is its only local
+    // record, so a second process would act on the same sandboxes.
     let _instance_lock =
-        WorkerInstanceLock::acquire(config.bindings_path.with_file_name("worker.lock"))?;
-    let bindings = BindingStore::load(config.bindings_path.clone())?;
-    let supervisor_state_dir = config
-        .bindings_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .to_path_buf();
-    let (supervisor, mut supervisor_events) = SupervisorThread::spawn(
-        config.supervisor.clone(),
-        bindings,
-        supervisor_state_dir,
-        Arc::clone(&shutdown),
-    )?;
+        WorkerInstanceLock::acquire(crate::sandbox::state_dir().join("worker.lock"))?;
+    let (supervisor, mut supervisor_events) =
+        SupervisorThread::spawn(config.supervisor.clone(), Arc::clone(&shutdown))?;
 
     let pool = PgPoolOptions::new()
         .max_connections(4)
@@ -493,7 +469,7 @@ pub async fn run_database_worker(
         "database sandbox worker is listening for durable assignment work"
     );
 
-    let mut active = HashMap::<String, ActiveWork>::new();
+    let mut active = HashMap::<InstanceId, ActiveWork>::new();
     drain_work(&database, &config, &supervisor, &mut active).await?;
 
     let mut fallback = tokio::time::interval(config.idle_poll_interval);
@@ -541,7 +517,7 @@ pub async fn run_database_worker(
                 }
             }
             _ = fallback.tick() => {
-                if let Err(error) = retry_terminal_commits(&database, &config, &supervisor, &mut active).await {
+                if let Err(error) = retry_terminal_commits(&database, &config, &mut active).await {
                     if is_fence_loss(&error) {
                         break Err(DatabaseWorkerError::Fenced);
                     }
@@ -561,7 +537,7 @@ pub async fn run_database_worker(
                     }
                     tracing::warn!(%error, "lease renewal failed; the current visibility window remains authoritative");
                 }
-                if let Err(error) = retry_terminal_commits(&database, &config, &supervisor, &mut active).await {
+                if let Err(error) = retry_terminal_commits(&database, &config, &mut active).await {
                     if is_fence_loss(&error) {
                         break Err(DatabaseWorkerError::Fenced);
                     }
@@ -1136,18 +1112,18 @@ impl Database {
         }
     }
 
-    async fn report_lost(
-        &self,
-        instance_id: Uuid,
-        instance_incarnation: Uuid,
-    ) -> Result<(), DatabaseWorkerError> {
-        sqlx::query("select 1 from private.report_assignment_instance_lost($1, $2, $3)")
-            .bind(self.process_generation)
-            .bind(instance_id)
-            .bind(instance_incarnation)
-            .fetch_optional(&self.pool)
-            .await?;
-        Ok(())
+    /// Report a lab whose sandbox is dead. Returns whether the lab still
+    /// needs that sandbox's slot: `false` means no open lab owns it, so the
+    /// worker removes it itself.
+    async fn report_lost(&self, lab: LabId) -> Result<bool, DatabaseWorkerError> {
+        Ok(
+            sqlx::query_scalar("select private.report_assignment_instance_lost($1, $2, $3)")
+                .bind(self.process_generation)
+                .bind(lab.instance)
+                .bind(lab.incarnation)
+                .fetch_one(&self.pool)
+                .await?,
+        )
     }
 
     async fn complete_cleanup(&self, claim: &CleanupClaim) -> Result<(), DatabaseWorkerError> {
@@ -1375,8 +1351,6 @@ struct ProvisionClaim {
     instance_id: Uuid,
     instance_incarnation: Uuid,
     lease_token: Uuid,
-    assignment_id: Uuid,
-    expires_at: String,
 }
 
 impl ProvisionClaim {
@@ -1388,13 +1362,11 @@ impl ProvisionClaim {
             instance_id: json_uuid(&claim, "instance_id")?,
             instance_incarnation: json_uuid(&claim, "instance_incarnation")?,
             lease_token: json_uuid(&claim, "provision_lease_token")?,
-            assignment_id: json_uuid(&claim, "assignment_id")?,
-            expires_at: json_string(&claim, "expires_at")?,
         })
     }
 
-    fn local_instance_id(&self) -> String {
-        format!("sandbox-{}", self.instance_id.simple())
+    fn name(&self) -> InstanceId {
+        InstanceId::for_lab(self.instance_id)
     }
 }
 
@@ -1418,8 +1390,8 @@ impl CleanupClaim {
         })
     }
 
-    fn local_instance_id(&self) -> String {
-        format!("sandbox-{}", self.instance_id.simple())
+    fn name(&self) -> InstanceId {
+        InstanceId::for_lab(self.instance_id)
     }
 }
 
@@ -1518,8 +1490,10 @@ fn spec_from_claim(
 ) -> Result<SandboxSpec, String> {
     let image = artifact_image(input, config.artifact_root.as_deref())?;
     Ok(SandboxSpec {
-        instance_id: claim.local_instance_id().into(),
-        assignment_id: AssignmentId::new(format!("assignment-{}", claim.assignment_id.simple())),
+        lab: LabId {
+            instance: claim.instance_id,
+            incarnation: claim.instance_incarnation,
+        },
         runtime: config.supervisor.runtime,
         isolation: config.isolation,
         image,
@@ -1531,11 +1505,6 @@ fn spec_from_claim(
             guest_port: config.guest_port,
             host_port: None,
         }),
-        // Database expiry controls cleanup.  The supervisor never runs its
-        // health/lifetime tick in this coordinator, so this is manifest data
-        // and an upper validation bound only.
-        lifetime: DEFAULT_LIFETIME.min(config.supervisor.max_lifetime),
-        warn_ahead: Duration::ZERO,
     })
 }
 
@@ -1543,7 +1512,7 @@ async fn drain_work(
     database: &Database,
     config: &DatabaseWorkerConfig,
     supervisor: &SupervisorThread,
-    active: &mut HashMap<String, ActiveWork>,
+    active: &mut HashMap<InstanceId, ActiveWork>,
 ) -> Result<(), DatabaseWorkerError> {
     loop {
         let mut made_progress = false;
@@ -1558,7 +1527,7 @@ async fn drain_work(
         // never prevent an expiry/revocation from releasing a real sandbox.
         if let Some(claim) = database.claim_cleanup().await? {
             made_progress = true;
-            start_cleanup(database, supervisor, active, claim).await?;
+            start_cleanup(supervisor, active, claim).await?;
         }
         if !made_progress {
             return Ok(());
@@ -1566,7 +1535,7 @@ async fn drain_work(
     }
 }
 
-fn active_provision_count(active: &HashMap<String, ActiveWork>) -> usize {
+fn active_provision_count(active: &HashMap<InstanceId, ActiveWork>) -> usize {
     active
         .values()
         .filter(|work| matches!(work, ActiveWork::Provision { .. }))
@@ -1577,20 +1546,14 @@ async fn start_provision(
     database: &Database,
     config: &DatabaseWorkerConfig,
     supervisor: &SupervisorThread,
-    active: &mut HashMap<String, ActiveWork>,
+    active: &mut HashMap<InstanceId, ActiveWork>,
     claim: ProvisionClaim,
 ) -> Result<(), DatabaseWorkerError> {
-    let local_instance_id = claim.local_instance_id();
     tracing::debug!(
         operation_id = %claim.operation_id,
         instance_id = %claim.instance_id,
         "starting claimed sandbox provision"
     );
-    // Record the lab before anything can fail, so a cleanup that arrives at any
-    // later point finds it; one that was never launched cleans up at once.
-    supervisor
-        .record_unlaunched_binding(SandboxBinding::from_provision(&claim))
-        .await?;
     let input = match database.work_input(&claim).await {
         Ok(input) => input,
         Err(error) if is_fence_loss(&error) => return Err(error),
@@ -1599,11 +1562,6 @@ async fn start_provision(
             return Ok(());
         }
     };
-    tracing::debug!(
-        operation_id = %claim.operation_id,
-        instance_id = %claim.instance_id,
-        "loaded committed sandbox artifact input"
-    );
     let spec = match spec_from_claim(&claim, &input, config) {
         Ok(spec) => spec,
         Err(reason) => {
@@ -1614,26 +1572,10 @@ async fn start_provision(
             return Ok(());
         }
     };
-    let binding = SandboxBinding::from_provision(&claim);
-    tracing::debug!(
-        operation_id = %claim.operation_id,
-        instance_id = %claim.instance_id,
-        "handing sandbox provision to the single-owner supervisor"
-    );
-    match supervisor.provision(binding, spec).await? {
-        SupervisorReply::Ready => {
-            active.insert(
-                local_instance_id.clone(),
-                ActiveWork::Provision {
-                    claim,
-                    stage: ProvisionStage::ReadyToCommit,
-                },
-            );
-            commit_provision(database, config, supervisor, active, &local_instance_id).await
-        }
+    match supervisor.provision(spec).await? {
         SupervisorReply::Pending => {
             active.insert(
-                local_instance_id,
+                claim.name(),
                 ActiveWork::Provision {
                     claim,
                     stage: ProvisionStage::Starting,
@@ -1652,48 +1594,28 @@ async fn start_provision(
     }
 }
 
+/// Hand a cleanup to the supervisor. It always removes the sandbox by name,
+/// whether or not this process ever tracked it, so its outcome is the
+/// sandbox's `Removed` or `StopFailed` event.
 async fn start_cleanup(
-    database: &Database,
     supervisor: &SupervisorThread,
-    active: &mut HashMap<String, ActiveWork>,
+    active: &mut HashMap<InstanceId, ActiveWork>,
     claim: CleanupClaim,
 ) -> Result<(), DatabaseWorkerError> {
-    let local_instance_id = claim.local_instance_id();
     tracing::debug!(
         control_operation_id = %claim.control_operation_id,
         instance_id = %claim.instance_id,
         "starting claimed sandbox cleanup"
     );
-    let reply = supervisor.cleanup(claim.clone()).await?;
-    tracing::debug!(
-        control_operation_id = %claim.control_operation_id,
-        instance_id = %claim.instance_id,
-        reply = ?reply,
-        "supervisor accepted sandbox cleanup"
-    );
-    match reply {
-        SupervisorReply::Gone => {
-            active.insert(
-                local_instance_id.clone(),
-                ActiveWork::Cleanup {
-                    claim,
-                    stage: CleanupStage::StoppedToCommit,
-                },
-            );
-            commit_cleanup(database, supervisor, active, &local_instance_id).await
-        }
+    match supervisor.cleanup(claim.name()).await? {
         SupervisorReply::Pending => {
             active.insert(
-                local_instance_id,
+                claim.name(),
                 ActiveWork::Cleanup {
                     claim,
                     stage: CleanupStage::Stopping,
                 },
             );
-            Ok(())
-        }
-        SupervisorReply::Transient(reason) => {
-            tracing::warn!(control_operation_id = %claim.control_operation_id, %reason, "local cleanup was not accepted; allowing durable redelivery");
             Ok(())
         }
         other => Err(DatabaseWorkerError::LocalState(format!(
@@ -1730,98 +1652,65 @@ async fn handle_supervisor_signal(
     database: &Database,
     config: &DatabaseWorkerConfig,
     supervisor: &SupervisorThread,
-    active: &mut HashMap<String, ActiveWork>,
+    active: &mut HashMap<InstanceId, ActiveWork>,
     signal: SupervisorSignal,
 ) -> Result<(), DatabaseWorkerError> {
     let event = match signal {
         SupervisorSignal::Event(event) => event,
-        SupervisorSignal::Lost {
-            instance_id,
-            instance_incarnation,
-        } => {
-            database
-                .report_lost(instance_id, instance_incarnation)
-                .await?;
-            tracing::warn!(%instance_id, "lab sandbox is gone; reported it for cleanup");
+        SupervisorSignal::Lost(lab) => {
+            if database.report_lost(lab).await? {
+                tracing::warn!(instance_id = %lab.instance, "lab sandbox is gone; reported it for cleanup");
+            } else {
+                tracing::info!(instance_id = %lab.instance, "a dead sandbox serves no open lab; removing it");
+                supervisor.discard(InstanceId::for_lab(lab.instance))?;
+            }
             return Ok(());
         }
     };
     tracing::debug!(event = ?event, "received local sandbox supervisor event");
-    let local_instance_id = match &event {
-        SandboxEvent::Started { instance_id, .. }
-        | SandboxEvent::Stopped { instance_id, .. }
-        | SandboxEvent::Destroyed { instance_id, .. }
-        | SandboxEvent::Failed { instance_id, .. }
-        | SandboxEvent::StopFailed { instance_id, .. } => instance_id.as_str().to_string(),
-        // A dead lab reaches the database as `SupervisorSignal::Lost`; other
-        // recovery and liveness events need no database result.
-        _ => return Ok(()),
-    };
-
-    let cleanup_stop_failed = matches!(&event, SandboxEvent::StopFailed { .. })
-        && release_cleanup_for_redelivery(active, &local_instance_id);
-
     match event {
-        SandboxEvent::Started { .. } => {
-            let provision_active = if let Some(ActiveWork::Provision { stage, .. }) =
-                active.get_mut(&local_instance_id)
-            {
+        SandboxEvent::Started { instance_id } => {
+            if let Some(ActiveWork::Provision { stage, .. }) = active.get_mut(&instance_id) {
                 *stage = ProvisionStage::ReadyToCommit;
-                true
-            } else {
-                false
-            };
-            if provision_active {
-                commit_provision(database, config, supervisor, active, &local_instance_id).await?;
+                commit_provision(database, config, active, &instance_id).await?;
             }
         }
-        SandboxEvent::Destroyed { .. } | SandboxEvent::Stopped { .. } => {
-            let cleanup_active = if let Some(ActiveWork::Cleanup { stage, .. }) =
-                active.get_mut(&local_instance_id)
-            {
-                *stage = CleanupStage::StoppedToCommit;
-                true
-            } else {
-                false
-            };
-            if cleanup_active {
-                commit_cleanup(database, supervisor, active, &local_instance_id).await?;
-            }
-        }
-        SandboxEvent::Failed { error, .. } => {
+        SandboxEvent::StartFailed { instance_id, error } => {
             // Boot/provider failures are not blindly terminal.  Leave the
             // delivery uncompleted and stop renewing it; PGMQ redelivery
-            // retries the content-addressed, idempotent operation.
-            if matches!(
-                active.get(&local_instance_id),
-                Some(ActiveWork::Provision { .. })
-            ) {
-                tracing::warn!(instance_id = %local_instance_id, %error, "sandbox start failed; allowing durable redelivery");
-                active.remove(&local_instance_id);
+            // retries, replacing the dead sandbox.
+            if matches!(active.get(&instance_id), Some(ActiveWork::Provision { .. })) {
+                tracing::warn!(%instance_id, %error, "sandbox start failed; allowing durable redelivery");
+                active.remove(&instance_id);
             }
         }
-        SandboxEvent::StopFailed { error, .. } if cleanup_stop_failed => {
+        SandboxEvent::Removed { instance_id } => {
+            if let Some(ActiveWork::Cleanup { stage, .. }) = active.get_mut(&instance_id) {
+                *stage = CleanupStage::StoppedToCommit;
+                commit_cleanup(database, active, &instance_id).await?;
+            }
+        }
+        SandboxEvent::StopFailed { instance_id, error } => {
             // A failed local stop is not a terminal database result: the sandbox
             // may still exist and a later idempotent cleanup attempt is the
             // only safe outcome.  Do not renew this claim forever, though.
             // Releasing it lets the domain lease and PGMQ visibility timeout
             // drive the next durable delivery.
-            tracing::warn!(instance_id = %local_instance_id, %error, "sandbox cleanup stop was not confirmed; allowing durable redelivery");
+            if release_cleanup_for_redelivery(active, &instance_id) {
+                tracing::warn!(%instance_id, %error, "sandbox cleanup stop was not confirmed; allowing durable redelivery");
+            }
         }
-        _ => {}
+        SandboxEvent::Stopped { .. } => {}
     }
     Ok(())
 }
 
 fn release_cleanup_for_redelivery(
-    active: &mut HashMap<String, ActiveWork>,
-    local_instance_id: &str,
+    active: &mut HashMap<InstanceId, ActiveWork>,
+    name: &InstanceId,
 ) -> bool {
-    if matches!(
-        active.get(local_instance_id),
-        Some(ActiveWork::Cleanup { .. })
-    ) {
-        active.remove(local_instance_id);
+    if matches!(active.get(name), Some(ActiveWork::Cleanup { .. })) {
+        active.remove(name);
         true
     } else {
         false
@@ -1831,40 +1720,37 @@ fn release_cleanup_for_redelivery(
 async fn commit_provision(
     database: &Database,
     config: &DatabaseWorkerConfig,
-    supervisor: &SupervisorThread,
-    active: &mut HashMap<String, ActiveWork>,
-    local_instance_id: &str,
+    active: &mut HashMap<InstanceId, ActiveWork>,
+    name: &InstanceId,
 ) -> Result<(), DatabaseWorkerError> {
-    let claim = match active.get(local_instance_id) {
+    let claim = match active.get(name) {
         Some(ActiveWork::Provision {
             claim,
             stage: ProvisionStage::ReadyToCommit,
         }) => claim.clone(),
         _ => return Ok(()),
     };
-    supervisor.mark_ready(local_instance_id.to_string()).await?;
     if let Err(error) = database
         .complete_provision(&claim, &config.ingress_host, config.ingress_port)
         .await
     {
         if is_provision_superseded(&error) {
-            drop_superseded_provision(active, local_instance_id);
+            drop_superseded_provision(active, name);
             return Ok(());
         }
         if is_provision_deadline(&error) {
             database
                 .fail_provision(&claim, "instance_provisioning_deadline_expired")
                 .await?;
-            active.remove(local_instance_id);
+            active.remove(name);
             tracing::warn!(instance_id = %claim.instance_id, "sandbox provision exceeded its deadline; cleanup queued");
             return Ok(());
         }
         return Err(error);
     }
-    active.remove(local_instance_id);
+    active.remove(name);
     tracing::info!(
         instance_id = %claim.instance_id,
-        provider_instance_ref = %format!("smolvm:{}", claim.instance_id),
         ingress_host = %config.ingress_host,
         ingress_port = config.ingress_port,
         "sandbox readiness committed"
@@ -1874,11 +1760,10 @@ async fn commit_provision(
 
 async fn commit_cleanup(
     database: &Database,
-    supervisor: &SupervisorThread,
-    active: &mut HashMap<String, ActiveWork>,
-    local_instance_id: &str,
+    active: &mut HashMap<InstanceId, ActiveWork>,
+    name: &InstanceId,
 ) -> Result<(), DatabaseWorkerError> {
-    let claim = match active.get(local_instance_id) {
+    let claim = match active.get(name) {
         Some(ActiveWork::Cleanup {
             claim,
             stage: CleanupStage::StoppedToCommit,
@@ -1891,10 +1776,7 @@ async fn commit_cleanup(
         "committing confirmed sandbox cleanup"
     );
     database.complete_cleanup(&claim).await?;
-    supervisor
-        .clear_binding(local_instance_id.to_string())
-        .await?;
-    active.remove(local_instance_id);
+    active.remove(name);
     tracing::info!(instance_id = %claim.instance_id, "sandbox cleanup committed");
     Ok(())
 }
@@ -1902,61 +1784,56 @@ async fn commit_cleanup(
 async fn retry_terminal_commits(
     database: &Database,
     config: &DatabaseWorkerConfig,
-    supervisor: &SupervisorThread,
-    active: &mut HashMap<String, ActiveWork>,
+    active: &mut HashMap<InstanceId, ActiveWork>,
 ) -> Result<(), DatabaseWorkerError> {
-    let provisions: Vec<String> = active
+    let ready: Vec<(InstanceId, bool)> = active
         .iter()
-        .filter(|(_, work)| {
-            matches!(
-                work,
-                ActiveWork::Provision {
-                    stage: ProvisionStage::ReadyToCommit,
-                    ..
-                }
-            )
+        .filter_map(|(name, work)| match work {
+            ActiveWork::Provision {
+                stage: ProvisionStage::ReadyToCommit,
+                ..
+            } => Some((name.clone(), true)),
+            ActiveWork::Cleanup {
+                stage: CleanupStage::StoppedToCommit,
+                ..
+            } => Some((name.clone(), false)),
+            _ => None,
         })
-        .map(|(id, _)| id.clone())
         .collect();
-    for local_instance_id in provisions {
-        commit_provision(database, config, supervisor, active, &local_instance_id).await?;
-    }
-    let cleanups: Vec<String> = active
-        .iter()
-        .filter(|(_, work)| {
-            matches!(
-                work,
-                ActiveWork::Cleanup {
-                    stage: CleanupStage::StoppedToCommit,
-                    ..
-                }
-            )
-        })
-        .map(|(id, _)| id.clone())
-        .collect();
-    for local_instance_id in cleanups {
-        commit_cleanup(database, supervisor, active, &local_instance_id).await?;
+    for (name, provision) in ready {
+        if provision {
+            commit_provision(database, config, active, &name).await?;
+        } else {
+            commit_cleanup(database, active, &name).await?;
+        }
     }
     Ok(())
 }
 
+/// Renew every held lease. One lease that fails to renew must not starve the
+/// others: only a fence loss ends the pass early, since it ends the process.
 async fn renew_active_work(
     database: &Database,
-    active: &mut HashMap<String, ActiveWork>,
+    active: &mut HashMap<InstanceId, ActiveWork>,
 ) -> Result<(), DatabaseWorkerError> {
-    let work: Vec<(String, ActiveWork)> = active
+    let work: Vec<(InstanceId, ActiveWork)> = active
         .iter()
-        .map(|(id, work)| (id.clone(), work.clone()))
+        .map(|(name, work)| (name.clone(), work.clone()))
         .collect();
-    for (local_instance_id, work) in work {
-        match work {
-            ActiveWork::Provision { claim, .. } => match database.renew_provision(&claim).await {
-                Err(error) if is_provision_superseded(&error) => {
-                    drop_superseded_provision(active, &local_instance_id);
-                }
-                result => result?,
-            },
-            ActiveWork::Cleanup { claim, .. } => database.renew_cleanup(&claim).await?,
+    for (name, work) in work {
+        let result = match &work {
+            ActiveWork::Provision { claim, .. } => database.renew_provision(claim).await,
+            ActiveWork::Cleanup { claim, .. } => database.renew_cleanup(claim).await,
+        };
+        match result {
+            Ok(()) => {}
+            Err(error) if is_fence_loss(&error) => return Err(error),
+            Err(error) if is_provision_superseded(&error) => {
+                drop_superseded_provision(active, &name);
+            }
+            Err(error) => {
+                tracing::warn!(%error, sandbox = %name, "lease renewal failed; the current lease stays authoritative until the next pass");
+            }
         }
     }
     Ok(())
@@ -1997,13 +1874,10 @@ fn is_provision_superseded(error: &DatabaseWorkerError) -> bool {
 }
 
 /// Drop a superseded provision; the lab's cleanup takes over its sandbox.
-fn drop_superseded_provision(active: &mut HashMap<String, ActiveWork>, local_instance_id: &str) {
-    if matches!(
-        active.get(local_instance_id),
-        Some(ActiveWork::Provision { .. })
-    ) {
-        active.remove(local_instance_id);
-        tracing::info!(instance_id = %local_instance_id, "the lab ended during its provision; its cleanup removes the sandbox");
+fn drop_superseded_provision(active: &mut HashMap<InstanceId, ActiveWork>, name: &InstanceId) {
+    if matches!(active.get(name), Some(ActiveWork::Provision { .. })) {
+        active.remove(name);
+        tracing::info!(instance_id = %name, "the lab ended during its provision; its cleanup removes the sandbox");
     }
 }
 
@@ -2017,83 +1891,38 @@ struct SupervisorThread {
 }
 
 impl SupervisorThread {
+    /// Start the supervisor, which adopts what the engine already holds, on
+    /// its own thread.
     fn spawn(
         config: SupervisorConfig,
-        bindings: BindingStore,
-        local_state_dir: PathBuf,
         shutdown: Arc<AtomicBool>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<SupervisorSignal>), DatabaseWorkerError> {
-        let mut supervisor =
-            SandboxSupervisor::production_with_config_and_local_state(config, local_state_dir)
-                .map_err(|error| DatabaseWorkerError::Supervisor(error.to_string()))?;
-        let report = supervisor
-            .recover()
+        let supervisor = SandboxSupervisor::production(config)
             .map_err(|error| DatabaseWorkerError::Supervisor(error.to_string()))?;
-        if !report.readopted.is_empty()
-            || !report.quarantined.is_empty()
-            || !report.confirmed_gone.is_empty()
-        {
-            tracing::info!(
-                readopted = report.readopted.len(),
-                quarantined = report.quarantined.len(),
-                confirmed_gone = report.confirmed_gone.len(),
-                "recovered local sandbox supervisor state"
-            );
-        }
         let (commands, command_rx) = std_mpsc::channel();
         let (events, event_rx) = mpsc::unbounded_channel();
         thread::Builder::new()
             .name("ainigma-sandbox-supervisor".to_string())
-            .spawn(move || {
-                supervisor_thread_loop(supervisor, bindings, command_rx, events, shutdown)
-            })
+            .spawn(move || supervisor_thread_loop(supervisor, command_rx, events, shutdown))
             .map_err(|error| DatabaseWorkerError::Supervisor(error.to_string()))?;
         Ok((Self { commands }, event_rx))
     }
 
-    async fn provision(
-        &self,
-        binding: SandboxBinding,
-        spec: SandboxSpec,
-    ) -> Result<SupervisorReply, DatabaseWorkerError> {
-        self.request(|reply| SupervisorCommand::Provision {
-            binding,
-            spec,
-            reply,
-        })
-        .await
-    }
-
-    async fn cleanup(&self, claim: CleanupClaim) -> Result<SupervisorReply, DatabaseWorkerError> {
-        self.request(|reply| SupervisorCommand::Cleanup { claim, reply })
+    async fn provision(&self, spec: SandboxSpec) -> Result<SupervisorReply, DatabaseWorkerError> {
+        self.request(|reply| SupervisorCommand::Provision { spec, reply })
             .await
     }
 
-    async fn record_unlaunched_binding(
-        &self,
-        binding: SandboxBinding,
-    ) -> Result<(), DatabaseWorkerError> {
-        self.request(|reply| SupervisorCommand::RecordUnlaunched { binding, reply })
-            .await?
-            .into_ack()
+    async fn cleanup(&self, name: InstanceId) -> Result<SupervisorReply, DatabaseWorkerError> {
+        self.request(|reply| SupervisorCommand::Cleanup { name, reply })
+            .await
     }
 
-    async fn mark_ready(&self, local_instance_id: String) -> Result<(), DatabaseWorkerError> {
-        self.request(|reply| SupervisorCommand::MarkReady {
-            local_instance_id,
-            reply,
-        })
-        .await?
-        .into_ack()
-    }
-
-    async fn clear_binding(&self, local_instance_id: String) -> Result<(), DatabaseWorkerError> {
-        self.request(|reply| SupervisorCommand::ClearBinding {
-            local_instance_id,
-            reply,
-        })
-        .await?
-        .into_ack()
+    /// Remove a sandbox no lab needs; no database work waits on it.
+    fn discard(&self, name: InstanceId) -> Result<(), DatabaseWorkerError> {
+        self.commands
+            .send(SupervisorCommand::Discard { name })
+            .map_err(|_| DatabaseWorkerError::Supervisor("supervisor thread stopped".to_string()))
     }
 
     async fn pin_challenge_backend(
@@ -2156,25 +1985,15 @@ impl SupervisorThread {
 
 enum SupervisorCommand {
     Provision {
-        binding: SandboxBinding,
         spec: SandboxSpec,
         reply: oneshot::Sender<SupervisorReply>,
     },
     Cleanup {
-        claim: CleanupClaim,
+        name: InstanceId,
         reply: oneshot::Sender<SupervisorReply>,
     },
-    RecordUnlaunched {
-        binding: SandboxBinding,
-        reply: oneshot::Sender<SupervisorReply>,
-    },
-    MarkReady {
-        local_instance_id: String,
-        reply: oneshot::Sender<SupervisorReply>,
-    },
-    ClearBinding {
-        local_instance_id: String,
-        reply: oneshot::Sender<SupervisorReply>,
+    Discard {
+        name: InstanceId,
     },
     PinChallengeBackend {
         instance_id: Uuid,
@@ -2194,9 +2013,7 @@ enum SupervisorCommand {
 
 #[derive(Debug)]
 enum SupervisorReply {
-    Ready,
     Pending,
-    Gone,
     Terminal(String),
     Transient(String),
     Ack,
@@ -2223,41 +2040,36 @@ impl SupervisorReply {
 
 enum SupervisorSignal {
     Event(SandboxEvent),
-    /// A ready lab whose sandbox is gone. Sent on every liveness pass until a
-    /// cleanup claims it, so a failed report is retried.
-    Lost {
-        instance_id: Uuid,
-        instance_incarnation: Uuid,
-    },
+    /// A lab whose sandbox is dead and not yet removed. Sent on every
+    /// liveness pass until the sandbox is removed, so a failed report is
+    /// retried.
+    Lost(LabId),
 }
 
 struct ChallengePin {
-    local_instance_id: String,
+    name: InstanceId,
     cancellation: watch::Sender<bool>,
 }
 
 #[derive(Default)]
 struct ChallengePins {
     pins: HashMap<Uuid, ChallengePin>,
-    draining: HashSet<String>,
-    /// Instances whose cleanup handoff has already happened.
-    /// The terminal event or durable redelivery owns the rest.
-    resumed: HashSet<String>,
+    /// Sandboxes whose lab no longer needs them. Their relays are cancelled
+    /// and no new ones are pinned; each is removed once its relays have
+    /// drained and it is not starting.
+    closing: HashSet<InstanceId>,
 }
 
 impl ChallengePins {
-    fn cancel_instance(&mut self, local_instance_id: &str) -> usize {
-        self.draining.insert(local_instance_id.to_string());
-        // A redelivered cleanup supersedes an earlier handoff.
-        self.resumed.remove(local_instance_id);
-        let mut count = 0;
-        for pin in self.pins.values() {
-            if pin.local_instance_id == local_instance_id {
-                let _ = pin.cancellation.send(true);
-                count += 1;
-            }
+    fn close(&mut self, name: &InstanceId) {
+        self.closing.insert(name.clone());
+        for pin in self.pins.values().filter(|pin| &pin.name == name) {
+            let _ = pin.cancellation.send(true);
         }
-        count
+    }
+
+    fn pinned(&self, name: &InstanceId) -> bool {
+        self.pins.values().any(|pin| &pin.name == name)
     }
 
     fn cancel_all(&mut self) {
@@ -2286,703 +2098,177 @@ impl Drop for PinnedBackend {
 
 fn supervisor_thread_loop(
     mut supervisor: SandboxSupervisor,
-    mut bindings: BindingStore,
     commands: std_mpsc::Receiver<SupervisorCommand>,
     events: mpsc::UnboundedSender<SupervisorSignal>,
     shutdown: Arc<AtomicBool>,
 ) {
-    let mut challenge_pins = ChallengePins::default();
-    let mut retry_deferred_cleanups_at: Option<Instant> = None;
-    let mut observe_liveness_at = Instant::now();
-    while pump_supervisor_thread(
-        &mut supervisor,
-        &mut bindings,
-        &mut challenge_pins,
-        &mut retry_deferred_cleanups_at,
-        &commands,
-        &events,
-    ) {
+    let mut pins = ChallengePins::default();
+    let mut observe_at = Instant::now();
+    while pump_supervisor_thread(&mut supervisor, &mut pins, &commands, &events) {
         if shutdown.load(Ordering::SeqCst) {
-            // A normal restart must preserve detached sandboxes for recovery.
+            // A normal restart leaves running sandboxes for the next process.
             break;
         }
-        if Instant::now() >= observe_liveness_at {
-            observe_liveness_at = Instant::now() + LIVENESS_INTERVAL;
-            for (instance_id, instance_incarnation) in lost_labs(&mut supervisor, &bindings) {
-                let _ = events.send(SupervisorSignal::Lost {
-                    instance_id,
-                    instance_incarnation,
-                });
+        if Instant::now() >= observe_at {
+            observe_at = Instant::now() + LIVENESS_INTERVAL;
+            supervisor.observe();
+            for lab in supervisor.dead_labs() {
+                let _ = events.send(SupervisorSignal::Lost(lab));
             }
         }
     }
 }
 
-/// The ready labs whose sandbox is confirmed dead, either now or by startup
-/// recovery, and that no cleanup has claimed yet.
-fn lost_labs(supervisor: &mut SandboxSupervisor, bindings: &BindingStore) -> Vec<(Uuid, Uuid)> {
-    supervisor
-        .observe_deaths()
-        .iter()
-        .filter_map(|id| bindings.get(id.as_str()))
-        .filter(|binding| matches!(binding.state, BindingState::Ready) && binding.cleanup.is_none())
-        .map(|binding| (binding.instance_id, binding.instance_incarnation))
-        .collect()
-}
-
-/// One supervisor iteration: apply at most one command, resolve the cleanups
-/// whose pinned relays have drained, and publish completion events. Returns
-/// `false` when the loop must stop (`Shutdown`, or a disconnected channel).
+/// One supervisor iteration: apply at most one command, remove the closing
+/// sandboxes that are free to go, and publish finished background work.
+/// Returns `false` when the loop must stop (`Shutdown`, or a disconnected
+/// channel).
 fn pump_supervisor_thread(
     supervisor: &mut SandboxSupervisor,
-    bindings: &mut BindingStore,
-    challenge_pins: &mut ChallengePins,
-    retry_deferred_cleanups_at: &mut Option<Instant>,
+    pins: &mut ChallengePins,
     commands: &std_mpsc::Receiver<SupervisorCommand>,
     events: &mpsc::UnboundedSender<SupervisorSignal>,
 ) -> bool {
     let mut running = true;
     match commands.recv_timeout(Duration::from_millis(100)) {
-        Ok(command) => {
-            running = handle_supervisor_command(supervisor, bindings, challenge_pins, command);
-        }
+        Ok(command) => running = handle_supervisor_command(supervisor, pins, command),
         Err(std_mpsc::RecvTimeoutError::Timeout) => {}
         Err(std_mpsc::RecvTimeoutError::Disconnected) => return false,
     }
-    // A cleanup deferred behind pinned relays resumes as soon as the last
-    // relay of that instance has dropped (the unpin command above, or a
-    // timeout when it arrived earlier). A resume that cannot proceed yet is
-    // retried on a bounded interval.
-    let ready_to_resume = match *retry_deferred_cleanups_at {
-        Some(retry_at) => Instant::now() >= retry_at,
-        None => true,
-    };
-    if ready_to_resume {
-        let retry_pending = resume_deferred_cleanups(supervisor, bindings, challenge_pins, events);
-        *retry_deferred_cleanups_at =
-            retry_pending.then(|| Instant::now() + DEFERRED_CLEANUP_RETRY_INTERVAL);
-    }
-    for event in supervisor.poll_completions() {
+    remove_closed(supervisor, pins);
+    for event in supervisor.poll() {
+        if let SandboxEvent::Removed { instance_id }
+        | SandboxEvent::StopFailed { instance_id, .. } = &event
+        {
+            pins.closing.remove(instance_id);
+        }
         let _ = events.send(SupervisorSignal::Event(event));
     }
     running
 }
 
+/// Remove every closing sandbox whose relays have drained and that is not
+/// starting: one that arrives while relays are pinned lets each relay close
+/// cleanly first, and one that arrives while its sandbox boots waits for the
+/// boot to resolve. A removal the supervisor cannot take yet is retried on
+/// the next iteration; none of this asks the engine anything.
+fn remove_closed(supervisor: &mut SandboxSupervisor, pins: &ChallengePins) {
+    for name in &pins.closing {
+        if !pins.pinned(name)
+            && matches!(
+                supervisor.state(name),
+                None | Some(SandboxState::Running | SandboxState::Died)
+            )
+            && let Err(error) = supervisor.remove(name)
+        {
+            tracing::debug!(%error, sandbox = %name, "sandbox removal waits for its last operation");
+        }
+    }
+}
+
 fn handle_supervisor_command(
     supervisor: &mut SandboxSupervisor,
-    bindings: &mut BindingStore,
-    challenge_pins: &mut ChallengePins,
+    pins: &mut ChallengePins,
     command: SupervisorCommand,
 ) -> bool {
     match command {
-        SupervisorCommand::Provision {
-            binding,
-            spec,
-            reply,
-        } => {
-            let response = provision_on_supervisor(supervisor, bindings, binding, spec);
-            let _ = reply.send(response);
-            true
+        SupervisorCommand::Provision { spec, reply } => {
+            let _ = reply.send(provision_on_supervisor(supervisor, spec));
         }
-        SupervisorCommand::Cleanup { claim, reply } => {
-            let local_instance_id = claim.local_instance_id();
-            let response = match bindings.get(&local_instance_id) {
-                Some(binding)
-                    if binding.instance_id == claim.instance_id
-                        && binding.instance_incarnation == claim.instance_incarnation =>
-                {
-                    if challenge_pins.cancel_instance(&local_instance_id) > 0 {
-                        match bindings.set_cleanup(&local_instance_id, &claim) {
-                            Ok(()) => SupervisorReply::Pending,
-                            Err(error) => SupervisorReply::Transient(error.to_string()),
-                        }
-                    } else {
-                        let response = cleanup_on_supervisor(supervisor, bindings, claim);
-                        // The claim was handed over directly: no resume is owed.
-                        // Only a transient refusal leaves it to the resume pass
-                        // or to durable redelivery.
-                        if matches!(response, SupervisorReply::Pending | SupervisorReply::Gone) {
-                            challenge_pins.resumed.insert(local_instance_id);
-                            response
-                        } else if supervisor
-                            .info(&local_instance_id.into())
-                            .is_some_and(|info| info.record.state == SandboxState::Starting)
-                        {
-                            // A booting sandbox cannot stop yet, but its claim is stored:
-                            // the resume pass stops it once the start resolves.
-                            SupervisorReply::Pending
-                        } else {
-                            response
-                        }
-                    }
-                }
-                _ => SupervisorReply::Transient(
-                    "cleanup targets a different local incarnation".to_string(),
-                ),
-            };
-            let _ = reply.send(response);
-            true
+        SupervisorCommand::Cleanup { name, reply } => {
+            pins.close(&name);
+            let _ = reply.send(SupervisorReply::Pending);
         }
-        SupervisorCommand::RecordUnlaunched { binding, reply } => {
-            let response = match bindings.upsert_provision(binding) {
-                Ok(()) => SupervisorReply::Ack,
-                Err(error) => SupervisorReply::Transient(error.to_string()),
-            };
-            let _ = reply.send(response);
-            true
-        }
-        SupervisorCommand::MarkReady {
-            local_instance_id,
-            reply,
-        } => {
-            let instance_id = crate::InstanceId::from(local_instance_id.clone());
-            let local_host_port = supervisor
-                .info(&instance_id)
-                .and_then(|info| info.record.host_port());
-            let response = match bindings.mark_ready(&local_instance_id, local_host_port) {
-                Ok(()) => SupervisorReply::Ack,
-                Err(error) => SupervisorReply::Transient(error.to_string()),
-            };
-            let _ = reply.send(response);
-            true
-        }
-        SupervisorCommand::ClearBinding {
-            local_instance_id,
-            reply,
-        } => {
-            challenge_pins.draining.remove(&local_instance_id);
-            challenge_pins.resumed.remove(&local_instance_id);
-            let response = match bindings.remove(&local_instance_id) {
-                Ok(()) => SupervisorReply::Ack,
-                Err(error) => SupervisorReply::Transient(error.to_string()),
-            };
-            let _ = reply.send(response);
-            true
-        }
+        SupervisorCommand::Discard { name } => pins.close(&name),
         SupervisorCommand::PinChallengeBackend {
             instance_id,
             instance_incarnation,
             reply,
         } => {
-            let local_instance_id = format!("sandbox-{}", instance_id.simple());
-            let response = if challenge_pins.draining.contains(&local_instance_id) {
-                SupervisorReply::Transient("local sandbox is draining".to_string())
-            } else {
-                let binding = bindings.get(&local_instance_id);
-                let info = supervisor.info(&local_instance_id.clone().into());
-                match (binding, info) {
-                    (Some(binding), Some(info))
-                        if binding.instance_id == instance_id
-                            && binding.instance_incarnation == instance_incarnation
-                            && matches!(binding.state, BindingState::Ready)
-                            && info.alive
-                            && matches!(info.record.state, SandboxState::Running) =>
-                    {
-                        match binding.local_host_port {
-                            Some(local_host_port) => {
-                                let pin_id = Uuid::new_v4();
-                                let (cancellation, receiver) = watch::channel(false);
-                                challenge_pins.pins.insert(
-                                    pin_id,
-                                    ChallengePin {
-                                        local_instance_id,
-                                        cancellation,
-                                    },
-                                );
-                                SupervisorReply::Pinned {
-                                    pin_id,
-                                    local_host_port,
-                                    cancellation: receiver,
-                                }
-                            }
-                            None => SupervisorReply::Transient(
-                                "ready local sandbox has no loopback service".to_string(),
-                            ),
-                        }
-                    }
-                    _ => SupervisorReply::Transient(
-                        "authorized sandbox incarnation is not locally ready".to_string(),
-                    ),
-                }
-            };
-            let _ = reply.send(response);
-            true
+            let _ = reply.send(pin_on_supervisor(
+                supervisor,
+                pins,
+                LabId {
+                    instance: instance_id,
+                    incarnation: instance_incarnation,
+                },
+            ));
         }
         SupervisorCommand::UnpinChallengeBackend { pin_id } => {
-            challenge_pins.pins.remove(&pin_id);
-            true
+            pins.pins.remove(&pin_id);
         }
         SupervisorCommand::StopAll { reply } => {
-            challenge_pins.cancel_all();
-            supervisor.shutdown_all();
-            let deadline = std::time::Instant::now() + Duration::from_secs(30);
-            while std::time::Instant::now() < deadline {
-                supervisor.poll_completions();
-                if supervisor.list().iter().all(|record| {
-                    !matches!(
-                        record.state,
-                        SandboxState::Running | SandboxState::Died | SandboxState::Stopping
-                    )
-                }) {
-                    break;
-                }
+            pins.cancel_all();
+            supervisor.stop_all();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while supervisor.stopping() && Instant::now() < deadline {
+                supervisor.poll();
                 thread::sleep(Duration::from_millis(100));
             }
             let _ = reply.send(SupervisorReply::Ack);
-            true
         }
         SupervisorCommand::Shutdown { reply } => {
-            challenge_pins.cancel_all();
+            pins.cancel_all();
             let _ = reply.send(SupervisorReply::Ack);
-            false
+            return false;
         }
     }
-}
-
-// The host port is assigned by the local supervisor after admission. It is
-// runtime state, so a redelivered claim must not treat it as a spec change.
-fn same_immutable_spec(existing: &SandboxSpec, requested: &SandboxSpec) -> bool {
-    let mut existing = existing.clone();
-    let mut requested = requested.clone();
-    if let Some(service) = existing.service.as_mut() {
-        service.host_port = None;
-    }
-    if let Some(service) = requested.service.as_mut() {
-        service.host_port = None;
-    }
-    existing == requested
+    true
 }
 
 fn provision_on_supervisor(
     supervisor: &mut SandboxSupervisor,
-    bindings: &mut BindingStore,
-    binding: SandboxBinding,
     spec: SandboxSpec,
 ) -> SupervisorReply {
-    let local_instance_id = binding.local_instance_id.clone();
-    let existing = supervisor.info(&spec.instance_id);
-    if existing
-        .as_ref()
-        .is_some_and(|info| !same_immutable_spec(&info.record.spec, &spec))
-    {
-        return SupervisorReply::Terminal(
-            "existing local sandbox has a different immutable specification".to_string(),
-        );
-    }
-    if let Err(error) = bindings.upsert_provision(binding) {
-        return SupervisorReply::Transient(error.to_string());
-    }
-    match existing.as_ref().map(|info| info.record.state) {
-        Some(SandboxState::Running) if existing.is_some_and(|info| info.alive) => {
-            if let Err(error) = bindings.set_launch_intent(&local_instance_id, true) {
-                return SupervisorReply::Transient(error.to_string());
-            }
-            SupervisorReply::Ready
-        }
+    match supervisor.state(&spec.instance_id()) {
+        // The start in flight reports `Started` or `StartFailed`.
         Some(SandboxState::Starting) => SupervisorReply::Pending,
         Some(SandboxState::Stopping) => {
-            SupervisorReply::Transient("a local sandbox stop is already in flight".to_string())
+            SupervisorReply::Transient("a local sandbox stop is in flight".to_string())
         }
-        Some(SandboxState::Stopped | SandboxState::Failed | SandboxState::Died) => {
-            if let Err(error) = bindings.set_launch_intent(&local_instance_id, true) {
-                return SupervisorReply::Transient(error.to_string());
+        _ => match supervisor.start(spec) {
+            Ok(()) => SupervisorReply::Pending,
+            Err(crate::WorkerError::InvalidSpec(detail)) => {
+                SupervisorReply::Terminal(format!("invalid sandbox specification: {detail}"))
             }
-            match supervisor.restart(&spec.instance_id) {
-                Ok(_) => SupervisorReply::Pending,
-                Err(error) => SupervisorReply::Transient(error.to_string()),
-            }
-        }
-        None => {
-            if let Err(error) = bindings.set_launch_intent(&local_instance_id, true) {
-                return SupervisorReply::Transient(error.to_string());
-            }
-            match supervisor.start(spec) {
-                Ok(info) if info.record.state == SandboxState::Running && info.alive => {
-                    SupervisorReply::Ready
-                }
-                Ok(_) => SupervisorReply::Pending,
-                Err(crate::WorkerError::InvalidSpec(detail)) => {
-                    let _ = bindings.set_launch_intent(&local_instance_id, false);
-                    SupervisorReply::Terminal(format!("invalid sandbox specification: {detail}"))
-                }
-                Err(error) => {
-                    let _ = bindings.set_launch_intent(&local_instance_id, false);
-                    SupervisorReply::Transient(error.to_string())
-                }
-            }
-        }
-        Some(SandboxState::Running) => {
-            SupervisorReply::Transient("local sandbox liveness could not be confirmed".to_string())
-        }
+            Err(error) => SupervisorReply::Transient(error.to_string()),
+        },
     }
 }
 
-fn cleanup_on_supervisor(
-    supervisor: &mut SandboxSupervisor,
-    bindings: &mut BindingStore,
-    claim: CleanupClaim,
+fn pin_on_supervisor(
+    supervisor: &SandboxSupervisor,
+    pins: &mut ChallengePins,
+    lab: LabId,
 ) -> SupervisorReply {
-    let local_instance_id = claim.local_instance_id();
-    let Some(binding) = bindings.get(&local_instance_id).cloned() else {
-        // A missing DB binding is not proof that a sandbox disappeared.  Do not
-        // complete cleanup and risk leaking a real microVM after manifest loss.
-        return SupervisorReply::Transient("local DB binding is missing".to_string());
-    };
-    if binding.instance_id != claim.instance_id
-        || binding.instance_incarnation != claim.instance_incarnation
-    {
+    let name = InstanceId::for_lab(lab.instance);
+    if pins.closing.contains(&name) {
+        return SupervisorReply::Transient("local sandbox is draining".to_string());
+    }
+    let ready = supervisor.state(&name) == Some(SandboxState::Running)
+        && supervisor.spec(&name).is_some_and(|spec| spec.lab == lab);
+    let Some(local_host_port) = ready
+        .then(|| supervisor.spec(&name).and_then(SandboxSpec::host_port))
+        .flatten()
+    else {
         return SupervisorReply::Transient(
-            "cleanup targets a different local incarnation".to_string(),
+            "authorized sandbox incarnation is not locally ready".to_string(),
         );
+    };
+    let pin_id = Uuid::new_v4();
+    let (cancellation, receiver) = watch::channel(false);
+    pins.pins
+        .insert(pin_id, ChallengePin { name, cancellation });
+    SupervisorReply::Pinned {
+        pin_id,
+        local_host_port,
+        cancellation: receiver,
     }
-    if let Err(error) = bindings.set_cleanup(&local_instance_id, &claim) {
-        return SupervisorReply::Transient(error.to_string());
-    }
-    let info = supervisor.info(&local_instance_id.clone().into());
-    if let Some(info) = &info {
-        tracing::debug!(
-            instance_id = %local_instance_id,
-            state = ?info.record.state,
-            alive = info.alive,
-            "resolving local sandbox for cleanup"
-        );
-    }
-    let image_cleanup_pending = info.as_ref().is_some_and(|info| {
-        matches!(info.record.spec.image, ImageRef::Oci(_))
-            && info.record.cleanup != crate::CleanupState::Removed
-    });
-    match info.map(|info| info.record.state) {
-        Some(SandboxState::Running | SandboxState::Died) => {
-            match supervisor.destroy(&local_instance_id.clone().into()) {
-                Ok(()) => SupervisorReply::Pending,
-                Err(error) => SupervisorReply::Transient(error.to_string()),
-            }
-        }
-        Some(SandboxState::Starting | SandboxState::Stopping) => {
-            SupervisorReply::Transient("a local sandbox operation is already in flight".to_string())
-        }
-        Some(SandboxState::Stopped | SandboxState::Failed) if image_cleanup_pending => {
-            match supervisor.destroy(&local_instance_id.clone().into()) {
-                Ok(()) => SupervisorReply::Pending,
-                Err(error) => SupervisorReply::Transient(error.to_string()),
-            }
-        }
-        Some(SandboxState::Stopped | SandboxState::Failed) => SupervisorReply::Gone,
-        None if !binding.launch_intent => SupervisorReply::Gone,
-        None => SupervisorReply::Transient(
-            "local sandbox record is absent after a launch intent; refusing unsafe cleanup completion"
-                .to_string(),
-        ),
-    }
-}
-
-/// The deferred cleanups whose pinned challenge relays have drained and whose
-/// stop has not yet been handed to the supervisor.
-fn resumable_deferred_cleanups(
-    challenge_pins: &ChallengePins,
-    bindings: &BindingStore,
-) -> Vec<CleanupClaim> {
-    let mut claims = Vec::new();
-    for local_instance_id in &challenge_pins.draining {
-        if challenge_pins.resumed.contains(local_instance_id)
-            || challenge_pins
-                .pins
-                .values()
-                .any(|pin| &pin.local_instance_id == local_instance_id)
-        {
-            continue;
-        }
-        let Some(binding) = bindings.get(local_instance_id) else {
-            continue;
-        };
-        let Some(stored) = binding.cleanup.as_ref() else {
-            continue;
-        };
-        claims.push(CleanupClaim {
-            control_operation_id: stored.control_operation_id,
-            instance_id: binding.instance_id,
-            instance_incarnation: binding.instance_incarnation,
-            lease_token: stored.lease_token,
-        });
-    }
-    claims
-}
-
-/// Resume a cleanup whose stop was deferred behind pinned challenge relays.
-///
-/// A cleanup that arrives while relays are pinned cancels them and defers the
-/// stop (`SupervisorReply::Pending`) so each relay closes cleanly before the
-/// loopback service disappears; one that arrives while its sandbox is still
-/// starting is deferred the same way.  Nothing else re-issues that stop: the durable
-/// claim stays renewed, so its PGMQ delivery never retries.  The handoff
-/// therefore happens here, once the last relay has dropped.  What follows is
-/// the ordinary path: a real stop's terminal event (or durable redelivery, if
-/// the stop fails) owns the outcome, exactly as if the cleanup had been
-/// accepted directly.
-///
-/// Returns whether a deferred cleanup is still waiting to resume (the caller
-/// bounds how often it is retried).
-fn resume_deferred_cleanups(
-    supervisor: &mut SandboxSupervisor,
-    bindings: &mut BindingStore,
-    challenge_pins: &mut ChallengePins,
-    events: &mpsc::UnboundedSender<SupervisorSignal>,
-) -> bool {
-    let mut retry_pending = false;
-    for claim in resumable_deferred_cleanups(challenge_pins, bindings) {
-        let local_instance_id = claim.local_instance_id();
-        match cleanup_on_supervisor(supervisor, bindings, claim) {
-            SupervisorReply::Pending => {
-                tracing::debug!(
-                    instance_id = %local_instance_id,
-                    "resumed a deferred sandbox cleanup after the challenge relays drained"
-                );
-                challenge_pins.resumed.insert(local_instance_id);
-            }
-            SupervisorReply::Gone => {
-                // The local sandbox is already gone, so no stop event will
-                // arrive.  The database worker is parked in `Stopping` waiting
-                // for a terminal event, so emit the destroy it would have
-                // observed from the stop that is no longer needed.
-                challenge_pins.resumed.insert(local_instance_id.clone());
-                let _ = events.send(SupervisorSignal::Event(SandboxEvent::Destroyed {
-                    instance_id: crate::InstanceId::from(local_instance_id),
-                    reason: StopReason::Destroyed,
-                }));
-            }
-            SupervisorReply::Transient(reason) => {
-                retry_pending = true;
-                tracing::debug!(
-                    instance_id = %local_instance_id,
-                    %reason,
-                    "deferred sandbox cleanup cannot resume yet"
-                );
-            }
-            other => {
-                tracing::warn!(
-                    instance_id = %local_instance_id,
-                    reply = ?other,
-                    "unexpected deferred cleanup reply"
-                );
-                challenge_pins.resumed.insert(local_instance_id);
-            }
-        }
-    }
-    retry_pending
 }
 
 // -------------------------------------------------------------------------
-// Local DB binding store and local process lock
+// Local process lock
 // -------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct SandboxBinding {
-    local_instance_id: String,
-    instance_id: Uuid,
-    instance_incarnation: Uuid,
-    assignment_id: Uuid,
-    provision_operation_id: Uuid,
-    provision_lease_token: Uuid,
-    expires_at: String,
-    #[serde(default)]
-    state: BindingState,
-    /// The worker-private loopback forward. It is deliberately local-only:
-    /// database completion returns the public ingress descriptor instead.
-    #[serde(default)]
-    local_host_port: Option<u16>,
-    #[serde(default)]
-    launch_intent: bool,
-    #[serde(default)]
-    cleanup: Option<StoredCleanupBinding>,
-}
-
-impl SandboxBinding {
-    fn from_provision(claim: &ProvisionClaim) -> Self {
-        Self {
-            local_instance_id: claim.local_instance_id(),
-            instance_id: claim.instance_id,
-            instance_incarnation: claim.instance_incarnation,
-            assignment_id: claim.assignment_id,
-            provision_operation_id: claim.operation_id,
-            provision_lease_token: claim.lease_token,
-            expires_at: claim.expires_at.clone(),
-            state: BindingState::Provisioning,
-            local_host_port: None,
-            launch_intent: false,
-            cleanup: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum BindingState {
-    #[default]
-    Provisioning,
-    Ready,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct StoredCleanupBinding {
-    control_operation_id: Uuid,
-    lease_token: Uuid,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct BindingFile {
-    #[serde(default = "binding_file_version")]
-    version: u32,
-    #[serde(default)]
-    bindings: BTreeMap<String, SandboxBinding>,
-}
-
-fn binding_file_version() -> u32 {
-    1
-}
-
-struct BindingStore {
-    path: PathBuf,
-    file: BindingFile,
-}
-
-impl BindingStore {
-    fn load(path: PathBuf) -> Result<Self, DatabaseWorkerError> {
-        let file = match fs::read_to_string(&path) {
-            Ok(content) => serde_json::from_str(&content).map_err(|error| {
-                DatabaseWorkerError::LocalState(format!(
-                    "DB binding file {} is corrupt: {error}",
-                    path.display()
-                ))
-            })?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BindingFile {
-                version: binding_file_version(),
-                bindings: BTreeMap::new(),
-            },
-            Err(error) => {
-                return Err(DatabaseWorkerError::LocalState(format!(
-                    "cannot read DB binding file {}: {error}",
-                    path.display()
-                )));
-            }
-        };
-        if file.version != binding_file_version() {
-            return Err(DatabaseWorkerError::LocalState(format!(
-                "unsupported DB binding file version {}",
-                file.version
-            )));
-        }
-        Ok(Self { path, file })
-    }
-
-    fn get(&self, local_instance_id: &str) -> Option<&SandboxBinding> {
-        self.file.bindings.get(local_instance_id)
-    }
-
-    fn upsert_provision(&mut self, mut binding: SandboxBinding) -> Result<(), DatabaseWorkerError> {
-        if let Some(previous) = self.file.bindings.get(&binding.local_instance_id) {
-            binding.launch_intent = previous.launch_intent;
-        }
-        self.file
-            .bindings
-            .insert(binding.local_instance_id.clone(), binding);
-        self.save()
-    }
-
-    fn set_launch_intent(
-        &mut self,
-        local_instance_id: &str,
-        launch_intent: bool,
-    ) -> Result<(), DatabaseWorkerError> {
-        let binding = self
-            .file
-            .bindings
-            .get_mut(local_instance_id)
-            .ok_or_else(|| {
-                DatabaseWorkerError::LocalState("DB binding vanished before launch".to_string())
-            })?;
-        binding.launch_intent = launch_intent;
-        self.save()
-    }
-
-    fn mark_ready(
-        &mut self,
-        local_instance_id: &str,
-        local_host_port: Option<u16>,
-    ) -> Result<(), DatabaseWorkerError> {
-        let binding = self
-            .file
-            .bindings
-            .get_mut(local_instance_id)
-            .ok_or_else(|| {
-                DatabaseWorkerError::LocalState("DB binding vanished before readiness".to_string())
-            })?;
-        binding.state = BindingState::Ready;
-        binding.local_host_port = local_host_port;
-        self.save()
-    }
-
-    fn set_cleanup(
-        &mut self,
-        local_instance_id: &str,
-        claim: &CleanupClaim,
-    ) -> Result<(), DatabaseWorkerError> {
-        let stored = StoredCleanupBinding {
-            control_operation_id: claim.control_operation_id,
-            lease_token: claim.lease_token,
-        };
-        let binding = self
-            .file
-            .bindings
-            .get_mut(local_instance_id)
-            .ok_or_else(|| {
-                DatabaseWorkerError::LocalState("DB binding vanished before cleanup".to_string())
-            })?;
-        if binding.cleanup.as_ref() == Some(&stored) {
-            // The deferred-cleaning pass re-issues the same claim until the
-            // stop is handed off; an unchanged record needs no rewrite.
-            return Ok(());
-        }
-        binding.cleanup = Some(stored);
-        self.save()
-    }
-
-    fn remove(&mut self, local_instance_id: &str) -> Result<(), DatabaseWorkerError> {
-        self.file.bindings.remove(local_instance_id);
-        self.save()
-    }
-
-    fn save(&self) -> Result<(), DatabaseWorkerError> {
-        let parent = self.path.parent().ok_or_else(|| {
-            DatabaseWorkerError::LocalState("DB binding file has no parent directory".to_string())
-        })?;
-        fs::create_dir_all(parent).map_err(|error| {
-            DatabaseWorkerError::LocalState(format!(
-                "cannot create DB binding directory {}: {error}",
-                parent.display()
-            ))
-        })?;
-        let encoded = serde_json::to_vec_pretty(&self.file).map_err(|error| {
-            DatabaseWorkerError::LocalState(format!("cannot encode DB bindings: {error}"))
-        })?;
-        let temporary = self.path.with_extension("json.tmp");
-        let mut file = File::create(&temporary).map_err(|error| {
-            DatabaseWorkerError::LocalState(format!("cannot create DB binding temp file: {error}"))
-        })?;
-        file.write_all(&encoded).map_err(|error| {
-            DatabaseWorkerError::LocalState(format!("cannot write DB binding temp file: {error}"))
-        })?;
-        file.sync_all().map_err(|error| {
-            DatabaseWorkerError::LocalState(format!("cannot sync DB binding temp file: {error}"))
-        })?;
-        fs::rename(&temporary, &self.path).map_err(|error| {
-            DatabaseWorkerError::LocalState(format!("cannot replace DB binding file: {error}"))
-        })?;
-        if let Ok(directory) = File::open(parent) {
-            let _ = directory.sync_all();
-        }
-        Ok(())
-    }
-}
 
 struct WorkerInstanceLock {
     #[allow(dead_code)]
@@ -3014,7 +2300,7 @@ impl WorkerInstanceLock {
         let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if result != 0 {
             return Err(DatabaseWorkerError::LocalState(format!(
-                "another sandbox worker already owns local state ({})",
+                "another sandbox worker already owns this engine's sandboxes ({})",
                 path.display()
             )));
         }
@@ -3031,13 +2317,9 @@ impl Drop for WorkerInstanceLock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+    use crate::StopPolicy;
+    use crate::sandbox::fake::FakeEngine;
     use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
-
-    use crate::{
-        CapacityBudget, ManifestStore, PORT_RANGE_SIZE, PORT_RANGE_START, SandboxBackend,
-        SandboxInstance, SandboxRecord, StopGuardStore, StopPolicy,
-    };
 
     #[cfg(target_os = "linux")]
     use std::{os::unix::process::CommandExt, process::Command};
@@ -3052,29 +2334,6 @@ mod tests {
         ));
         fs::create_dir_all(&path).expect("temporary directory");
         path
-    }
-
-    #[test]
-    fn allocated_host_port_does_not_change_the_claim_spec() {
-        let requested = SandboxSpec {
-            instance_id: crate::InstanceId::from("sandbox-retry"),
-            assignment_id: AssignmentId::new("assignment-retry"),
-            runtime: SandboxRuntime::Podman,
-            isolation: IsolationProfile::SetuidExercise,
-            image: ImageRef::Local(format!("sha256:{}", "a".repeat(64))),
-            resources: ResourceSpec::default(),
-            service: Some(ServiceSpec {
-                guest_port: 1337,
-                host_port: None,
-            }),
-            lifetime: Duration::from_secs(60),
-            warn_ahead: Duration::ZERO,
-        };
-        let mut saved = requested.clone();
-        saved.service.as_mut().unwrap().host_port = Some(40000);
-        assert!(same_immutable_spec(&saved, &requested));
-        saved.service.as_mut().unwrap().guest_port = 1338;
-        assert!(!same_immutable_spec(&saved, &requested));
     }
 
     #[test]
@@ -3138,945 +2397,504 @@ mod tests {
     }
 
     #[test]
-    fn binding_is_durable_before_a_launch_intent_and_survives_reload() {
-        let root = temporary_dir("binding");
-        let path = root.join("bindings.json");
-        let claim = ProvisionClaim {
-            operation_id: Uuid::new_v4(),
-            instance_id: Uuid::new_v4(),
-            instance_incarnation: Uuid::new_v4(),
-            lease_token: Uuid::new_v4(),
-            assignment_id: Uuid::new_v4(),
-            expires_at: "2099-01-01T00:00:00Z".to_string(),
-        };
-        let local_id = claim.local_instance_id();
-        let mut store = BindingStore::load(path.clone()).expect("load");
-        store
-            .upsert_provision(SandboxBinding::from_provision(&claim))
-            .expect("persist binding");
-        store
-            .set_launch_intent(&local_id, true)
-            .expect("persist intent");
-        drop(store);
-        let store = BindingStore::load(path).expect("reload");
-        assert!(store.get(&local_id).expect("binding").launch_intent);
-        fs::remove_dir_all(root).ok();
-    }
-
-    #[test]
     fn public_descriptor_never_uses_the_worker_loopback_port() {
         let root = temporary_dir("descriptor");
-        let config = DatabaseWorkerConfig::for_test(root.clone(), root.join("bindings.json"));
+        let config = DatabaseWorkerConfig::for_test(root.clone());
         assert_eq!(config.ingress_host, "tasks.test");
         assert_eq!(config.ingress_port, DEFAULT_INGRESS_PORT);
         assert_ne!(config.ingress_port, 40_000);
         fs::remove_dir_all(root).ok();
     }
 
+    fn lab(instance: u128) -> LabId {
+        LabId {
+            instance: Uuid::from_u128(instance),
+            incarnation: Uuid::from_u128(instance + 1_000),
+        }
+    }
+
+    fn cleanup_claim(lab: LabId) -> CleanupClaim {
+        CleanupClaim {
+            control_operation_id: Uuid::new_v4(),
+            instance_id: lab.instance,
+            instance_incarnation: lab.incarnation,
+            lease_token: Uuid::new_v4(),
+        }
+    }
+
     #[test]
     fn unconfirmed_cleanup_releases_its_active_lease_for_durable_redelivery() {
-        let claim = CleanupClaim {
-            control_operation_id: Uuid::new_v4(),
-            instance_id: Uuid::new_v4(),
-            instance_incarnation: Uuid::new_v4(),
-            lease_token: Uuid::new_v4(),
-        };
-        let local_instance_id = claim.local_instance_id();
+        let claim = cleanup_claim(lab(1));
+        let name = claim.name();
         let mut active = HashMap::new();
         active.insert(
-            local_instance_id.clone(),
+            name.clone(),
             ActiveWork::Cleanup {
                 claim,
                 stage: CleanupStage::Stopping,
             },
         );
 
-        assert!(release_cleanup_for_redelivery(
-            &mut active,
-            &local_instance_id
-        ));
+        assert!(release_cleanup_for_redelivery(&mut active, &name));
         assert!(active.is_empty(), "the failed cleanup is no longer renewed");
         assert!(
-            !release_cleanup_for_redelivery(&mut active, &local_instance_id),
+            !release_cleanup_for_redelivery(&mut active, &name),
             "a duplicate failure cannot remove unrelated work"
         );
     }
 
-    fn deferred_cleanup_store(
-        label: &str,
-    ) -> (PathBuf, BindingStore, ProvisionClaim, CleanupClaim) {
-        let root = temporary_dir(label);
-        let mut store = BindingStore::load(root.join("bindings.json")).expect("load");
-        let provision = ProvisionClaim {
-            operation_id: Uuid::new_v4(),
-            instance_id: Uuid::new_v4(),
-            instance_incarnation: Uuid::new_v4(),
-            lease_token: Uuid::new_v4(),
-            assignment_id: Uuid::new_v4(),
-            expires_at: "2099-01-01T00:00:00Z".to_string(),
-        };
-        store
-            .upsert_provision(SandboxBinding::from_provision(&provision))
-            .expect("persist binding");
-        let claim = CleanupClaim {
-            control_operation_id: Uuid::new_v4(),
-            instance_id: provision.instance_id,
-            instance_incarnation: provision.instance_incarnation,
-            lease_token: Uuid::new_v4(),
-        };
-        store
-            .set_cleanup(&provision.local_instance_id(), &claim)
-            .expect("persist deferred cleanup");
-        (root, store, provision, claim)
-    }
-
-    fn pin_relay(pins: &mut ChallengePins, local_instance_id: &str) {
-        let (cancellation, _receiver) = watch::channel(false);
-        pins.pins.insert(
-            Uuid::new_v4(),
-            ChallengePin {
-                local_instance_id: local_instance_id.to_string(),
-                cancellation,
-            },
-        );
-    }
-
-    #[test]
-    fn a_directly_accepted_cleanup_is_not_resumed_again() {
-        let dir = temporary_dir("resume-direct");
-        let instance_id = Uuid::new_v4();
-        let instance_incarnation = Uuid::new_v4();
-        let local_instance_id = format!("sandbox-{}", instance_id.simple());
-        let claim = CleanupClaim {
-            control_operation_id: Uuid::new_v4(),
-            instance_id,
-            instance_incarnation,
-            lease_token: Uuid::new_v4(),
-        };
-        let (backend, state) = resume_backend();
-        state
-            .lock()
-            .unwrap()
-            .running
-            .insert(local_instance_id.clone(), true);
-        let mut supervisor = resume_supervisor(
-            Arc::clone(&backend),
-            &dir,
-            vec![SandboxRecord::new_running(
-                resume_spec(&local_instance_id),
-                1,
-            )],
-        );
-        let mut bindings = resume_binding(&dir, &claim, true);
-        let mut pins = ChallengePins::default();
-
-        // No relay is pinned, so the stop is issued in the command itself.
-        let (reply, mut reply_rx) = oneshot::channel();
-        assert!(handle_supervisor_command(
-            &mut supervisor,
-            &mut bindings,
-            &mut pins,
-            SupervisorCommand::Cleanup {
-                claim: claim.clone(),
-                reply,
-            },
-        ));
-        assert!(matches!(
-            reply_rx.try_recv().expect("cleanup reply"),
-            SupervisorReply::Pending
-        ));
-        assert!(
-            pins.resumed.contains(&local_instance_id),
-            "the direct handoff is recorded"
-        );
-        assert!(
-            resumable_deferred_cleanups(&pins, &bindings).is_empty(),
-            "an accepted cleanup is not handed over twice"
-        );
-        wait_for_state(&mut supervisor, &local_instance_id, SandboxState::Stopped);
-        fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn a_cleanup_of_a_starting_sandbox_is_deferred_to_the_resume_pass() {
-        let dir = temporary_dir("resume-transient");
-        let instance_id = Uuid::new_v4();
-        let instance_incarnation = Uuid::new_v4();
-        let local_instance_id = format!("sandbox-{}", instance_id.simple());
-        let claim = CleanupClaim {
-            control_operation_id: Uuid::new_v4(),
-            instance_id,
-            instance_incarnation,
-            lease_token: Uuid::new_v4(),
-        };
-        let (backend, _state) = resume_backend();
-        // An in-flight local start cannot stop yet, so the cleanup waits.
-        let mut record = SandboxRecord::new_running(resume_spec(&local_instance_id), 1);
-        record.state = SandboxState::Starting;
-        let mut supervisor = resume_supervisor(Arc::clone(&backend), &dir, vec![record]);
-        let mut bindings = resume_binding(&dir, &claim, true);
-        let mut pins = ChallengePins::default();
-
-        let (reply, mut reply_rx) = oneshot::channel();
-        assert!(handle_supervisor_command(
-            &mut supervisor,
-            &mut bindings,
-            &mut pins,
-            SupervisorCommand::Cleanup {
-                claim: claim.clone(),
-                reply,
-            },
-        ));
-        assert!(matches!(
-            reply_rx.try_recv().expect("cleanup reply"),
-            SupervisorReply::Pending
-        ));
-        assert!(
-            !pins.resumed.contains(&local_instance_id),
-            "a deferral is not a handoff"
-        );
-        assert_eq!(
-            resumable_deferred_cleanups(&pins, &bindings).len(),
-            1,
-            "the resume pass owns the refused claim"
-        );
-        fs::remove_dir_all(dir).ok();
-    }
-
     #[test]
     fn a_superseded_provision_drops_only_provision_work() {
-        let (root, _store, provision, claim) = deferred_cleanup_store("superseded-provision");
-        let local_instance_id = provision.local_instance_id();
-        let mut active = HashMap::from([(
-            local_instance_id.clone(),
+        let provision = ProvisionClaim {
+            operation_id: Uuid::new_v4(),
+            instance_id: lab(1).instance,
+            instance_incarnation: lab(1).incarnation,
+            lease_token: Uuid::new_v4(),
+        };
+        let cleanup = cleanup_claim(lab(2));
+        let mut active = HashMap::new();
+        active.insert(
+            cleanup.name(),
             ActiveWork::Cleanup {
-                claim,
+                claim: cleanup.clone(),
                 stage: CleanupStage::Stopping,
             },
-        )]);
-        drop_superseded_provision(&mut active, &local_instance_id);
-        assert!(
-            active.contains_key(&local_instance_id),
-            "a cleanup that took the lab over keeps running"
         );
+        drop_superseded_provision(&mut active, &cleanup.name());
+        assert!(active.contains_key(&cleanup.name()), "cleanup work is kept");
         active.insert(
-            local_instance_id.clone(),
+            provision.name(),
             ActiveWork::Provision {
-                claim: provision,
+                claim: provision.clone(),
                 stage: ProvisionStage::Starting,
             },
         );
-        drop_superseded_provision(&mut active, &local_instance_id);
-        assert!(active.is_empty(), "the superseded provision is dropped");
-        fs::remove_dir_all(root).ok();
+        drop_superseded_provision(&mut active, &provision.name());
+        assert!(!active.contains_key(&provision.name()));
     }
 
-    #[test]
-    fn storing_the_same_cleanup_claim_twice_is_idempotent() {
-        let (root, mut store, provision, claim) = deferred_cleanup_store("cleanup-idempotent");
-        let local_instance_id = provision.local_instance_id();
-
-        store
-            .set_cleanup(&local_instance_id, &claim)
-            .expect("repeat the stored cleanup");
-        assert_eq!(
-            store.get(&local_instance_id).unwrap().cleanup,
-            Some(StoredCleanupBinding {
-                control_operation_id: claim.control_operation_id,
-                lease_token: claim.lease_token,
-            })
-        );
-
-        let successor = CleanupClaim {
-            lease_token: Uuid::new_v4(),
-            ..claim
-        };
-        store
-            .set_cleanup(&local_instance_id, &successor)
-            .expect("replace the stored cleanup");
-        assert_eq!(
-            store.get(&local_instance_id).unwrap().cleanup,
-            Some(StoredCleanupBinding {
-                control_operation_id: successor.control_operation_id,
-                lease_token: successor.lease_token,
-            })
-        );
-        fs::remove_dir_all(root).ok();
+    /// One supervisor thread, driven iteration by iteration.
+    struct Thread {
+        supervisor: SandboxSupervisor,
+        pins: ChallengePins,
+        commands: std_mpsc::Receiver<SupervisorCommand>,
+        commands_tx: std_mpsc::Sender<SupervisorCommand>,
+        events: mpsc::UnboundedSender<SupervisorSignal>,
+        published: mpsc::UnboundedReceiver<SupervisorSignal>,
     }
 
-    #[test]
-    fn a_deferred_cleanup_resumes_once_its_relays_drain() {
-        let (root, store, provision, claim) = deferred_cleanup_store("resume-cleanup");
-        let local_instance_id = provision.local_instance_id();
-        let mut pins = ChallengePins::default();
-
-        assert_eq!(pins.cancel_instance(&local_instance_id), 0);
-        pin_relay(&mut pins, &local_instance_id);
-        assert!(
-            resumable_deferred_cleanups(&pins, &store).is_empty(),
-            "a live pinned relay keeps the stop deferred"
-        );
-
-        pins.pins.clear();
-        let resumable = resumable_deferred_cleanups(&pins, &store);
-        assert_eq!(resumable.len(), 1, "the drained cleanup resumes");
-        assert_eq!(
-            resumable[0].control_operation_id,
-            claim.control_operation_id
-        );
-        assert_eq!(resumable[0].instance_id, claim.instance_id);
-        assert_eq!(
-            resumable[0].instance_incarnation,
-            claim.instance_incarnation
-        );
-        assert_eq!(resumable[0].lease_token, claim.lease_token);
-        assert_eq!(resumable[0].local_instance_id(), local_instance_id);
-
-        // The handoff happens once per claim; a redelivery starts a new one.
-        pins.resumed.insert(local_instance_id.clone());
-        assert!(resumable_deferred_cleanups(&pins, &store).is_empty());
-        pins.cancel_instance(&local_instance_id);
-        assert_eq!(resumable_deferred_cleanups(&pins, &store).len(), 1);
-        fs::remove_dir_all(root).ok();
-    }
-
-    #[test]
-    fn a_cleanup_without_a_stored_claim_never_resumes() {
-        let root = temporary_dir("resume-none");
-        let mut store = BindingStore::load(root.join("bindings.json")).expect("load");
-        let provision = ProvisionClaim {
-            operation_id: Uuid::new_v4(),
-            instance_id: Uuid::new_v4(),
-            instance_incarnation: Uuid::new_v4(),
-            lease_token: Uuid::new_v4(),
-            assignment_id: Uuid::new_v4(),
-            expires_at: "2099-01-01T00:00:00Z".to_string(),
-        };
-        store
-            .upsert_provision(SandboxBinding::from_provision(&provision))
-            .expect("persist binding");
-        let mut pins = ChallengePins::default();
-        pins.cancel_instance(&provision.local_instance_id());
-        assert!(resumable_deferred_cleanups(&pins, &store).is_empty());
-        fs::remove_dir_all(root).ok();
-    }
-
-    /// The minimal backend the resume path needs: one observable sandbox whose
-    /// stop the test can assert.
-    struct ResumeFakeBackend {
-        state: Arc<Mutex<ResumeState>>,
-    }
-
-    #[derive(Default)]
-    struct ResumeState {
-        running: HashMap<String, bool>,
-        calls: Vec<String>,
-        /// Backend liveness observations (`SandboxSupervisor::info`).
-        probes: usize,
-    }
-
-    struct ResumeFakeInstance {
-        local_instance_id: String,
-        state: Arc<Mutex<ResumeState>>,
-    }
-
-    fn resume_backend() -> (Arc<ResumeFakeBackend>, Arc<Mutex<ResumeState>>) {
-        let state = Arc::new(Mutex::new(ResumeState::default()));
-        (
-            Arc::new(ResumeFakeBackend {
-                state: Arc::clone(&state),
-            }),
-            state,
-        )
-    }
-
-    impl ResumeFakeInstance {
-        fn record(&self, call: &str) {
-            self.state
-                .lock()
-                .unwrap()
-                .calls
-                .push(format!("{call}:{}", self.local_instance_id));
-        }
-
-        fn set_running(&self, running: bool) {
-            self.state
-                .lock()
-                .unwrap()
-                .running
-                .insert(self.local_instance_id.clone(), running);
-        }
-    }
-
-    impl SandboxBackend for ResumeFakeBackend {
-        fn runtime(&self) -> SandboxRuntime {
-            SandboxRuntime::default()
-        }
-
-        fn attach(&self, spec: &SandboxSpec) -> crate::Result<Box<dyn SandboxInstance>> {
-            let local_instance_id = spec.instance_id.as_str().to_string();
-            self.state
-                .lock()
-                .unwrap()
-                .running
-                .entry(local_instance_id.clone())
-                .or_insert(true);
-            Ok(Box::new(ResumeFakeInstance {
-                local_instance_id,
-                state: Arc::clone(&self.state),
-            }))
-        }
-
-        fn enumerate_running(&self) -> crate::Result<Vec<crate::InstanceId>> {
-            let state = self.state.lock().unwrap();
-            let mut names: Vec<crate::InstanceId> = state
-                .running
-                .iter()
-                .filter(|(_, running)| **running)
-                .map(|(name, _)| crate::InstanceId::from(name.clone()))
-                .collect();
-            names.sort();
-            Ok(names)
-        }
-
-        fn process_alive(&self, instance_id: &crate::InstanceId) -> Option<bool> {
-            let mut state = self.state.lock().unwrap();
-            state.probes += 1;
-            state.running.get(instance_id.as_str()).copied()
-        }
-    }
-
-    impl SandboxInstance for ResumeFakeInstance {
-        fn try_connect_existing(&self) -> bool {
-            self.state
-                .lock()
-                .unwrap()
-                .running
-                .get(&self.local_instance_id)
-                .copied()
-                .unwrap_or(false)
-        }
-
-        fn validate_reuse(&self, _spec: &SandboxSpec) -> crate::Result<()> {
-            Ok(())
-        }
-
-        fn provision(
-            &self,
-            _spec: &SandboxSpec,
-            _on_boot: Option<Box<dyn FnOnce(Option<u32>) + Send>>,
-        ) -> crate::Result<()> {
-            self.set_running(true);
-            Ok(())
-        }
-
-        fn reconnect(&self, _spec: &SandboxSpec) -> crate::Result<()> {
-            Ok(())
-        }
-
-        fn stop(&self) -> crate::Result<()> {
-            self.record("stop");
-            self.set_running(false);
-            Ok(())
-        }
-
-        fn cleanup_storage(&self) -> crate::Result<()> {
-            self.record("cleanup_storage");
-            Ok(())
-        }
-    }
-
-    fn resume_spec(local_instance_id: &str) -> SandboxSpec {
-        SandboxSpec {
-            instance_id: crate::InstanceId::from(local_instance_id.to_string()),
-            assignment_id: AssignmentId::from("assignment-a"),
-            runtime: SandboxRuntime::default(),
-            isolation: IsolationProfile::default(),
-            image: ImageRef::Local(format!("sha256:{}", "a".repeat(64))),
-            resources: ResourceSpec::default(),
-            service: None,
-            lifetime: Duration::from_secs(60),
-            warn_ahead: Duration::ZERO,
-        }
-    }
-
-    fn resume_supervisor(
-        backend: Arc<ResumeFakeBackend>,
-        dir: &Path,
-        records: Vec<SandboxRecord>,
-    ) -> SandboxSupervisor {
-        let store = JsonFileManifestStore::new(dir.join("manifest.json"));
-        ManifestStore::save(&store, &records).expect("seed the local manifest");
-        SandboxSupervisor::new(
-            backend,
-            StopGuardStore::new(dir.join("stop-guards")),
-            SupervisorConfig {
-                runtime: SandboxRuntime::default(),
-                inactivity_timeout: Duration::from_secs(3600),
-                provisioning_timeout: Duration::from_millis(500),
-                stop_policy: StopPolicy {
-                    confirm_timeout: Duration::from_millis(300),
-                    poll_interval: Duration::from_millis(20),
+    impl Thread {
+        fn new(engine: &FakeEngine) -> Self {
+            Self::with(
+                engine,
+                SupervisorConfig {
+                    stop_policy: StopPolicy {
+                        confirm_timeout: Duration::from_millis(500),
+                        poll_interval: Duration::from_millis(10),
+                    },
+                    ..SupervisorConfig::default()
                 },
-                capacity: CapacityBudget::default(),
-                max_lifetime: Duration::from_secs(3 * 3600),
-                port_range_start: PORT_RANGE_START,
-                port_range_size: PORT_RANGE_SIZE,
-            },
-            Box::new(store),
-        )
-        .expect("a valid supervisor config")
-    }
-
-    fn resume_binding(dir: &Path, claim: &CleanupClaim, launch_intent: bool) -> BindingStore {
-        let mut bindings = BindingStore::load(dir.join("bindings.json")).expect("load bindings");
-        let provision = ProvisionClaim {
-            operation_id: Uuid::new_v4(),
-            instance_id: claim.instance_id,
-            instance_incarnation: claim.instance_incarnation,
-            lease_token: Uuid::new_v4(),
-            assignment_id: Uuid::new_v4(),
-            expires_at: "2099-01-01T00:00:00Z".to_string(),
-        };
-        bindings
-            .upsert_provision(SandboxBinding::from_provision(&provision))
-            .expect("persist binding");
-        if launch_intent {
-            bindings
-                .set_launch_intent(&claim.local_instance_id(), true)
-                .expect("persist launch intent");
+            )
         }
-        bindings
-    }
 
-    fn pin_live_relay(pins: &mut ChallengePins, local_instance_id: &str) -> watch::Receiver<bool> {
-        let (cancellation, relay) = watch::channel(false);
-        pins.pins.insert(
-            Uuid::new_v4(),
-            ChallengePin {
-                local_instance_id: local_instance_id.to_string(),
-                cancellation,
-            },
-        );
-        relay
-    }
-
-    /// Poll the supervisor like the worker loop does, and return the events it
-    /// published on the way to `expected`.
-    fn wait_for_state(
-        supervisor: &mut SandboxSupervisor,
-        local_instance_id: &str,
-        expected: SandboxState,
-    ) -> Vec<SandboxEvent> {
-        let id = crate::InstanceId::from(local_instance_id.to_string());
-        let mut events = Vec::new();
-        for _ in 0..1000 {
-            events.extend(supervisor.poll_completions());
-            if supervisor
-                .info(&id)
-                .is_some_and(|info| info.record.state == expected)
-            {
-                return events;
+        fn with(engine: &FakeEngine, config: SupervisorConfig) -> Self {
+            let (commands_tx, commands) = std_mpsc::channel();
+            let (events, published) = mpsc::unbounded_channel();
+            Self {
+                supervisor: SandboxSupervisor::new(Arc::new(engine.clone()), config).unwrap(),
+                pins: ChallengePins::default(),
+                commands,
+                commands_tx,
+                events,
+                published,
             }
-            thread::sleep(Duration::from_millis(5));
         }
-        panic!("sandbox {local_instance_id} did not reach {expected:?}");
-    }
 
-    #[test]
-    fn a_deferred_cleanup_stops_the_sandbox_once_its_relay_drops() {
-        let dir = temporary_dir("resume-stop");
-        let instance_id = Uuid::new_v4();
-        let instance_incarnation = Uuid::new_v4();
-        let local_instance_id = format!("sandbox-{}", instance_id.simple());
-        let claim = CleanupClaim {
-            control_operation_id: Uuid::new_v4(),
-            instance_id,
-            instance_incarnation,
-            lease_token: Uuid::new_v4(),
-        };
-        let (backend, state) = resume_backend();
-        state
-            .lock()
-            .unwrap()
-            .running
-            .insert(local_instance_id.clone(), true);
-        let mut supervisor = resume_supervisor(
-            Arc::clone(&backend),
-            &dir,
-            vec![SandboxRecord::new_running(
-                resume_spec(&local_instance_id),
-                1,
-            )],
-        );
-        let mut bindings = resume_binding(&dir, &claim, true);
-
-        // The learner is connected: one relay is pinned to that instance.
-        let mut pins = ChallengePins::default();
-        let relay = pin_live_relay(&mut pins, &local_instance_id);
-
-        // The completion cleanup is claimed while the relay is live, so the
-        // worker defers the stop and cancels the relay.
-        let (reply, mut reply_rx) = oneshot::channel();
-        assert!(handle_supervisor_command(
-            &mut supervisor,
-            &mut bindings,
-            &mut pins,
-            SupervisorCommand::Cleanup {
-                claim: claim.clone(),
-                reply,
-            },
-        ));
-        assert!(matches!(
-            reply_rx.try_recv().expect("cleanup reply"),
-            SupervisorReply::Pending
-        ));
-        assert!(*relay.borrow(), "the pinned relay was cancelled");
-
-        let (events, mut events_rx) = mpsc::unbounded_channel();
-        // Still draining: the stop must not be issued yet.
-        resume_deferred_cleanups(&mut supervisor, &mut bindings, &mut pins, &events);
-        assert!(
-            state.lock().unwrap().calls.is_empty(),
-            "the stop waits for the drain"
-        );
-
-        // The relay drops, and the deferred stop resumes.
-        pins.pins.clear();
-        resume_deferred_cleanups(&mut supervisor, &mut bindings, &mut pins, &events);
-        let drained = wait_for_state(&mut supervisor, &local_instance_id, SandboxState::Stopped);
-
-        let calls = state.lock().unwrap().calls.clone();
-        assert_eq!(
-            calls
-                .first()
-                .expect("the resumed cleanup issues the stop")
-                .as_str(),
-            format!("stop:{local_instance_id}")
-        );
-        assert!(!state.lock().unwrap().running[&local_instance_id]);
-        assert!(
-            drained.iter().any(|event| matches!(
-                event,
-                SandboxEvent::Destroyed { instance_id, .. }
-                    if instance_id.as_str() == local_instance_id
-            )),
-            "the worker receives the terminal destroy event: {drained:?}"
-        );
-        assert!(
-            events_rx.try_recv().is_err(),
-            "a real stop owns the outcome; the resume path emits nothing extra"
-        );
-        fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn a_deferred_cleanup_for_an_already_gone_sandbox_emits_the_terminal_event() {
-        let dir = temporary_dir("resume-gone");
-        let instance_id = Uuid::new_v4();
-        let instance_incarnation = Uuid::new_v4();
-        let local_instance_id = format!("sandbox-{}", instance_id.simple());
-        let claim = CleanupClaim {
-            control_operation_id: Uuid::new_v4(),
-            instance_id,
-            instance_incarnation,
-            lease_token: Uuid::new_v4(),
-        };
-        let (backend, state) = resume_backend();
-        // No local manifest record and no launch intent: the sandbox is gone.
-        let mut supervisor = resume_supervisor(Arc::clone(&backend), &dir, Vec::new());
-        let mut bindings = resume_binding(&dir, &claim, false);
-
-        let mut pins = ChallengePins::default();
-        let _relay = pin_live_relay(&mut pins, &local_instance_id);
-        let (reply, mut reply_rx) = oneshot::channel();
-        assert!(handle_supervisor_command(
-            &mut supervisor,
-            &mut bindings,
-            &mut pins,
-            SupervisorCommand::Cleanup { claim, reply },
-        ));
-        assert!(matches!(
-            reply_rx.try_recv().expect("cleanup reply"),
-            SupervisorReply::Pending
-        ));
-
-        let (events, mut events_rx) = mpsc::unbounded_channel();
-        pins.pins.clear();
-        resume_deferred_cleanups(&mut supervisor, &mut bindings, &mut pins, &events);
-
-        match events_rx
-            .try_recv()
-            .expect("a terminal event drives the parked commit")
-        {
-            SupervisorSignal::Event(SandboxEvent::Destroyed {
-                instance_id,
-                reason,
-            }) => {
-                assert_eq!(instance_id.as_str(), local_instance_id);
-                assert_eq!(reason, StopReason::Destroyed);
-            }
-            _ => panic!("expected the terminal destroy event"),
+        fn request(
+            &mut self,
+            make: impl FnOnce(oneshot::Sender<SupervisorReply>) -> SupervisorCommand,
+        ) -> SupervisorReply {
+            let (reply, mut response) = oneshot::channel();
+            assert!(handle_supervisor_command(
+                &mut self.supervisor,
+                &mut self.pins,
+                make(reply)
+            ));
+            response.try_recv().expect("the supervisor replies at once")
         }
-        assert!(
-            state.lock().unwrap().calls.is_empty(),
-            "no stop is issued for a sandbox that is already gone"
-        );
-        fs::remove_dir_all(dir).ok();
-    }
 
-    #[test]
-    fn only_a_confirmed_dead_ready_lab_without_cleanup_is_lost() {
-        let dir = temporary_dir("lost-labs");
-        let lab = || CleanupClaim {
-            control_operation_id: Uuid::new_v4(),
-            instance_id: Uuid::new_v4(),
-            instance_incarnation: Uuid::new_v4(),
-            lease_token: Uuid::new_v4(),
-        };
-        let (alive, unknown, dead, cleaning) = (lab(), lab(), lab(), lab());
-        let labs = [&alive, &unknown, &dead, &cleaning];
-        let (backend, state) = resume_backend();
-        {
-            let running = &mut state.lock().unwrap().running;
-            running.insert(alive.local_instance_id(), true);
-            running.insert(dead.local_instance_id(), false);
-            running.insert(cleaning.local_instance_id(), false);
+        fn provision(&mut self, spec: SandboxSpec) -> SupervisorReply {
+            self.request(|reply| SupervisorCommand::Provision { spec, reply })
         }
-        let records = labs
-            .iter()
-            .map(|lab| SandboxRecord::new_running(resume_spec(&lab.local_instance_id()), 1))
-            .collect();
-        let mut supervisor = resume_supervisor(backend, &dir, records);
-        let mut bindings = BindingStore::load(dir.join("bindings.json")).expect("load bindings");
-        for lab in labs {
-            let mut binding = SandboxBinding::from_provision(&ProvisionClaim {
-                operation_id: Uuid::new_v4(),
-                instance_id: lab.instance_id,
-                instance_incarnation: lab.instance_incarnation,
-                lease_token: Uuid::new_v4(),
-                assignment_id: Uuid::new_v4(),
-                expires_at: "2099-01-01T00:00:00Z".to_string(),
-            });
-            binding.state = BindingState::Ready;
-            bindings.upsert_provision(binding).expect("persist binding");
+
+        fn cleanup(&mut self, name: InstanceId) -> SupervisorReply {
+            self.request(|reply| SupervisorCommand::Cleanup { name, reply })
         }
-        bindings
-            .set_cleanup(&cleaning.local_instance_id(), &cleaning)
-            .expect("record cleanup");
 
-        let expected = vec![(dead.instance_id, dead.instance_incarnation)];
-        assert_eq!(lost_labs(&mut supervisor, &bindings), expected);
-        // Repeated until a cleanup claims it, so a failed report is retried.
-        assert_eq!(lost_labs(&mut supervisor, &bindings), expected);
-        bindings
-            .set_cleanup(&dead.local_instance_id(), &dead)
-            .expect("record cleanup");
-        assert!(lost_labs(&mut supervisor, &bindings).is_empty());
-        fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn the_supervisor_loop_resumes_a_deferred_cleanup_when_the_relay_unpins() {
-        let dir = temporary_dir("resume-loop");
-        let instance_id = Uuid::new_v4();
-        let instance_incarnation = Uuid::new_v4();
-        let local_instance_id = format!("sandbox-{}", instance_id.simple());
-        let claim = CleanupClaim {
-            control_operation_id: Uuid::new_v4(),
-            instance_id,
-            instance_incarnation,
-            lease_token: Uuid::new_v4(),
-        };
-        let (backend, state) = resume_backend();
-        state
-            .lock()
-            .unwrap()
-            .running
-            .insert(local_instance_id.clone(), true);
-        let mut supervisor = resume_supervisor(
-            Arc::clone(&backend),
-            &dir,
-            vec![SandboxRecord::new_running(
-                resume_spec(&local_instance_id),
-                1,
-            )],
-        );
-        let mut bindings = resume_binding(&dir, &claim, true);
-        bindings
-            .mark_ready(&local_instance_id, Some(40_000))
-            .expect("mark ready");
-
-        let (commands, command_rx) = std_mpsc::channel();
-        let (events, _events_rx) = mpsc::unbounded_channel();
-        let mut pins = ChallengePins::default();
-        let mut retry_at = None;
-
-        // A relay pins the running sandbox through the loop itself.
-        let (reply, mut reply_rx) = oneshot::channel();
-        commands
-            .send(SupervisorCommand::PinChallengeBackend {
-                instance_id,
-                instance_incarnation,
+        fn pin(&mut self, lab: LabId) -> SupervisorReply {
+            self.request(|reply| SupervisorCommand::PinChallengeBackend {
+                instance_id: lab.instance,
+                instance_incarnation: lab.incarnation,
                 reply,
             })
-            .expect("send pin");
-        assert!(pump_supervisor_thread(
-            &mut supervisor,
-            &mut bindings,
-            &mut pins,
-            &mut retry_at,
-            &command_rx,
-            &events,
+        }
+
+        fn pump(&mut self) -> bool {
+            pump_supervisor_thread(
+                &mut self.supervisor,
+                &mut self.pins,
+                &self.commands,
+                &self.events,
+            )
+        }
+
+        /// Run iterations until the thread publishes an event, or two
+        /// seconds pass.
+        fn next_event(&mut self) -> Option<SandboxEvent> {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline {
+                if let Ok(SupervisorSignal::Event(event)) = self.published.try_recv() {
+                    return Some(event);
+                }
+                assert!(pump_supervisor_thread(
+                    &mut self.supervisor,
+                    &mut self.pins,
+                    &self.commands,
+                    &self.events
+                ));
+            }
+            None
+        }
+    }
+
+    fn spec_for(lab: LabId) -> SandboxSpec {
+        let mut spec = crate::lifecycle::tests::lab_spec(0);
+        spec.lab = lab;
+        spec
+    }
+
+    fn with_service(mut spec: SandboxSpec, host_port: u16) -> SandboxSpec {
+        spec.service = Some(ServiceSpec {
+            guest_port: DEFAULT_GUEST_PORT,
+            host_port: Some(host_port),
+        });
+        spec
+    }
+
+    #[test]
+    fn a_cleanup_removes_a_sandbox_this_process_never_tracked() {
+        // An older worker's sandbox, or one whose worker crashed before it
+        // could note anything: the engine name is all a cleanup needs.
+        let engine = FakeEngine::default();
+        let crashed = spec_for(lab(1)).instance_id();
+        engine.insert_labelled(crashed.as_str(), Some("digest".into()), true);
+        let mut thread = Thread::new(&engine);
+        assert!(matches!(
+            thread.cleanup(crashed.clone()),
+            SupervisorReply::Pending
         ));
+        assert_eq!(
+            thread.next_event(),
+            Some(SandboxEvent::Removed {
+                instance_id: crashed.clone()
+            })
+        );
+        assert!(!engine.exists(&crashed));
+        // A lab whose sandbox never existed is cleaned up the same way.
+        let never_created = spec_for(lab(2)).instance_id();
+        thread.cleanup(never_created.clone());
+        assert_eq!(
+            thread.next_event(),
+            Some(SandboxEvent::Removed {
+                instance_id: never_created
+            })
+        );
+    }
+
+    #[test]
+    fn a_cleanup_waits_for_pinned_relays_then_removes() {
+        let engine = FakeEngine::default();
+        let spec = with_service(spec_for(lab(1)), 40091);
+        engine.insert(&spec, true);
+        let mut thread = Thread::new(&engine);
         let SupervisorReply::Pinned {
             pin_id,
+            local_host_port,
             cancellation,
-            ..
-        } = reply_rx.try_recv().expect("pin reply")
+        } = thread.pin(spec.lab)
         else {
-            panic!("expected a pinned backend");
+            panic!("a running lab is pinned");
         };
-
-        // The completion cleanup is deferred, and the relay is cancelled.
-        let (reply, mut reply_rx) = oneshot::channel();
-        commands
-            .send(SupervisorCommand::Cleanup {
-                claim: claim.clone(),
-                reply,
-            })
-            .expect("send cleanup");
-        assert!(pump_supervisor_thread(
-            &mut supervisor,
-            &mut bindings,
-            &mut pins,
-            &mut retry_at,
-            &command_rx,
-            &events,
-        ));
-        assert!(matches!(
-            reply_rx.try_recv().expect("cleanup reply"),
-            SupervisorReply::Pending
-        ));
-        assert!(*cancellation.borrow(), "the pinned relay was cancelled");
+        assert_eq!(local_host_port, 40091);
+        thread.cleanup(spec.instance_id());
+        assert!(*cancellation.borrow(), "the relay is told to close");
         assert!(
-            state.lock().unwrap().calls.is_empty(),
-            "the stop waits for the relay to drain"
+            matches!(thread.pin(spec.lab), SupervisorReply::Transient(_)),
+            "a closing sandbox takes no new relay"
         );
-
-        // The relay drops (`PinnedBackend::drop` sends exactly this command),
-        // and the same loop iteration resumes the deferred stop.
-        commands
-            .send(SupervisorCommand::UnpinChallengeBackend { pin_id })
-            .expect("send unpin");
-        assert!(pump_supervisor_thread(
-            &mut supervisor,
-            &mut bindings,
-            &mut pins,
-            &mut retry_at,
-            &command_rx,
-            &events,
-        ));
-        let stop = format!("stop:{local_instance_id}");
-        for _ in 0..1000 {
-            if state.lock().unwrap().calls.iter().any(|call| call == &stop) {
-                break;
-            }
-            thread::sleep(Duration::from_millis(5));
+        for _ in 0..3 {
+            assert!(pump_supervisor_thread(
+                &mut thread.supervisor,
+                &mut thread.pins,
+                &thread.commands,
+                &thread.events
+            ));
         }
-        assert!(
-            state.lock().unwrap().calls.iter().any(|call| call == &stop),
-            "the loop resumes the deferred cleanup without any further work"
+        assert_eq!(
+            thread.supervisor.state(&spec.instance_id()),
+            Some(SandboxState::Running),
+            "the sandbox stays while its relay is pinned"
         );
-
-        let drained = wait_for_state(&mut supervisor, &local_instance_id, SandboxState::Stopped);
-        assert!(
-            drained.iter().any(|event| matches!(
-                event,
-                SandboxEvent::Destroyed { instance_id, .. }
-                    if instance_id.as_str() == local_instance_id
-            )),
-            "the worker receives the terminal destroy event: {drained:?}"
+        thread
+            .commands_tx
+            .send(SupervisorCommand::UnpinChallengeBackend { pin_id })
+            .unwrap();
+        assert_eq!(
+            thread.next_event(),
+            Some(SandboxEvent::Removed {
+                instance_id: spec.instance_id()
+            })
         );
-        fs::remove_dir_all(dir).ok();
+        assert!(!engine.exists(&spec.instance_id()));
     }
 
     #[test]
-    fn a_deferred_cleanup_that_cannot_resume_is_retried_on_a_bounded_interval() {
-        let dir = temporary_dir("resume-retry");
-        let instance_id = Uuid::new_v4();
-        let instance_incarnation = Uuid::new_v4();
-        let local_instance_id = format!("sandbox-{}", instance_id.simple());
-        let claim = CleanupClaim {
-            control_operation_id: Uuid::new_v4(),
-            instance_id,
-            instance_incarnation,
-            lease_token: Uuid::new_v4(),
+    fn a_cleanup_of_a_starting_sandbox_waits_for_the_start() {
+        let engine = FakeEngine::default();
+        engine.delay_provisions(Duration::from_millis(200));
+        let mut thread = Thread::new(&engine);
+        let spec = spec_for(lab(1));
+        assert!(matches!(
+            thread.provision(spec.clone()),
+            SupervisorReply::Pending
+        ));
+        assert!(matches!(
+            thread.cleanup(spec.instance_id()),
+            SupervisorReply::Pending
+        ));
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::Started { .. })
+        ));
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::Removed { .. })
+        ));
+        assert!(!engine.exists(&spec.instance_id()));
+    }
+
+    #[test]
+    fn a_relay_is_pinned_only_to_the_running_incarnation() {
+        let engine = FakeEngine::default();
+        let running = with_service(spec_for(lab(1)), 40092);
+        let dead = with_service(spec_for(lab(2)), 40093);
+        engine.insert(&running, true);
+        engine.insert(&dead, false);
+        let mut thread = Thread::new(&engine);
+        let stale = LabId {
+            incarnation: Uuid::from_u128(7),
+            ..running.lab
         };
-        let (backend, state) = resume_backend();
-        // An in-flight local start cannot be cleaned up yet, so every attempt
-        // resolves as transient after a backend observation.
-        let mut record = SandboxRecord::new_running(resume_spec(&local_instance_id), 1);
-        record.state = SandboxState::Starting;
-        let mut supervisor = resume_supervisor(Arc::clone(&backend), &dir, vec![record]);
-        let mut bindings = resume_binding(&dir, &claim, true);
-        bindings
-            .set_cleanup(&local_instance_id, &claim)
-            .expect("store the deferred cleanup");
-        let mut pins = ChallengePins::default();
-        pins.cancel_instance(&local_instance_id);
-
-        let (commands, command_rx) = std_mpsc::channel();
-        // Keeping the sender alive makes an idle iteration block on the
-        // timeout instead of observing a disconnected channel.
-        let _commands = commands;
-        let (events, _events_rx) = mpsc::unbounded_channel();
-        let mut retry_at = None;
-
-        assert!(pump_supervisor_thread(
-            &mut supervisor,
-            &mut bindings,
-            &mut pins,
-            &mut retry_at,
-            &command_rx,
-            &events,
+        assert!(matches!(thread.pin(stale), SupervisorReply::Transient(_)));
+        assert!(matches!(
+            thread.pin(dead.lab),
+            SupervisorReply::Transient(_)
         ));
-        assert_eq!(
-            state.lock().unwrap().probes,
-            1,
-            "the first attempt observes"
-        );
-        assert!(retry_at.is_some(), "a failed resume is scheduled for retry");
-
-        assert!(pump_supervisor_thread(
-            &mut supervisor,
-            &mut bindings,
-            &mut pins,
-            &mut retry_at,
-            &command_rx,
-            &events,
+        assert!(matches!(
+            thread.pin(running.lab),
+            SupervisorReply::Pinned { .. }
         ));
+    }
+
+    #[test]
+    fn a_provision_of_an_adopted_running_sandbox_checks_it_without_restarting() {
+        let engine = FakeEngine::default();
+        let spec = spec_for(lab(1));
+        engine.insert(&spec, true);
+        let mut thread = Thread::new(&engine);
+        assert!(matches!(
+            thread.provision(spec.clone()),
+            SupervisorReply::Pending
+        ));
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::Started { .. })
+        ));
+        let name = spec.instance_id();
+        assert!(engine.calls().contains(&format!("reconnect:{name}")));
+        assert!(!engine.calls().contains(&format!("provision:{name}")));
+    }
+
+    #[test]
+    fn a_provision_for_another_specification_is_terminal() {
+        let engine = FakeEngine::default();
+        let spec = spec_for(lab(1));
+        engine.insert(&spec, true);
+        let mut thread = Thread::new(&engine);
+        let mut other = spec.clone();
+        other.resources.memory_mib += 1;
+        assert!(matches!(
+            thread.provision(other),
+            SupervisorReply::Terminal(_)
+        ));
+    }
+
+    #[test]
+    fn a_discarded_sandbox_is_removed_without_database_work() {
+        let engine = FakeEngine::default();
+        let spec = spec_for(lab(1));
+        engine.insert(&spec, false);
+        let mut thread = Thread::new(&engine);
+        assert_eq!(thread.supervisor.dead_labs(), [spec.lab]);
+        assert!(handle_supervisor_command(
+            &mut thread.supervisor,
+            &mut thread.pins,
+            SupervisorCommand::Discard {
+                name: spec.instance_id()
+            }
+        ));
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::Removed { .. })
+        ));
+        assert!(thread.supervisor.dead_labs().is_empty());
+        assert!(!engine.exists(&spec.instance_id()));
+    }
+
+    #[test]
+    fn a_sandbox_whose_lab_did_not_end_is_never_removed() {
+        let engine = FakeEngine::default();
+        let spec = spec_for(lab(1));
+        engine.insert(&spec, true);
+        let mut thread = Thread::new(&engine);
+        for _ in 0..3 {
+            assert!(thread.pump());
+        }
         assert_eq!(
-            state.lock().unwrap().probes,
-            1,
-            "a failing resume is not retried on the next loop iteration"
+            thread.supervisor.state(&spec.instance_id()),
+            Some(SandboxState::Running)
+        );
+        assert_eq!(engine.count("stop", &spec.instance_id()), 0);
+    }
+
+    #[test]
+    fn a_cleanup_delivered_again_removes_the_sandbox_once() {
+        let engine = FakeEngine::default();
+        let spec = spec_for(lab(1));
+        engine.insert(&spec, true);
+        let mut thread = Thread::new(&engine);
+        let name = spec.instance_id();
+        thread.cleanup(name.clone());
+        thread.cleanup(name.clone());
+        assert!(thread.pump());
+        thread.cleanup(name.clone());
+        assert_eq!(
+            thread.next_event(),
+            Some(SandboxEvent::Removed {
+                instance_id: name.clone()
+            })
+        );
+        for _ in 0..3 {
+            assert!(thread.pump());
+        }
+        assert!(thread.published.try_recv().is_err(), "no second removal");
+        assert_eq!(engine.count("stop", &name), 1);
+        assert_eq!(engine.count("delete", &name), 1);
+    }
+
+    #[test]
+    fn a_cleanup_the_supervisor_cannot_take_yet_is_retried_until_it_lands() {
+        // A start past its deadline keeps the name until its thread returns;
+        // the cleanup waits for it rather than being dropped.
+        let engine = FakeEngine::default();
+        engine.delay_provisions(Duration::from_millis(400));
+        let mut thread = Thread::with(
+            &engine,
+            SupervisorConfig {
+                provisioning_timeout: Duration::from_millis(50),
+                ..SupervisorConfig::default()
+            },
+        );
+        let spec = spec_for(lab(1));
+        thread.provision(spec.clone());
+        thread.cleanup(spec.instance_id());
+        let mut events = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !events
+            .iter()
+            .any(|event| matches!(event, SandboxEvent::Removed { .. }))
+            && Instant::now() < deadline
+        {
+            events.extend(thread.next_event());
+        }
+        assert!(
+            matches!(events.first(), Some(SandboxEvent::StartFailed { .. })),
+            "{events:?}"
+        );
+        assert!(matches!(events.last(), Some(SandboxEvent::Removed { .. })));
+        assert!(!engine.exists(&spec.instance_id()));
+    }
+
+    #[test]
+    fn a_provision_during_a_stop_is_transient_and_an_invalid_one_terminal() {
+        let engine = FakeEngine::default();
+        engine.delay_stops(Duration::from_millis(300));
+        let spec = spec_for(lab(1));
+        engine.insert(&spec, true);
+        let mut thread = Thread::new(&engine);
+        thread.cleanup(spec.instance_id());
+        assert!(thread.pump());
+        assert_eq!(
+            thread.supervisor.state(&spec.instance_id()),
+            Some(SandboxState::Stopping)
+        );
+        assert!(matches!(
+            thread.provision(spec.clone()),
+            SupervisorReply::Transient(_)
+        ));
+        let mut invalid = spec_for(lab(2));
+        invalid.resources.cpus = 0;
+        assert!(matches!(
+            thread.provision(invalid),
+            SupervisorReply::Terminal(_)
+        ));
+    }
+
+    #[test]
+    fn a_shutdown_keeps_sandboxes_and_a_fence_loss_stops_them_first() {
+        let engine = FakeEngine::default();
+        let spec = spec_for(lab(1));
+        engine.insert(&spec, true);
+        let mut thread = Thread::new(&engine);
+        let (reply, mut response) = oneshot::channel();
+        assert!(handle_supervisor_command(
+            &mut thread.supervisor,
+            &mut thread.pins,
+            SupervisorCommand::StopAll { reply }
+        ));
+        assert!(matches!(response.try_recv(), Ok(SupervisorReply::Ack)));
+        let name = spec.instance_id();
+        assert!(
+            engine.exists(&name) && !engine.running(&name),
+            "stopped before the reply, with its disk kept"
         );
 
-        thread::sleep(DEFERRED_CLEANUP_RETRY_INTERVAL + Duration::from_millis(100));
-        assert!(pump_supervisor_thread(
-            &mut supervisor,
-            &mut bindings,
-            &mut pins,
-            &mut retry_at,
-            &command_rx,
-            &events,
-        ));
-        assert_eq!(
-            state.lock().unwrap().probes,
-            2,
-            "the retry happens after the bounded interval"
+        let kept = spec_for(lab(2));
+        engine.insert(&kept, true);
+        let mut thread = Thread::new(&engine);
+        let (reply, _response) = oneshot::channel();
+        assert!(
+            !handle_supervisor_command(
+                &mut thread.supervisor,
+                &mut thread.pins,
+                SupervisorCommand::Shutdown { reply }
+            ),
+            "a shutdown ends the loop"
         );
-        fs::remove_dir_all(dir).ok();
+        assert!(
+            engine.running(&kept.instance_id()),
+            "and leaves the lab running"
+        );
     }
 
     #[test]

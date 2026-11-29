@@ -2,32 +2,24 @@ use crate::error::{Result, WorkerError};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::time::Duration;
+use uuid::Uuid;
 
 pub const DEFAULT_CPUS: u8 = 1;
 pub const DEFAULT_MEMORY_MIB: u32 = 512;
 pub const DEFAULT_STORAGE_GIB: u64 = 2;
 pub const DEFAULT_OVERLAY_GIB: u64 = 2;
-pub const DEFAULT_LIFETIME: Duration = Duration::from_secs(45 * 60);
-/// Default for `SandboxSpec.warn_ahead` (how far before the effective deadline
-/// the `LifetimeWarning` fires).
-pub const DEFAULT_WARN_AHEAD: Duration = Duration::from_secs(5 * 60);
-/// Default for `SupervisorConfig.max_lifetime` — the per-incarnation
-/// extension cap (the worker's policy; the DB is authoritative for the
-/// initial lifetime and the extension quantum).
-pub const DEFAULT_MAX_LIFETIME: Duration = Duration::from_secs(2 * 60 * 60);
 /// Start of the worker-owned loopback port range.
 pub const PORT_RANGE_START: u16 = 40000;
 /// Number of reserved loopback ports (>= 100 sandboxes).
 pub const PORT_RANGE_SIZE: u16 = 100;
 
-/// Host runtime selected for an entire worker process. A manifest records the
-/// runtime in every specification so a worker can never reinterpret an
-/// existing sandbox using a different backend after reconfiguration.
+/// Host runtime selected for an entire worker process. Every sandbox records
+/// its runtime, so a worker never reinterprets one with a different backend
+/// after reconfiguration.
 ///
 /// `podman` is the default and is always available. The VM runtime exists only
-/// with the `smolvm` feature: a build without it refuses to decode a manifest or
-/// configuration naming `smolvm` instead of serving it with another isolation model.
+/// with the `smolvm` feature: a build without it refuses a configuration or a
+/// sandbox naming `smolvm` instead of serving it with another isolation model.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SandboxRuntime {
@@ -85,22 +77,50 @@ impl FromStr for IsolationProfile {
     }
 }
 
-string_newtype!(
-    InstanceId,
-    r"The stable per-learner instance identity: names the sandbox, keys the fleet
-registry, the stop guards, and the sandbox's persistent overlay/workload.
-A newtype so it can never be confused with an [`AssignmentId`] or a
-free-form string (the type captures the intent). Validation stays at the
-fail-closed point ([`SandboxSpec::validate`]); the wrapper
-itself does not validate (manifest/pgmq values are trusted producers)."
-);
+/// The engine-side name of one sandbox: its machine or container name. A
+/// worker's own sandboxes always take it from their lab
+/// ([`InstanceId::for_lab`]), so a name and a lab never disagree; other names
+/// come only from the engine's list.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InstanceId(String);
 
-string_newtype!(
-    AssignmentId,
-    r"The label that groups sandboxes for assignment-wide teardown. A newtype so it
-can never be confused with an [`InstanceId`] (they are distinct identities
-that travel together in a [`SandboxSpec`])."
-);
+impl std::fmt::Display for InstanceId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<&str> for InstanceId {
+    fn from(value: &str) -> Self {
+        Self(value.to_string())
+    }
+}
+
+impl From<String> for InstanceId {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl InstanceId {
+    /// The sandbox name of a database lab instance.
+    pub fn for_lab(instance: Uuid) -> Self {
+        Self(format!("sandbox-{}", instance.simple()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The database lab a sandbox serves: the lab instance and the incarnation
+/// of that instance. It is recorded on the sandbox itself, so a restarted
+/// worker knows which lab each of its sandboxes belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LabId {
+    pub instance: Uuid,
+    pub incarnation: Uuid,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceSpec {
@@ -196,60 +216,37 @@ impl ImageRef {
     }
 }
 
+/// Everything that defines one sandbox. A backend records it on the sandbox
+/// when creating it, so the engine's own list is the complete local record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SandboxSpec {
-    /// Stable per-learner instance identity; names the sandbox and keys the fleet.
-    pub instance_id: InstanceId,
-    /// Label that groups sandboxes for assignment-wide teardown.
-    pub assignment_id: AssignmentId,
-    /// Runtime chosen by trusted worker configuration and persisted for safe
-    /// recovery. Old manifests default to SmolVM.
-    #[serde(default)]
+    pub lab: LabId,
+    /// Runtime chosen by trusted worker configuration.
     pub runtime: SandboxRuntime,
     /// Reviewed runtime policy; never learner-controlled.
-    #[serde(default)]
     pub isolation: IsolationProfile,
     pub image: ImageRef,
     pub resources: ResourceSpec,
     /// Optional guest TCP service (loopback-mapped). `None` when no guest
     /// service is declared.
     pub service: Option<ServiceSpec>,
-    #[serde(with = "duration_seconds")]
-    pub lifetime: Duration,
-    /// How far before the effective deadline the `LifetimeWarning` fires
-    /// (the DB's per-student policy; default 5 min).
-    #[serde(with = "duration_seconds", default = "default_warn_ahead")]
-    pub warn_ahead: Duration,
-}
-
-fn default_warn_ahead() -> Duration {
-    DEFAULT_WARN_AHEAD
 }
 
 impl SandboxSpec {
+    /// The sandbox's engine-side name.
+    pub fn instance_id(&self) -> InstanceId {
+        InstanceId::for_lab(self.lab.instance)
+    }
+
+    /// The allocated loopback host port, if a service is declared.
+    pub fn host_port(&self) -> Option<u16> {
+        self.service.as_ref().and_then(|service| service.host_port)
+    }
+
     pub fn validate(&self) -> Result<()> {
-        validate_instance_id(self.instance_id.as_str())?;
-
-        if self.assignment_id.as_str().trim().is_empty() {
-            return Err(WorkerError::InvalidSpec(
-                "assignment_id must not be empty".to_string(),
-            ));
-        }
-
         self.image.validate()?;
-
         self.resources.validate()?;
-        self.validate_service()?;
-
-        if self.lifetime.is_zero() {
-            return Err(WorkerError::InvalidSpec(
-                "lifetime must be at least one second".to_string(),
-            ));
-        }
-        // The extension cap is worker config, not spec policy:
-        // `spec.lifetime <= config.max_lifetime` is checked at `start()`.
-
-        Ok(())
+        self.validate_service()
     }
 
     fn validate_service(&self) -> Result<()> {
@@ -278,45 +275,9 @@ impl SandboxSpec {
     }
 }
 
-fn validate_instance_id(value: &str) -> Result<()> {
-    if value.is_empty()
-        || value.len() > 63
-        || !value.as_bytes()[0].is_ascii_alphanumeric()
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
-    {
-        return Err(WorkerError::InvalidSpec(
-            "instance_id must be 1-63 ASCII letters, digits, '.', '_' or '-', beginning with a letter or digit"
-                .into(),
-        ));
-    }
-    Ok(())
-}
-
 /// Whether a host port is within the worker-owned reserved range.
 pub fn is_in_port_range(port: u16) -> bool {
     (PORT_RANGE_START..PORT_RANGE_START.saturating_add(PORT_RANGE_SIZE)).contains(&port)
-}
-
-pub mod duration_seconds {
-    use serde::{Deserialize, Deserializer, Serializer};
-    use std::time::Duration;
-
-    pub fn serialize<S>(duration: &Duration, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_u64(duration.as_secs())
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Duration, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let seconds = u64::deserialize(deserializer)?;
-        Ok(Duration::from_secs(seconds))
-    }
 }
 
 #[cfg(test)]
@@ -325,15 +286,15 @@ mod tests {
 
     fn spec() -> SandboxSpec {
         SandboxSpec {
-            instance_id: InstanceId::from("alpine-demo"),
-            assignment_id: AssignmentId::from("demo-assignment"),
+            lab: LabId {
+                instance: Uuid::from_u128(1),
+                incarnation: Uuid::from_u128(2),
+            },
             runtime: SandboxRuntime::default(),
             isolation: IsolationProfile::Standard,
             image: ImageRef::Tar(PathBuf::from("/tmp/image.tar")),
             resources: ResourceSpec::default(),
             service: None,
-            lifetime: DEFAULT_LIFETIME,
-            warn_ahead: DEFAULT_WARN_AHEAD,
         }
     }
 
@@ -345,14 +306,29 @@ mod tests {
     }
 
     #[test]
-    fn legacy_specs_take_the_default_runtime_and_profile() {
-        let mut value = serde_json::to_value(spec()).expect("serialize");
-        let object = value.as_object_mut().expect("spec object");
-        object.remove("runtime");
-        object.remove("isolation");
-        let decoded: SandboxSpec = serde_json::from_value(value).expect("legacy spec");
-        assert_eq!(decoded.runtime, SandboxRuntime::default());
-        assert_eq!(decoded.isolation, IsolationProfile::Standard);
+    fn the_sandbox_name_derives_from_its_lab() {
+        let instance = Uuid::from_u128(0xabc);
+        let mut value = spec();
+        value.lab.instance = instance;
+        assert_eq!(value.instance_id(), InstanceId::for_lab(instance));
+        assert_eq!(
+            value.instance_id().as_str(),
+            format!("sandbox-{}", instance.simple())
+        );
+    }
+
+    #[test]
+    fn a_spec_round_trips_through_its_recorded_form() {
+        let mut value = spec();
+        value.service = Some(ServiceSpec {
+            guest_port: 31337,
+            host_port: Some(PORT_RANGE_START),
+        });
+        let recorded = serde_json::to_string(&value).expect("serialize");
+        assert_eq!(
+            serde_json::from_str::<SandboxSpec>(&recorded).expect("decode"),
+            value
+        );
     }
 
     /// A build without the VM runtime must reject a specification that names it
@@ -394,34 +370,13 @@ mod tests {
 
     #[test]
     fn local_image_does_not_require_network() {
-        // Registry pull is gone: a local image needs no outbound network, and a
-        // declared service's loopback mapping is provided by the port mapping
-        // (virtio-net), not by `network`.
+        // A declared service's loopback mapping is provided by the port
+        // mapping, not by `network`.
         let mut value = spec();
         value.resources.network = false;
         value
             .validate()
             .expect("a local image must not require network");
-    }
-
-    #[test]
-    fn mandatory_assignment_id_is_required() {
-        let mut value = spec();
-        value.assignment_id = AssignmentId::from("   ");
-        let error = value
-            .validate()
-            .expect_err("empty assignment_id must be rejected");
-        assert!(error.to_string().contains("assignment_id"));
-    }
-
-    #[test]
-    fn mandatory_instance_id_is_required() {
-        let mut value = spec();
-        value.instance_id = InstanceId::from("");
-        let error = value
-            .validate()
-            .expect_err("empty instance_id must be rejected");
-        assert!(error.to_string().contains("instance_id"));
     }
 
     #[test]
@@ -491,8 +446,8 @@ mod tests {
 
     #[test]
     fn service_accepts_missing_host_port_for_allocation() {
-        // A `None` host port means "the supervisor allocates it" (Phase 3.1);
-        // only an explicit out-of-range port is rejected at spec level.
+        // A `None` host port means "the supervisor allocates it"; only an
+        // explicit out-of-range port is rejected at spec level.
         let mut value = spec();
         value.service = Some(ServiceSpec {
             guest_port: 31337,

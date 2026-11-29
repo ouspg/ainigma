@@ -164,9 +164,11 @@ Membership revocation cancels pending work and immediately releases the instance
 cleanup event. A ready instance gets exactly one delayed PGMQ cleanup event at `expires_at`; when
 the owning worker claims that due event, the instance changes to `cleanup_pending` in the
 same transaction. The only health report is loss: the owning host's current process may call
-`report_assignment_instance_lost` for a ready instance whose sandbox it confirmed gone, which moves
-it to `cleanup_pending` and releases that same cleanup event at once. There is no lifecycle
-reconciliation job. PGMQ
+`report_assignment_instance_lost` for an instance whose sandbox it confirmed gone. A ready
+instance moves to `cleanup_pending`, which releases that same cleanup event at once. The result
+says whether an open instance of that host still owns the sandbox; when none does (the lab ended,
+or the sandbox names another incarnation) the worker removes the sandbox itself. There is no
+lifecycle reconciliation job. PGMQ
 visibility timeout/redelivery retries unacknowledged cleanup, and only the owning host may
 confirm physical cleanup. Worker mutations and membership changes acquire the course lock
 before assignment-domain locks, and authorization is re-read after locking. Cleanup remains

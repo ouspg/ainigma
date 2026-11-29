@@ -7,21 +7,20 @@
 //! publication.
 
 use super::podman_cli::{CommandOutput, run_podman};
-use super::{SandboxBackend, SandboxInstance, wait_for_loopback_service};
+use super::{
+    ListedSandbox, MANAGED_LABEL, SPEC_LABEL, SandboxBackend, SandboxInstance, spec_label,
+    wait_for_loopback_service,
+};
 use crate::image::{validate_local_image_id, validate_oci_reference};
 use crate::{
     ImageRef, InstanceId, IsolationProfile, Result, SandboxRuntime, SandboxSpec, WorkerError,
 };
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-const MANAGED_LABEL: &str = "io.ainigma.sandbox.managed";
-const MANAGED_VALUE: &str = "v1";
 const INSTANCE_LABEL: &str = "io.ainigma.sandbox.instance";
-const SPEC_LABEL: &str = "io.ainigma.sandbox.spec-sha256";
 const PROFILE_LABEL: &str = "io.ainigma.sandbox.profile";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const IMAGE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -35,24 +34,22 @@ impl SandboxBackend for PodmanBackend {
         SandboxRuntime::Podman
     }
 
-    fn attach(&self, spec: &SandboxSpec) -> Result<Box<dyn SandboxInstance>> {
-        validate_podman_spec(spec)?;
+    fn attach(&self, name: &InstanceId) -> Result<Box<dyn SandboxInstance>> {
         native_linux()?;
         Ok(Box::new(PodmanInstance {
-            instance_id: spec.instance_id.clone(),
+            instance_id: name.clone(),
         }))
     }
 
-    fn enumerate_running(&self) -> Result<Vec<InstanceId>> {
+    fn list(&self) -> Result<Vec<ListedSandbox>> {
         native_linux()?;
         let output = command(
             &[
                 "container",
                 "ls",
+                "--all",
                 "--filter",
-                &format!("label={MANAGED_LABEL}={MANAGED_VALUE}"),
-                "--filter",
-                "status=running",
+                &managed_filter(),
                 "--format",
                 "json",
             ],
@@ -61,30 +58,35 @@ impl SandboxBackend for PodmanBackend {
         .success("container ls")?;
         let entries: Vec<ListContainer> = serde_json::from_str(&output)
             .map_err(|error| podman_error(format!("container ls response: {error}")))?;
-        let mut instances = Vec::with_capacity(entries.len());
+        let mut sandboxes = Vec::with_capacity(entries.len());
         for entry in entries {
-            if entry.labels.get(MANAGED_LABEL).map(String::as_str) != Some(MANAGED_VALUE) {
+            if !is_managed(&entry.labels) {
                 continue;
             }
             let Some(instance) = entry.labels.get(INSTANCE_LABEL) else {
                 continue;
             };
             // Only accept labels that map back to the deterministic name. A
-            // malformed or spoofed same-UID container is ignored/quarantined.
+            // malformed or spoofed same-UID container is ignored.
             let id = InstanceId::from(instance.clone());
             if container_name(&id) == entry.names.first().map(String::as_str).unwrap_or_default() {
-                instances.push(id);
+                sandboxes.push(ListedSandbox::new(
+                    instance.clone(),
+                    entry.labels.get(SPEC_LABEL).map(String::as_str),
+                    Some(entry.state == "running"),
+                ));
             }
         }
-        instances.sort();
-        instances.dedup();
-        Ok(instances)
+        Ok(sandboxes)
     }
+}
 
-    fn process_alive(&self, instance_id: &InstanceId) -> Option<bool> {
-        let inspection = inspect_owned_container(instance_id).ok()?;
-        Some(inspection.is_some_and(|container| container.state.running))
-    }
+fn managed_filter() -> String {
+    format!("label={}={}", MANAGED_LABEL.0, MANAGED_LABEL.1)
+}
+
+fn is_managed(labels: &BTreeMap<String, String>) -> bool {
+    labels.get(MANAGED_LABEL.0).map(String::as_str) == Some(MANAGED_LABEL.1)
 }
 
 struct PodmanInstance {
@@ -116,38 +118,23 @@ impl SandboxInstance for PodmanInstance {
         Ok(())
     }
 
-    fn provision(
-        &self,
-        spec: &SandboxSpec,
-        on_boot: Option<Box<dyn FnOnce(Option<u32>) + Send>>,
-    ) -> Result<()> {
+    fn provision(&self, spec: &SandboxSpec) -> Result<()> {
         validate_podman_spec(spec)?;
         let image = prepare_image(&spec.image)?;
         let name = container_name(&self.instance_id);
-        match inspect_owned_container(&self.instance_id)? {
-            Some(container) => {
-                validate_container_spec(&container, spec)?;
-                if container.state.running {
-                    return Err(podman_error(format!(
-                        "container {name} became running during provisioning"
-                    )));
-                }
-                command(&["start", &name], COMMAND_TIMEOUT)?.success("start")?;
+        // A stopped container of this lab is removed, never restarted.
+        if let Some(container) = inspect_owned_container(&self.instance_id)? {
+            if container.state.running {
+                return Err(podman_error(format!(
+                    "container {name} became running during provisioning"
+                )));
             }
-            None => {
-                ensure_network(spec)?;
-                let args = create_arguments(spec, &image)?;
-                command_owned(&args, COMMAND_TIMEOUT)?.success("create")?;
-                // On failure the owned stopped container is deliberately
-                // retained so the durable retry can inspect and restart it.
-                command(&["start", &name], COMMAND_TIMEOUT)?.success("start")?;
-            }
+            command(&["rm", &name], COMMAND_TIMEOUT)?.success("rm")?;
         }
-        if let Some(on_boot) = on_boot {
-            // A Podman container PID is not a durable process identity and is
-            // therefore never stored for raw kill-on-recovery.
-            on_boot(None);
-        }
+        ensure_network(spec)?;
+        let args = create_arguments(spec, &image)?;
+        command_owned(&args, COMMAND_TIMEOUT)?.success("create")?;
+        command(&["start", &name], COMMAND_TIMEOUT)?.success("start")?;
         let running = inspect_owned_container(&self.instance_id)?
             .is_some_and(|container| container.state.running);
         if !running {
@@ -300,10 +287,11 @@ fn create_arguments(spec: &SandboxSpec, image: &str) -> Result<Vec<String>> {
     let host_port = service.host_port.ok_or_else(|| {
         WorkerError::InvalidSpec("Podman challenge sandbox requires an allocated host port".into())
     })?;
-    let name = container_name(&spec.instance_id);
+    let instance_id = spec.instance_id();
+    let name = container_name(&instance_id);
     let memory = format!("{}m", spec.resources.memory_mib);
     let cpus = spec.resources.cpus.to_string();
-    let fingerprint = spec_fingerprint(spec)?;
+    let recorded = spec_label(spec)?;
     let profile = profile_name(spec.isolation);
     let mut args = vec![
         "create".into(),
@@ -337,15 +325,15 @@ fn create_arguments(spec: &SandboxSpec, image: &str) -> Result<Vec<String>> {
         "--log-opt=max-size=1mb".into(),
         "--stop-timeout=5".into(),
         "--network".into(),
-        network_name(&spec.instance_id),
+        network_name(&instance_id),
         "--publish".into(),
         format!("127.0.0.1:{host_port}:{}/tcp", service.guest_port),
         "--label".into(),
-        format!("{MANAGED_LABEL}={MANAGED_VALUE}"),
+        format!("{}={}", MANAGED_LABEL.0, MANAGED_LABEL.1),
         "--label".into(),
-        format!("{INSTANCE_LABEL}={}", spec.instance_id),
+        format!("{INSTANCE_LABEL}={instance_id}"),
         "--label".into(),
-        format!("{SPEC_LABEL}={fingerprint}"),
+        format!("{SPEC_LABEL}={recorded}"),
         "--label".into(),
         format!("{PROFILE_LABEL}={profile}"),
     ];
@@ -357,10 +345,11 @@ fn create_arguments(spec: &SandboxSpec, image: &str) -> Result<Vec<String>> {
 }
 
 fn ensure_network(spec: &SandboxSpec) -> Result<()> {
-    let name = network_name(&spec.instance_id);
+    let instance_id = spec.instance_id();
+    let name = network_name(&instance_id);
     let exists = command(&["network", "exists", &name], COMMAND_TIMEOUT)?;
     match exists.code {
-        0 => validate_owned_network(&spec.instance_id),
+        0 => validate_owned_network(&instance_id),
         1 => {
             command(
                 &[
@@ -371,15 +360,15 @@ fn ensure_network(spec: &SandboxSpec) -> Result<()> {
                     "--opt",
                     "isolate=strict",
                     "--label",
-                    &format!("{MANAGED_LABEL}={MANAGED_VALUE}"),
+                    &format!("{}={}", MANAGED_LABEL.0, MANAGED_LABEL.1),
                     "--label",
-                    &format!("{INSTANCE_LABEL}={}", spec.instance_id),
+                    &format!("{INSTANCE_LABEL}={instance_id}"),
                     &name,
                 ],
                 COMMAND_TIMEOUT,
             )?
             .success("network create")?;
-            validate_owned_network(&spec.instance_id)
+            validate_owned_network(&instance_id)
         }
         _ => Err(podman_error(exists.stderr.trim().to_owned())),
     }
@@ -396,7 +385,7 @@ fn validate_owned_network(instance_id: &InstanceId) -> Result<()> {
         .first()
         .filter(|_| entries.len() == 1)
         .ok_or_else(|| podman_error("network inspect must return exactly one object"))?;
-    if network.labels.get(MANAGED_LABEL).map(String::as_str) != Some(MANAGED_VALUE)
+    if !is_managed(&network.labels)
         || network.labels.get(INSTANCE_LABEL).map(String::as_str) != Some(instance_id.as_str())
         || !network.internal
         || network.dns_enabled
@@ -440,12 +429,7 @@ fn inspect_owned_container(instance_id: &InstanceId) -> Result<Option<ContainerI
         ));
     }
     let container = entries.into_iter().next().expect("length checked");
-    if container
-        .config
-        .labels
-        .get(MANAGED_LABEL)
-        .map(String::as_str)
-        != Some(MANAGED_VALUE)
+    if !is_managed(&container.config.labels)
         || container
             .config
             .labels
@@ -461,34 +445,22 @@ fn inspect_owned_container(instance_id: &InstanceId) -> Result<Option<ContainerI
 }
 
 fn validate_container_spec(container: &ContainerInspect, spec: &SandboxSpec) -> Result<()> {
-    let expected = spec_fingerprint(spec)?;
-    if container.config.labels.get(SPEC_LABEL).map(String::as_str) != Some(expected.as_str())
-        || container
-            .config
-            .labels
-            .get(PROFILE_LABEL)
-            .map(String::as_str)
-            != Some(profile_name(spec.isolation))
+    let labels = &container.config.labels;
+    let recorded = ListedSandbox::new(
+        spec.instance_id().as_str(),
+        labels.get(SPEC_LABEL).map(String::as_str),
+        None,
+    )
+    .spec;
+    if recorded.as_ref() != Some(spec)
+        || labels.get(PROFILE_LABEL).map(String::as_str) != Some(profile_name(spec.isolation))
     {
         return Err(WorkerError::InvalidSpec(format!(
             "existing Podman container {} has a different immutable specification",
-            container_name(&spec.instance_id)
+            container_name(&spec.instance_id())
         )));
     }
     Ok(())
-}
-
-fn spec_fingerprint(spec: &SandboxSpec) -> Result<String> {
-    let effective = (
-        &spec.runtime,
-        &spec.isolation,
-        &spec.image,
-        &spec.resources,
-        &spec.service,
-    );
-    let bytes = serde_json::to_vec(&effective)
-        .map_err(|error| podman_error(format!("serialize sandbox specification: {error}")))?;
-    Ok(base16ct::lower::encode_string(&Sha256::digest(bytes)))
 }
 
 fn profile_name(profile: IsolationProfile) -> &'static str {
@@ -556,6 +528,8 @@ struct ListContainer {
     labels: BTreeMap<String, String>,
     #[serde(default)]
     names: Vec<String>,
+    #[serde(default)]
+    state: String,
 }
 
 #[derive(Deserialize)]
@@ -569,14 +543,16 @@ struct NetworkInspect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AssignmentId, ResourceSpec, ServiceSpec};
+    use crate::{LabId, ResourceSpec, ServiceSpec};
     use std::path::PathBuf;
-    use std::time::Duration;
+    use uuid::Uuid;
 
     fn spec(profile: IsolationProfile) -> SandboxSpec {
         SandboxSpec {
-            instance_id: InstanceId::from("learner-01"),
-            assignment_id: AssignmentId::from("assignment-01"),
+            lab: LabId {
+                instance: Uuid::from_u128(1),
+                incarnation: Uuid::from_u128(2),
+            },
             runtime: SandboxRuntime::Podman,
             isolation: profile,
             image: ImageRef::Tar(PathBuf::from("/artifacts/task.tar")),
@@ -585,8 +561,6 @@ mod tests {
                 guest_port: 31337,
                 host_port: Some(40000),
             }),
-            lifetime: Duration::from_secs(60),
-            warn_ahead: Duration::ZERO,
         }
     }
 
@@ -629,11 +603,42 @@ mod tests {
     }
 
     #[test]
-    fn runtime_relevant_changes_alter_the_fingerprint() {
-        let a = spec(IsolationProfile::Standard);
-        let mut b = a.clone();
-        b.resources.memory_mib += 1;
-        assert_ne!(spec_fingerprint(&a).unwrap(), spec_fingerprint(&b).unwrap());
+    fn the_container_records_its_specification() {
+        let spec = spec(IsolationProfile::Standard);
+        let args = create_arguments(&spec, "sha256:image").unwrap();
+        let recorded = format!("{SPEC_LABEL}={}", spec_label(&spec).unwrap());
+        assert!(args.contains(&recorded));
+        let instance = format!("{INSTANCE_LABEL}={}", spec.instance_id());
+        assert!(args.contains(&instance));
+    }
+
+    #[test]
+    fn reuse_requires_the_recorded_spec_and_profile() {
+        let spec = spec(IsolationProfile::Standard);
+        let container = |labels: &[(&str, String)]| ContainerInspect {
+            config: ContainerConfig {
+                labels: labels
+                    .iter()
+                    .map(|(key, value)| (key.to_string(), value.clone()))
+                    .collect(),
+            },
+            state: ContainerState { running: true },
+        };
+        let recorded = (SPEC_LABEL, spec_label(&spec).unwrap());
+        let profile = (PROFILE_LABEL, "standard".to_string());
+        assert!(
+            validate_container_spec(&container(&[recorded.clone(), profile.clone()]), &spec)
+                .is_ok()
+        );
+        let mut other = spec.clone();
+        other.resources.memory_mib += 1;
+        assert!(
+            validate_container_spec(&container(&[recorded.clone(), profile.clone()]), &other)
+                .is_err()
+        );
+        let setuid = (PROFILE_LABEL, "setuid-exercise".to_string());
+        assert!(validate_container_spec(&container(&[recorded, setuid]), &spec).is_err());
+        assert!(validate_container_spec(&container(&[profile]), &spec).is_err());
     }
 
     #[cfg(target_os = "linux")]
@@ -652,15 +657,20 @@ mod tests {
             .expect("free reserved port");
         let host_port = listener.0;
         drop(listener.1);
-        let instance_id = InstanceId::from(format!("podman-smoke-{}", std::process::id()));
         let mut spec = spec(IsolationProfile::Standard);
-        spec.instance_id = instance_id;
+        spec.lab.instance = Uuid::new_v4();
         spec.image = ImageRef::Oci(reference);
         spec.service.as_mut().expect("service").host_port = Some(host_port);
         let backend = PodmanBackend;
-        let instance = backend.attach(&spec).expect("attach");
+        let instance = backend.attach(&spec.instance_id()).expect("attach");
         let result = (|| -> Result<()> {
-            instance.provision(&spec, None)?;
+            instance.provision(&spec)?;
+            assert!(
+                backend
+                    .list()?
+                    .iter()
+                    .any(|listed| listed.spec.as_ref() == Some(&spec))
+            );
             assert!(instance.try_connect_existing());
             instance.validate_reuse(&spec)?;
             instance.stop()?;

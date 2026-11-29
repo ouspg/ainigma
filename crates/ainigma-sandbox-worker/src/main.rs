@@ -4,11 +4,13 @@
 //! synchronous `SandboxSupervisor` thread.  PostgreSQL notifications wake the
 //! coordinator, while fenced RPCs and PGMQ remain the durable authority.
 //!
-//! Read-only subcommands: `list`, `info <instance-id>` (the production
-//! mutation path is the database coordinator; the CLI never mutates).
+//! Read-only subcommands: `list`, `info <instance-id>`, which read the
+//! engine's own record (the production mutation path is the database
+//! coordinator; the CLI never mutates).
 
 use ainigma_sandbox_worker::{
-    DatabaseWorkerConfig, Result, SandboxSupervisor, WorkerConfig, WorkerError, run_database_worker,
+    DatabaseWorkerConfig, ListedSandbox, Result, SandboxRuntime, SupervisorConfig, WorkerError,
+    backend_for, run_database_worker,
 };
 use clap::Parser;
 use std::sync::{
@@ -20,9 +22,9 @@ const ABOUT: &str = "The sandbox capability worker (service mode)";
 
 #[derive(Debug, clap::Subcommand)]
 enum Command {
-    /// List the managed sandboxes (manifest state + a bounded liveness probe).
+    /// List the worker-owned sandboxes, as the engine records them.
     List,
-    /// Show one managed sandbox (record + a bounded liveness probe).
+    /// Show one worker-owned sandbox, as the engine records it.
     Info {
         /// The instance id.
         instance_id: String,
@@ -71,16 +73,12 @@ async fn run() -> Result<()> {
 
 /// Service mode: the worker's main loop.
 async fn service() -> Result<()> {
-    let WorkerConfig {
-        host_id,
-        supervisor,
-        ..
-    } = WorkerConfig::from_env();
-    let database = DatabaseWorkerConfig::from_env(supervisor).map_err(|error| {
-        WorkerError::DatabaseWorker {
-            detail: error.to_string(),
-        }
-    })?;
+    let database =
+        DatabaseWorkerConfig::from_env(SupervisorConfig::default()).map_err(|error| {
+            WorkerError::DatabaseWorker {
+                detail: error.to_string(),
+            }
+        })?;
 
     let shutdown = Arc::new(AtomicBool::new(false));
     let shutdown_for_handler = Arc::clone(&shutdown);
@@ -89,70 +87,84 @@ async fn service() -> Result<()> {
     })
     .map_err(|error| ainigma_sandbox_worker::WorkerError::SignalHandler(error.to_string()))?;
     println!(
-        "worker {id} up; PostgreSQL LISTEN is the primary wake-up, with a durable fallback claim pass; SIGINT/SIGTERM preserves running sandboxes for recovery",
-        id = host_id,
+        "worker up; PostgreSQL LISTEN is the primary wake-up, with a durable fallback claim pass; SIGINT/SIGTERM leaves running sandboxes for the next worker process"
     );
     run_database_worker(database, shutdown)
         .await
         .map_err(|error| WorkerError::DatabaseWorker {
             detail: error.to_string(),
         })?;
-    println!("worker stopped; detached sandboxes remain recoverable by the next worker process");
+    println!("worker stopped; the next worker process adopts the running sandboxes");
     Ok(())
 }
 
-/// Read-only: the manifest state + a bounded liveness probe per record.
+/// The engine's record of every worker-owned sandbox.
+fn listed() -> Result<Vec<ListedSandbox>> {
+    let runtime = match std::env::var("AINIGMA_SANDBOX_RUNTIME") {
+        Ok(runtime) => runtime.parse()?,
+        Err(_) => SandboxRuntime::default(),
+    };
+    backend_for(runtime).list()
+}
+
+/// Read-only: every worker-owned sandbox.
 fn list() -> Result<()> {
-    let supervisor = SandboxSupervisor::production()?;
-    let records = supervisor.list();
-    if records.is_empty() {
+    let sandboxes = listed()?;
+    if sandboxes.is_empty() {
         println!("no managed sandboxes");
         return Ok(());
     }
-    for record in &records {
-        let alive = supervisor
-            .info(record.instance_id())
-            .map(|info| info.alive)
-            .unwrap_or(false);
+    for sandbox in &sandboxes {
         println!(
-            "{:<24} {:<10} inc {:>3}  port {:<6} alive: {}",
-            record.instance_id(),
-            format!("{:?}", record.state).to_lowercase(),
-            record.incarnation,
-            record
-                .host_port()
+            "{:<41} {:<8} port {:<6} lab {}",
+            sandbox.name,
+            running_label(sandbox.running),
+            sandbox
+                .spec
+                .as_ref()
+                .and_then(|spec| spec.host_port())
                 .map(|port| port.to_string())
                 .unwrap_or_else(|| "-".to_string()),
-            alive
+            sandbox
+                .spec
+                .as_ref()
+                .map(|spec| format!("{} ({})", spec.lab.instance, spec.lab.incarnation))
+                .unwrap_or_else(|| "unreadable".to_string()),
         );
     }
     Ok(())
 }
 
-/// Read-only: one record + a bounded liveness probe.
+/// Read-only: one worker-owned sandbox.
 fn info(instance_id: &str) -> Result<()> {
-    let supervisor = SandboxSupervisor::production()?;
-    let id = ainigma_sandbox_worker::InstanceId::from(instance_id);
-    let Some(info) = supervisor.info(&id) else {
-        eprintln!("sandbox {id} was not found in the fleet registry");
+    let Some(sandbox) = listed()?
+        .into_iter()
+        .find(|sandbox| sandbox.name.as_str() == instance_id)
+    else {
+        eprintln!("sandbox {instance_id} is not a worker-owned sandbox of this engine");
         std::process::exit(1);
     };
-    let record = &info.record;
-    println!("instance:   {}", record.instance_id());
-    println!("assignment: {}", record.spec.assignment_id);
-    println!("state:      {:?}", record.state);
-    println!("incarnation: {}", record.incarnation);
-    println!("alive:      {}", info.alive);
-    if let Some(port) = record.host_port() {
-        println!("host port:  {port}");
+    println!("sandbox:     {}", sandbox.name);
+    println!("running:     {}", running_label(sandbox.running));
+    match &sandbox.spec {
+        Some(spec) => {
+            println!("lab:         {}", spec.lab.instance);
+            println!("incarnation: {}", spec.lab.incarnation);
+            if let Some(port) = spec.host_port() {
+                println!("host port:   {port}");
+            }
+        }
+        None => println!("spec:        unreadable (made by an older worker)"),
     }
-    let deadline = record.effective_deadline();
-    let remaining = deadline
-        .duration_since(std::time::SystemTime::now())
-        .map(|remaining| format!("in {}s", remaining.as_secs()))
-        .unwrap_or_else(|_| "passed".to_string());
-    println!("deadline:   {remaining}");
     Ok(())
+}
+
+fn running_label(running: Option<bool>) -> &'static str {
+    match running {
+        Some(true) => "running",
+        Some(false) => "stopped",
+        None => "unknown",
+    }
 }
 
 fn init_logging() {

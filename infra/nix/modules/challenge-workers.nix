@@ -466,8 +466,8 @@ in
         # `proc` to `proc`: Operation not permitted"). The worker runs as an
         # unprivileged user, so /proc/sys is root-only for it anyway.
         ProtectKernelTunables = cfg.runtime != "podman";
-        # VMM/conmon children deliberately survive an ordinary worker restart
-        # and are re-adopted from the durable manifest.
+        # VMM/conmon children deliberately survive an ordinary worker restart;
+        # the next process adopts them from the engine's own labelled list.
         KillMode = "process";
         UMask = "0007";
       };

@@ -1,7 +1,7 @@
 use ainigma_sandbox_worker::{
-    DEFAULT_CPUS, DEFAULT_LIFETIME, DEFAULT_MEMORY_MIB, DEFAULT_OVERLAY_GIB, DEFAULT_STORAGE_GIB,
-    DEFAULT_WARN_AHEAD, ImageRef, ProvisionedSandbox, ResourceSpec, Result, SandboxSpec,
-    ServiceSpec, WorkerError,
+    DEFAULT_CPUS, DEFAULT_MEMORY_MIB, DEFAULT_OVERLAY_GIB, DEFAULT_STORAGE_GIB, ImageRef, LabId,
+    ResourceSpec, Result, SandboxSpec, ServiceSpec, SmolVmBackend, StopPolicy, WorkerError, launch,
+    stop,
 };
 use clap::Parser;
 use std::sync::{
@@ -11,6 +11,7 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 use tracing_subscriber::EnvFilter;
+use uuid::Uuid;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -18,11 +19,11 @@ use tracing_subscriber::EnvFilter;
     about = "Start a named SmolVM from a digest-pinned OCI image or local tar/rootfs"
 )]
 struct Arguments {
-    #[arg(long, default_value = "ainigma-vm-demo")]
-    instance_id: String,
-
-    #[arg(long, default_value = "demo-assignment")]
-    assignment_id: String,
+    #[arg(
+        long,
+        help = "Lab instance UUID; reuse one to reconnect to a detached VM"
+    )]
+    lab: Option<Uuid>,
 
     #[arg(
         long,
@@ -51,7 +52,7 @@ struct Arguments {
     )]
     service: Option<String>,
 
-    #[arg(long, default_value_t = DEFAULT_LIFETIME.as_secs())]
+    #[arg(long, default_value_t = 45 * 60)]
     lifetime_seconds: u64,
 
     #[arg(long, help = "Leave the VM running and exit after provisioning")]
@@ -79,9 +80,12 @@ fn run() -> Result<()> {
         .map(parse_service)
         .transpose()?;
 
+    let instance = arguments.lab.unwrap_or_else(Uuid::new_v4);
     let spec = SandboxSpec {
-        instance_id: ainigma_sandbox_worker::InstanceId::new(arguments.instance_id),
-        assignment_id: ainigma_sandbox_worker::AssignmentId::new(arguments.assignment_id),
+        lab: LabId {
+            instance,
+            incarnation: instance,
+        },
         runtime: ainigma_sandbox_worker::SandboxRuntime::SmolVm,
         isolation: ainigma_sandbox_worker::IsolationProfile::Standard,
         image: parse_image_ref(&arguments.image)?,
@@ -93,22 +97,17 @@ fn run() -> Result<()> {
             overlay_gib: arguments.overlay_gib,
         },
         service,
-        lifetime,
-        warn_ahead: DEFAULT_WARN_AHEAD,
     };
 
-    let vm = ProvisionedSandbox::start(spec)?;
-    println!("VM {} is ready.", vm.instance_id());
-    if let Some(host_port) = vm.host_port() {
+    let name = spec.instance_id();
+    launch(&SmolVmBackend, &spec)?;
+    println!("VM {name} is ready.");
+    if let Some(host_port) = spec.host_port() {
         println!("Guest service mapped to loopback 127.0.0.1:{host_port}");
-    }
-    if vm.reused_existing_sandbox() {
-        println!("The existing named VM was reused.");
     }
 
     if arguments.detach {
-        vm.detach();
-        println!("VM detached; reconnect with the same name and resource settings.");
+        println!("VM left running; reconnect with --lab {instance} and the same settings.");
         return Ok(());
     }
 
@@ -129,11 +128,17 @@ fn run() -> Result<()> {
     } else {
         println!("Stopping VM after its lifetime expired.");
     }
-    // Strong stop: confirmed termination (process gone, loopback port closed)
-    // plus a stop guard that blocks a delayed or duplicate start. On failure
-    // the resource stays reserved and the process exits non-zero.
-    vm.stop()?;
-    println!("VM {} stopped (confirmed).", vm.instance_id());
+    // Confirmed termination (process gone, loopback port closed), then the
+    // machine is deleted. On failure the VM stays and the process exits
+    // non-zero.
+    stop(
+        &SmolVmBackend,
+        &name,
+        spec.host_port(),
+        StopPolicy::default(),
+        true,
+    )?;
+    println!("VM {name} stopped (confirmed) and removed.");
     Ok(())
 }
 

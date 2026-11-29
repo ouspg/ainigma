@@ -1,14 +1,19 @@
 //! Runtime-neutral sandbox boundary.
 //!
-//! The supervisor owns durable intent and orchestration. Backends own only
-//! runtime-specific image preparation, launch, observation, and cleanup.
+//! The engine (SmolVM or Podman) is the only local record of what exists:
+//! every sandbox a worker creates carries [`MANAGED_LABEL`] and its full
+//! [`SandboxSpec`] under [`SPEC_LABEL`], so [`SandboxBackend::list`] tells a
+//! restarted worker everything it needs. Backends own only runtime-specific
+//! image preparation, launch, observation, and cleanup.
 
+#[cfg(test)]
+pub(crate) mod fake;
 mod podman;
 mod podman_cli;
 #[cfg(feature = "smolvm")]
 pub mod smolvm;
 
-use crate::{InstanceId, Result, SandboxRuntime, SandboxSpec};
+use crate::{InstanceId, Result, SandboxRuntime, SandboxSpec, WorkerError};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,22 +23,55 @@ pub use podman::PodmanBackend;
 #[cfg(feature = "smolvm")]
 pub use smolvm::SmolVmBackend;
 
+/// The label every sandbox of this worker carries; nothing else is touched.
+pub(crate) const MANAGED_LABEL: (&str, &str) = ("io.ainigma.sandbox.managed", "v1");
+/// The label that records a sandbox's [`SandboxSpec`] as JSON.
+pub(crate) const SPEC_LABEL: &str = "io.ainigma.sandbox.spec";
+
+/// One worker-owned sandbox, as the engine records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedSandbox {
+    pub name: InstanceId,
+    /// The specification recorded on it. `None` when the label is missing,
+    /// unreadable, or names a different sandbox (one an older worker made):
+    /// such a sandbox is never adopted, only removed by name.
+    pub spec: Option<SandboxSpec>,
+    /// Whether its process runs; `None` when the engine cannot tell.
+    pub running: Option<bool>,
+}
+
+impl ListedSandbox {
+    pub(crate) fn new(
+        name: impl Into<String>,
+        spec_label: Option<&str>,
+        running: Option<bool>,
+    ) -> Self {
+        let name = InstanceId::from(name.into());
+        let spec = spec_label
+            .and_then(|label| serde_json::from_str::<SandboxSpec>(label).ok())
+            .filter(|spec| spec.instance_id() == name);
+        Self {
+            name,
+            spec,
+            running,
+        }
+    }
+}
+
+/// The [`SPEC_LABEL`] value that records `spec`.
+pub(crate) fn spec_label(spec: &SandboxSpec) -> Result<String> {
+    serde_json::to_string(spec)
+        .map_err(|error| WorkerError::InvalidSpec(format!("record sandbox specification: {error}")))
+}
+
 /// A process-wide sandbox runtime.
 pub trait SandboxBackend: Send + Sync {
     fn runtime(&self) -> SandboxRuntime;
-    fn attach(&self, spec: &SandboxSpec) -> Result<Box<dyn SandboxInstance>>;
-    fn enumerate_running(&self) -> Result<Vec<InstanceId>>;
-
-    /// Runtime process ID used only to abort an orphaned, incomplete launch.
-    /// Backends without a safe raw-process identity return `None`.
-    fn boot_pid(&self, _spec: &SandboxSpec) -> Option<u32> {
-        None
-    }
-
-    /// `Some(true/false)` is an authoritative runtime observation; `None`
-    /// means the runtime could not determine liveness and callers retain the
-    /// resource rather than guessing.
-    fn process_alive(&self, instance_id: &InstanceId) -> Option<bool>;
+    /// A handle to the worker-owned sandbox of that name; it need not exist.
+    fn attach(&self, name: &InstanceId) -> Result<Box<dyn SandboxInstance>>;
+    /// Every sandbox carrying [`MANAGED_LABEL`], from the engine's own record,
+    /// in one engine call.
+    fn list(&self) -> Result<Vec<ListedSandbox>>;
 }
 
 /// A stable-name handle to one sandbox.
@@ -41,22 +79,17 @@ pub trait SandboxInstance: Send {
     /// True only when this exact worker-owned sandbox is running.
     fn try_connect_existing(&self) -> bool;
 
-    /// Fail closed if a running sandbox does not implement the requested
-    /// immutable specification.
+    /// Fail closed if the existing sandbox was created from another
+    /// specification.
     fn validate_reuse(&self, spec: &SandboxSpec) -> Result<()>;
 
-    /// Prepare and launch a new (or previously stopped) sandbox, then verify
-    /// that its runtime is ready. `on_boot` is invoked as soon as a backend
-    /// has a safe orphan-abort PID; it may receive `None` when no such PID
-    /// exists.
-    fn provision(
-        &self,
-        spec: &SandboxSpec,
-        on_boot: Option<Box<dyn FnOnce(Option<u32>) + Send>>,
-    ) -> Result<()>;
+    /// Create the sandbox from `spec`, recording `spec` on it, start it, and
+    /// verify that it is ready. A stopped sandbox of the same name is removed
+    /// first: labs are disposable, so a sandbox never boots from an old disk.
+    fn provision(&self, spec: &SandboxSpec) -> Result<()>;
 
-    /// Re-establish any runtime-owned image resources and verify readiness
-    /// without running the workload entrypoint a second time.
+    /// Re-establish any runtime-owned image resources of a running sandbox
+    /// and verify readiness without running the workload a second time.
     fn reconnect(&self, spec: &SandboxSpec) -> Result<()>;
 
     fn stop(&self) -> Result<()>;
@@ -66,11 +99,9 @@ pub trait SandboxInstance: Send {
         Ok(())
     }
 
-    /// Remove writable runtime state after confirmed termination. Idempotent.
+    /// Remove the sandbox and its writable state after confirmed
+    /// termination. Idempotent: a missing sandbox is already removed.
     fn cleanup_storage(&self) -> Result<()>;
-
-    /// Relinquish an in-process handle without stopping the sandbox.
-    fn detach(&self) {}
 }
 
 pub fn backend_for(runtime: SandboxRuntime) -> Arc<dyn SandboxBackend> {
@@ -135,12 +166,14 @@ fn wait_for_loopback_service_with_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AssignmentId, ImageRef, IsolationProfile, ResourceSpec, ServiceSpec};
+    use crate::{ImageRef, IsolationProfile, ResourceSpec, ServiceSpec};
 
     fn service_spec(host_port: Option<u16>) -> SandboxSpec {
         SandboxSpec {
-            instance_id: InstanceId::from("ready-probe"),
-            assignment_id: AssignmentId::from("assignment"),
+            lab: crate::LabId {
+                instance: uuid::Uuid::from_u128(1),
+                incarnation: uuid::Uuid::from_u128(2),
+            },
             runtime: SandboxRuntime::Podman,
             isolation: IsolationProfile::Standard,
             image: ImageRef::RootfsDir(PathBuf::from("/unused")),
@@ -149,9 +182,29 @@ mod tests {
                 guest_port: 31337,
                 host_port,
             }),
-            lifetime: Duration::from_secs(60),
-            warn_ahead: Duration::ZERO,
         }
+    }
+
+    #[test]
+    fn a_listed_sandbox_is_adoptable_only_with_its_own_recorded_spec() {
+        let spec = service_spec(Some(40000));
+        let label = spec_label(&spec).unwrap();
+        let listed = ListedSandbox::new(spec.instance_id().as_str(), Some(&label), Some(true));
+        assert_eq!(listed.spec.as_ref(), Some(&spec));
+        // A label naming another sandbox, an unreadable one, or none at all
+        // leaves the sandbox removable by name but never adoptable.
+        assert_eq!(
+            ListedSandbox::new("sandbox-other", Some(&label), None).spec,
+            None
+        );
+        assert_eq!(
+            ListedSandbox::new(spec.instance_id().as_str(), Some("digest"), None).spec,
+            None
+        );
+        assert_eq!(
+            ListedSandbox::new(spec.instance_id().as_str(), None, None).spec,
+            None
+        );
     }
 
     #[cfg(feature = "smolvm")]

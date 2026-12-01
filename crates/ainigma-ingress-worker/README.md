@@ -35,8 +35,7 @@ at an unprotected or shared socket directory.
 
 The production path is the fixed-buffer Tokio relay. The Linux-only
 `splice-prototype` feature is deliberately disconnected from the service path;
-see [SPLICE_EVALUATION.md](SPLICE_EVALUATION.md) for the target-host benchmark
-gate, reproducible local comparison, and current decision.
+compare the two relays with the Linux script under Checks.
 
 ## Checks
 

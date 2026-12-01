@@ -179,10 +179,10 @@ An instance assignment queues the separate instance worker after commit; its
 downloads become visible when the instance becomes ready. Static assignments
 never enter this worker.
 
-The host supplies only general tools: a shell, coreutils, Nix, Podman and a
-plain `python3`. Anything an assignment needs beyond those belongs in a flake
-inside its own build directory, pinned by that directory's `flake.lock`, so
-adding a dependency never touches the worker's NixOS module.
+The host supplies only general tools: a shell, coreutils, Nix and Podman.
+Anything an assignment needs beyond those, including any interpreter, belongs
+in a flake inside its own build directory, pinned by that directory's
+`flake.lock`, so adding a dependency never touches the worker's NixOS module.
 
 Entrypoints are trusted course code. They do not inherit `DATABASE_URL`, the
 Storage token or `FLAG_SALT`; sensitive task inputs are private files rather
@@ -263,9 +263,11 @@ claims at most one job for testing. The shellcoding script accepts
 Both Week 4 artifact builds can run as host processes on macOS.
 
 Run `nix develop -c cargo test -p ainigma-artifact-builder --all-targets` for
-contract, entrypoint, output and lease-loss tests. Run the Week 4
-Task 1 Python unittests under `nix develop`, and the Task 2 ones with its own
-toolchain, from its build directory: `nix run path:.#python -- -m unittest`. The disposable database
+contract, entrypoint, output and lease-loss tests. Run each Week 4 task's
+Python unittests with its own toolchain, from its build directory:
+`nix run path:.#python -- -m unittest`. The shared `seeded_flag.py` tests run
+from the course root with Task 1's:
+`nix run path:week-04-reverse-engineering#python -- -m unittest`. The disposable database
 and Storage flow is `vp run supabase:test:storage`; it runs the Rust worker on
 the host, analyzes the learner downloads, and grades every Task 2 subpart.
 Correct submissions do not consume the failed-attempt budget, so all 12 Task 2

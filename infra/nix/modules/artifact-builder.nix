@@ -28,7 +28,6 @@ let
     pkgs.gnused
     pkgs.nix
     pkgs.systemd
-    pkgs.python3
   ];
 in
 {

@@ -137,13 +137,13 @@ in
       default = challengePort;
       description = ''
         Worker-host TCP port used by ingress. This differs from the public port
-        only in the single-host Compose topology where Nginx owns 31337.
+        only when a proxy on the same host already owns it.
       '';
     };
     ingressListenAddress = lib.mkOption {
       type = lib.types.str;
       default = "0.0.0.0";
-      description = "Native ingress bind address; the local NixOS topology confines it to the Podman bridge.";
+      description = "Native ingress bind address.";
     };
     ingressOpenFirewall = lib.mkOption {
       type = lib.types.bool;

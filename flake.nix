@@ -55,7 +55,6 @@
           };
         };
         podmanCompose.minimumVersion = "1.6.0";
-        orbstack.nixosImage = "nixos:25.11";
         web = {
           nodejs = "nodejs_24";
           npmHash = "sha256-6BCvOXUlz+b9wLKZvXSGlHROaiH7R2iVp+yDCaOe/O0=";
@@ -69,33 +68,6 @@
           npmDepsHash = "sha256-S5AryNpMNA/9aoFpTRQedplhGyPVO71Uq2tNQpnVx9I=";
         };
       };
-      mkLayeredImage =
-        {
-          builder,
-          name,
-          contents,
-          config,
-          tag ? "latest",
-        }:
-        let
-          cacheKey = builtins.hashString "sha256" (
-            builtins.toJSON {
-              inherit config name tag;
-              contents = map toString contents;
-            }
-          );
-        in
-        (builder {
-          inherit contents name tag;
-          config = config // {
-            Labels."org.ainigma.nix-image" = cacheKey;
-          };
-        }).overrideAttrs
-          (old: {
-            passthru = (old.passthru or { }) // {
-              inherit cacheKey;
-            };
-          });
       stablePackages = nixpkgs.lib.genAttrs developmentSystems (
         targetSystem: import nixpkgs { system = targetSystem; }
       );
@@ -157,7 +129,6 @@
         workerSystem:
         import ./infra/nix/packages/external-access-worker.nix {
           inherit (rustWorkspaces.${workerSystem}) mkWorker;
-          inherit mkLayeredImage;
           pkgs = stablePackages.${workerSystem};
         }
       );
@@ -211,7 +182,6 @@
         };
         external-access-worker = externalAccessWorkerPackageSets.${workerSystem}.package;
         external-access-worker-image = externalAccessWorkerPackageSets.${workerSystem}.image;
-        external-access-worker-local-image = externalAccessWorkerPackageSets.${workerSystem}.streamImage;
         ingress-worker = rustWorkspaces.${workerSystem}.mkWorker "ainigma-ingress-worker" { };
         sandbox-worker = sandboxWorkerPackages.${workerSystem};
       });
@@ -322,73 +292,9 @@
         ainigma-staging-front = mkFrontConfiguration "staging";
         ainigma-staging-worker = mkWorkerConfiguration "staging";
       };
-      localFrontNginxPackageSets = nixpkgs.lib.genAttrs linuxSystems (
-        localSystem:
-        let
-          pkgs = stablePackages.${localSystem};
-          localConfig = nixpkgs.lib.nixosSystem {
-            system = localSystem;
-            modules = [
-              ./infra/nix/modules/front-nginx.nix
-              {
-                system.stateVersion = "26.05";
-                ainigma.front = {
-                  enable = true;
-                  mode = "local";
-                  siteDomain = "localhost";
-                  apiDomain = "localhost";
-                  supabaseHost = "supabase_kong_supabase";
-                  webHost = "host.docker.internal";
-                  challengeIngressEnabled = true;
-                  challengeIngressUpstreams = [
-                    {
-                      host = "host.docker.internal";
-                      port = 31338;
-                    }
-                  ];
-                };
-              }
-            ];
-          };
-          configFile = localConfig.config.environment.etc."nginx/nginx.conf".source;
-          package = pkgs.runCommand "ainigma-front-nginx-local" { } ''
-            mkdir -p $out/bin $out/etc/nginx
-            ln -s ${localConfig.config.services.nginx.package}/bin/nginx $out/bin/nginx
-            cp ${configFile} $out/etc/nginx/nginx.conf
-          '';
-          imageConfig = {
-            Entrypoint = [
-              "/bin/nginx"
-              "-e"
-              "stderr"
-              "-c"
-              "/etc/nginx/nginx.conf"
-            ];
-            ExposedPorts = {
-              "8080/tcp" = { };
-              "8000/tcp" = { };
-              "31337/tcp" = { };
-            };
-            User = "101:101";
-          };
-          image = mkLayeredImage {
-            builder = pkgs.dockerTools.streamLayeredImage;
-            name = "ainigma-front";
-            contents = [ package ];
-            config = imageConfig;
-          };
-        in
-        {
-          inherit image package;
-        }
-      );
     in
     {
       inherit nixosConfigurations;
-
-      lib = {
-        localDevelopment.orbstackImage = pins.orbstack.nixosImage;
-      };
 
       nixosModules = {
         challenge-workers = ./infra/nix/modules/challenge-workers.nix;
@@ -398,15 +304,8 @@
             ./infra/nix/profiles/challenge-worker-podman-pilot.nix
           ];
         };
-        challenge-worker-podman-local = {
-          imports = [
-            challengeWorkerModule
-            ./infra/nix/profiles/challenge-worker-podman-local.nix
-          ];
-        };
         # Compatibility names for existing consuming flakes.
         challenge-worker-linux-pilot = self.nixosModules.challenge-worker-podman-pilot;
-        challenge-worker-linux-local = self.nixosModules.challenge-worker-podman-local;
       };
 
       packages = nixpkgs.lib.genAttrs linuxSystems (
@@ -415,8 +314,6 @@
         // {
           web = webPackages.production.${targetSystem};
           web-staging = webPackages.staging.${targetSystem};
-          front-nginx-local = localFrontNginxPackageSets.${targetSystem}.package;
-          front-nginx-local-image = localFrontNginxPackageSets.${targetSystem}.image;
           supabase-docker = supabaseDockerPackages.${targetSystem};
         }
         // nixpkgs.lib.optionalAttrs (targetSystem == system) {

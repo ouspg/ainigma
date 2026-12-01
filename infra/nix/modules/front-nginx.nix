@@ -5,8 +5,6 @@
 }:
 let
   cfg = config.ainigma.front;
-  local = cfg.mode == "local";
-  tls = cfg.mode == "production";
   hostType = lib.types.strMatching "[A-Za-z0-9][A-Za-z0-9.-]*";
 
   ingressUpstreamType = lib.types.submodule {
@@ -34,32 +32,16 @@ let
     proxy_hide_header Referrer-Policy;
     proxy_hide_header Permissions-Policy;
     proxy_hide_header X-Frame-Options;
-    ${lib.optionalString tls ''add_header Strict-Transport-Security "max-age=31536000" always;''}
+    add_header Strict-Transport-Security "max-age=31536000" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     add_header Permissions-Policy "camera=(), geolocation=(), microphone=(), payment=(), usb=()" always;
     add_header X-Frame-Options "DENY" always;
   '';
-  localProxyHeaders = lib.optionalString local ''
-    proxy_set_header Host $http_host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Forwarded-Host $http_host;
-    proxy_set_header X-Forwarded-Server $hostname;
-  '';
 in
 {
   options.ainigma.front = {
     enable = lib.mkEnableOption "the Ainigma front edge";
-    mode = lib.mkOption {
-      type = lib.types.enum [
-        "production"
-        "local"
-      ];
-      default = "production";
-      description = "Deployment topology; production enables ACME, TLS, and HSTS.";
-    };
     siteDomain = lib.mkOption {
       type = lib.types.str;
       default = "staging.ainigma.ouspg.org";
@@ -67,16 +49,6 @@ in
     apiDomain = lib.mkOption {
       type = lib.types.str;
       default = "api.staging.ainigma.ouspg.org";
-    };
-    sitePort = lib.mkOption {
-      type = lib.types.port;
-      default = 8080;
-      description = "Plain HTTP site port used only by the local topology.";
-    };
-    apiPort = lib.mkOption {
-      type = lib.types.port;
-      default = 8000;
-      description = "Plain HTTP API port used only by the local topology.";
     };
     supabaseHost = lib.mkOption { type = lib.types.str; };
     supabasePort = lib.mkOption {
@@ -127,16 +99,13 @@ in
       # after a limit_req_zone key change), which silently leaves the edge
       # without new listeners such as the challenge ingress.
       enableReload = false;
-      # Compose-only upstream names exist only on its runtime network. The
-      # container healthcheck validates that topology after DNS is available.
-      validateConfigFile = tls;
+      validateConfigFile = true;
       recommendedOptimisation = true;
       recommendedProxySettings = true;
-      recommendedTlsSettings = tls;
+      recommendedTlsSettings = true;
       serverTokens = false;
       sslProtocols = "TLSv1.3";
       clientMaxBodySize = "5m";
-      logError = lib.mkIf local "stderr info";
 
       # Proxied sessions consume both a client and an upstream connection.
       appendConfig = ''
@@ -160,14 +129,6 @@ in
         limit_conn_zone $binary_remote_addr zone=ainigma_web_connections:10m;
         limit_req_zone $binary_remote_addr zone=ainigma_api_requests:10m rate=20r/s;
         limit_conn_zone $binary_remote_addr zone=ainigma_api_connections:10m;
-        ${lib.optionalString local ''
-          access_log /dev/stdout;
-          proxy_temp_path /tmp/proxy_temp;
-          client_body_temp_path /tmp/client_temp;
-          fastcgi_temp_path /tmp/fastcgi_temp;
-          uwsgi_temp_path /tmp/uwsgi_temp;
-          scgi_temp_path /tmp/scgi_temp;
-        ''}
       '';
 
       streamConfig = lib.optionalString cfg.challengeIngressEnabled ''
@@ -195,40 +156,31 @@ in
       virtualHosts = {
         ainigma-site = {
           serverName = cfg.siteDomain;
-          listen = lib.optionals local [
-            {
-              addr = "0.0.0.0";
-              port = cfg.sitePort;
-            }
-          ];
-          enableACME = tls;
-          forceSSL = tls;
+          enableACME = true;
+          forceSSL = true;
           extraConfig = ''
-            ${lib.optionalString (tls && cfg.basicAuthFile != null) ''
+            ${lib.optionalString (cfg.basicAuthFile != null) ''
               auth_basic "Ainigma";
               auth_basic_user_file ${cfg.basicAuthFile};
             ''}
             # Limit page and dynamic requests without counting the public
             # assets excluded by ainigma_web_rate_key above.
-            ${lib.optionalString (!local) ''
-              limit_req zone=ainigma_web_requests burst=60 nodelay;
-              limit_conn ainigma_web_connections 256;
-              limit_req_status 429;
-              limit_conn_status 429;
-            ''}
+            limit_req zone=ainigma_web_requests burst=60 nodelay;
+            limit_conn ainigma_web_connections 256;
+            limit_req_status 429;
+            limit_conn_status 429;
             ${edgeSecurityHeaders}
           '';
           locations."/" = {
             proxyPass = "http://${cfg.webHost}:${toString cfg.webPort}";
             proxyWebsockets = true;
-            recommendedProxySettings = !local;
+            recommendedProxySettings = true;
             extraConfig = ''
               # Supabase SSR can emit several chunked Set-Cookie headers. Size
               # the response-header and companion buffers as one valid set.
               proxy_buffer_size 16k;
               proxy_buffers 8 16k;
               proxy_busy_buffers_size 24k;
-              ${localProxyHeaders}
             '';
           };
           # Course assets are repository-owned downloads. Keep them out of
@@ -237,32 +189,25 @@ in
           # The location of the course-assets might change in the future!
           locations."^~ /course-assets/" = {
             proxyPass = "http://${cfg.webHost}:${toString cfg.webPort}";
-            recommendedProxySettings = !local;
+            recommendedProxySettings = true;
             extraConfig = ''
               # The Astro endpoint owns the download-specific policy. Keep
               # the edge-wide security headers here, but do not hide or
               # replace the endpoint's Content-Type, disposition, CSP, or
               # cache headers.
               ${edgeSecurityHeaders}
-              ${localProxyHeaders}
             '';
           };
         };
 
         ainigma-api = {
           serverName = cfg.apiDomain;
-          listen = lib.optionals local [
-            {
-              addr = "0.0.0.0";
-              port = cfg.apiPort;
-            }
-          ];
-          enableACME = tls;
+          enableACME = true;
           # Do not redirect API requests: a client that incorrectly sends an
           # Authorization header over HTTP must not be forwarded elsewhere.
           # addSSL keeps the HTTP listener available for the ACME challenge;
           # the API location below rejects every other HTTP request.
-          addSSL = tls;
+          addSSL = true;
           extraConfig = ''
             limit_req zone=ainigma_api_requests burst=40 nodelay;
             limit_conn ainigma_api_connections 256;
@@ -276,11 +221,9 @@ in
             recommendedProxySettings = true;
             extraConfig = ''
               default_type application/json;
-              ${lib.optionalString tls ''
-                if ($scheme = http) {
-                  return 403 '{"error":"https_required","message":"Use HTTPS"}';
-                }
-              ''}
+              if ($scheme = http) {
+                return 403 '{"error":"https_required","message":"Use HTTPS"}';
+              }
               proxy_buffering off;
               proxy_read_timeout 1h;
               proxy_send_timeout 1h;
@@ -298,19 +241,9 @@ in
 
     networking.firewall.allowedTCPPorts = [
       22
+      80
+      443
     ]
-    ++ (
-      if tls then
-        [
-          80
-          443
-        ]
-      else
-        [
-          cfg.sitePort
-          cfg.apiPort
-        ]
-    )
     ++ lib.optional cfg.challengeIngressEnabled cfg.challengePort;
   };
 }

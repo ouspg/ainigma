@@ -1,5 +1,4 @@
 {
-  mkLayeredImage,
   mkWorker,
   pkgs,
 }:
@@ -58,20 +57,17 @@ assert pkgs.stdenv.hostPlatform.isLinux; let
     Env = ["SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"];
     User = "10001:10001";
   };
-  mkImage = builder:
-    mkLayeredImage {
-      inherit builder name;
-      contents = imageContents;
-      config = imageConfig;
-    };
-  image = mkImage pkgs.dockerTools.buildLayeredImage;
-  streamImage = mkImage pkgs.dockerTools.streamLayeredImage;
+  image = pkgs.dockerTools.buildLayeredImage {
+    inherit name;
+    tag = "latest";
+    contents = imageContents;
+    config = imageConfig;
+  };
 in {
   package = worker;
   inherit
     entrypoint
     entrypointFor
     image
-    streamImage
     ;
 }

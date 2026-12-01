@@ -273,11 +273,23 @@ fn load_archive(path: &Path) -> Result<String> {
         COMMAND_TIMEOUT,
     )?
     .success("image inspect")?;
+    loaded_image_id(&inspect)
+}
+
+/// The full image ID `podman image inspect` reports: Podman prints the bare
+/// 64-digit hex ID, Docker-compatible output a `sha256:` prefix. Podman
+/// resolves the bare full ID exactly, so it is what the sandbox is created from.
+fn loaded_image_id(inspect: &str) -> Result<String> {
     let id = inspect.trim();
-    if !(id.starts_with("sha256:") && id.len() == 71) {
+    let hex = id.strip_prefix("sha256:").unwrap_or(id);
+    if hex.len() != 64
+        || !hex
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return Err(podman_error("podman returned an invalid loaded image ID"));
     }
-    Ok(id.to_owned())
+    Ok(hex.to_owned())
 }
 
 fn create_arguments(spec: &SandboxSpec, image: &str) -> Result<Vec<String>> {
@@ -561,6 +573,22 @@ mod tests {
                 guest_port: 31337,
                 host_port: Some(40000),
             }),
+        }
+    }
+
+    #[test]
+    fn loaded_image_id_accepts_only_a_full_image_id() {
+        let hex = "581e82de28cd2cbe013ba12ca10dbb4e5cfbacd136481b1846e82cfea2146f33";
+        assert_eq!(loaded_image_id(&format!("{hex}\n")).unwrap(), hex);
+        assert_eq!(loaded_image_id(&format!("sha256:{hex}")).unwrap(), hex);
+        for invalid in [
+            "",
+            "581e82de28cd",
+            "sha256:",
+            &hex.to_uppercase(),
+            &format!("{hex}0"),
+        ] {
+            assert!(loaded_image_id(invalid).is_err(), "accepted {invalid:?}");
         }
     }
 

@@ -64,7 +64,7 @@ Vite Plus applies to every TypeScript and JavaScript workspace, including `infra
 Reproducible Rust builds, checks and deployments run through the flake with crane. One dependency derivation per system is shared by every crate and keyed only by the manifests, `Cargo.lock` and the toolchain, so crate source edits never rebuild the dependency graph.
 
 - Use `nix develop` (or direnv) for the local edit loop. It points `CARGO_TARGET_DIR` outside the repository and never redirect it back into the checkout. Whenever you run code, run it with `nix develop`
-- In the final release, `nix build .#packages.<system>.<worker>` and `nix build .#checks.<system>.{clippy,fmt,rust-toolchain}` are the supported commands. Do not add a second Rust build path, such as `rustPlatform.buildRustPackage`.
+- In the final release, `nix build .#packages.<system>.<worker>` and `nix build .#checks.<system>.{clippy,fmt,rust-toolchain}` are the supported commands. Do not add a second Rust build path, such as `rustPlatform.buildRustPackage`. The only exception is the headless dev stack in `infra/dev`, whose container cargo build serves local iteration and never produces deployed binaries.
 - The Rust toolchain follows the `nixpkgs-unstable` input; deployment and runtime packages stay on the pinned stable channel. `rust-toolchain.toml` mirrors that toolchain, and the `rust-toolchain` check fails when the two drift apart.
 
 ## Local server for Astro

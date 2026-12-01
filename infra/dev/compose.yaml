@@ -1,0 +1,126 @@
+# Headless Ainigma worker stack for development; see README.md.
+name: ${AINIGMA_DEV_PROJECT:-ainigma-dev}
+
+x-runtime: &runtime
+  image: ${AINIGMA_DEV_PROJECT:-ainigma-dev}-runtime
+  build:
+    context: .
+    target: runtime
+  init: true
+  networks: [supabase]
+  environment: &runtime-environment
+    AINIGMA_DEV_DATABASE_HOST: ${AINIGMA_DEV_DATABASE_HOST:-supabase_db_supabase}
+    AINIGMA_SANDBOX_CHALLENGE_SOCKET: /run/ainigma-challenge/worker.sock
+    RUST_LOG: ${RUST_LOG:-info}
+
+services:
+  # One-shot incremental build; `run --rm build` again after a source change.
+  build:
+    image: ${AINIGMA_DEV_PROJECT:-ainigma-dev}-builder
+    build:
+      context: .
+      target: builder
+    security_opt: ["label=disable"] # read the bind-mounted source on SELinux hosts
+    environment:
+      AINIGMA_DEV_TARGET_LIMIT_GIB: ${AINIGMA_DEV_TARGET_LIMIT_GIB:-10}
+    volumes:
+      - ../..:/src:ro
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-target:/cargo/target
+      - bin:/opt/ainigma/bin
+
+  # One-shot login and routing registration; again after `supabase db reset`.
+  register:
+    <<: *runtime
+    command: register
+    environment:
+      <<: *runtime-environment
+      AINIGMA_DEV_ADMIN_PASSWORD: ${AINIGMA_DEV_ADMIN_PASSWORD:-postgres}
+      AINIGMA_DEV_OFFERING: ${AINIGMA_DEV_OFFERING:-}
+      AINIGMA_DEV_ASSIGNMENT_VERSIONS: ${AINIGMA_DEV_ASSIGNMENT_VERSIONS:-*}
+    volumes:
+      - sandbox-worker-credential:/credentials/sandbox-worker
+      - ingress-credential:/credentials/ingress
+
+  # Rootless Podman nested in a privileged container; development only. The
+  # worker drops to its own user, so an escaped sandbox lands unprivileged.
+  sandbox-worker:
+    <<: *runtime
+    command: sandbox-worker
+    privileged: true
+    cgroup: private
+    cpus: ${AINIGMA_DEV_WORKER_CPUS:-4}
+    mem_limit: ${AINIGMA_DEV_WORKER_MEMORY:-4g}
+    pids_limit: 4096
+    stop_grace_period: 45s
+    depends_on:
+      build:
+        condition: service_completed_successfully
+      register:
+        condition: service_completed_successfully
+    environment:
+      <<: *runtime-environment
+      HOME: /var/lib/ainigma-sandbox-worker
+      XDG_RUNTIME_DIR: /run/ainigma-sandbox-worker
+      CONTAINERS_CONF: /etc/ainigma/containers.conf
+      AINIGMA_SANDBOX_RUNTIME: podman
+      AINIGMA_SANDBOX_STATE_DIR: /var/lib/ainigma-sandbox-worker
+      AINIGMA_SANDBOX_ARTIFACT_ROOT: /var/lib/ainigma-artifacts
+      AINIGMA_SANDBOX_INGRESS_HOST: ${AINIGMA_DEV_PUBLIC_HOST:-challenge.local.test}
+      AINIGMA_SANDBOX_INGRESS_PORT: ${AINIGMA_DEV_INGRESS_PORT:-31337}
+      # Fixed per-sandbox profile and its host budget, as the NixOS module sets.
+      AINIGMA_SANDBOX_MAX_SANDBOXES: 4
+      AINIGMA_SANDBOX_CPUS: 1
+      AINIGMA_SANDBOX_MEMORY_MIB: 512
+      AINIGMA_SANDBOX_STORAGE_GIB: 2
+      AINIGMA_SANDBOX_OVERLAY_GIB: 2
+      AINIGMA_SANDBOX_MAX_CPUS: 1
+      AINIGMA_SANDBOX_MAX_MEMORY_MIB: 512
+      AINIGMA_SANDBOX_MAX_STORAGE_GIB: 4
+      AINIGMA_SANDBOX_TOTAL_CPUS: 4
+      AINIGMA_SANDBOX_TOTAL_MEMORY_MIB: 2048
+      AINIGMA_SANDBOX_TOTAL_STORAGE_GIB: 16
+    tmpfs:
+      - /run/ainigma-sandbox-worker
+    volumes:
+      - bin:/opt/ainigma/bin:ro
+      - sandbox-worker-credential:/run/ainigma-dev/credential:ro
+      - challenge-socket:/run/ainigma-challenge
+      - sandbox-worker-state:/var/lib/ainigma-sandbox-worker
+      - ${AINIGMA_DEV_ARTIFACTS:-artifacts}:/var/lib/ainigma-artifacts:ro
+
+  ingress:
+    <<: *runtime
+    command: ingress
+    user: ainigma-ingress:ainigma-challenge
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      sandbox-worker:
+        condition: service_started
+    environment:
+      <<: *runtime-environment
+      AINIGMA_INGRESS_LISTEN: 0.0.0.0:31337
+      AINIGMA_INGRESS_PUBLIC_AUTHORITY: ${AINIGMA_DEV_PUBLIC_HOST:-challenge.local.test}:${AINIGMA_DEV_INGRESS_PORT:-31337}
+    ports:
+      - ${AINIGMA_DEV_INGRESS_BIND:-127.0.0.1}:${AINIGMA_DEV_INGRESS_PORT:-31337}:31337
+    volumes:
+      - bin:/opt/ainigma/bin:ro
+      - ingress-credential:/run/ainigma-dev/credential:ro
+      - challenge-socket:/run/ainigma-challenge
+
+networks:
+  supabase:
+    name: ${AINIGMA_DEV_SUPABASE_NETWORK:-supabase_network_supabase}
+    external: true
+
+volumes:
+  cargo-registry:
+  cargo-target:
+  bin:
+  sandbox-worker-credential:
+  ingress-credential:
+  challenge-socket:
+  sandbox-worker-state:
+  artifacts:

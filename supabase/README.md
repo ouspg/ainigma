@@ -29,13 +29,13 @@ Stop it with `vp exec supabase stop`.
 Create a GitHub OAuth App for local development with:
 
 ```text
-Homepage URL:               http://127.0.0.1:8080
-Authorization callback URL: http://127.0.0.1:8000/auth/v1/callback
+Homepage URL:               http://localhost:4323
+Authorization callback URL: http://127.0.0.1:54321/auth/v1/callback
 ```
 
 The authorization callback belongs to the Supabase API gateway, not the web app. GitHub must use
-`http://127.0.0.1:8000/auth/v1/callback`; Supabase then forwards the user to the web callback
-`http://127.0.0.1:8080/auth/callback`. The Compose entrypoint is `http://127.0.0.1:8080`.
+`http://127.0.0.1:54321/auth/v1/callback`; Supabase then forwards the user to the web callback
+`http://localhost:4323/auth/callback`.
 
 Copy the GitHub OAuth credentials from the repository-level `.env.example` into the ignored root
 `.env` file:
@@ -71,14 +71,8 @@ vp run dev
 
 Open `http://localhost:4323/login/`. GitHub redirects to local Supabase Auth first, and Supabase
 then redirects to `http://localhost:4323/auth/callback`. The callback exchanges the PKCE code for
-the cookie-backed session.
-
-For the Docker Compose front door, start the local stack with `./infra/local/compose.sh up` and open
-`http://127.0.0.1:8080/login/`. In that setup the browser uses Supabase through
-`http://127.0.0.1:8000`, but GitHub still must use the provider callback
-`http://127.0.0.1:8000/auth/v1/callback`. The local provider configuration does not configure a
-linked hosted project; enable GitHub and configure its hosted callback separately in the Supabase
-Dashboard.
+the cookie-backed session. The local provider configuration does not configure a linked hosted
+project; enable GitHub and configure its hosted callback separately in the Supabase Dashboard.
 
 ### Seeded local personas
 

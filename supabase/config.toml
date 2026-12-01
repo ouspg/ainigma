@@ -163,16 +163,12 @@ enabled = true
 # The base URL of your website. Used as an allow-list for redirects and for constructing URLs used
 # in emails.
 site_url = "http://localhost:4323"
-# site_url = "http://127.0.0.1:8080"
-# The public URL that Auth serves on. This is the Compose Supabase gateway, not the Astro site.
-# external_url = "http://127.0.0.1:8000/auth/v1"
+# The public URL that Auth serves on: the Supabase API gateway, not the Astro site.
 external_url = "http://127.0.0.1:54321/auth/v1/"
 # A list of URLs or glob patterns that auth providers are permitted to redirect to post
 # authentication. The wildcard permits the callback's `next` query parameter while keeping
 # the host and callback path fixed.
 additional_redirect_urls = [
-  # "http://127.0.0.1:8080/auth/callback*",
-  # "http://localhost:8080/auth/callback*",
   # "http://localhost:4323/auth/callback*",
   # "http://127.0.0.1:4323/auth/callback*",
 ]

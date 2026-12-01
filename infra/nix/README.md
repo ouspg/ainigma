@@ -351,8 +351,7 @@ DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
 The root flake exposes explicit outputs for the native
 `external-access-worker`, `ingress-worker`, `sandbox-worker`, and `web`
 packages. It also exposes `external-access-worker-image` for deployments that specifically
-need an archive and `external-access-worker-local-image` as a streaming loader;
-the NixOS host does not need to import or run either image.
+need an archive; the NixOS host does not need to import or run it.
 
 Build a worker or web package explicitly for the target Linux system:
 
@@ -363,8 +362,6 @@ nix build .#packages.x86_64-linux.sandbox-worker
 nix build .#packages.x86_64-linux.web
 nix build .#packages.aarch64-linux.web
 nix build .#packages.x86_64-linux.front-nginx-config
-nix build .#packages.aarch64-linux.front-nginx-local
-nix build .#packages.aarch64-linux.front-nginx-local-image
 ```
 
 The `web` output is the Astro/Node bundle consumed by `ainigma-front`, together
@@ -385,9 +382,7 @@ and manifests, and the Nix packages derive them there.
 `front-nginx-config` is the generated production Nginx configuration from the
 typed `ainigma.front` options. It can be exported independently of the full
 OpenStack image; the output contains runtime paths for ACME and the SOPS
-htpasswd file, not their secret contents. `front-nginx-local` is generated from
-the same module for Compose, with only its ports and upstream topology changed;
-the local image contains no separately maintained Nginx configuration.
+htpasswd file, not their secret contents.
 
 The self-hosted PostgREST instance is configured with `PGRST_DB_SCHEMAS=public`; the application
 schema remains reachable only through explicitly granted RPCs and RLS policies. Database

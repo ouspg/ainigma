@@ -28,9 +28,9 @@ insert into t.reviewed_policies values
    FROM private.course_definition_external_groups organization
   WHERE ((organization.course_definition_key)::text = (courses.course_definition_key)::text)))$q$,
     null),
-  ('realtime.messages', 'learner_activity_broadcast_receive', 'SELECT', '{authenticated}', $q$((extension = 'broadcast'::text) AND (topic = ( SELECT realtime.topic() AS topic)) AND (( SELECT realtime.topic() AS topic) = ('user:'::text || (( SELECT auth.uid() AS uid))::text)))$q$,
+  ('realtime.messages', 'participant_activity_broadcast_receive', 'SELECT', '{authenticated}', $q$((extension = 'broadcast'::text) AND (topic = ( SELECT realtime.topic() AS topic)) AND (( SELECT realtime.topic() AS topic) = ('user:'::text || (( SELECT auth.uid() AS uid))::text)))$q$,
     null),
-  ('storage.objects', 'assignment_downloads_learner_download', 'SELECT', '{authenticated}', $q$((bucket_id = 'assignment-downloads'::text) AND storage.allow_any_operation(ARRAY['object.get_authenticated_info'::text, 'object.get_authenticated'::text, 'object.sign'::text]) AND private.can_download_assignment_object(bucket_id, name))$q$,
+  ('storage.objects', 'assignment_downloads_participant_download', 'SELECT', '{authenticated}', $q$((bucket_id = 'assignment-downloads'::text) AND storage.allow_any_operation(ARRAY['object.get_authenticated_info'::text, 'object.get_authenticated'::text, 'object.sign'::text]) AND private.can_download_assignment_object(bucket_id, name))$q$,
     null),
   ('storage.objects', 'assignment_downloads_worker_upload', 'INSERT', '{ainigma_artifact_storage_uploader}', null,
     $q$((bucket_id = 'assignment-downloads'::text) AND private.can_upload_assignment_download_object(bucket_id, name))$q$);

@@ -133,10 +133,10 @@ export interface PublishedAssignment {
   readonly content_digest: string;
   readonly subparts: readonly Readonly<{
     subpart_key: string;
-    subpart_type: AssignmentEnums["assignment_subpart_type"] & "learner_answer";
+    subpart_type: AssignmentEnums["assignment_subpart_type"] & "generated_answer";
     weight: number;
     is_required: boolean;
-    grading_mode: AssignmentEnums["assignment_grading_mode"] & "automatic";
+    scoring_mode: AssignmentEnums["assignment_scoring_mode"] & "automatic";
     normalizer: AssignmentEnums["assignment_normalizer"] & "exact-v1";
     verifier_kind: AssignmentEnums["assignment_verifier_kind"] & "generated";
     max_answer_bytes: number;
@@ -311,10 +311,10 @@ export function parseAssignmentContract(
           .digest("hex"),
         subparts: assignment.stages.map((stage) => ({
           subpart_key: stage.id,
-          subpart_type: "learner_answer",
+          subpart_type: "generated_answer",
           weight: stage.weight,
           is_required: stage.required,
-          grading_mode: "automatic",
+          scoring_mode: "automatic",
           normalizer: "exact-v1",
           verifier_kind: "generated",
           max_answer_bytes: 128,

@@ -27,7 +27,7 @@ for all to ainigma_maintenance using (true) with check (true);
 -- Clients may receive only database-originated Broadcast messages on their
 -- own Auth-user topic. No INSERT policy is granted, so browser clients cannot
 -- publish on these channels.
-create policy learner_activity_broadcast_receive
+create policy participant_activity_broadcast_receive
 on realtime.messages
 for select
 to authenticated
@@ -43,7 +43,7 @@ using (
 -- This NOLOGIN role receives only the relation privileges required by the SECURITY DEFINER functions it owns.
 grant select on private.auth_users, private.auth_identities to ainigma_function_owner;
 grant select on private.assignment_submission_details to ainigma_function_owner;
-grant select on private.active_learners to ainigma_function_owner;
+grant select on private.active_participants to ainigma_function_owner;
 grant select, insert, update on public.profiles to ainigma_function_owner;
 grant select, insert on private.auth_user_links to ainigma_function_owner;
 grant select, insert, update on private.profile_identifiers to ainigma_function_owner;
@@ -66,17 +66,17 @@ grant select, insert on private.assignment_versions to ainigma_function_owner;
 grant select, insert on private.assignment_version_subparts to ainigma_function_owner;
 grant select, insert on private.course_release_assignments to ainigma_function_owner;
 grant select, insert, update on private.assignment_groups to ainigma_function_owner;
-grant select, insert, update on private.assignment_group_learner_extensions to ainigma_function_owner;
+grant select, insert, update on private.assignment_group_participant_extensions to ainigma_function_owner;
 grant select, insert on private.assignment_group_deadline_events to ainigma_function_owner;
 grant select, insert, update on private.assignments to ainigma_function_owner;
 grant select, insert, update on private.worker_hosts to ainigma_function_owner;
 grant select, insert, update on private.worker_assignment_support to ainigma_function_owner;
-grant select, insert, update on private.assignment_learner_states to ainigma_function_owner;
+grant select, insert, update on private.assignment_participant_states to ainigma_function_owner;
 grant select, insert, update on private.assignment_generations to ainigma_function_owner;
 grant select, insert, update on private.assignment_generation_operations to ainigma_function_owner;
 grant select, insert on private.assignment_generation_artifacts to ainigma_function_owner;
-grant select, insert on private.learner_activity_events to ainigma_function_owner;
-grant select, insert, update on private.learner_activity_inbox_states to ainigma_function_owner;
+grant select, insert on private.participant_activity_events to ainigma_function_owner;
+grant select, insert, update on private.participant_activity_inbox_states to ainigma_function_owner;
 grant select, insert, update on private.assignment_instance_capacity to ainigma_function_owner;
 grant select, insert, update on private.assignment_instances to ainigma_function_owner;
 grant select, insert, update on private.assignment_instance_control_operations to ainigma_function_owner;
@@ -86,11 +86,11 @@ grant select, insert on private.assignment_verifiers to ainigma_function_owner;
 grant select, insert on private.assignment_submissions to ainigma_function_owner;
 grant select, insert on private.assignment_submission_answers to ainigma_function_owner;
 grant delete on private.assignment_submission_answers to ainigma_function_owner;
-grant select, insert on private.assignment_grading_events to ainigma_function_owner;
+grant select, insert on private.assignment_score_events to ainigma_function_owner;
 grant select, insert, update, delete on private.assignment_subpart_progress to ainigma_function_owner;
 grant usage, select on sequence private.assignment_group_deadline_events_id_seq to ainigma_function_owner;
-grant usage, select on sequence private.assignment_grading_events_grading_event_id_seq to ainigma_function_owner;
-grant usage, select on sequence private.learner_activity_events_event_id_seq to ainigma_function_owner;
+grant usage, select on sequence private.assignment_score_events_score_event_id_seq to ainigma_function_owner;
+grant usage, select on sequence private.participant_activity_events_event_id_seq to ainigma_function_owner;
 
 -- Vault ACLs are applied outside the declarative schema, which pg-delta does not
 -- diff for Supabase-managed objects: `roles.sql` grants the function-owner read
@@ -120,7 +120,7 @@ grant execute on function public.get_my_assignment_outputs(uuid),
   to authenticated;
 grant select, insert on private.assignment_generation_outputs to ainigma_function_owner;
 grant select, insert, update on private.assignment_request_limits to ainigma_function_owner;
-grant select, insert, update on private.learner_challenge_credentials,
+grant select, insert, update on private.challenge_tickets,
   private.assignment_ingress_accounting, private.ingress_hosts,
   private.worker_ingress_endpoints, private.ingress_allowed_worker_endpoints,
   private.challenge_ingress_sessions to ainigma_function_owner;
@@ -149,7 +149,7 @@ grant execute on function
 to ainigma_instance_worker;
 
 grant execute on function
-  private.backfill_learner_challenge_credentials(uuid, integer),
+  private.backfill_challenge_tickets(uuid, integer),
   private.backfill_assignment_ingress_policies(uuid, integer),
   private.register_ingress_host(uuid, name, text, bigint),
   private.register_worker_ingress_endpoint(uuid, uuid, uuid, private.ingress_transport_kind, text, bigint, text, integer, text, boolean),
@@ -164,7 +164,7 @@ to ainigma_publisher;
 -- AUTHENTICATED BROWSER API
 grant execute on function private.request_auth_user_id() to ainigma_function_owner;
 -- The function owner reaches Realtime only through this installer-owned adapter.
-grant execute on function private.send_learner_activity_broadcast(uuid, bigint)
+grant execute on function private.send_participant_activity_broadcast(uuid, bigint)
   to ainigma_function_owner;
 grant execute on function public.add_course_roster_allowlist_entry(text, public.course_roster_identifier_kind, text) to authenticated;
 -- ============================================================================
@@ -201,7 +201,7 @@ grant execute on function private.provision_live_course_offering(text, text, tex
 grant execute on function private.register_course_definition_release(text, text, text, text) to ainigma_publisher;
 grant execute on function private.register_assignment_definition(text, text) to ainigma_publisher;
 grant execute on function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) to ainigma_publisher;
-grant execute on function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode, boolean) to ainigma_publisher;
+grant execute on function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode, boolean) to ainigma_publisher;
 grant execute on function private.publish_course_release_assignments(uuid, jsonb) to ainigma_publisher;
 grant execute on function private.publish_course_offering_assignments(text, jsonb) to ainigma_publisher;
 grant execute on function private.register_shared_assignment_verifier(uuid, text, text, uuid) to ainigma_publisher;
@@ -328,7 +328,7 @@ grant execute on function
   public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer),
   public.get_my_assignment_submission(uuid),
   public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text),
-  public.list_course_assignment_grades(text, text, bigint, integer),
+  public.list_course_assignment_scores(text, text, bigint, integer),
   public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer),
   public.get_course_assignment_submission(text, uuid)
 to authenticated;
@@ -374,9 +374,9 @@ revoke all on sequence private.course_membership_events_id_seq
   from public, anon, authenticated, service_role;
 revoke all on sequence private.assignment_group_deadline_events_id_seq
   from public, anon, authenticated, service_role;
-revoke all on sequence private.assignment_grading_events_grading_event_id_seq
+revoke all on sequence private.assignment_score_events_score_event_id_seq
   from public, anon, authenticated, service_role;
-revoke all on sequence private.learner_activity_events_event_id_seq
+revoke all on sequence private.participant_activity_events_event_id_seq
   from public, anon, authenticated, service_role;
 
 -- Vault is provisioned and owned by Supabase, so its ACLs are not diffed by the

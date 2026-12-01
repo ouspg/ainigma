@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { AvailableCourseOffering } from "./course-access";
-import { buildLearnerActivity } from "./activity";
+import { buildParticipantActivity } from "./activity";
 import {
   buildOutlineSections,
   buildCourseCatalog,
@@ -60,7 +60,7 @@ const courseAOffering: AvailableCourseOffering = {
   courseDefinitionKey: courseADefinitionKey,
   courseDefinitionReleaseId: courseAReleaseId,
 };
-const profile = { displayName: "Test Learner", firstName: "Test" };
+const profile = { displayName: "Test Participant", firstName: "Test" };
 
 describe("buildCourseCatalog", () => {
   it("keeps courses and activity distinct when definitions share an offering key", () => {
@@ -76,7 +76,7 @@ describe("buildCourseCatalog", () => {
     });
     expect(page.course.href).toBe("/courses/test-course-b-local/");
 
-    const activity = buildLearnerActivity(
+    const activity = buildParticipantActivity(
       [
         {
           eventId: 45,
@@ -124,7 +124,7 @@ describe("buildCourseCatalog", () => {
       "test-course-a",
       "test-course-b",
     ]);
-    expect(catalog.every((course) => course.learner === undefined)).toBe(true);
+    expect(catalog.every((course) => course.participant === undefined)).toBe(true);
     expect(catalog[0]?.href).toBe("/courses/software-hardware-security-autumn-2026/");
     expect(catalog.find((course) => course.courseDefinitionKey === "test-course-a")?.href).toBe(
       "/courses/test-course-a-local/",
@@ -140,9 +140,9 @@ describe("buildCourseCatalog", () => {
 });
 
 describe("getLearningWorkspace", () => {
-  it("keeps an empty learner workspace free of enrolled courses and activity", () => {
+  it("keeps an empty participant workspace free of enrolled courses and activity", () => {
     const workspace = getLearningWorkspace(
-      { displayName: "Test Learner", firstName: "Test" },
+      { displayName: "Test Participant", firstName: "Test" },
       learningSnapshot(),
     );
 
@@ -160,7 +160,7 @@ describe("getLearningWorkspace", () => {
       endDate: "2027-05-16T00:00:00+00:00",
     });
     const workspace = getLearningWorkspace(
-      { displayName: "Test Learner", firstName: "Test" },
+      { displayName: "Test Participant", firstName: "Test" },
       learningSnapshot([originalOffering, secondOffering]),
     );
 
@@ -251,7 +251,7 @@ describe("getLearningWorkspace", () => {
 
   it("maps newly granted access before the browser course list refreshes", () => {
     expect(
-      buildLearnerActivity(
+      buildParticipantActivity(
         [
           {
             eventId: 44,
@@ -304,7 +304,7 @@ describe("getLearningWorkspace", () => {
 describe("getCoursePageData", () => {
   const offering = courseAOffering;
 
-  it("uses the same course shape for anonymous and empty learners", () => {
+  it("uses the same course shape for anonymous and empty participants", () => {
     const anonymous = getCoursePageData({
       accessState: "anonymous",
       availableOfferings: [offering],
@@ -325,16 +325,16 @@ describe("getCoursePageData", () => {
       profile,
     });
 
-    expect(anonymous.course.learner).toBeUndefined();
+    expect(anonymous.course.participant).toBeUndefined();
     expect(anonymous.workspace).toBeUndefined();
-    expect(empty.course.learner).toBeUndefined();
+    expect(empty.course.participant).toBeUndefined();
     expect(empty.workspace?.courses).toHaveLength(0);
     expect(empty.navigationCourses).toEqual(anonymous.navigationCourses);
     expect(pending.accessState).toBe("pending");
-    expect(pending.course.learner).toBeUndefined();
+    expect(pending.course.participant).toBeUndefined();
   });
 
-  it("adds learner state only for accepted membership", () => {
+  it("adds participant state only for accepted membership", () => {
     const accepted = getCoursePageData({
       accessState: "active",
       availableOfferings: [offering],
@@ -343,7 +343,7 @@ describe("getCoursePageData", () => {
       profile,
     });
 
-    expect(accepted.course.learner?.progress).toBe(42);
+    expect(accepted.course.participant?.progress).toBe(42);
     expect(accepted.workspace?.courses).toHaveLength(1);
     expect(accepted.navigationCourses).toEqual(accepted.workspace?.courses);
   });

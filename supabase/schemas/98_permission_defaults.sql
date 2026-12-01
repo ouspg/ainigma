@@ -34,8 +34,8 @@ alter table public.courses enable row level security, force row level security;
 create policy courses_function_access on public.courses for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_groups enable row level security, force row level security;
 create policy assignment_groups_function_access on private.assignment_groups for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_group_learner_extensions enable row level security, force row level security;
-create policy assignment_group_learner_extensions_function_access on private.assignment_group_learner_extensions for all to ainigma_function_owner using (true) with check (true);
+alter table private.assignment_group_participant_extensions enable row level security, force row level security;
+create policy assignment_group_participant_extensions_function_access on private.assignment_group_participant_extensions for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_group_deadline_events enable row level security, force row level security;
 create policy assignment_group_deadline_events_function_access on private.assignment_group_deadline_events for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignments enable row level security, force row level security;
@@ -50,8 +50,8 @@ alter table private.course_roster_allowlist enable row level security, force row
 create policy course_roster_allowlist_function_access on private.course_roster_allowlist for all to ainigma_function_owner using (true) with check (true);
 alter table private.external_course_access enable row level security, force row level security;
 create policy external_course_access_function_access on private.external_course_access for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_learner_states enable row level security, force row level security;
-create policy assignment_learner_states_function_access on private.assignment_learner_states for all to ainigma_function_owner using (true) with check (true);
+alter table private.assignment_participant_states enable row level security, force row level security;
+create policy assignment_participant_states_function_access on private.assignment_participant_states for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_generations enable row level security, force row level security;
 create policy assignment_generations_function_access on private.assignment_generations for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_bookmarks enable row level security, force row level security;
@@ -76,8 +76,8 @@ alter table private.assignment_submissions enable row level security, force row 
 create policy assignment_submissions_function_access on private.assignment_submissions for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_submission_answers enable row level security, force row level security;
 create policy assignment_submission_answers_function_access on private.assignment_submission_answers for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_grading_events enable row level security, force row level security;
-create policy assignment_grading_events_function_access on private.assignment_grading_events for all to ainigma_function_owner using (true) with check (true);
+alter table private.assignment_score_events enable row level security, force row level security;
+create policy assignment_score_events_function_access on private.assignment_score_events for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_subpart_progress enable row level security, force row level security;
 create policy assignment_subpart_progress_function_access on private.assignment_subpart_progress for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_instance_capacity enable row level security, force row level security;
@@ -86,8 +86,8 @@ alter table private.assignment_instances enable row level security, force row le
 create policy assignment_instances_function_access on private.assignment_instances for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_instance_control_operations enable row level security, force row level security;
 create policy assignment_instance_control_operations_function_access on private.assignment_instance_control_operations for all to ainigma_function_owner using (true) with check (true);
-alter table private.learner_challenge_credentials enable row level security, force row level security;
-create policy learner_challenge_credentials_function_access on private.learner_challenge_credentials for all to ainigma_function_owner using (true) with check (true);
+alter table private.challenge_tickets enable row level security, force row level security;
+create policy challenge_tickets_function_access on private.challenge_tickets for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_ingress_policies enable row level security, force row level security;
 create policy assignment_ingress_policies_function_access on private.assignment_ingress_policies for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_ingress_accounting enable row level security, force row level security;
@@ -102,10 +102,10 @@ alter table private.challenge_ingress_sessions enable row level security, force 
 create policy challenge_ingress_sessions_function_access on private.challenge_ingress_sessions for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_generation_outputs enable row level security, force row level security;
 create policy assignment_generation_outputs_function_access on private.assignment_generation_outputs for all to ainigma_function_owner using (true) with check (true);
-alter table private.learner_activity_events enable row level security, force row level security;
-create policy learner_activity_events_function_access on private.learner_activity_events for all to ainigma_function_owner using (true) with check (true);
-alter table private.learner_activity_inbox_states enable row level security, force row level security;
-create policy learner_activity_inbox_states_function_access on private.learner_activity_inbox_states for all to ainigma_function_owner using (true) with check (true);
+alter table private.participant_activity_events enable row level security, force row level security;
+create policy participant_activity_events_function_access on private.participant_activity_events for all to ainigma_function_owner using (true) with check (true);
+alter table private.participant_activity_inbox_states enable row level security, force row level security;
+create policy participant_activity_inbox_states_function_access on private.participant_activity_inbox_states for all to ainigma_function_owner using (true) with check (true);
 
 revoke all on
   public.profiles,
@@ -122,7 +122,7 @@ revoke all on
   private.worker_assignment_support,
   public.courses,
   private.assignment_groups,
-  private.assignment_group_learner_extensions,
+  private.assignment_group_participant_extensions,
   private.assignment_group_deadline_events,
   private.assignments,
   public.course_memberships,
@@ -130,7 +130,7 @@ revoke all on
   private.course_access_requests,
   private.course_roster_allowlist,
   private.external_course_access,
-  private.assignment_learner_states,
+  private.assignment_participant_states,
   private.assignment_generations,
   private.assignment_bookmarks,
   private.course_repository_provisioning,
@@ -143,12 +143,12 @@ revoke all on
   private.assignment_verifiers,
   private.assignment_submissions,
   private.assignment_submission_answers,
-  private.assignment_grading_events,
+  private.assignment_score_events,
   private.assignment_subpart_progress,
   private.assignment_instance_capacity,
   private.assignment_instances,
   private.assignment_instance_control_operations,
-  private.learner_challenge_credentials,
+  private.challenge_tickets,
   private.assignment_ingress_policies,
   private.assignment_ingress_accounting,
   private.ingress_hosts,
@@ -156,11 +156,11 @@ revoke all on
   private.ingress_allowed_worker_endpoints,
   private.challenge_ingress_sessions,
   private.assignment_generation_outputs,
-  private.learner_activity_events,
-  private.learner_activity_inbox_states,
+  private.participant_activity_events,
+  private.participant_activity_inbox_states,
   private.auth_users,
   private.auth_identities,
-  private.active_learners,
+  private.active_participants,
   private.assignment_submission_details
 from public, anon, authenticated, service_role;
 
@@ -192,7 +192,7 @@ alter function private.weighted_points(numeric, numeric, numeric, numeric, numer
 alter function private.add_rational(private.rational_value, numeric, numeric) owner to ainigma_function_owner;
 alter aggregate private.rational_sum(numeric, numeric) owner to ainigma_function_owner;
 alter function private.parse_exact_fraction_input(jsonb) owner to ainigma_function_owner;
-alter function private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode) owner to ainigma_function_owner;
+alter function private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode) owner to ainigma_function_owner;
 alter function private.parse_assignment_subpart_input(jsonb) owner to ainigma_function_owner;
 alter function private.assignment_progress_status(integer, integer, boolean) owner to ainigma_function_owner;
 alter function private.valid_assignment_capabilities(private.assignment_capability[]) owner to ainigma_function_owner;
@@ -200,7 +200,7 @@ alter function private.valid_assignment_labels(jsonb) owner to ainigma_function_
 alter function private.valid_assignment_semver_range(text) owner to ainigma_function_owner;
 alter function private.register_assignment_definition(text, text) owner to ainigma_function_owner;
 alter function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) owner to ainigma_function_owner;
-alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode, boolean) owner to ainigma_function_owner;
+alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode, boolean) owner to ainigma_function_owner;
 alter function private.publish_course_release_assignments(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.validate_assignment_subpart_publication() owner to ainigma_function_owner;
 alter function private.validate_assignment_release_publication() owner to ainigma_function_owner;
@@ -241,9 +241,9 @@ alter function private.claim_course_repository_provisioning(integer, uuid, uuid,
 alter function private.repository_provisioning_identity(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.complete_course_repository_provisioning(uuid, uuid, uuid, text, text, text) owner to ainigma_function_owner;
 alter function private.record_course_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) owner to ainigma_function_owner;
-alter function private.lock_learner(uuid, uuid) owner to ainigma_function_owner;
-alter function private.lock_active_learner(uuid, uuid) owner to ainigma_function_owner;
-alter function private.try_lock_learner(uuid, uuid) owner to ainigma_function_owner;
+alter function private.lock_participant(uuid, uuid) owner to ainigma_function_owner;
+alter function private.lock_active_participant(uuid, uuid) owner to ainigma_function_owner;
+alter function private.try_lock_participant(uuid, uuid) owner to ainigma_function_owner;
 alter function private.assignment_version_satisfies_range(private.assignment_semver, private.assignment_semver_range) owner to ainigma_function_owner;
 alter function private.enqueue_assignment_generation_operation(uuid) owner to ainigma_function_owner;
 alter function private.holds_worker_lease(private.worker_hosts, private.assignment_generation_operations, uuid) owner to ainigma_function_owner;
@@ -283,8 +283,8 @@ alter function private.normalize_assignment_answer(private.assignment_normalizer
 alter function private.assignment_hmac_digest(uuid, text) owner to ainigma_function_owner;
 alter function private.assignment_submission_fingerprint(uuid, text, text) owner to ainigma_function_owner;
 alter function private.register_shared_assignment_verifier(uuid, text, text, uuid) owner to ainigma_function_owner;
-alter function private.validate_assignment_submission_grading_mode() owner to ainigma_function_owner;
-alter function private.validate_assignment_grading_event() owner to ainigma_function_owner;
+alter function private.validate_assignment_submission_scoring_mode() owner to ainigma_function_owner;
+alter function private.validate_assignment_score_event() owner to ainigma_function_owner;
 alter function private.assignment_version_subpart_points(uuid, uuid, numeric, numeric) owner to ainigma_function_owner;
 alter function private.assignment_subpart_scores(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.assignment_required_answers_complete(uuid, uuid) owner to ainigma_function_owner;
@@ -295,7 +295,7 @@ alter function public.list_my_assignment_submissions(text, text, timestamptz, uu
 alter function public.get_my_assignment_submission(uuid) owner to ainigma_function_owner;
 alter function private.refresh_assignment_generation_locks() owner to ainigma_function_owner;
 alter function public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text) owner to ainigma_function_owner;
-alter function public.list_course_assignment_grades(text, text, bigint, integer) owner to ainigma_function_owner;
+alter function public.list_course_assignment_scores(text, text, bigint, integer) owner to ainigma_function_owner;
 alter function public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer) owner to ainigma_function_owner;
 alter function public.get_course_assignment_submission(text, uuid) owner to ainigma_function_owner;
 alter function private.purge_assignment_submission_answers(integer) owner to ainigma_function_owner;
@@ -326,9 +326,9 @@ alter function private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uu
 alter function private.report_assignment_instance_lost(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.revoke_assignment_execution() owner to ainigma_function_owner;
 alter function private.new_challenge_ticket() owner to ainigma_function_owner;
-alter function private.ensure_learner_challenge_credential(uuid) owner to ainigma_function_owner;
-alter function private.ensure_membership_challenge_credential() owner to ainigma_function_owner;
-alter function private.backfill_learner_challenge_credentials(uuid, integer) owner to ainigma_function_owner;
+alter function private.ensure_challenge_ticket(uuid) owner to ainigma_function_owner;
+alter function private.ensure_membership_challenge_ticket() owner to ainigma_function_owner;
+alter function private.backfill_challenge_tickets(uuid, integer) owner to ainigma_function_owner;
 alter function public.get_my_challenge_ticket() owner to ainigma_function_owner;
 alter function public.rotate_my_challenge_ticket(integer) owner to ainigma_function_owner;
 alter function private.publish_assignment_ingress_policy(uuid, jsonb) owner to ainigma_function_owner;
@@ -406,7 +406,7 @@ revoke all on function
   private.add_rational(private.rational_value, numeric, numeric),
   private.rational_sum(numeric, numeric),
   private.parse_exact_fraction_input(jsonb),
-  private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode),
+  private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode),
   private.parse_assignment_subpart_input(jsonb),
   private.assignment_progress_status(integer, integer, boolean),
   private.valid_assignment_capabilities(private.assignment_capability[]),
@@ -414,7 +414,7 @@ revoke all on function
   private.valid_assignment_semver_range(text),
   private.register_assignment_definition(text, text),
   private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text),
-  private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_grading_mode, boolean),
+  private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode, boolean),
   private.publish_course_release_assignments(uuid, jsonb),
   private.validate_assignment_subpart_publication(),
   private.validate_assignment_release_publication(),
@@ -455,9 +455,9 @@ revoke all on function
   private.repository_provisioning_identity(uuid, uuid, uuid),
   private.complete_course_repository_provisioning(uuid, uuid, uuid, text, text, text),
   private.record_course_repository_provisioning_failure(uuid, uuid, uuid, text, boolean),
-  private.lock_learner(uuid, uuid),
-  private.lock_active_learner(uuid, uuid),
-  private.try_lock_learner(uuid, uuid),
+  private.lock_participant(uuid, uuid),
+  private.lock_active_participant(uuid, uuid),
+  private.try_lock_participant(uuid, uuid),
   private.assignment_version_satisfies_range(private.assignment_semver, private.assignment_semver_range),
   private.enqueue_assignment_generation_operation(uuid),
   private.holds_worker_lease(private.worker_hosts, private.assignment_generation_operations, uuid),
@@ -497,8 +497,8 @@ revoke all on function
   private.assignment_hmac_digest(uuid, text),
   private.assignment_submission_fingerprint(uuid, text, text),
   private.register_shared_assignment_verifier(uuid, text, text, uuid),
-  private.validate_assignment_submission_grading_mode(),
-  private.validate_assignment_grading_event(),
+  private.validate_assignment_submission_scoring_mode(),
+  private.validate_assignment_score_event(),
   private.assignment_version_subpart_points(uuid, uuid, numeric, numeric),
   private.assignment_subpart_scores(uuid, uuid, uuid),
   private.assignment_required_answers_complete(uuid, uuid),
@@ -509,7 +509,7 @@ revoke all on function
   public.get_my_assignment_submission(uuid),
   private.refresh_assignment_generation_locks(),
   public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text),
-  public.list_course_assignment_grades(text, text, bigint, integer),
+  public.list_course_assignment_scores(text, text, bigint, integer),
   public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer),
   public.get_course_assignment_submission(text, uuid),
   private.purge_assignment_submission_answers(integer),
@@ -540,9 +540,9 @@ revoke all on function
   private.report_assignment_instance_lost(uuid, uuid, uuid),
   private.revoke_assignment_execution(),
   private.new_challenge_ticket(),
-  private.ensure_learner_challenge_credential(uuid),
-  private.ensure_membership_challenge_credential(),
-  private.backfill_learner_challenge_credentials(uuid, integer),
+  private.ensure_challenge_ticket(uuid),
+  private.ensure_membership_challenge_ticket(),
+  private.backfill_challenge_tickets(uuid, integer),
   public.get_my_challenge_ticket(),
   public.rotate_my_challenge_ticket(integer),
   private.publish_assignment_ingress_policy(uuid, jsonb),
@@ -577,7 +577,7 @@ revoke all on function
   public.get_my_assignment_download(uuid, uuid),
   private.can_upload_assignment_download_object(text, text),
   private.can_download_assignment_object(text, text),
-  private.send_learner_activity_broadcast(uuid, bigint),
+  private.send_participant_activity_broadcast(uuid, bigint),
   private.record_ready_assignment_activity(),
   private.record_completed_assignment_activity(),
   private.record_ready_repository_activity(),

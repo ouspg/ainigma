@@ -94,11 +94,11 @@ PUBLIC_AUTH_MODE=local
 Restart the web app and open `http://localhost:4323/login/`. The login page offers these fixed
 personas:
 
-- `emptyLearner` — no membership and no access request
-- `pendingLearner` — a pending request for `test-course-a-local`
-- `memberCourseA` — active learner membership for `test-course-a-local` only
-- `memberCourseB` — active learner membership for `test-course-b-local` only
-- `multiCourseLearner` — active learner membership for both test courses; the course-specific seed adds hardware security access
+- `emptyParticipant` — no membership and no access request
+- `pendingParticipant` — a pending request for `test-course-a-local`
+- `memberCourseA` — active participant membership for `test-course-a-local` only
+- `memberCourseB` — active participant membership for `test-course-b-local` only
+- `multiCourseParticipant` — active participant membership for both test courses; the course-specific seed adds hardware security access
 - `instructor` — instructor membership for `test-course-a-local`; the course-specific seed adds the hardware security offering
 - `owner` — owner of the two base test courses and, after its course seed, the hardware security offering
 
@@ -128,14 +128,14 @@ members. Login by itself intentionally grants no course access.
 `vp run supabase:reset_db` regenerates the development fixtures, recreates the local database, applies
 every migration in order, runs `seed.sql`, loads the custom roles from `roles.sql`, and reapplies
 the owner-only Vault policy. Course specific local data lives in `course-seeds/` and can be applied
-independently after a reset. Seed the hardware security course and grant the multi-course learner
+independently after a reset. Seed the hardware security course and grant the multi-course participant
 access with:
 
 ```sh
 vp run supabase:seed:software-hardware-security
 ```
 
-The course seed creates the local offering, owner, standalone instructor, multi-course learner, and
+The course seed creates the local offering, owner, standalone instructor, multi-course participant, and
 the six runnable assignments from the worker contract. Its Week 4-only release preserves existing
 Week 3 assignment rows and generations. Run the course seed on an existing local database without
 resetting it. Its fake release provenance is for local sample data only. The generated base seed is produced from the schema-aware
@@ -259,7 +259,7 @@ Do not pass `--include-seed` for production. `seed.sql` is for local/test data.
 The staging path can publish a rolling offering that follows the authored content bundled in the
 latest web deployment. A new offering has no synthetic compiler release. When a real release is
 registered, `private.advance_open_course_offerings_to_release` advances it from `NULL`; later
-releases continue advancing it until it is archived. Assignment publication and grading remain
+releases continue advancing it until it is archived. Assignment publication and scoring remain
 unavailable before that first release.
 
 Supabase Auth must create the owner identity first. Have the owner sign in to the staging web app
@@ -295,7 +295,7 @@ supplied email domain is ensured as an additive invitation allowlist entry. The 
 credentials stay in the worker's SOPS configuration and are never passed to the publisher.
 
 Once provisioned, the owner can use `@ainigma/course-admin` with their normal user access token to
-set enrollment mode, manage the allowlist, and approve or reject learner requests. The publisher
+set enrollment mode, manage the allowlist, and approve or reject participant requests. The publisher
 function is private and is not callable through the public Data API.
 
 ## Access and RLS audit

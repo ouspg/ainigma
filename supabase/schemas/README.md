@@ -9,12 +9,12 @@ These ordered files are the declarative source of truth for the application data
 - `05_course_definition_releases.sql` — immutable compiler-built course-definition releases.
 - `06_assignment_catalog.sql` — immutable assignment definitions, exact versions, subparts, release mappings, and worker support registration.
 - `10_course_offerings.sql` — operational course offerings and their lifecycle fields.
-- `11_assignment_groups.sql` — offering-specific assignment groups, deadlines, learner extensions, and deadline audit events.
+- `11_assignment_groups.sql` — offering-specific assignment groups, deadlines, participant extensions, and deadline audit events.
 - `12_assignments.sql` — stable offering assignment identities and current published contract pointers.
-- `23_assignment_generation_state.sql` — learner-assignment serialization, durable generations, and bookmark state.
+- `23_assignment_generation_state.sql` — participant-assignment serialization, durable generations, and bookmark state.
 - `24_assignment_operations.sql` — fenced generation operations, worker compatibility matching, artifact provenance, and PGMQ enqueueing.
 - `20_course_memberships.sql` — offering memberships, immutable audit events, and membership operations.
-- `21_course_access_requests.sql` — learner access requests and trusted roster allowlists.
+- `21_course_access_requests.sql` — participant access requests and trusted roster allowlists.
 - `22_external_course_access.sql` — provider invitations, membership reconciliation, and access activation.
 - `23_course_repository_provisioning.sql` — durable, explicitly requested repository jobs.
 - `24_course_announcements.sql` — append-only, offering-scoped operational announcements.
@@ -23,18 +23,18 @@ These ordered files are the declarative source of truth for the application data
 - `26_course_staff_api.sql` — authenticated access-request administration RPCs.
 - `27_external_platform_webhooks.sql` — durable, deduplicated provider webhook inbox.
 - `28_assignment_staff_api.sql` — audited offering-scoped assignment deadline extensions.
-- `29_assignment_learner_api.sql` — learner generation summaries, generation requests, and bookmark updates.
-- `31_assignment_grading.sql` — Vault-backed verifier references, immutable submissions, grading evidence, and progress projections.
-- `32_assignment_grading_api.sql` — answer submission plus learner-owned evidence and progress RPCs.
-- `33_assignment_staff_api.sql` — offering-scoped staff grading, feedback, and submission review RPCs.
+- `29_assignment_participant_api.sql` — participant generation summaries, generation requests, and bookmark updates.
+- `31_assignment_scoring.sql` — Vault-backed verifier references, immutable submissions, scoring evidence, and progress projections.
+- `32_assignment_scoring_api.sql` — answer submission plus participant-owned evidence and progress RPCs.
+- `33_assignment_staff_api.sql` — offering-scoped staff scoring, feedback, and submission review RPCs.
 - `34_assignment_retention.sql` — bounded raw-answer retention purge with durable evidence preservation.
 - `35_assignment_artifact_builder.sql` — session-bound artifact-builder leases, generated verifiers, provenance completion, and failure fencing.
 - `36_assignment_instance_orchestration.sql` — instance capacity reservations, instance incarnations, and fenced one-time readiness RPCs.
-- `37_assignment_instance_lifecycle.sql` — learner stop/restart intent, delayed expiry cleanup events, and fenced cleanup confirmation.
+- `37_assignment_instance_lifecycle.sql` — participant stop/restart intent, delayed expiry cleanup events, and fenced cleanup confirmation.
 - `39_assignment_worker_delivery.sql` — capability-filtered PGMQ delivery that claims one artifact, provision, or cleanup event at a time.
-- `40_assignment_generation_outputs.sql` — immutable learner-visible output metadata for ready generations.
-- `40_assignment_storage.sql` — private Storage upload and learner-download authorization.
-- `41_learner_activity.sql` — durable assignment and repository readiness history, clear cursor, bounded RPCs, and private Broadcast signals.
+- `40_assignment_generation_outputs.sql` — immutable participant-visible output metadata for ready generations.
+- `40_assignment_storage.sql` — private Storage upload and participant-download authorization.
+- `41_participant_activity.sql` — durable assignment and repository readiness history, clear cursor, bounded RPCs, and private Broadcast signals.
 - `43_learning_workspace_api.sql` — bounded authenticated enrollment, progress, and announcement projection for the web app.
 - `30_cron_jobs.sql` — scheduled terminal-webhook retention.
 - `98_permission_defaults.sql` — generated deny-by-default baseline: forced RLS and a
@@ -74,7 +74,7 @@ non-archived offering, including the first transition from `NULL`. Archived offe
 final release. Edit these schema files first, then follow the declarative migration workflow in the
 parent `README.md`.
 
-## Assignment publication and grading continuity
+## Assignment publication and scoring continuity
 
 The preferred publisher entry point is
 `private.publish_assignment_release(course_route_key, release_id, assignments, expected_release_id)`.
@@ -91,17 +91,17 @@ Optional fields are `required_capabilities`, `required_labels`, `content_digest`
 `submission_deadline`. The point fraction must be nonnegative, reduced, and use bounded
 integer components. Each subpart requires `subpart_key`, `subpart_type`, `weight`
 (nonnegative integer), and `is_required` (boolean). A positive assignment total requires
-at least one positive weight. `grading_mode` is optional and defaults
+at least one positive weight. `scoring_mode` is optional and defaults
 to `automatic`. Automatic answer parts require `normalizer`, `verifier_kind`, and
 `max_answer_bytes` (1–65536). Shared verifiers require `shared_answer` and `pepper_id`;
-generated verifiers must not include them. A `manual` part must be a `learner_answer`,
+generated verifiers must not include them. A `manual` part must be a `generated_answer`,
 requires `max_answer_bytes`, and must omit all verifier and normalizer fields. Bookmarks
 have zero weight, use automatic mode, and have no verifier fields. Shared-answer parts also
 have zero weight but retain their automatic verifier contract. Unknown fields,
 duplicate keys, wrong JSON types, and incomplete contracts fail closed. Do not log
 payloads containing answers.
 
-Automatic generated `learner_answer` parts may set `allow_generated_answer_reuse: true`
+Automatic generated `generated_answer` parts may set `allow_generated_answer_reuse: true`
 when a bounded indicator pool can repeat across generations. The default is `false`,
 which preserves the historical answer-reuse check for flags. This policy is part of
 the immutable subpart identity; changing it requires a new subpart key.
@@ -117,15 +117,15 @@ Completion and bookmark identity is `(assignment_id, subpart_key)` across versio
 `subpart_id` identifies the immutable version-specific contract in historical evidence.
 Assignment points, subpart weights, and required status may change in a new version. A
 subpart's maximum is `assignment points × subpart weight / total weight`. Current
-learner/staff totals apply stored exact credit ratios to the current version's point and
-weight contract; submissions and grading events retain their original exact point snapshot.
-Changing a key's subpart type, grading mode, normalizer, or verifier kind requires a new
+participant/staff totals apply stored exact credit ratios to the current version's point and
+weight contract; submissions and scoring events retain their original exact point snapshot.
+Changing a key's subpart type, scoring mode, normalizer, or verifier kind requires a new
 key. Adding an unfinished required answer part unlocks generation without clearing earlier
 completion.
 
-`assignment_subpart_scores` is the private shared projection for learner task/course
+`assignment_subpart_scores` is the private shared projection for participant task/course
 progress and required-answer completion. Staff grade pages remain evidence-oriented
-queries rather than scanning every learner's full scoring projection. All current
+queries rather than scanning every participant's full scoring projection. All current
 automatic scores use current published weights, never the historical award amount. Manual
 reviews persist exact credit, so release advancement and rollback reweight them by the same
 rule as automatic work. Point and credit values are reduced rational numerator/denominator
@@ -139,17 +139,17 @@ complete progress until an active owner or instructor reviews them. A review may
 override an automatically graded submission, including exact fractional points and whether the subpart
 is complete. Reviews are append-only; the newest review replaces only the mutable progress
 projection. Review writes are restricted to the caller's own non-archived offering, while
-read APIs remain available for archived offerings. Learners can list their own submissions
+read APIs remain available for archived offerings. Participants can list their own submissions
 and read one retained answer/review; owners and instructors use the corresponding
 offering-scoped APIs. Unreviewed manual answers are not purged, and each review extends the
 raw-answer retention window by 90 days.
 
 Only the current successful generation verifies new submissions. Failed/pending replacements
-do not displace it. Generated answers cannot reuse any previous answer for the same learner,
+do not displace it. Generated answers cannot reuse any previous answer for the same participant,
 assignment, and subpart, including across pepper rotation; historical pepper secrets must
 remain available to check this. Missing historical pepper material fails closed.
 
-Every way an instance ends (learner stop or restart, membership revocation, assignment
+Every way an instance ends (participant stop or restart, membership revocation, assignment
 completion, offering archive, expiry, loss, provisioning failure or deadline) moves it to
 `cleanup_pending`, and that one transition owns the rest
 (`schedule_assignment_instance_cleanup`). A provision still running ends with the instance
@@ -172,7 +172,7 @@ lifecycle reconciliation job. PGMQ
 visibility timeout/redelivery retries unacknowledged cleanup, and only the owning host may
 confirm physical cleanup. Worker mutations and membership changes acquire the course lock
 before assignment-domain locks, and authorization is re-read after locking. Cleanup remains
-allowed after learner revocation.
+allowed after participant revocation.
 
 ## Assignment worker delivery
 
@@ -185,11 +185,11 @@ Load trusted compiler source or the builder's committed image with
 an execution plan. Workers must verify artifact digests before consuming them.
 
 Only builders register generated flags. They may register zero or more immutable
-download outputs or learner-visible instruction JSON records with
+download outputs or participant-visible instruction JSON records with
 `private.register_assignment_generation_output`, then complete the build. The
 legacy `artifact` backend is download-only and requires at least one download;
 the `instance` backend represents a remotely provisioned environment and permits zero or many downloads.
-Each download has a safe learner-visible filename and media type. A generation
+Each download has a safe participant-visible filename and media type. A generation
 may publish at most 16 downloads, 50 MiB per object and 200 MiB in total.
 Completing the build seals that worker-declared output set. For an instance it
 also commits the runtime image reference and atomically enqueues the dependent
@@ -210,26 +210,26 @@ Storage token remain separate capabilities.
 the caller's current ready generation, without private object locators. Thus, a
 combined assignment exposes none of its downloads until its instance is ready.
 `public.get_my_assignment_download(assignment_id, output_id)` re-authorizes the
-active learner and resolves one downloadable object from that assignment's
+active participant and resolves one downloadable object from that assignment's
 generation. Storage independently repeats that authorization for authenticated
 object GETs and signed-URL creation, while rejecting bucket listing; therefore a
 stale or guessed locator is insufficient. The builder must upload
-every object before registration. Instruction JSON is explicitly learner-visible
+every object before registration. Instruction JSON is explicitly participant-visible
 and must not contain verifier secrets.
 
 `public.get_my_assignment_workspace_status(assignment_id)` is the single
-learner-facing lifecycle for both backends. It reports whether the assignment has
+participant-facing lifecycle for both backends. It reports whether the assignment has
 a remote instance, exposes stable preparation/provisioning states and a support
 reference, and never returns private worker errors. Artifact-only work is ready
 when its generated downloads are sealed; instance work is ready only when the instance
 is ready, at which point any downloads become visible as well.
 
-Generation requests share six starts per rolling hour per learner. Answer
-submissions allow two non-correct results per rolling minute per learner/assignment,
+Generation requests share six starts per rolling hour per participant. Answer
+submissions allow two non-correct results per rolling minute per participant/assignment,
 shared across subparts and generations. Correct results still create durable
 submissions and advance historical attempt numbers, but never consume or reset
 this budget. Matching idempotent retries consume nothing. Admission is checked
-before grading: once the budget is exhausted, all new answers receive `429` until
+before scoring: once the budget is exhausted, all new answers receive `429` until
 the window expires, including correct answers. This prevents success-versus-throttled
 responses from becoming an unlimited guessing oracle. Manual-review and verifier-error
 results retain their existing rate-limit behavior.
@@ -241,12 +241,12 @@ handles redelivery.
 An active challenge connection's sandbox-worker authorization renewal adds 15
 minutes to the lab expiry when less than five minutes remain. Extensions are
 bounded by the original authorization time plus `max_absolute_lifetime_seconds`
-and the learner's effective submission deadline. Expired labs and labs already
+and the participant's effective submission deadline. Expired labs and labs already
 in cleanup cannot be extended. The existing delayed cleanup delivery rechecks
 the expiry before claiming cleanup, so no additional scheduler is needed.
 Connection duration and submission deadlines only tighten; renewable relay
 leases separately enforce the current lab expiry. Both relays obtain a fresh
-lease after the backend opens, before forwarding learner payloads.
+lease after the backend opens, before forwarding participant payloads.
 
 Lifecycle mutations take the course gate first; delivery discovery skips busy courses.
 Run `vp run supabase:test:db` and
@@ -266,7 +266,7 @@ queries and metadata still agree.
 External provider group identity is configured for the course definition, while an access request and
 external access record belong to one concrete offering and profile. The stable group ID is
 authoritative; the slug is retained for display and diagnostics. Confirmed external-provider access activates
-the offering membership but does not create a repository. An authenticated learner may separately
+the offering membership but does not create a repository. An authenticated participant may separately
 call `request_my_course_repository(course_route_key)`; only then does
 `course_repository_provisioning` store one durable repository job for that offering/profile.
 Trusted workers claim PGMQ deliveries with visibility leases, create a private repository from the configured public
@@ -281,7 +281,7 @@ the pre-linked identity. Browser clients
 cannot read or write these tables directly.
 
 Offerings may set `membership_verification` to `approval_only` when first-party SSO or a trusted
-allowlist is the access authority. The learner must still create an access request, and owner
+allowlist is the access authority. The participant must still create an access request, and owner
 approval or allowlist auto-approval creates the local membership without an external invitation or
 membership snapshot. The configured provider group remains available as the repository target; a
 repository job still requires a verified identity for that provider.
@@ -298,7 +298,7 @@ that delivery atomically. The worker has no arbitrary queue access and cannot
 enqueue repositories. New worker capabilities should use separate queues and
 role-scoped RPCs, not a shared unrestricted task dispatcher.
 
-The `public.list_available_courses()` RPC is the learner discovery endpoint. It returns metadata
+The `public.list_available_courses()` RPC is the participant discovery endpoint. It returns metadata
 for published offerings only, including the `offering_key` needed by
 `public.request_course_access()`. It grants no membership and does not expose direct table access;
 the small published catalog is also safe for signed-out course discovery.

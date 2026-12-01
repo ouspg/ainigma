@@ -349,7 +349,7 @@ mod tests {
 
     #[tokio::test]
     async fn preserves_binary_data_and_half_close_output() {
-        let (mut learner, mut ingress_client) = duplex(1024);
+        let (mut participant, mut ingress_client) = duplex(1024);
         let (mut ingress_backend, mut service) = duplex(1024);
         let (_updates, receiver) = watch::channel(authorization(1024, 1024));
         let relay = tokio::spawn(async move {
@@ -357,15 +357,15 @@ mod tests {
                 .await
                 .unwrap()
         });
-        learner.write_all(&[2, 3, 255]).await.unwrap();
-        learner.shutdown().await.unwrap();
+        participant.write_all(&[2, 3, 255]).await.unwrap();
+        participant.shutdown().await.unwrap();
         let mut received = Vec::new();
         service.read_to_end(&mut received).await.unwrap();
         assert_eq!(received, [0, 1, 2, 3, 255]);
         service.write_all(b"after-eof").await.unwrap();
         service.shutdown().await.unwrap();
         let mut output = Vec::new();
-        learner.read_to_end(&mut output).await.unwrap();
+        participant.read_to_end(&mut output).await.unwrap();
         assert_eq!(output, b"after-eof");
         let report = relay.await.unwrap();
         assert_eq!(report.reason, RelayCloseReason::Complete);
@@ -375,7 +375,7 @@ mod tests {
 
     #[tokio::test]
     async fn directional_cap_is_exact_including_early_payload() {
-        let (mut learner, mut ingress_client) = duplex(1024);
+        let (mut participant, mut ingress_client) = duplex(1024);
         let (mut ingress_backend, mut service) = duplex(1024);
         let (_updates, receiver) = watch::channel(authorization(4, 1024));
         let relay = tokio::spawn(async move {
@@ -383,7 +383,7 @@ mod tests {
                 .await
                 .unwrap()
         });
-        learner.write_all(b"defgh").await.unwrap();
+        participant.write_all(b"defgh").await.unwrap();
         let mut received = Vec::new();
         service.read_to_end(&mut received).await.unwrap();
         assert_eq!(received, b"abcd");
@@ -394,7 +394,7 @@ mod tests {
 
     #[tokio::test]
     async fn meter_publishes_successful_writes() {
-        let (mut learner, mut ingress_client) = duplex(1024);
+        let (mut participant, mut ingress_client) = duplex(1024);
         let (mut ingress_backend, mut service) = duplex(1024);
         let (_updates, receiver) = watch::channel(authorization(1024, 1024));
         let meter = RelayMeter::default();
@@ -406,8 +406,8 @@ mod tests {
             &meter,
         );
         let interaction = async {
-            learner.write_all(b"cd").await.unwrap();
-            learner.shutdown().await.unwrap();
+            participant.write_all(b"cd").await.unwrap();
+            participant.shutdown().await.unwrap();
             let mut received = Vec::new();
             service.read_to_end(&mut received).await.unwrap();
             service.shutdown().await.unwrap();
@@ -421,7 +421,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn lease_expiry_cancels_an_idle_stream() {
-        let (_learner, mut ingress_client) = duplex(64);
+        let (_participant, mut ingress_client) = duplex(64);
         let (mut ingress_backend, _service) = duplex(64);
         let mut initial = authorization(64, 64);
         initial.lease_deadline = Instant::now() + Duration::from_secs(3);
@@ -437,7 +437,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn renewed_lab_lease_preserves_the_session_hard_deadline() {
-        let (mut learner, mut ingress_client) = duplex(64);
+        let (mut participant, mut ingress_client) = duplex(64);
         let (mut ingress_backend, mut service) = duplex(64);
         let mut initial = authorization(64, 64);
         initial.lease_deadline = Instant::now() + Duration::from_secs(3);
@@ -448,7 +448,7 @@ mod tests {
                 .await
                 .unwrap()
         });
-        learner.write_all(b"a").await.unwrap();
+        participant.write_all(b"a").await.unwrap();
         let mut byte = [0];
         service.read_exact(&mut byte).await.unwrap();
 
@@ -456,10 +456,10 @@ mod tests {
         let mut renewed = initial;
         renewed.lease_deadline = Instant::now() + Duration::from_secs(10);
         updates.send(renewed).unwrap();
-        learner.write_all(b"b").await.unwrap();
+        participant.write_all(b"b").await.unwrap();
         service.read_exact(&mut byte).await.unwrap();
         tokio::time::advance(Duration::from_secs(2)).await;
-        learner.write_all(b"c").await.unwrap();
+        participant.write_all(b"c").await.unwrap();
         service.read_exact(&mut byte).await.unwrap();
         assert_eq!(byte, *b"c", "traffic continues past the previous lab lease");
 
@@ -471,12 +471,12 @@ mod tests {
 
     #[tokio::test]
     async fn initially_revoked_stream_forwards_nothing() {
-        let (mut learner, mut ingress_client) = duplex(64);
+        let (mut participant, mut ingress_client) = duplex(64);
         let (mut ingress_backend, mut service) = duplex(64);
         let mut initial = authorization(64, 64);
         initial.authorized = false;
         let (_updates, receiver) = watch::channel(initial);
-        learner.write_all(b"never-forward").await.unwrap();
+        participant.write_all(b"never-forward").await.unwrap();
         let report = relay_buffered(&mut ingress_client, &mut ingress_backend, &[], receiver)
             .await
             .unwrap();
@@ -492,7 +492,7 @@ mod tests {
 
     #[tokio::test]
     async fn tightening_never_enlarges_a_live_session() {
-        let (mut learner, mut ingress_client) = duplex(1024);
+        let (mut participant, mut ingress_client) = duplex(1024);
         let (mut ingress_backend, mut service) = duplex(1024);
         let (updates, receiver) = watch::channel(authorization(100, 100));
         let relay = tokio::spawn(async move {
@@ -503,7 +503,7 @@ mod tests {
         let mut tightened = authorization(3, 200);
         tightened.lease_deadline = Instant::now() + Duration::from_secs(60);
         updates.send(tightened).unwrap();
-        learner.write_all(b"abcdef").await.unwrap();
+        participant.write_all(b"abcdef").await.unwrap();
         let mut received = Vec::new();
         service.read_to_end(&mut received).await.unwrap();
         assert_eq!(received, b"abc");

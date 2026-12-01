@@ -85,7 +85,7 @@ returns void language plpgsql security definer set search_path = '' as $$
 declare v_request private.course_access_requests%rowtype; v_user_id text;
 begin
   select * into strict v_request from private.course_access_requests where id = p_request_id and status = 'approved';
-  if v_request.requested_role <> 'learner' then
+  if v_request.requested_role <> 'participant' then
     raise invalid_parameter_value using message = 'requested_role_not_supported';
   end if;
   select private.unique_active_profile_identifier(v_request.requester_profile_id, 'external_user_id', g.provider_issuer)
@@ -513,7 +513,7 @@ begin
       failure_code = v_failure_code
   where course_id = p_course_id and profile_id = p_profile_id;
 
-  -- Each revocation is recorded exactly when it happens, so a learner who
+  -- Each revocation is recorded exactly when it happens, so a participant who
   -- returns and lapses again gets a second event.
   if p_state = 'revoked' then
     update public.course_memberships

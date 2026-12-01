@@ -13,10 +13,10 @@ interface Props {
 /**
  * Shared shell for authenticated assignment interactions.
  *
- * Runtime results such as generated artifacts, learner-specific files, and instance
+ * Runtime results such as generated artifacts, participant-specific files, and instance
  * connection metadata belong in this island's stateful children. The static
  * assignment-file panel is intentionally build-time only and never receives
- * learner data.
+ * participant data.
  */
 export default function AssignmentIsland({ title, description, status, children }: Props) {
   return (

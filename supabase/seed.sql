@@ -9,25 +9,25 @@ select set_config(
   $ainigma_fixture$
 [
   {
-    "key": "emptyLearner",
-    "label": "Empty learner",
+    "key": "emptyParticipant",
+    "label": "Empty participant",
     "description": "Signed in with no course membership or access request.",
     "email": "empty-learner@local.ainigma",
     "userId": "50000000-0000-0000-0000-000000000003",
     "identityId": "51000000-0000-0000-0000-000000000003",
     "providerId": "90000003",
-    "profileLabel": "Empty Learner",
+    "profileLabel": "Empty Participant",
     "memberships": []
   },
   {
-    "key": "pendingLearner",
-    "label": "Pending learner",
+    "key": "pendingParticipant",
+    "label": "Pending participant",
     "description": "Has requested access to test course A.",
     "email": "pending-learner@local.ainigma",
     "userId": "50000000-0000-0000-0000-000000000004",
     "identityId": "51000000-0000-0000-0000-000000000004",
     "providerId": "90000004",
-    "profileLabel": "Pending Learner",
+    "profileLabel": "Pending Participant",
     "memberships": [],
     "accessRequests": [
       {
@@ -39,7 +39,7 @@ select set_config(
   {
     "key": "memberCourseA",
     "label": "Member · course A",
-    "description": "Has active learner access to test course A only.",
+    "description": "Has active participant access to test course A only.",
     "email": "learner-a@local.ainigma",
     "userId": "50000000-0000-0000-0000-000000000002",
     "identityId": "51000000-0000-0000-0000-000000000002",
@@ -48,14 +48,14 @@ select set_config(
     "memberships": [
       {
         "offeringKey": "test-course-a-local",
-        "role": "learner"
+        "role": "participant"
       }
     ]
   },
   {
     "key": "memberCourseB",
     "label": "Member · course B",
-    "description": "Has active learner access to test course B only.",
+    "description": "Has active participant access to test course B only.",
     "email": "learner-b@local.ainigma",
     "userId": "50000000-0000-0000-0000-000000000006",
     "identityId": "51000000-0000-0000-0000-000000000006",
@@ -64,14 +64,14 @@ select set_config(
     "memberships": [
       {
         "offeringKey": "test-course-b-local",
-        "role": "learner"
+        "role": "participant"
       }
     ]
   },
   {
-    "key": "multiCourseLearner",
-    "label": "Multi-course learner",
-    "description": "Has active learner access to multiple seeded courses, including hardware security.",
+    "key": "multiCourseParticipant",
+    "label": "Multi-course participant",
+    "description": "Has active participant access to multiple seeded courses, including hardware security.",
     "email": "learner-multi@local.ainigma",
     "userId": "50000000-0000-0000-0000-000000000007",
     "identityId": "51000000-0000-0000-0000-000000000007",
@@ -80,17 +80,17 @@ select set_config(
     "memberships": [
       {
         "offeringKey": "test-course-a-local",
-        "role": "learner"
+        "role": "participant"
       },
       {
         "offeringKey": "test-course-b-local",
-        "role": "learner"
+        "role": "participant"
       }
     ],
     "courseSeedMemberships": [
       {
         "offeringKey": "local",
-        "role": "learner"
+        "role": "participant"
       }
     ]
   },

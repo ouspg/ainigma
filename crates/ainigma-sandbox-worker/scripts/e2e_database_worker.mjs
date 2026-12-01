@@ -11,11 +11,11 @@
 // Everything is disposable: a clone of the local database, restricted worker
 // and ingress LOGINs, and a private SmolVM engine data directory, all removed
 // afterwards. The worker's `smolmachines` SDK supplies the engine of its own
-// version. A batch of learners receive real microVMs, and one reaches its lab
-// as a learner would: through the ingress worker, with the ticket the database
+// version. A batch of participants receive real microVMs, and one reaches its lab
+// as a participant would: through the ingress worker, with the ticket the database
 // issued. Both workers run as this one account, so the ingress and worker UID
 // checks pass by equality; their separation needs Linux. Then every way a lab ends is
-// exercised against the database's lifecycle rules: capacity, learner stop
+// exercised against the database's lifecycle rules: capacity, participant stop
 // (also while provisioning and straight after a restart), membership
 // revocation, lab restart, worker crashes before and during a provision, a lab
 // dying underneath the worker, and lifetime expiry. After
@@ -42,9 +42,9 @@ import { fileURLToPath } from "node:url";
 import { cloneDatabase, psql, sqlWithIncludes } from "../../../supabase/tests/harness.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const learnerCount = 4;
-// One lab fewer than learners, so the last one has to wait for capacity.
-const capacity = learnerCount - 1;
+const participantCount = 4;
+// One lab fewer than participants, so the last one has to wait for capacity.
+const capacity = participantCount - 1;
 const image = resolve(root, "crates/ainigma-sandbox-worker/demo-image.tar");
 const targetDir = process.env.CARGO_TARGET_DIR || resolve(root, "target");
 const binary =
@@ -194,7 +194,7 @@ const workerLog = () =>
     .filter(Boolean)
     .join("\n");
 
-// A learner's connection: the raw `AINIGMA/1 <ticket>` handshake, then bytes
+// A participant's connection: the raw `AINIGMA/1 <ticket>` handshake, then bytes
 // that the lab's echo service must return. Resolves with the ingress greeting
 // line and whether the payload came back.
 function throughIngress(ticket) {
@@ -321,13 +321,13 @@ function as(userId, query) {
     ${query}
     commit;`);
 }
-const instancesOf = (learner) =>
+const instancesOf = (participant) =>
   json(`select coalesce(json_agg(row_to_json(instance) order by instance.authorized_at), '[]')
-    from private.assignment_instances as instance where instance.profile_id = '${learner.profileId}'`);
-const liveInstance = (learner) =>
-  instancesOf(learner).find((instance) => instance.state !== "stopped") ?? null;
-const readyInstance = (learner) => {
-  const instance = liveInstance(learner);
+    from private.assignment_instances as instance where instance.profile_id = '${participant.profileId}'`);
+const liveInstance = (participant) =>
+  instancesOf(participant).find((instance) => instance.state !== "stopped") ?? null;
+const readyInstance = (participant) => {
+  const instance = liveInstance(participant);
   return instance?.state === "ready" ? instance : null;
 };
 const instanceState = (instanceId) =>
@@ -375,15 +375,15 @@ function completeBuilds() {
     commit;`).trim(),
   );
 }
-const requestLab = (learner) =>
+const requestLab = (participant) =>
   as(
-    learner.userId,
+    participant.userId,
     `select public.request_assignment_generation('${world.assignmentId}', '${world.version}',
-      'lab-${learner.key}-${randomUUID()}');`,
+      'lab-${participant.key}-${randomUUID()}');`,
   );
-const workspaceState = (learner) =>
+const workspaceState = (participant) =>
   as(
-    learner.userId,
+    participant.userId,
     `select workspace_state from public.get_my_assignment_workspace_status('${world.assignmentId}');`,
   ).trim();
 
@@ -392,20 +392,20 @@ function buildWorld() {
     ${sqlWithIncludes(toolkit)}
     select t.register_pepper();
     select t.publish_assignments(array['delivery-instance']);
-    select t.new_person(learner.key),
+    select t.new_person(participant.key),
       t.act('ainigma_maintenance', format(
-        'select private.add_course_membership(t.course_id(''a''), t.profile(%1$L), ''learner'','
-        ' t.profile(''owner''), ''VM e2e learner'')', learner.key))
-    from (select 'vm_learner_' || n as key from generate_series(1, ${learnerCount}) as n) as learner;
+        'select private.add_course_membership(t.course_id(''a''), t.profile(%1$L), ''participant'','
+        ' t.profile(''owner''), ''VM e2e participant'')', participant.key))
+    from (select 'vm_participant_' || n as key from generate_series(1, ${participantCount}) as n) as participant;
     select 'WORLD|' || json_build_object(
       'courseId', t.course_id('a'), 'courseRouteKey', t.offering('a'),
       'assignmentId', t.assignment_id('delivery-instance'),
       'version', t.assignment_version('delivery-instance'),
       'pepper', t.id('pepper'), 'ownerUserId', t.user_id('owner'),
       'ownerProfileId', t.profile('owner'),
-      'learners', (select json_agg(json_build_object(
+      'participants', (select json_agg(json_build_object(
           'key', person.key, 'userId', person.user_id, 'profileId', t.profile(person.key))
-        order by person.key) from t.people as person where person.key like 'vm_learner_%'));
+        order by person.key) from t.people as person where person.key like 'vm_participant_%'));
     drop schema t cascade;
     commit;`);
   world = JSON.parse(output.match(/^WORLD\|(.+)$/m)[1]);
@@ -439,10 +439,10 @@ function buildWorld() {
       '${randomUUID()}', 'local_unix', '${socketPath}', ${uid}, null, null, null, true);
     select private.bind_ingress_worker_endpoint('${ingressHostId}', '${endpointId}');`);
 }
-const ingressSessions = (learner) =>
+const ingressSessions = (participant) =>
   json(`select coalesce(json_agg(row_to_json(session) order by session.admitted_at), '[]')
     from private.challenge_ingress_sessions as session
-    where session.profile_id = '${learner.profileId}'`);
+    where session.profile_id = '${participant.profileId}'`);
 
 // Nothing a lab owned may outlive it: no worker-owned VM, no open control or
 // provision operation, no delivery left in a queue, no reserved capacity.
@@ -474,7 +474,7 @@ let failed = false;
 try {
   clone = cloneDatabase(database);
   buildWorld();
-  const learners = world.learners;
+  const participants = world.participants;
 
   await listening(startWorker());
   // A machine this worker did not create shares its engine. The worker must
@@ -483,41 +483,48 @@ try {
   engine("machine", "create", "--name", foreign, "--image", image);
   pass("a worker with the SmolVM runtime starts on the engine its SDK resolved");
 
-  // 1. A batch of learners request labs; capacity admits all but one.
-  for (const learner of learners) requestLab(learner);
-  assert.equal(completeBuilds(), learnerCount, "every learner's build is committed");
-  await until(() => learners.filter(readyInstance).length === capacity, `${capacity} labs ready`);
+  // 1. A batch of participants request labs; capacity admits all but one.
+  for (const participant of participants) requestLab(participant);
+  assert.equal(completeBuilds(), participantCount, "every participant's build is committed");
+  await until(
+    () => participants.filter(readyInstance).length === capacity,
+    `${capacity} labs ready`,
+  );
   await pause(5_000);
-  const ready = learners.filter(readyInstance);
+  const ready = participants.filter(readyInstance);
   assert.equal(ready.length, capacity, "capacity bounds the batch");
-  const waiting = learners.find((learner) => !readyInstance(learner));
-  assert.equal(liveInstance(waiting), null, "the learner over capacity has no lab yet");
+  const waiting = participants.find((participant) => !readyInstance(participant));
+  assert.equal(liveInstance(waiting), null, "the participant over capacity has no lab yet");
   assert.equal(workspaceState(waiting), "waiting_for_capacity");
   assertEngineMatchesDatabase("the batch");
-  for (const learner of ready) {
-    const instance = readyInstance(learner);
+  for (const participant of ready) {
+    const instance = readyInstance(participant);
     assert.equal(instance.connection_host, "tasks.e2e.test");
     assert.equal(instance.connection_port, 31337);
     assert.equal(instance.provider_instance_ref, `smolvm:${instance.instance_id}`);
-    assert(await echo(loopbackPort(instance.instance_id)), "each lab serves its learner");
+    assert(await echo(loopbackPort(instance.instance_id)), "each lab serves its participant");
   }
   pass(
-    `${capacity} of ${learnerCount} labs boot concurrently and serve; the last waits for capacity`,
+    `${capacity} of ${participantCount} labs boot concurrently and serve; the last waits for capacity`,
   );
 
-  // 2. A learner reaches their lab the way they would: through the ingress,
+  // 2. A participant reaches their lab the way they would: through the ingress,
   //    with the ticket the database issued them. The bytes cross the ingress,
   //    the worker's challenge socket and the VM. A wrong ticket gets nothing.
   ingress = await startIngress();
   const visitor = ready.at(-1);
   const visited = readyInstance(visitor);
   const ticket = as(visitor.userId, `select ticket from public.get_my_challenge_ticket();`).trim();
-  assert.match(ticket, /^ain1_/, "the learner holds a challenge ticket");
+  assert.match(ticket, /^ain1_/, "the participant holds a challenge ticket");
   const connection = await throughIngress(ticket);
-  assert.equal(connection.greeting, "OK", "the ingress admits the learner's ticket");
-  assert(connection.echoed, "the learner's bytes reach the lab and come back");
+  assert.equal(connection.greeting, "OK", "the ingress admits the participant's ticket");
+  assert(connection.echoed, "the participant's bytes reach the lab and come back");
   const session = ingressSessions(visitor).at(-1);
-  assert.equal(session?.instance_id, visited.instance_id, "the session serves the learner's lab");
+  assert.equal(
+    session?.instance_id,
+    visited.instance_id,
+    "the session serves the participant's lab",
+  );
   await until(
     () => ingressSessions(visitor).at(-1)?.state === "closed",
     "the ingress session closing",
@@ -527,9 +534,11 @@ try {
   const refused = await throughIngress(forged);
   assert.match(refused.greeting ?? "", /^ERR unauthorized/, "a wrong ticket is refused");
   assert(!refused.echoed);
-  pass("a learner reaches their lab through the ingress with their ticket; a wrong one is refused");
+  pass(
+    "a participant reaches their lab through the ingress with their ticket; a wrong one is refused",
+  );
 
-  // 3. A learner stops their lab: its VM is destroyed and the waiting learner
+  // 3. A participant stops their lab: its VM is destroyed and the waiting participant
   //    gets the freed capacity without asking again.
   const stopped = readyInstance(ready[0]);
   const stoppedPort = loopbackPort(stopped.instance_id);
@@ -540,15 +549,15 @@ try {
   await until(() => instanceState(stopped.instance_id) === "stopped", "stopped lab cleanup");
   assert.equal(vmOf(stopped.instance_id), undefined, "the stopped lab's VM is deleted");
   assert(await closed(stoppedPort), "its loopback port is closed");
-  const admitted = await until(() => readyInstance(waiting), "the waiting learner's lab");
+  const admitted = await until(() => readyInstance(waiting), "the waiting participant's lab");
   assert(await echo(loopbackPort(admitted.instance_id)));
   assertEngineMatchesDatabase("the stop");
-  pass("a stopped lab is destroyed and its capacity goes to the waiting learner");
+  pass("a stopped lab is destroyed and its capacity goes to the waiting participant");
 
-  // 4. A learner's membership is revoked: their lab ends with it.
+  // 4. A participant's membership is revoked: their lab ends with it.
   const revoked = readyInstance(ready[1]);
   sql(`select private.transition_course_membership('${world.courseId}', '${ready[1].profileId}',
-    'learner', 'revoked', '${world.ownerProfileId}', 'VM e2e revocation');`);
+    'participant', 'revoked', '${world.ownerProfileId}', 'VM e2e revocation');`);
   // The revocation ends the lab in the same transaction; a fast worker may
   // already have finished its cleanup.
   assert(
@@ -558,14 +567,14 @@ try {
   await until(() => instanceState(revoked.instance_id) === "stopped", "revoked lab cleanup");
   assert.equal(vmOf(revoked.instance_id), undefined, "the revoked lab's VM is deleted");
   assertEngineMatchesDatabase("the revocation");
-  pass("revoking a membership destroys that learner's lab");
+  pass("revoking a membership destroys that participant's lab");
 
   // 5. The worker crashes with labs running. The VMs survive, and the next
   //    worker process adopts them without booting anything again.
-  const survivors = learners.filter(readyInstance);
+  const survivors = participants.filter(readyInstance);
   const pids = Object.fromEntries(
-    survivors.map((learner) => {
-      const instanceId = readyInstance(learner).instance_id;
+    survivors.map((participant) => {
+      const instanceId = readyInstance(participant).instance_id;
       return [instanceId, vmOf(instanceId).pid];
     }),
   );
@@ -573,8 +582,8 @@ try {
   assert.equal(running().length, survivors.length, "the VMs outlive the crashed worker");
   await listening(startWorker());
   await pause(8_000);
-  for (const learner of survivors) {
-    const instance = readyInstance(learner);
+  for (const participant of survivors) {
+    const instance = readyInstance(participant);
     assert(instance, "the lab stays ready across the crash");
     const machine = vmOf(instance.instance_id);
     assert.equal(machine.state, "running");
@@ -584,7 +593,7 @@ try {
   assertEngineMatchesDatabase("the crash");
   pass("labs survive a worker crash and the next worker adopts them as they are");
 
-  // 6. A learner restarts their lab and the worker crashes while the new lab
+  // 6. A participant restarts their lab and the worker crashes while the new lab
   //    is provisioning. The next worker completes or fails it; nothing leaks.
   const restarting = survivors[0];
   const oldLab = readyInstance(restarting);
@@ -610,7 +619,7 @@ try {
   } else {
     assert.equal(vmOf(resolved.instance_id), undefined, "a failed provision leaves no VM");
   }
-  const live = learners.filter(readyInstance);
+  const live = participants.filter(readyInstance);
   assertEngineMatchesDatabase("the interrupted restart");
   pass(
     `a restart replaces the lab; a crash ${interrupted ? "during" : "after"} its provision ` +
@@ -618,7 +627,7 @@ try {
   );
 
   // 7. A lab dies underneath the worker. Its next liveness pass reports it,
-  //    and the cleanup that releases the learner's capacity runs at once.
+  //    and the cleanup that releases the participant's capacity runs at once.
   const dying = readyInstance(live.at(-1));
   process.kill(vmOf(dying.instance_id).pid, "SIGKILL");
   await until(
@@ -651,18 +660,18 @@ try {
   assert.equal(vmOf(shortLived.instance_id), undefined, "the expired lab's VM is deleted");
   pass("a lab is destroyed at its expiry without anyone asking");
 
-  // 9. The worker is down when the learners stop what remains. The cleanups
+  // 9. The worker is down when the participants stop what remains. The cleanups
   //    wait durably and run once a worker is up.
   sql(`select private.configure_assignment_instance_capacity(${capacity}, 2, 300, 3600, 7200);`);
   await crash(current());
-  const remaining = learners
+  const remaining = participants
     .filter(liveInstance)
-    .map((learner) => [learner, liveInstance(learner)]);
+    .map((participant) => [participant, liveInstance(participant)]);
   assert(remaining.length > 0, "labs remain to stop while no worker runs");
-  for (const [learner, lab] of remaining) {
+  for (const [participant, lab] of remaining) {
     as(
-      learner.userId,
-      `select public.request_assignment_instance_stop('${lab.instance_id}', 'offline-${learner.key}');`,
+      participant.userId,
+      `select public.request_assignment_instance_stop('${lab.instance_id}', 'offline-${participant.key}');`,
     );
     assert.equal(instanceState(lab.instance_id), "cleanup_pending", "the stop waits for a worker");
   }
@@ -677,10 +686,10 @@ try {
 
   // 10. The worker crashes in the middle of destroying a lab. The next worker
   //    takes the interrupted cleanup over and finishes it.
-  const relaunch = (key, learner = ready[0]) => {
-    const lab = instancesOf(learner).at(-1);
+  const relaunch = (key, participant = ready[0]) => {
+    const lab = instancesOf(participant).at(-1);
     as(
-      learner.userId,
+      participant.userId,
       `select public.request_assignment_instance_restart('${lab.instance_id}', '${key}-${run}');`,
     );
     assert.equal(completeBuilds(), 1, "the relaunch build is committed");
@@ -715,9 +724,9 @@ try {
   assert(hasMachine(foreign), "the foreign machine is untouched");
   pass("nothing is left behind, and a machine the worker does not own is never touched");
 
-  // 11. A learner stops their lab while it is still provisioning. The stop
+  // 11. A participant stops their lab while it is still provisioning. The stop
   //     ends the provision, and the lab's cleanup removes whatever was booted.
-  // The learner who waited in step 3 runs these two, so the one whose
+  // The participant who waited in step 3 runs these two, so the one whose
   // membership step 13 revokes stays under the lab request rate limit.
   relaunch("before-provisioning-stop", waiting);
   const provisioning = await until(
@@ -743,11 +752,11 @@ try {
   assertEngineMatchesDatabase("the stop during provisioning");
   pass(`a lab stopped while ${provisioning.state} leaves no lab and no VM`);
 
-  // 12. A learner restarts a ready lab and stops it straight away, while the
+  // 12. A participant restarts a ready lab and stops it straight away, while the
   //     restart's cleanup may already be running. The stop joins that cleanup
   //     and no replacement lab starts.
   // The lab stopped while provisioning never had a ready generation to
-  // restart, so the learner asks for a new lab.
+  // restart, so the participant asks for a new lab.
   requestLab(waiting);
   assert.equal(completeBuilds(), 1, "the new lab's build is committed");
   const restarted = await until(() => readyInstance(waiting), "a lab to restart");
@@ -770,7 +779,7 @@ try {
   assertEngineMatchesDatabase("the stop after a restart");
   pass("a stop right after a restart ends the lab, and no replacement starts");
 
-  // 13. The membership is revoked while the learner's lab is still being
+  // 13. The membership is revoked while the participant's lab is still being
   //     provisioned. The lab must not survive the revocation.
   relaunch("before-revocation");
   const booting = await until(
@@ -781,7 +790,7 @@ try {
   );
   const bootingState = booting.state;
   sql(`select private.transition_course_membership('${world.courseId}', '${ready[0].profileId}',
-    'learner', 'revoked', '${world.ownerProfileId}', 'VM e2e revocation during provisioning');`);
+    'participant', 'revoked', '${world.ownerProfileId}', 'VM e2e revocation during provisioning');`);
   const revokedState = await until(
     () => instanceState(booting.instance_id) === "stopped" && "stopped",
     "the revoked lab ending",

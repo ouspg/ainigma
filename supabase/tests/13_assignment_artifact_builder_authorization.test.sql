@@ -9,8 +9,8 @@ from unnest(array[
   'builder_host', 'builder_process', 'stale_process'
 ]) as name;
 
--- Builder replacement invariants are independent of learner permissions.
--- Seed operator-created candidates directly; this is not a learner API.
+-- Builder replacement invariants are independent of participant permissions.
+-- Seed operator-created candidates directly; this is not a participant API.
 create function pg_temp.seed_artifact_replacement(p_key text)
 returns uuid language plpgsql as $$
 declare v_id uuid;
@@ -331,10 +331,10 @@ select extensions.ok(
 select extensions.is(
   (
     select count(*)::text || '/' || min(activity.event_kind::text)
-    from private.learner_activity_events as activity
+    from private.participant_activity_events as activity
     where activity.generation_id = t.id('artifact_generation_id')
   ),
-  '1/artifact_ready', 'artifact promotion records one durable learner activity event');
+  '1/artifact_ready', 'artifact promotion records one durable participant activity event');
 select t.is('ainigma_artifact_builder',
   $$select operation_status || '/' || generation_status || '/' || slot
   from private.complete_assignment_artifact_build(
@@ -342,9 +342,9 @@ select t.is('ainigma_artifact_builder',
     'artifact://builder-artifact-one/1.2.3+build-7', repeat('a', 64)
   )$$,
   'completed/ready/current', 'a matching completion retry returns the recorded artifact outcome');
-select t.row_count('private.learner_activity_events',
+select t.row_count('private.participant_activity_events',
   jsonb_build_object('generation_id', t.id('artifact_generation_id')), 1,
-  'an idempotent completion retry does not duplicate learner activity');
+  'an idempotent completion retry does not duplicate participant activity');
 select t.denied('ainigma_artifact_builder',
   $$select * from private.complete_assignment_artifact_build(
     t.id('artifact_operation_id'), t.id('artifact_lease_token'),
@@ -354,9 +354,9 @@ select t.denied('ainigma_artifact_builder',
   'a completed operation cannot be replayed with different provenance');
 select t.is('memberCourseA',
   $$select generation_id from public.request_assignment_generation(
-    t.id('artifact_assignment_id'), '1.2.3+build-7', 'learner-cannot-regenerate'
+    t.id('artifact_assignment_id'), '1.2.3+build-7', 'participant-cannot-regenerate'
   )$$,
-  t.id('artifact_generation_id'), 'a fresh learner key reuses the ready artifact generation');
+  t.id('artifact_generation_id'), 'a fresh participant key reuses the ready artifact generation');
 select t.row_count('private.assignment_generations',
   jsonb_build_object('assignment_id', t.id('artifact_assignment_id')), 1,
   'reusing ready artifacts does not create a candidate or enqueue a build');

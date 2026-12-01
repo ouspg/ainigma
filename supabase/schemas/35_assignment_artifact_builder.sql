@@ -1,6 +1,6 @@
 -- Artifact-builder authority is fenced by the registered database login,
 -- process generation, operation lease, assignment compatibility contract, and
--- the learner-assignment generation lock. A queue message alone is never
+-- the participant-assignment generation lock. A queue message alone is never
 -- sufficient authority.
 
 create function private.claim_assignment_artifact_build(
@@ -27,10 +27,10 @@ declare
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_assignment_version private.assignment_versions%rowtype;
 begin
-  perform private.lock_active_learner(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -55,7 +55,7 @@ begin
 
   select state.*
   into v_state
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_operation.profile_id
     and state.assignment_id = v_operation.assignment_id
   for update;
@@ -157,7 +157,7 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
-  perform private.lock_active_learner(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -214,7 +214,7 @@ declare
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_subpart private.assignment_version_subparts%rowtype;
   v_normalized_answer text;
   v_expected_digest bytea;
@@ -223,7 +223,7 @@ declare
   v_previous private.assignment_verifiers%rowtype;
   v_previous_digest bytea;
 begin
-  perform private.lock_active_learner(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -250,7 +250,7 @@ begin
 
   select state.*
   into v_state
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_operation.profile_id
     and state.assignment_id = v_operation.assignment_id
   for update;
@@ -282,8 +282,8 @@ begin
   where subpart.assignment_version_id = v_generation.assignment_version_id
     and subpart.assignment_definition_id = v_generation.assignment_definition_id
     and subpart.subpart_key = p_subpart_key
-    and subpart.subpart_type in ('learner_answer', 'shared_answer')
-    and subpart.grading_mode = 'automatic'
+    and subpart.subpart_type in ('generated_answer', 'shared_answer')
+    and subpart.scoring_mode = 'automatic'
     and subpart.verifier_kind = 'generated';
 
   if not found then
@@ -329,7 +329,7 @@ begin
     raise sqlstate 'PT500' using message = 'verifier_self_test_failed';
   end if;
 
-  -- The learner-assignment lock above serializes registration and promotion.
+  -- The participant-assignment lock above serializes registration and promotion.
   -- Replay-sensitive subparts compare using each historical pepper so rotation
   -- cannot permit flag reuse. Reusable indicators still keep the same-generation
   -- digest conflict check below.
@@ -433,10 +433,10 @@ declare
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_artifact private.assignment_generation_artifacts%rowtype;
 begin
-  perform private.lock_active_learner(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -506,7 +506,7 @@ begin
 
   select state.*
   into v_state
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_operation.profile_id
     and state.assignment_id = v_operation.assignment_id
   for update;
@@ -563,8 +563,8 @@ begin
     from private.assignment_version_subparts as subpart
     where subpart.assignment_version_id = v_generation.assignment_version_id
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
-      and subpart.subpart_type in ('learner_answer', 'shared_answer')
-      and subpart.grading_mode = 'automatic'
+      and subpart.subpart_type in ('generated_answer', 'shared_answer')
+      and subpart.scoring_mode = 'automatic'
       and not exists (
         select 1
         from private.assignment_verifiers as verifier
@@ -688,7 +688,7 @@ declare
   v_generation private.assignment_generations%rowtype;
   v_reason text;
 begin
-  perform private.lock_learner(target.course_id, target.profile_id)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -734,7 +734,7 @@ begin
   end if;
 
   perform 1
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_operation.profile_id
     and state.assignment_id = v_operation.assignment_id
   for update;

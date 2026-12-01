@@ -20,7 +20,7 @@ const content = await loadCourseOverviewContent(routeContext, Astro.currentLocal
 if (!content) return new Response("Not found", { status: 404 });
 const { Content, accessState, course, locale, page } = content;
 let repository: CourseRepositoryPanelState | null = null;
-if (accessState === "active" && course.learner) {
+if (accessState === "active" && course.participant) {
   const viewerState = requestPipelineState(Astro).viewer;
   if (viewerState.kind !== "loaded" || viewerState.viewer.kind !== "authenticated") {
     throw new Error("Accepted course access has no authenticated request client");

@@ -487,7 +487,7 @@ try {
   response = await fetch(objectUrl, {
     headers: authHeaders(apiKey, ownerToken),
   });
-  assert(!response.ok, "learner must not download before generation readiness");
+  assert(!response.ok, "participant must not download before generation readiness");
   response = await fetch(objectUrl, {
     headers: authHeaders(apiKey, workerToken),
   });
@@ -529,7 +529,7 @@ try {
   });
   assert(!response.ok, "combined download must remain hidden until its instance is ready");
   response = await signObject(ownerToken);
-  assert(!response.ok, "learner must not sign a combined download before instance readiness");
+  assert(!response.ok, "participant must not sign a combined download before instance readiness");
 
   const instanceHost = randomUUID();
   const instanceProcess = randomUUID();
@@ -577,19 +577,21 @@ try {
   response = await fetch(objectUrl, {
     headers: authHeaders(apiKey, ownerToken),
   });
-  assert(response.ok, `intended learner download failed: ${response.status}`);
+  assert(response.ok, `intended participant download failed: ${response.status}`);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), body);
   response = await signObject(ownerToken);
   if (!response.ok) {
-    throw new Error(`intended learner signing failed: ${response.status} ${await response.text()}`);
+    throw new Error(
+      `intended participant signing failed: ${response.status} ${await response.text()}`,
+    );
   }
   const signed = await response.json();
   assert.equal(typeof signed.signedURL, "string", "Storage must return a signed object URL");
   response = await fetch(new URL(signed.signedURL, origin));
-  assert(response.ok, `signed learner download failed: ${response.status}`);
+  assert(response.ok, `signed participant download failed: ${response.status}`);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), body);
   response = await signObject(otherToken);
-  assert(!response.ok, "another learner must not sign the object");
+  assert(!response.ok, "another participant must not sign the object");
   response = await fetch(unregisteredObjectUrl, {
     headers: authHeaders(apiKey, ownerToken),
   });
@@ -597,7 +599,7 @@ try {
   response = await fetch(objectUrl, {
     headers: authHeaders(apiKey, otherToken),
   });
-  assert(!response.ok, "another learner must not download the object");
+  assert(!response.ok, "another participant must not download the object");
   response = await fetch(objectUrl, { headers: { apikey: apiKey } });
   assert(!response.ok, "anonymous caller must not download the object");
 
@@ -609,9 +611,9 @@ try {
     body: JSON.stringify({ prefix: "", limit: 100, offset: 0 }),
   });
   assert(response.ok, `list endpoint failed unexpectedly: ${response.status}`);
-  assert.deepEqual(await response.json(), [], "learner must not list bucket contents");
+  assert.deepEqual(await response.json(), [], "participant must not list bucket contents");
   response = await fetch(
-    `${origin}/object/assignment-downloads/${context.generation_id}/learner-write/${digest}`,
+    `${origin}/object/assignment-downloads/${context.generation_id}/participant-write/${digest}`,
     {
       method: "POST",
       headers: authHeaders(apiKey, ownerToken, {
@@ -621,7 +623,7 @@ try {
       body,
     },
   );
-  assert(!response.ok, "learner must not upload objects");
+  assert(!response.ok, "participant must not upload objects");
   console.log("PASS: disposable Storage API upload/download authorization");
 
   const e2ePassword = randomBytes(24).toString("hex");
@@ -640,7 +642,7 @@ try {
   const fixtureOutput = psql(fixture).trim().split(/\r?\n/).at(-1);
   const week4 = JSON.parse(fixtureOutput);
   const tokenIssuedAt = Math.floor(Date.now() / 1000);
-  const learnerToken = signJwt(jwtSecret, {
+  const participantToken = signJwt(jwtSecret, {
     iss: baseClaims.iss || "supabase",
     aud: "authenticated",
     sub: week4.owner_auth_id,
@@ -648,10 +650,10 @@ try {
     iat: tokenIssuedAt,
     exp: tokenIssuedAt + 3600,
   });
-  async function learnerRpc(functionName, parameters) {
+  async function participantRpc(functionName, parameters) {
     const response = await fetch(`${restOrigin}/rpc/${functionName}`, {
       method: "POST",
-      headers: authHeaders(apiKey, learnerToken, {
+      headers: authHeaders(apiKey, participantToken, {
         "content-type": "application/json",
         accept: "application/json",
       }),
@@ -659,7 +661,7 @@ try {
     });
     if (!response.ok) {
       throw new Error(
-        `${functionName} failed for learner: ${response.status} ${await response.text()}`,
+        `${functionName} failed for participant: ${response.status} ${await response.text()}`,
       );
     }
     const rows = await response.json();
@@ -668,7 +670,7 @@ try {
   }
   const assignmentId = week4.task1_assignment_id;
   assert.match(assignmentId, /^[0-9a-f-]{36}$/i);
-  const [requested] = await learnerRpc("request_assignment_generation", {
+  const [requested] = await participantRpc("request_assignment_generation", {
     p_assignment_id: assignmentId,
     p_assignment_version: "1.0.2",
     p_idempotency_key: "week4-task1-artifact-e2e",
@@ -681,15 +683,15 @@ try {
     "1",
     "Task 1 must enqueue exactly one artifact build",
   );
-  const [workspace] = await learnerRpc("get_my_assignment_workspace_status", {
+  const [workspace] = await participantRpc("get_my_assignment_workspace_status", {
     p_assignment_id: assignmentId,
   });
   assert.equal(
     workspace.workspace_state,
     "building",
-    "Task 1 must initially appear as building to the learner",
+    "Task 1 must initially appear as building to the participant",
   );
-  console.log("PASS: learner requested the Week 4 artifact generation");
+  console.log("PASS: participant requested the Week 4 artifact generation");
 
   const databasePortMapping = docker(["port", container, "5432/tcp"]).trim();
   const databasePort = databasePortMapping.match(/:(\d+)$/)?.[1];
@@ -750,7 +752,7 @@ try {
         env: workerEnv,
       },
     );
-    const [readyWorkspace] = await learnerRpc("get_my_assignment_workspace_status", {
+    const [readyWorkspace] = await participantRpc("get_my_assignment_workspace_status", {
       p_assignment_id: week4.task1_assignment_id,
     });
     assert.equal(
@@ -759,14 +761,14 @@ try {
       "Task 1 did not become ready after the host-run Rust worker",
     );
 
-    async function learnerDownloads(assignmentId) {
-      const outputs = await learnerRpc("get_my_assignment_outputs", {
+    async function participantDownloads(assignmentId) {
+      const outputs = await participantRpc("get_my_assignment_outputs", {
         p_assignment_id: assignmentId,
       });
       const downloaded = new Map();
       for (const output of outputs) {
         assert.equal(output.output_kind, "download");
-        const [download] = await learnerRpc("get_my_assignment_download", {
+        const [download] = await participantRpc("get_my_assignment_download", {
           p_assignment_id: assignmentId,
           p_output_id: output.output_id,
         });
@@ -774,12 +776,12 @@ try {
         const response = await fetch(
           `${origin}/object/assignment-downloads/${download.object_ref}`,
           {
-            headers: authHeaders(apiKey, learnerToken),
+            headers: authHeaders(apiKey, participantToken),
           },
         );
         assert(
           response.ok,
-          `learner download failed for ${output.download_name}: ${response.status}`,
+          `participant download failed for ${output.download_name}: ${response.status}`,
         );
         const contents = Buffer.from(await response.arrayBuffer());
         assert.equal(createHash("sha256").update(contents).digest("hex"), download.object_digest);
@@ -790,7 +792,7 @@ try {
     }
 
     async function submitAnswer(assignmentId, subpartKey, answer) {
-      const [submission] = await learnerRpc("submit_assignment_answer", {
+      const [submission] = await participantRpc("submit_assignment_answer", {
         p_assignment_id: assignmentId,
         p_answer: answer,
         p_idempotency_key: randomUUID(),
@@ -800,7 +802,7 @@ try {
       return submission;
     }
 
-    const task1Downloads = await learnerDownloads(week4.task1_assignment_id);
+    const task1Downloads = await participantDownloads(week4.task1_assignment_id);
     assert.equal(task1Downloads.size, 2);
     assert(task1Downloads.has("encrypted_output.txt"));
     assert(task1Downloads.has("reversable.bin"));

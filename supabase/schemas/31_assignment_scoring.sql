@@ -1,5 +1,5 @@
 -- Verifier material, immutable submission verdicts, retained answer payloads,
--- append-only grading evidence, and the current verified-subpart projection.
+-- append-only scoring evidence, and the current verified-subpart projection.
 
 create table private.assignment_verifier_peppers (
   pepper_key_id uuid primary key default gen_random_uuid(),
@@ -198,7 +198,7 @@ begin
     and subpart.subpart_key = p_subpart_key;
 
   if not found
-    or v_subpart.grading_mode <> 'automatic'
+    or v_subpart.scoring_mode <> 'automatic'
     or v_subpart.verifier_kind <> 'shared'
     or v_subpart.subpart_type = 'bookmark'
   then
@@ -356,7 +356,7 @@ create table private.assignment_submissions (
 
 create index assignment_submissions_course_created_idx
   on private.assignment_submissions (course_id, submitted_at desc, submission_id desc);
-create index assignment_submissions_learner_assignment_idx
+create index assignment_submissions_participant_assignment_idx
   on private.assignment_submissions (profile_id, assignment_id, subpart_key, attempt_number desc);
 create index assignment_submissions_answer_retention_idx
   on private.assignment_submissions (answer_retention_until, submission_id);
@@ -395,16 +395,16 @@ create trigger assignment_submissions_reject_mutation
 before update or delete on private.assignment_submissions
 for each row execute function private.reject_mutation();
 
-create function private.validate_assignment_submission_grading_mode()
+create function private.validate_assignment_submission_scoring_mode()
 returns trigger
 language plpgsql
 set search_path = ''
 as $function$
 declare
-  v_grading_mode private.assignment_grading_mode;
+  v_scoring_mode private.assignment_scoring_mode;
 begin
-  select subpart.grading_mode
-  into v_grading_mode
+  select subpart.scoring_mode
+  into v_scoring_mode
   from private.assignment_version_subparts as subpart
   where subpart.id = new.subpart_id
     and subpart.assignment_version_id = new.assignment_version_id
@@ -415,26 +415,26 @@ begin
   end if;
 
   if (
-    v_grading_mode = 'manual'
+    v_scoring_mode = 'manual'
     and new.verdict not in ('submitted_for_review', 'invalid_format')
   ) or (
-    v_grading_mode = 'automatic'
+    v_scoring_mode = 'automatic'
     and new.verdict = 'submitted_for_review'
   ) then
-    raise check_violation using message = 'assignment_submission_grading_mode_mismatch';
+    raise check_violation using message = 'assignment_submission_scoring_mode_mismatch';
   end if;
 
   return new;
 end
 $function$;
 
-create trigger assignment_submissions_validate_grading_mode
+create trigger assignment_submissions_validate_scoring_mode
 before insert on private.assignment_submissions
-for each row execute function private.validate_assignment_submission_grading_mode();
+for each row execute function private.validate_assignment_submission_scoring_mode();
 
-create table private.assignment_grading_events (
-  grading_event_id bigint generated always as identity primary key,
-  event_kind private.assignment_grading_event_kind not null default 'award',
+create table private.assignment_score_events (
+  score_event_id bigint generated always as identity primary key,
+  event_kind private.assignment_score_event_kind not null default 'solve',
   profile_id uuid not null,
   assignment_id uuid not null,
   course_id uuid not null,
@@ -455,15 +455,15 @@ create table private.assignment_grading_events (
   idempotency_key private.assignment_idempotency_key,
   reason private.reason_text,
   created_at timestamptz not null default clock_timestamp(),
-  constraint assignment_grading_events_membership_fkey foreign key (
+  constraint assignment_score_events_membership_fkey foreign key (
     course_id,
     profile_id
   ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_grading_events_generation_fkey foreign key (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
+  constraint assignment_score_events_generation_fkey foreign key (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
     references private.assignment_generations (generation_id, profile_id, assignment_id, course_id, assignment_version_id) on delete restrict,
-  constraint assignment_grading_events_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
+  constraint assignment_score_events_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
     references private.assignment_version_subparts (id, assignment_version_id, subpart_key) on delete restrict,
-  constraint assignment_grading_events_submission_fkey foreign key (
+  constraint assignment_score_events_submission_fkey foreign key (
     source_submission_id,
     profile_id,
     assignment_id,
@@ -474,11 +474,11 @@ create table private.assignment_grading_events (
     assignment_id,
     course_id
   ) on delete restrict,
-  constraint assignment_grading_events_reviewer_membership_fkey foreign key (
+  constraint assignment_score_events_reviewer_membership_fkey foreign key (
     course_id,
     reviewer_profile_id
   ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_grading_events_review_shape_check check (
+  constraint assignment_score_events_review_shape_check check (
     (
       event_kind = 'review'
       and source_submission_id is not null
@@ -497,16 +497,16 @@ create table private.assignment_grading_events (
       and idempotency_key is null
     )
   ),
-  constraint assignment_grading_events_credit_check check (
+  constraint assignment_score_events_credit_check check (
     private.valid_credit_rational(credit_numerator, credit_denominator)
-    and (event_kind <> 'award' or (credit_numerator = 1 and credit_denominator = 1))
+    and (event_kind <> 'solve' or (credit_numerator = 1 and credit_denominator = 1))
     and (event_kind <> 'review' or review_completed or credit_numerator = 0)
   ),
-  constraint assignment_grading_events_points_check check (
+  constraint assignment_score_events_points_check check (
     private.valid_reduced_rational(points_awarded_numerator, points_awarded_denominator)
     and (event_kind <> 'review' or review_completed or points_awarded_numerator = 0)
   ),
-  constraint assignment_grading_events_feedback_check check (
+  constraint assignment_score_events_feedback_check check (
     feedback is null
     or (
       pg_catalog.btrim(feedback) <> ''
@@ -516,33 +516,33 @@ create table private.assignment_grading_events (
   )
 );
 
-create unique index assignment_grading_events_award_uidx
-  on private.assignment_grading_events (profile_id, assignment_id, subpart_key)
-  where event_kind = 'award';
+create unique index assignment_score_events_solve_uidx
+  on private.assignment_score_events (profile_id, assignment_id, subpart_key)
+  where event_kind = 'solve';
 
-create unique index assignment_grading_events_review_idempotency_uidx
-  on private.assignment_grading_events (reviewer_profile_id, course_id, idempotency_key)
+create unique index assignment_score_events_review_idempotency_uidx
+  on private.assignment_score_events (reviewer_profile_id, course_id, idempotency_key)
   where event_kind = 'review';
 
-create index assignment_grading_events_course_created_idx
-  on private.assignment_grading_events (course_id, created_at desc, grading_event_id desc);
-create index assignment_grading_events_learner_assignment_idx
-  on private.assignment_grading_events (profile_id, assignment_id, subpart_id, grading_event_id);
-create index assignment_grading_events_submission_review_idx
-  on private.assignment_grading_events (source_submission_id, grading_event_id desc)
+create index assignment_score_events_course_created_idx
+  on private.assignment_score_events (course_id, created_at desc, score_event_id desc);
+create index assignment_score_events_participant_assignment_idx
+  on private.assignment_score_events (profile_id, assignment_id, subpart_id, score_event_id);
+create index assignment_score_events_submission_review_idx
+  on private.assignment_score_events (source_submission_id, score_event_id desc)
   where event_kind = 'review';
-create index assignment_grading_events_subpart_review_idx
-  on private.assignment_grading_events (
+create index assignment_score_events_subpart_review_idx
+  on private.assignment_score_events (
     profile_id,
     assignment_id,
     subpart_key,
-    grading_event_id desc
+    score_event_id desc
   ) where event_kind = 'review';
-create index assignment_grading_events_reviewer_membership_idx
-  on private.assignment_grading_events (course_id, reviewer_profile_id)
+create index assignment_score_events_reviewer_membership_idx
+  on private.assignment_score_events (course_id, reviewer_profile_id)
   where reviewer_profile_id is not null;
 
-create function private.validate_assignment_grading_event()
+create function private.validate_assignment_score_event()
 returns trigger
 language plpgsql
 set search_path = ''
@@ -655,12 +655,12 @@ begin
 end
 $function$;
 
-create trigger assignment_grading_events_validate
-before insert on private.assignment_grading_events
-for each row execute function private.validate_assignment_grading_event();
+create trigger assignment_score_events_validate
+before insert on private.assignment_score_events
+for each row execute function private.validate_assignment_score_event();
 
-create trigger assignment_grading_events_reject_mutation
-before update or delete on private.assignment_grading_events
+create trigger assignment_score_events_reject_mutation
+before update or delete on private.assignment_score_events
 for each row execute function private.reject_mutation();
 
 create table private.assignment_subpart_progress (
@@ -670,12 +670,12 @@ create table private.assignment_subpart_progress (
   assignment_version_id uuid not null,
   subpart_id uuid not null,
   subpart_key private.assignment_subpart_key not null,
-  source private.assignment_progress_source not null default 'verification',
+  source private.assignment_progress_source not null default 'solve',
   source_generation_id uuid not null,
-  source_grading_event_id bigint not null,
+  source_score_event_id bigint not null,
   credit_numerator numeric not null,
   credit_denominator numeric not null,
-  verified_at timestamptz not null default clock_timestamp(),
+  completed_at timestamptz not null default clock_timestamp(),
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
   constraint assignment_subpart_progress_pkey primary key (profile_id, assignment_id, subpart_key),
@@ -687,12 +687,12 @@ create table private.assignment_subpart_progress (
     references private.assignment_generations (generation_id, profile_id, assignment_id, course_id, assignment_version_id) on delete restrict,
   constraint assignment_subpart_progress_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
     references private.assignment_version_subparts (id, assignment_version_id, subpart_key) on delete restrict,
-  constraint assignment_subpart_progress_grading_event_fkey foreign key (source_grading_event_id)
-    references private.assignment_grading_events (grading_event_id) on delete restrict,
+  constraint assignment_subpart_progress_score_event_fkey foreign key (source_score_event_id)
+    references private.assignment_score_events (score_event_id) on delete restrict,
   constraint assignment_subpart_progress_credit_check check (
     private.valid_credit_rational(credit_numerator, credit_denominator)
     and (
-      source = 'manual_review'
+      source = 'review'
       or (credit_numerator = 1 and credit_denominator = 1)
     )
   )
@@ -792,7 +792,7 @@ as $function$
     on bookmark.profile_id = p_profile_id and bookmark.assignment_id = contract.assignment_id
    and bookmark.subpart_key = contract.subpart_key
    and bookmark.assignment_definition_id = contract.assignment_definition_id
-  left join private.assignment_learner_states as state
+  left join private.assignment_participant_states as state
     on state.profile_id = p_profile_id and state.assignment_id = contract.assignment_id
    and state.course_id = contract.course_id
   cross join lateral private.weighted_points(
@@ -813,8 +813,8 @@ as $function$
   ) as earned;
 $function$;
 
--- One projection of a submission: its automatic grading, the learner's current
--- credit for the subpart and the latest staff review. Every learner and staff
+-- One projection of a submission: its automatic scoring, the participant's current
+-- credit for the subpart and the latest staff review. Every participant and staff
 -- submission RPC reads it, so both see the same numbers. Raw answers stay
 -- behind the offering-scoped SECURITY DEFINER wrappers.
 create view private.assignment_submission_details
@@ -827,7 +827,7 @@ select submission.submission_id,
        assignment.assignment_key,
        version.assignment_version,
        submission.subpart_key,
-       submitted_subpart.grading_mode,
+       submitted_subpart.scoring_mode,
        submission.verdict,
        submission.points_awarded_numerator::numeric as automatic_points_awarded_numerator,
        submission.points_awarded_denominator::numeric as automatic_points_awarded_denominator,
@@ -840,7 +840,7 @@ select submission.submission_id,
        coalesce(current_points.numerator, 0) as current_points_awarded_numerator,
        coalesce(current_points.denominator, 1) as current_points_awarded_denominator,
        progress.source::text::private.assignment_completion_source as completion_source,
-       review.grading_event_id as review_event_id,
+       review.score_event_id as review_event_id,
        review.review_completed,
        review.credit_numerator as review_credit_numerator,
        review.credit_denominator as review_credit_denominator,
@@ -883,10 +883,10 @@ left join lateral private.assignment_version_subpart_points(
 ) as current_points on true
 left join lateral (
   select event_row.*
-  from private.assignment_grading_events as event_row
+  from private.assignment_score_events as event_row
   where event_row.event_kind = 'review'
     and event_row.source_submission_id = submission.submission_id
-  order by event_row.grading_event_id desc
+  order by event_row.score_event_id desc
   limit 1
 ) as review on true;
 
@@ -905,7 +905,7 @@ begin atomic
   from private.assignments as assignment
   cross join lateral private.assignment_subpart_scores(p_profile_id, assignment.course_id, assignment.id) as score
   where assignment.id = p_assignment_id and score.is_required
-    and score.subpart_type in ('learner_answer', 'shared_answer');
+    and score.subpart_type in ('generated_answer', 'shared_answer');
 end;
 
 create trigger assignment_subpart_progress_set_updated_at
@@ -915,15 +915,15 @@ for each row execute function private.set_updated_at();
 comment on table private.assignment_verifier_peppers is
   'Opaque references to Vault secrets; plaintext pepper values never enter the application schema.';
 comment on table private.assignment_verifiers is
-  'HMAC verifier material scoped to one shared version/subpart or one generated learner generation.';
+  'HMAC verifier material scoped to one shared version/subpart or one generated participant generation.';
 comment on table private.assignment_submissions is
   'Immutable non-answer verdict and context evidence with durable idempotency and keyed fingerprint.';
 comment on table private.assignment_submission_answers is
   'Separately retained raw/normalized answer payloads subject to bounded cleanup.';
-comment on table private.assignment_grading_events is
-  'Append-only automatic award and staff review evidence; it contains no submitted or expected answer.';
+comment on table private.assignment_score_events is
+  'Append-only solve and staff review evidence; it contains no submitted or expected answer.';
 comment on table private.assignment_subpart_progress is
-  'Current completion and score projection; append-only grading evidence remains authoritative history.';
+  'Current completion and score projection; append-only scoring evidence remains authoritative history.';
 comment on function private.register_assignment_verifier_pepper(uuid) is
   'Register an opaque Vault secret reference without exposing Vault access to callers.';
 comment on function private.register_shared_assignment_verifier(uuid, text, text, uuid) is

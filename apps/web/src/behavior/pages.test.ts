@@ -87,7 +87,7 @@ describe("page behavior baseline", () => {
     expect(response.status).toBe(200);
     expectPrivate(response);
     expect(context.locals.routeContext).toEqual({
-      kind: "learner",
+      kind: "participant",
       viewer: { kind: "authenticated", userId: "user-1" },
       profile,
       learning,
@@ -113,7 +113,7 @@ describe("page behavior baseline", () => {
     expect(response.headers.get("Location")).toBeNull();
   });
 
-  it("renders public course content without learner data for guests", async () => {
+  it("renders public course content without participant data for guests", async () => {
     const { context, response } = await renderPage(
       `/courses/${courseRouteKey}/`,
       routes.course.pattern,
@@ -132,7 +132,7 @@ describe("page behavior baseline", () => {
     expect(dependencies.loadCourseMembership).not.toHaveBeenCalled();
   });
 
-  it("renders enrolled course content with an accepted learner context", async () => {
+  it("renders enrolled course content with an accepted participant context", async () => {
     authenticate();
 
     const { context, response } = await renderAuthenticatedPage(
@@ -159,7 +159,7 @@ describe("page behavior baseline", () => {
     expect(dependencies.loadCourseMembership).not.toHaveBeenCalled();
   });
 
-  it("shows a learner staff revoked the database's state instead of a request", async () => {
+  it("shows a participant staff revoked the database's state instead of a request", async () => {
     authenticate();
     dependencies.loadCourseAccessState.mockResolvedValue("revoked");
     dependencies.loadLearningSnapshot.mockResolvedValue({ ...learning, courseOfferings: [] });

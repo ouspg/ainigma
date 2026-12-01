@@ -1,5 +1,5 @@
 -- Offering-scoped staff operations for durable, audited deadline extensions.
--- Learner-facing APIs never receive a target profile or a mutable deadline.
+-- Participant-facing APIs never receive a target profile or a mutable deadline.
 
 create function public.extend_assignment_group_deadline(
   p_course_route_key text,
@@ -82,7 +82,7 @@ begin
       and membership.profile_id = p_target_profile_id
     for share;
 
-    if v_membership_role is distinct from 'learner'
+    if v_membership_role is distinct from 'participant'
       or v_membership_status is distinct from 'active'
     then
       raise sqlstate 'PT404' using message = 'course_not_found';
@@ -90,7 +90,7 @@ begin
 
     select extension_row.extended_until
     into v_old_extension
-    from private.assignment_group_learner_extensions as extension_row
+    from private.assignment_group_participant_extensions as extension_row
     where extension_row.assignment_group_id = v_group_id
       and extension_row.course_id = v_course_id
       and extension_row.profile_id = p_target_profile_id
@@ -144,7 +144,7 @@ begin
       raise sqlstate 'PT400' using message = 'deadline_must_extend';
     end if;
 
-    insert into private.assignment_group_learner_extensions (
+    insert into private.assignment_group_participant_extensions (
       assignment_group_id,
       course_id,
       profile_id,

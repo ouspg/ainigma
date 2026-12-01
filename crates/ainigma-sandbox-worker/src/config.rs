@@ -50,7 +50,7 @@ impl FromStr for SandboxRuntime {
 }
 
 /// A reviewed, closed set of isolation policies. Profiles are selected by
-/// trusted worker configuration, never by learner input or arbitrary OCI
+/// trusted worker configuration, never by participant input or arbitrary OCI
 /// metadata.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -181,7 +181,7 @@ pub struct ServiceSpec {
 }
 
 /// Runtime-neutral image inputs. Backends resolve these without giving a
-/// learner workload registry credentials.
+/// participant workload registry credentials.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ImageRef {
     /// Fully qualified, immutable registry reference: registry/repo@sha256:….
@@ -223,7 +223,7 @@ pub struct SandboxSpec {
     pub lab: LabId,
     /// Runtime chosen by trusted worker configuration.
     pub runtime: SandboxRuntime,
-    /// Reviewed runtime policy; never learner-controlled.
+    /// Reviewed runtime policy; never participant-controlled.
     pub isolation: IsolationProfile,
     pub image: ImageRef,
     pub resources: ResourceSpec,

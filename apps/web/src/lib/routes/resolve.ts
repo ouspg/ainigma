@@ -136,7 +136,7 @@ export function resolveAppRoute(
     : { status: "invalidParams", route };
 }
 
-export function routePatternUsesLearnerShell(routePattern: string): boolean {
+export function routePatternUsesParticipantShell(routePattern: string): boolean {
   const definition = routeByPattern.get(routePattern)?.definition;
-  return definition?.kind === "page" && definition.shell === "learner";
+  return definition?.kind === "page" && definition.shell === "participant";
 }

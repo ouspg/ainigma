@@ -411,7 +411,7 @@ async fn repository_completion_is_idempotent_and_lease_bound() {
 // side effect: the durable job outcome cannot rely on the provider call
 // alone, and every failure must leave a recorded, recoverable state.
 
-/// The provider succeeded, but the learner's membership was revoked before
+/// The provider succeeded, but the participant's membership was revoked before
 /// the result was recorded. The job must be blocked, never ready, and the
 /// existing repository is not deleted by the worker.
 #[tokio::test]
@@ -467,12 +467,12 @@ async fn revoked_membership_after_provider_success_blocks_the_job() {
         .expect("later provisioning pass");
     assert_eq!(summary.ready + summary.failed, 0);
 
-    // Staff restoring the membership lets the learner's next request revive
+    // Staff restoring the membership lets the participant's next request revive
     // the job the revocation blocked; it completes with the existing repository.
     transition_membership(&h.admin, course_id, profile_id, "active").await;
     enqueue_repository_job(&h.admin, course_id, profile_id)
         .await
-        .expect("the learner requests the repository again");
+        .expect("the participant requests the repository again");
     let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
         .await
         .expect("provisioning after restore");

@@ -233,7 +233,7 @@ describe("ordered request middleware", () => {
     expect(dependencies.getServerSupabaseClient).toHaveBeenCalledOnce();
   });
 
-  it("loads one request-scoped viewer before enforcing learner access", async () => {
+  it("loads one request-scoped viewer before enforcing participant access", async () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     const next = vi.fn(async () => new Response("unexpected"));
     const response = await run(

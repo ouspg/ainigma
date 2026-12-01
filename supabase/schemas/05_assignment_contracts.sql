@@ -191,7 +191,7 @@ create function private.valid_assignment_subpart_contract(
   p_type private.assignment_subpart_type, p_weight integer,
   p_normalizer private.assignment_normalizer,
   p_verifier_kind private.assignment_verifier_kind, p_max_answer_bytes integer,
-  p_grading_mode private.assignment_grading_mode default 'automatic'
+  p_scoring_mode private.assignment_scoring_mode default 'automatic'
 )
 returns boolean
 language sql immutable set search_path = ''
@@ -199,14 +199,14 @@ as $function$
   select coalesce(p_weight >= 0 and (
     (p_type = 'bookmark' and p_weight = 0 and p_normalizer is null
       and p_verifier_kind is null and p_max_answer_bytes is null
-      and p_grading_mode = 'automatic')
-    or (p_grading_mode = 'automatic'
-      and p_type in ('learner_answer', 'shared_answer')
+      and p_scoring_mode = 'automatic')
+    or (p_scoring_mode = 'automatic'
+      and p_type in ('generated_answer', 'shared_answer')
       and (p_type <> 'shared_answer' or p_weight = 0)
       and p_normalizer is not null and p_verifier_kind is not null
       and p_max_answer_bytes is not null and p_max_answer_bytes between 1 and 65536)
-    or (p_grading_mode = 'manual'
-      and p_type = 'learner_answer'
+    or (p_scoring_mode = 'manual'
+      and p_type = 'generated_answer'
       and p_normalizer is null and p_verifier_kind is null
       and p_max_answer_bytes is not null and p_max_answer_bytes between 1 and 65536)
   ), false);
@@ -217,7 +217,7 @@ create type private.assignment_subpart_input as (
   subpart_type private.assignment_subpart_type,
   weight private.assignment_weight,
   is_required boolean,
-  grading_mode private.assignment_grading_mode,
+  scoring_mode private.assignment_scoring_mode,
   normalizer private.assignment_normalizer,
   verifier_kind private.assignment_verifier_kind,
   max_answer_bytes private.assignment_answer_byte_limit,
@@ -234,7 +234,7 @@ declare v_part private.assignment_subpart_input;
 begin
   if not private.jsonb_matches_object_shape(p_value,
     '{"subpart_key":"string","subpart_type":"string","weight":"number","is_required":"boolean"}',
-    '{"grading_mode":"string","normalizer":"string","verifier_kind":"string","max_answer_bytes":"number","shared_answer":"string","pepper_id":"string","allow_generated_answer_reuse":"boolean"}')
+    '{"scoring_mode":"string","normalizer":"string","verifier_kind":"string","max_answer_bytes":"number","shared_answer":"string","pepper_id":"string","allow_generated_answer_reuse":"boolean"}')
     or not private.jsonb_is_nonnegative_integer(p_value->'weight')
     or (
       p_value ? 'max_answer_bytes'
@@ -250,17 +250,17 @@ begin
     when invalid_text_representation or numeric_value_out_of_range or check_violation then
       raise sqlstate 'PT400' using message = 'invalid_assignment_subpart_input';
   end;
-  v_part.grading_mode := coalesce(v_part.grading_mode, 'automatic');
+  v_part.scoring_mode := coalesce(v_part.scoring_mode, 'automatic');
   v_part.allow_generated_answer_reuse := coalesce(v_part.allow_generated_answer_reuse, false);
   if not private.valid_assignment_subpart_contract(v_part.subpart_type, v_part.weight,
-    v_part.normalizer, v_part.verifier_kind, v_part.max_answer_bytes, v_part.grading_mode)
+    v_part.normalizer, v_part.verifier_kind, v_part.max_answer_bytes, v_part.scoring_mode)
     or (v_part.allow_generated_answer_reuse and (
-      v_part.subpart_type <> 'learner_answer'
-      or v_part.grading_mode <> 'automatic'
+      v_part.subpart_type <> 'generated_answer'
+      or v_part.scoring_mode <> 'automatic'
       or v_part.verifier_kind is distinct from 'generated'))
-    or (v_part.grading_mode = 'automatic' and v_part.verifier_kind = 'shared'
+    or (v_part.scoring_mode = 'automatic' and v_part.verifier_kind = 'shared'
       and (v_part.shared_answer is null or v_part.pepper_id is null))
-    or ((v_part.grading_mode <> 'automatic' or v_part.verifier_kind is distinct from 'shared')
+    or ((v_part.scoring_mode <> 'automatic' or v_part.verifier_kind is distinct from 'shared')
       and (v_part.shared_answer is not null or v_part.pepper_id is not null)) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_subpart_input';
   end if;

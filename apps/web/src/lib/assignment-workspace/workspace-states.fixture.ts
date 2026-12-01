@@ -2,7 +2,7 @@
  * Test-only workspace fixtures.
  *
  * These objects describe what each published assignment state looks like to a
- * learner. They are deliberately test code: application modules never import this
+ * participant. They are deliberately test code: application modules never import this
  * file, so no mocked response can reach a production bundle. Numbers mirror the
  * locally published shellcoding lab (task 1 ingress policy) so the fixtures read
  * like real data instead of placeholders.
@@ -84,9 +84,9 @@ function workspace(
   };
 }
 
-/** Every learner-visible workspace state, keyed for the situation it describes. */
+/** Every participant-visible workspace state, keyed for the situation it describes. */
 export const workspaceStates = {
-  /** Nothing prepared yet: the learner sees the start action. */
+  /** Nothing prepared yet: the participant sees the start action. */
   notStarted: {
     workspace: workspace("not_started", {
       hasInstance: false,
@@ -184,7 +184,7 @@ export const workspaceStates = {
     answers: [acceptedAnswer, { subpartKey: "optional", completed: false }],
     connection,
   },
-  /** The learner requested a stop and shutdown is in progress. */
+  /** The participant requested a stop and shutdown is in progress. */
   stopping: {
     workspace: workspace("stopping"),
     progress: {
@@ -247,7 +247,7 @@ export const workspaceStates = {
     answers: [pendingAnswer],
     connection: null,
   },
-  /** The instance could not be provisioned; the learner can retry. */
+  /** The instance could not be provisioned; the participant can retry. */
   failedProvision: {
     workspace: workspace("failed", {
       failureCode: "instance_provision_failed",

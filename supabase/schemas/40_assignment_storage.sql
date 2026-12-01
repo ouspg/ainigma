@@ -2,7 +2,7 @@
 --
 -- The worker uses a dedicated JWT role which can only insert. Its signed
 -- worker_login claim must identify the same active artifact-builder host that
--- currently owns the generation's unexpired build lease. Learners use their
+-- currently owns the generation's unexpired build lease. Participants use their
 -- normal Auth JWT and may GET or sign only an output registered for their
 -- current, ready generation. Bucket listing, mutation, and deletion have no
 -- policy.
@@ -78,7 +78,7 @@ begin atomic
       join private.auth_user_links as auth_link
         on auth_link.profile_id = output.profile_id
        and auth_link.auth_user_id = private.request_auth_user_id()
-      join private.active_learners as membership
+      join private.active_participants as membership
         on membership.course_id = output.course_id
        and membership.profile_id = output.profile_id
       where output.output_kind = 'download'
@@ -99,7 +99,7 @@ with check (
   and private.can_upload_assignment_download_object(bucket_id, name)
 );
 
-create policy assignment_downloads_learner_download
+create policy assignment_downloads_participant_download
 on storage.objects
 for select
 to authenticated

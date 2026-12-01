@@ -62,7 +62,7 @@ describe("offering CLI", () => {
     expect(captured.err()).toBe("");
   });
 
-  it("requires an explicit learner request selection mode", async () => {
+  it("requires an explicit participant request selection mode", async () => {
     const captured = recordingIo();
     await expect(
       run(

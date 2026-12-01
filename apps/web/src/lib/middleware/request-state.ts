@@ -45,8 +45,8 @@ export type HomeRouteContext =
       readonly offerings: readonly AvailableCourseOffering[];
     };
 
-export interface LearnerRouteContext {
-  readonly kind: "learner";
+export interface ParticipantRouteContext {
+  readonly kind: "participant";
   readonly viewer: AuthenticatedViewer;
   readonly profile: StudentProfile;
   readonly learning: LearningSnapshot;
@@ -74,7 +74,7 @@ export type CourseRouteContext =
 export type RouteContext =
   | { readonly kind: "public" }
   | HomeRouteContext
-  | LearnerRouteContext
+  | ParticipantRouteContext
   | CourseRouteContext;
 
 export function requireRouteContext<Kind extends RouteContext["kind"]>(

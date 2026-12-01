@@ -36,7 +36,7 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
   const messages = getMessages(locale);
   const copy = messages.navigation;
   const courseCopy = messages.course;
-  const hasMemberCourses = courses.some((course) => course.learner);
+  const hasMemberCourses = courses.some((course) => course.participant);
   const [isSidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isMobileNavOpen, setMobileNavOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
@@ -128,9 +128,9 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
             }
           : {})}
         endContent={
-          course.learner ? (
+          course.participant ? (
             <Text type="supporting" color="secondary" hasTabularNumbers>
-              {course.learner.progress}%
+              {course.participant.progress}%
             </Text>
           ) : undefined
         }

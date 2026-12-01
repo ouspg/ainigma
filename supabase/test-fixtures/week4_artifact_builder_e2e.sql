@@ -24,7 +24,7 @@ select t.act(
         'group_key', 'week-04',
         'submission_deadline', '2099-01-01T00:00:00Z',
         'subparts', jsonb_build_array(jsonb_build_object(
-          'subpart_key', 'answer', 'subpart_type', 'learner_answer',
+          'subpart_key', 'answer', 'subpart_type', 'generated_answer',
           'weight', 1, 'is_required', true, 'normalizer', 'exact-v1',
           'verifier_kind', 'generated', 'max_answer_bytes', 128
         ))

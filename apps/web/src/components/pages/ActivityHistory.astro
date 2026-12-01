@@ -12,12 +12,12 @@ import {
   formatActivityDescription,
   formatActivityTimestamp,
 } from "../../lib/learning/activity";
-import type { CourseInfo, LearnerActivity } from "../../lib/learning/types";
+import type { CourseInfo, ParticipantActivity } from "../../lib/learning/types";
 import { localizedPath } from "../../lib/routes";
 import HistoryPageLayout from "./HistoryPageLayout.astro";
 
 interface Props {
-  activities: LearnerActivity[];
+  activities: ParticipantActivity[];
   courses: CourseInfo[];
   locale: Locale;
   olderHref: string | undefined;

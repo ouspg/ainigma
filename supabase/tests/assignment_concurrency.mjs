@@ -72,9 +72,11 @@ async function waitForLock(applicationName) {
 const testPersonas = JSON.parse(
   readFileSync(new URL("../dev-personas.json", import.meta.url), "utf8"),
 );
-const learnerAuthUserId = testPersonas.find((persona) => persona.key === "memberCourseA")?.userId;
-assert(learnerAuthUserId, "memberCourseA development persona must exist");
-const learner = `set local role authenticated; select set_config('request.jwt.claim.sub', '${learnerAuthUserId}', true);`;
+const participantAuthUserId = testPersonas.find(
+  (persona) => persona.key === "memberCourseA",
+)?.userId;
+assert(participantAuthUserId, "memberCourseA development persona must exist");
+const participant = `set local role authenticated; select set_config('request.jwt.claim.sub', '${participantAuthUserId}', true);`;
 let clone;
 let rolesCreated = false;
 const sessions = [];
@@ -117,12 +119,12 @@ try {
       '${endpointGeneration}', 'local_unix', '/run/ainigma-challenge/lifetime-test.sock', 622,
       null, null, null, true);
     select private.bind_ingress_worker_endpoint('${ingressHost}', '${endpoint}');
-    select private.ensure_learner_challenge_credential('${instance.profile_id}');
+    select private.ensure_challenge_ticket('${instance.profile_id}');
     update private.assignment_instance_capacity set max_lifetime_seconds=2700, max_absolute_lifetime_seconds=7200;
     update private.assignment_instances set expires_at=clock_timestamp()+interval '4 minutes'
     where instance_id='${instance.instance_id}';`);
   sql(`select private.start_ingress_process('${ingressProcess}');`, database, ingressLogin);
-  const digest = sql(`select encode(token_digest, 'hex') from private.learner_challenge_credentials
+  const digest = sql(`select encode(token_digest, 'hex') from private.challenge_tickets
     where profile_id='${instance.profile_id}'`).trim();
   const admission = JSON.parse(
     sql(
@@ -304,7 +306,7 @@ try {
 
   setRemaining("4 minutes");
   before = expiry();
-  const stopping = connection(`begin; ${learner}
+  const stopping = connection(`begin; ${participant}
     select public.request_assignment_instance_stop('${instance.instance_id}', 'lifetime-race-stop');
     \\echo cleanup-held\n`);
   sessions.push(stopping);
@@ -489,17 +491,20 @@ try {
     "access_closed",
     "no connection is admitted after the deadline",
   );
-  sql(`insert into private.assignment_group_learner_extensions
+  sql(`insert into private.assignment_group_participant_extensions
     (assignment_group_id, course_id, profile_id, extended_until)
     values ('${groupId}', '${instance.course_id}', '${instance.profile_id}', clock_timestamp()+interval '3 minutes');`);
   const personalDeadline = Date.parse(
     JSON.parse(
-      sql(`select to_json(extended_until) from private.assignment_group_learner_extensions
+      sql(`select to_json(extended_until) from private.assignment_group_participant_extensions
       where assignment_group_id='${groupId}' and profile_id='${instance.profile_id}'`),
     ),
   );
   const extendedAdmission = admit(late);
-  assert(extendedAdmission.admitted, "a personal extension admits the learner after the deadline");
+  assert(
+    extendedAdmission.admitted,
+    "a personal extension admits the participant after the deadline",
+  );
   assert.equal(
     sql(`select session.hard_deadline_at
         = session.admitted_at + make_interval(secs => policy.session_duration_seconds)
@@ -516,13 +521,13 @@ try {
   assert.equal(
     Date.parse(expiry()),
     personalDeadline,
-    "the lab is extended only up to the learner's own deadline",
+    "the lab is extended only up to the participant's own deadline",
   );
-  sql(`update private.assignment_group_learner_extensions set extended_until=clock_timestamp()+interval '10 minutes'
+  sql(`update private.assignment_group_participant_extensions set extended_until=clock_timestamp()+interval '10 minutes'
     where assignment_group_id='${groupId}' and profile_id='${instance.profile_id}';`);
   const laterDeadline = Date.parse(
     JSON.parse(
-      sql(`select to_json(extended_until) from private.assignment_group_learner_extensions
+      sql(`select to_json(extended_until) from private.assignment_group_participant_extensions
       where assignment_group_id='${groupId}' and profile_id='${instance.profile_id}'`),
     ),
   );
@@ -538,16 +543,16 @@ try {
     extendedAdmission.hard_deadline_at,
     "the running session keeps its full length across the extension",
   );
-  sql(`update private.assignment_group_learner_extensions set extended_until=clock_timestamp()-interval '1 second'
+  sql(`update private.assignment_group_participant_extensions set extended_until=clock_timestamp()-interval '1 second'
     where assignment_group_id='${groupId}' and profile_id='${instance.profile_id}';`);
   assert.equal(
     renewSession(late, processGeneration, ownerLogin).result_code,
     "authorization_expired",
-    "a live session ends once the learner's deadline passes",
+    "a live session ends once the participant's deadline passes",
   );
   assert.equal(sessionState(late), "closing");
   sql(`delete from private.challenge_ingress_sessions where session_id in ('${owned}', '${abandoned}', '${late}');
-    delete from private.assignment_group_learner_extensions
+    delete from private.assignment_group_participant_extensions
     where assignment_group_id='${groupId}' and profile_id='${instance.profile_id}';
     update private.assignment_groups set submission_deadline='${submissionDeadline}' where id='${groupId}';
     update private.assignment_instances set state='ready', expires_at='${instance.expires_at}'
@@ -557,25 +562,25 @@ try {
     "PASS: deadlines bound admission and labs live, and extensions reach running sessions",
   );
 
-  // Hold the learner and learner-state locks at the precise ordering boundary.
-  // Without the learner lock first, restart can take generation then wait on
+  // Hold the participant and participant-state locks at the precise ordering boundary.
+  // Without the participant lock first, restart can take generation then wait on
   // state while submission waits on generation.
   const first = connection(`begin;
-    select private.lock_learner('${instance.course_id}', '${instance.profile_id}');
-    select 1 from private.assignment_learner_states where profile_id='${instance.profile_id}'
+    select private.lock_participant('${instance.course_id}', '${instance.profile_id}');
+    select 1 from private.assignment_participant_states where profile_id='${instance.profile_id}'
       and assignment_id='${instance.assignment_id}' for update;
     \\echo state-held
   `);
   sessions.push(first);
   await first.marker("state-held");
-  const second = connection(`set application_name='assignment_restart_race'; begin; ${learner}
+  const second = connection(`set application_name='assignment_restart_race'; begin; ${participant}
     select public.request_assignment_instance_restart('${instance.instance_id}', 'concurrent-restart'); commit;
   `);
   sessions.push(second);
   second.child.stdin.end();
   await waitForLock("assignment_restart_race");
   first.child.stdin.end(
-    `${learner} select public.submit_assignment_answer('${instance.assignment_id}', 'wrong', 'concurrent-answer'); commit;\n`,
+    `${participant} select public.submit_assignment_answer('${instance.assignment_id}', 'wrong', 'concurrent-answer'); commit;\n`,
   );
   await Promise.all([first.done, second.done]);
   console.log("PASS: simultaneous submission/restart serialize without deadlock");
@@ -620,7 +625,7 @@ try {
   console.log("PASS: separate restricted LOGINs cannot claim another host cleanup");
 
   const maintenance = connection(`begin;
-    select private.lock_learner('${instance.course_id}', '${instance.profile_id}');
+    select private.lock_participant('${instance.course_id}', '${instance.profile_id}');
     select 1 from private.assignment_instances where instance_id='${instance.instance_id}' for update;
     \\echo instance-held
   `);
@@ -646,8 +651,8 @@ try {
   );
   console.log("PASS: simultaneous cleanup event processing serializes without deadlock");
 
-  // Lock order (24_assignment_operations): learners in one course work in
-  // parallel, while one learner's work, and course-wide changes, wait in turn.
+  // Lock order (24_assignment_operations): participants in one course work in
+  // parallel, while one participant's work, and course-wide changes, wait in turn.
   // memberCourseA replays an existing request, so holding it changes nothing.
   const personaId = (key) => {
     const id = testPersonas.find((persona) => persona.key === key)?.userId;
@@ -660,8 +665,8 @@ try {
     sql(
       `select profile_id from private.auth_user_links where auth_user_id='${personaId(key)}'`,
     ).trim();
-  const otherLearner = actingAs("multiCourseLearner");
-  const otherProfile = profileOf("multiCourseLearner");
+  const otherParticipant = actingAs("multiCourseParticipant");
+  const otherProfile = profileOf("multiCourseParticipant");
   const versionOf = (key) =>
     sql(`select assignment.id || ' ' || version.assignment_version
       from private.assignments as assignment
@@ -681,49 +686,49 @@ try {
     .trim()
     .split(" ");
 
-  const learnerWork = connection(`begin; ${learner} ${replay} \\echo learner-held\n`);
-  sessions.push(learnerWork);
-  await learnerWork.marker("learner-held");
+  const participantWork = connection(`begin; ${participant} ${replay} \\echo participant-held\n`);
+  sessions.push(participantWork);
+  await participantWork.marker("participant-held");
   sql(
-    `set lock_timeout = '2s'; begin; ${otherLearner} ${request("delivery-static", "parallel-learner")} commit;`,
+    `set lock_timeout = '2s'; begin; ${otherParticipant} ${request("delivery-static", "parallel-participant")} commit;`,
   );
   timesOut(
-    `begin; ${learner} ${replay} commit;`,
-    "one learner's work runs one transaction at a time",
+    `begin; ${participant} ${replay} commit;`,
+    "one participant's work runs one transaction at a time",
   );
   timesOut(
     `begin; ${actingAs("instructor")}
     select public.set_course_enrollment_mode('${course[0]}', '${course[1]}'); commit;`,
-    "a course-wide change waits for learner work in flight",
+    "a course-wide change waits for participant work in flight",
   );
-  learnerWork.child.stdin.end("commit;\n");
-  await learnerWork.done;
+  participantWork.child.stdin.end("commit;\n");
+  await participantWork.done;
   console.log(
-    "PASS: learners in one course work in parallel; their own work and course changes wait",
+    "PASS: participants in one course work in parallel; their own work and course changes wait",
   );
 
-  // A learner's work that waits behind a membership change sees it once it runs.
+  // A participant's work that waits behind a membership change sees it once it runs.
   const membership = (status) =>
     `select private.transition_course_membership('${instance.course_id}', '${otherProfile}',
-      'learner', '${status}', '${profileOf("instructor")}', 'concurrency test ${status}');`;
+      'participant', '${status}', '${profileOf("instructor")}', 'concurrency test ${status}');`;
   const suspension = connection(`begin; ${membership("suspended")} \\echo suspended\n`);
   sessions.push(suspension);
   await suspension.marker("suspended");
-  const suspendedWork = connection(`set application_name='suspended_learner_work'; begin;
-    ${otherLearner} ${request("delivery-other", "after-suspension")} commit;`);
+  const suspendedWork = connection(`set application_name='suspended_participant_work'; begin;
+    ${otherParticipant} ${request("delivery-other", "after-suspension")} commit;`);
   sessions.push(suspendedWork);
   suspendedWork.child.stdin.end();
-  await waitForLock("suspended_learner_work");
+  await waitForLock("suspended_participant_work");
   suspension.child.stdin.end("commit;\n");
   await suspension.done;
   await assert.rejects(suspendedWork.done, /assignment_not_found/);
-  console.log("PASS: learner work that waits behind a membership change sees it");
+  console.log("PASS: participant work that waits behind a membership change sees it");
 
-  // A revocation waits for the learner's work in flight, then ends what it
+  // A revocation waits for the participant's work in flight, then ends what it
   // created: here a lab generation that is still pending.
   sql(membership("active"));
   const inFlight =
-    connection(`begin; ${otherLearner} ${request("delivery-other-instance", "before-revocation")}
+    connection(`begin; ${otherParticipant} ${request("delivery-other-instance", "before-revocation")}
     \\echo work-held\n`);
   sessions.push(inFlight);
   await inFlight.marker("work-held");
@@ -740,7 +745,7 @@ try {
     "cancelled",
     "a revocation ends the work committed while it waited",
   );
-  console.log("PASS: a revocation waits for learner work in flight, then ends it");
+  console.log("PASS: a revocation waits for participant work in flight, then ends it");
 } finally {
   for (const session of sessions) {
     if (session.child.exitCode === null) session.child.kill();

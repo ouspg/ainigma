@@ -23,10 +23,10 @@ select extensions.ok(
     select 1
     from information_schema.columns
     where table_schema = 'private'
-      and table_name = 'assignment_grading_events'
+      and table_name = 'assignment_score_events'
       and column_name in ('submitted_answer', 'normalized_answer', 'expected_answer')
   ),
-  'durable grading evidence contains no purgeable answer payload');
+  'durable scoring evidence contains no purgeable answer payload');
 
 select t.remember('vault_secret_id',
   vault.create_secret(
@@ -56,7 +56,7 @@ select t.act('ainigma_publisher',
   )$$);
 
 select t.remember('assignment_id', t.assignment_id('retention-one')::text);
-select t.remember('learner_profile_id', t.profile('memberCourseA')::text);
+select t.remember('participant_profile_id', t.profile('memberCourseA')::text);
 select t.act('memberCourseA',
   $$select public.request_assignment_generation(
     t.id('assignment_id'), t.assignment_version('retention-one'), 'retention-generation-1'
@@ -91,11 +91,11 @@ select t.row_count('private.assignment_submission_answers',
 select t.row_count('private.assignment_submissions',
   jsonb_build_object('submission_id', t.id('submission_id')), 1,
   'immutable submission verdict evidence survives answer purge');
-select t.row_count('private.assignment_grading_events',
-  jsonb_build_object('profile_id', t.id('learner_profile_id'), 'assignment_id', t.id('assignment_id')),
-  1, 'append-only award evidence survives answer purge');
+select t.row_count('private.assignment_score_events',
+  jsonb_build_object('profile_id', t.id('participant_profile_id'), 'assignment_id', t.id('assignment_id')),
+  1, 'append-only solve evidence survives answer purge');
 select t.row_count('private.assignment_subpart_progress',
-  jsonb_build_object('profile_id', t.id('learner_profile_id'), 'assignment_id', t.id('assignment_id')),
+  jsonb_build_object('profile_id', t.id('participant_profile_id'), 'assignment_id', t.id('assignment_id')),
   1, 'verified progress survives answer purge');
 select t.is('memberCourseA',
   $$select submission_id::text

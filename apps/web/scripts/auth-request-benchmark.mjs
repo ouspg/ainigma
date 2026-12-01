@@ -146,7 +146,7 @@ export async function benchmarkAuthRequests({
             member.course_definition_key === offering.course_definition_key,
         ),
     );
-    assert(course, "The seeded multi-course learner must have an authored, published course.");
+    assert(course, "The seeded multi-course participant must have an authored, published course.");
     const courseKey = `${course.course_definition_key}-${course.offering_key}`;
     const assignment = workspace.assignments.find(
       (item) =>

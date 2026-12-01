@@ -41,9 +41,9 @@ function formatDate(value: string, locale: Locale): string {
 const { availableCourses, workspace, locale } = Astro.props;
 const copy = getMessages(locale).dashboard;
 const focusCourse =
-  workspace.courses.find((course) => course.learner?.status === "in-progress") ??
+  workspace.courses.find((course) => course.participant?.status === "in-progress") ??
   workspace.courses[0];
-const focus = focusCourse?.learner ? { course: focusCourse, learner: focusCourse.learner } : null;
+const focus = focusCourse?.participant ? { course: focusCourse, participant: focusCourse.participant } : null;
 ---
 
 <VStack className="dashboard-page" gap={8} padding={8}>
@@ -102,7 +102,7 @@ const focus = focusCourse?.learner ? { course: focusCourse, learner: focusCourse
                 </Heading>
                 <StackItem size="fill" />
                 <Text type="supporting" color="secondary">
-                  {focus.learner.nextActivity.savedLabel}
+                  {focus.participant.nextActivity.savedLabel}
                 </Text>
               </HStack>
 
@@ -112,40 +112,40 @@ const focus = focusCourse?.learner ? { course: focusCourse, learner: focusCourse
                     <HStack gap={2} vAlign="center" wrap="wrap">
                       <span class={`course-swatch tone-${focus.course.tone}`} aria-hidden="true"></span>
                       <Text type="supporting" color="secondary" weight="medium">
-                        {focus.course.code} · {focus.learner.nextActivity.eyebrow}
+                        {focus.course.code} · {focus.participant.nextActivity.eyebrow}
                       </Text>
                     </HStack>
-                    <Heading level={3}>{focus.learner.nextActivity.title}</Heading>
+                    <Heading level={3}>{focus.participant.nextActivity.title}</Heading>
                     <Text type="body" color="secondary">
-                      {focus.learner.nextActivity.description}
+                      {focus.participant.nextActivity.description}
                     </Text>
                   </VStack>
 
                   <VStack gap={2}>
                     <HStack gap={3} vAlign="center">
                       <Text type="supporting" color="secondary">
-                        {focus.learner.nextActivity.completedSteps} of{" "}
-                        {focus.learner.nextActivity.totalSteps}{" "}{copy.checkpoints}
+                        {focus.participant.nextActivity.completedSteps} of{" "}
+                        {focus.participant.nextActivity.totalSteps}{" "}{copy.checkpoints}
                       </Text>
                       <StackItem size="fill" />
                       <HStack gap={1} vAlign="center">
                         <Clock3 size={14} aria-hidden="true" />
                         <Text type="supporting" color="secondary">
-                          {copy.aboutMinutes}{" "}{focus.learner.nextActivity.estimatedMinutes} min
+                          {copy.aboutMinutes}{" "}{focus.participant.nextActivity.estimatedMinutes} min
                         </Text>
                       </HStack>
                     </HStack>
                     <ProgressBar
                       isLabelHidden
-                      label={`${focus.learner.nextActivity.title} ${copy.progress}`}
-                      max={focus.learner.nextActivity.totalSteps}
-                      value={focus.learner.nextActivity.completedSteps}
+                      label={`${focus.participant.nextActivity.title} ${copy.progress}`}
+                      max={focus.participant.nextActivity.totalSteps}
+                      value={focus.participant.nextActivity.completedSteps}
                     />
                   </VStack>
 
                   <HStack gap={3} vAlign="center" wrap="wrap">
                     <Button
-                      href={localizedPath(locale, focus.learner.nextActivity.href)}
+                      href={localizedPath(locale, focus.participant.nextActivity.href)}
                       label={copy.resume}
                       size="lg"
                       variant="primary"
@@ -183,8 +183,8 @@ const focus = focusCourse?.learner ? { course: focusCourse, learner: focusCourse
               <Text slot="header" className="visually-hidden">{copy.enrolledCourses}</Text>
               {workspace.courses.map((course) => {
                 const CourseIcon = getCourseIcon(course.courseDefinitionSlug);
-                const learner = course.learner;
-                if (!learner) return null;
+                const participant = course.participant;
+                if (!participant) return null;
 
                 return (
                   <ListItem href={localizedPath(locale, course.href)} label={course.title}>
@@ -192,18 +192,18 @@ const focus = focusCourse?.learner ? { course: focusCourse, learner: focusCourse
                       <Text type="supporting" color="secondary" maxLines={1}>
                         {course.code} · {course.summary}
                       </Text>
-                      {learner.schedule.startDate || learner.schedule.endDate ? (
+                      {participant.schedule.startDate || participant.schedule.endDate ? (
                         <Text type="supporting" color="secondary">
                           <span class="visually-hidden">{copy.courseDates}: </span>
-                          {learner.schedule.startDate ? (
-                            <time datetime={learner.schedule.startDate}>
-                              {formatDate(learner.schedule.startDate, locale)}
+                          {participant.schedule.startDate ? (
+                            <time datetime={participant.schedule.startDate}>
+                              {formatDate(participant.schedule.startDate, locale)}
                             </time>
                           ) : null}
-                          {learner.schedule.startDate && learner.schedule.endDate ? " – " : null}
-                          {learner.schedule.endDate ? (
-                            <time datetime={learner.schedule.endDate}>
-                              {formatDate(learner.schedule.endDate, locale)}
+                          {participant.schedule.startDate && participant.schedule.endDate ? " – " : null}
+                          {participant.schedule.endDate ? (
+                            <time datetime={participant.schedule.endDate}>
+                              {formatDate(participant.schedule.endDate, locale)}
                             </time>
                           ) : null}
                         </Text>
@@ -212,22 +212,22 @@ const focus = focusCourse?.learner ? { course: focusCourse, learner: focusCourse
                     <VStack slot="endContent" className="course-progress-cell" gap={1}>
                       <HStack gap={2} vAlign="center">
                         <StatusDot
-                          label={copy.status[learner.status]}
-                          variant={statusVariants[learner.status]}
+                          label={copy.status[participant.status]}
+                          variant={statusVariants[participant.status]}
                         />
                         <Text type="supporting" color="secondary">
-                          {copy.status[learner.status]}
+                          {copy.status[participant.status]}
                         </Text>
                         <StackItem size="fill" />
                         <Text type="supporting" hasTabularNumbers>
-                          {learner.progress}%
+                          {participant.progress}%
                         </Text>
                       </HStack>
                       <ProgressBar
                         isLabelHidden
                         label={`${course.title} ${copy.progress}`}
-                        value={learner.progress}
-                        variant={learner.progress === 100 ? "success" : "accent"}
+                        value={participant.progress}
+                        variant={participant.progress === 100 ? "success" : "accent"}
                       />
                     </VStack>
                     <Text slot="label" type="large" weight="semibold">

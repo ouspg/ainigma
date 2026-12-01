@@ -1,7 +1,7 @@
--- Durable learner activity is authoritative; Realtime Broadcast is only a
+-- Durable participant activity is authoritative; Realtime Broadcast is only a
 -- best-effort signal telling connected clients to refetch this state.
 
-create type private.learner_activity_kind as enum (
+create type private.participant_activity_kind as enum (
   'artifact_ready',
   'instance_ready',
   'repository_ready',
@@ -9,24 +9,24 @@ create type private.learner_activity_kind as enum (
   'assignment_completed'
 );
 
-create table private.learner_activity_events (
+create table private.participant_activity_events (
   event_id bigint generated always as identity,
   profile_id uuid not null,
   assignment_id uuid,
   course_id uuid not null,
   generation_id uuid,
   repository_profile_id uuid,
-  event_kind private.learner_activity_kind not null,
+  event_kind private.participant_activity_kind not null,
   occurred_at timestamptz not null,
   created_at timestamptz not null default clock_timestamp(),
   course_membership_event_id bigint,
-  constraint learner_activity_events_pkey primary key (event_id),
-  constraint learner_activity_events_generation_key unique (generation_id),
-  constraint learner_activity_events_course_membership_event_key unique (
+  constraint participant_activity_events_pkey primary key (event_id),
+  constraint participant_activity_events_generation_key unique (generation_id),
+  constraint participant_activity_events_course_membership_event_key unique (
     course_membership_event_id
   ),
-  constraint learner_activity_events_profile_event_key unique (profile_id, event_id),
-  constraint learner_activity_events_generation_fkey foreign key (
+  constraint participant_activity_events_profile_event_key unique (profile_id, event_id),
+  constraint participant_activity_events_generation_fkey foreign key (
     generation_id,
     profile_id,
     assignment_id,
@@ -37,14 +37,14 @@ create table private.learner_activity_events (
     assignment_id,
     course_id
   ) on delete restrict,
-  constraint learner_activity_events_repository_fkey foreign key (
+  constraint participant_activity_events_repository_fkey foreign key (
     course_id,
     repository_profile_id
   ) references private.course_repository_provisioning (
     course_id,
     profile_id
   ) on delete restrict,
-  constraint learner_activity_events_course_membership_event_fkey foreign key (
+  constraint participant_activity_events_course_membership_event_fkey foreign key (
     course_membership_event_id,
     profile_id,
     course_id
@@ -53,9 +53,9 @@ create table private.learner_activity_events (
     profile_id,
     course_id
   ) on delete restrict,
-  constraint learner_activity_events_assignment_fkey foreign key (assignment_id, course_id)
+  constraint participant_activity_events_assignment_fkey foreign key (assignment_id, course_id)
     references private.assignments (id, course_id) on delete restrict,
-  constraint learner_activity_events_target_check check (
+  constraint participant_activity_events_target_check check (
     (
       event_kind in ('artifact_ready', 'instance_ready')
       and assignment_id is not null
@@ -86,44 +86,44 @@ create table private.learner_activity_events (
       and course_membership_event_id is null
     )
   ),
-  constraint learner_activity_events_time_check check (created_at >= occurred_at)
+  constraint participant_activity_events_time_check check (created_at >= occurred_at)
 );
 
-create unique index learner_activity_events_repository_key
-on private.learner_activity_events (course_id, repository_profile_id)
+create unique index participant_activity_events_repository_key
+on private.participant_activity_events (course_id, repository_profile_id)
 where repository_profile_id is not null;
 
-create unique index learner_activity_events_assignment_completion_key
-on private.learner_activity_events (profile_id, assignment_id)
+create unique index participant_activity_events_assignment_completion_key
+on private.participant_activity_events (profile_id, assignment_id)
 where event_kind = 'assignment_completed';
 
-create trigger learner_activity_events_immutable
-before update or delete on private.learner_activity_events
+create trigger participant_activity_events_immutable
+before update or delete on private.participant_activity_events
 for each row execute function private.reject_mutation();
 
-create table private.learner_activity_inbox_states (
+create table private.participant_activity_inbox_states (
   profile_id uuid primary key references public.profiles (id) on delete restrict,
   cleared_through_event_id bigint not null,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
-  constraint learner_activity_inbox_states_cursor_fkey foreign key (
+  constraint participant_activity_inbox_states_cursor_fkey foreign key (
     profile_id,
     cleared_through_event_id
-  ) references private.learner_activity_events (
+  ) references private.participant_activity_events (
     profile_id,
     event_id
   ) on delete restrict
 );
 
-create trigger learner_activity_inbox_states_set_updated_at
-before update on private.learner_activity_inbox_states
+create trigger participant_activity_inbox_states_set_updated_at
+before update on private.participant_activity_inbox_states
 for each row execute function private.set_updated_at();
 
 -- Broadcast failure must not roll back a successfully completed readiness operation.
--- The durable event remains available through the learner RPC after reconnect.
+-- The durable event remains available through the participant RPC after reconnect.
 -- @owner postgres: only the schema installer can reach the Supabase-managed
 -- Realtime schema. This adapter exposes no data and stays private.
-create function private.send_learner_activity_broadcast(
+create function private.send_participant_activity_broadcast(
   p_profile_id uuid,
   p_event_id bigint
 )
@@ -150,7 +150,7 @@ begin
       );
     exception
       when others then
-        raise warning 'best-effort learner activity broadcast failed for event %: %',
+        raise warning 'best-effort participant activity broadcast failed for event %: %',
           p_event_id,
           sqlerrm;
     end;
@@ -166,14 +166,14 @@ set search_path = ''
 as $function$
 declare
   v_event_id bigint;
-  v_event_kind private.learner_activity_kind;
+  v_event_kind private.participant_activity_kind;
 begin
   v_event_kind := case new.backend
-    when 'artifact' then 'artifact_ready'::private.learner_activity_kind
-    when 'instance' then 'instance_ready'::private.learner_activity_kind
+    when 'artifact' then 'artifact_ready'::private.participant_activity_kind
+    when 'instance' then 'instance_ready'::private.participant_activity_kind
   end;
 
-  insert into private.learner_activity_events (
+  insert into private.participant_activity_events (
     profile_id,
     assignment_id,
     course_id,
@@ -189,11 +189,11 @@ begin
     v_event_kind,
     new.ready_at
   )
-  on conflict on constraint learner_activity_events_generation_key do nothing
+  on conflict on constraint participant_activity_events_generation_key do nothing
   returning event_id into v_event_id;
 
   if v_event_id is not null then
-    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
   end if;
 
   return new;
@@ -232,7 +232,7 @@ begin
     return new;
   end if;
 
-  insert into private.learner_activity_events (
+  insert into private.participant_activity_events (
     profile_id, assignment_id, course_id, event_kind, occurred_at
   ) values (
     new.profile_id, new.assignment_id, new.course_id,
@@ -243,7 +243,7 @@ begin
   returning event_id into v_event_id;
 
   if v_event_id is not null then
-    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
   end if;
 
   return new;
@@ -267,7 +267,7 @@ as $function$
 declare
   v_event_id bigint;
 begin
-  insert into private.learner_activity_events (
+  insert into private.participant_activity_events (
     profile_id,
     course_id,
     repository_profile_id,
@@ -287,7 +287,7 @@ begin
   returning event_id into v_event_id;
 
   if v_event_id is not null then
-    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
   end if;
 
   return new;
@@ -309,7 +309,7 @@ as $function$
 declare
   v_event_id bigint;
 begin
-  insert into private.learner_activity_events (
+  insert into private.participant_activity_events (
     profile_id,
     course_id,
     event_kind,
@@ -323,11 +323,11 @@ begin
     new.created_at,
     new.id
   )
-  on conflict on constraint learner_activity_events_course_membership_event_key do nothing
+  on conflict on constraint participant_activity_events_course_membership_event_key do nothing
   returning event_id into v_event_id;
 
   if v_event_id is not null then
-    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
   end if;
 
   return new;
@@ -338,7 +338,7 @@ create trigger course_membership_events_record_access_granted_activity
 after insert on private.course_membership_events
 for each row
 when (
-  new.new_role = 'learner'
+  new.new_role = 'participant'
   and new.new_status = 'active'
   and (new.previous_status is null or new.previous_status <> 'active')
 )
@@ -354,7 +354,7 @@ returns table (
   course_definition_key text,
   assignment_id uuid,
   assignment_key text,
-  activity_kind private.learner_activity_kind,
+  activity_kind private.participant_activity_kind,
   occurred_at timestamptz,
   is_cleared boolean
 )
@@ -384,7 +384,7 @@ begin
     activity.event_kind,
     activity.occurred_at,
     activity.event_id <= coalesce(inbox.cleared_through_event_id, 0)
-  from private.learner_activity_events as activity
+  from private.participant_activity_events as activity
   left join private.assignment_generations as generation
     on generation.generation_id = activity.generation_id
    and generation.profile_id = activity.profile_id
@@ -395,10 +395,10 @@ begin
    and assignment.course_id = activity.course_id
   join public.courses as course
     on course.id = activity.course_id
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = activity.course_id
    and membership.profile_id = activity.profile_id
-  left join private.learner_activity_inbox_states as inbox
+  left join private.participant_activity_inbox_states as inbox
     on inbox.profile_id = activity.profile_id
   where activity.profile_id = v_profile_id
     and (p_before_event_id is null or activity.event_id < p_before_event_id)
@@ -422,7 +422,7 @@ begin
   end if;
 
   perform 1
-  from private.learner_activity_events as activity
+  from private.participant_activity_events as activity
   where activity.profile_id = v_profile_id
     and activity.event_id = p_through_event_id;
 
@@ -430,7 +430,7 @@ begin
     raise sqlstate 'PT404' using message = 'activity_not_found';
   end if;
 
-  insert into private.learner_activity_inbox_states as inbox (
+  insert into private.participant_activity_inbox_states as inbox (
     profile_id,
     cleared_through_event_id
   )
@@ -444,14 +444,14 @@ begin
   returning inbox.cleared_through_event_id into v_cleared_through_event_id;
 
   if found then
-    perform private.send_learner_activity_broadcast(
+    perform private.send_participant_activity_broadcast(
       v_profile_id,
       v_cleared_through_event_id
     );
   else
     select inbox.cleared_through_event_id
     into strict v_cleared_through_event_id
-    from private.learner_activity_inbox_states as inbox
+    from private.participant_activity_inbox_states as inbox
     where inbox.profile_id = v_profile_id;
   end if;
 
@@ -459,11 +459,11 @@ begin
 end
 $function$;
 
-comment on table private.learner_activity_events is
-  'Immutable learner-visible course and readiness history. Each event kind has a constrained relational target; Broadcast is derived delivery only.';
-comment on table private.learner_activity_inbox_states is
+comment on table private.participant_activity_events is
+  'Immutable participant-visible course and readiness history. Each event kind has a constrained relational target; Broadcast is derived delivery only.';
+comment on table private.participant_activity_inbox_states is
   'One monotonic per-profile cursor hiding recent notifications without deleting activity history.';
 comment on function public.list_my_activity(bigint, integer) is
-  'Return one bounded keyset page of the authenticated learner activity history.';
+  'Return one bounded keyset page of the authenticated participant activity history.';
 comment on function public.clear_my_activity(bigint) is
-  'Advance the authenticated learner clear cursor through one owned activity event.';
+  'Advance the authenticated participant clear cursor through one owned activity event.';

@@ -41,7 +41,7 @@ export function loadCourseCatalogForRequest(
 
 /**
  * Caches only the public course catalog returned for anonymous route rendering.
- * The catalog contains no learner-specific membership, profile, or access-request state.
+ * The catalog contains no participant-specific membership, profile, or access-request state.
  */
 export async function loadPublicCourseCatalog(
   supabase: SupabaseClient<Database>,

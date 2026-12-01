@@ -1,6 +1,6 @@
--- Authoritative answer submission and learner progress APIs.
+-- Authoritative answer submission and participant progress APIs.
 -- All answer verification, attempt numbering, awards, and generation locking
--- happen in one transaction while the learner-assignment state row is locked.
+-- happen in one transaction while the participant-assignment state row is locked.
 
 create function public.submit_assignment_answer(
   p_assignment_id uuid,
@@ -46,21 +46,21 @@ declare
   v_answer_subpart_count integer;
   v_already_completed boolean := false;
   v_has_staff_review boolean := false;
-  v_grading_event_id bigint;
+  v_score_event_id bigint;
   v_deadline timestamptz;
   v_retention_until timestamptz;
   v_submission private.assignment_submissions%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_learner(assignment.course_id, v_actor_profile_id)
+  perform private.lock_participant(assignment.course_id, v_actor_profile_id)
   from private.assignments as assignment where assignment.id = p_assignment_id;
 
-  -- Assignment and active learner membership are resolved before validating
+  -- Assignment and active participant membership are resolved before validating
   -- any answer, idempotency, or subpart input.
   select assignment.*
   into v_assignment
   from private.assignments as assignment
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = assignment.course_id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id;
@@ -78,10 +78,10 @@ begin
     v_requested_subpart_key := p_subpart_key::private.assignment_subpart_key;
   end if;
 
-  -- All mutable grading operations serialize on this row. A missing row means
-  -- the learner has not requested a generation, so no answer can be graded.
+  -- All mutable scoring operations serialize on this row. A missing row means
+  -- the participant has not requested a generation, so no answer can be graded.
   perform 1
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_actor_profile_id
     and state.assignment_id = v_assignment.id
     and state.course_id = v_assignment.course_id
@@ -158,7 +158,7 @@ begin
     from private.assignment_version_subparts as subpart
     where subpart.assignment_version_id = v_generation.assignment_version_id
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
-      and subpart.subpart_type in ('learner_answer', 'shared_answer');
+      and subpart.subpart_type in ('generated_answer', 'shared_answer');
 
     if v_answer_subpart_count <> 1 then
       raise sqlstate 'PT400' using message = 'answer_subpart_required';
@@ -169,7 +169,7 @@ begin
     from private.assignment_version_subparts as subpart
     where subpart.assignment_version_id = v_generation.assignment_version_id
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
-      and subpart.subpart_type in ('learner_answer', 'shared_answer');
+      and subpart.subpart_type in ('generated_answer', 'shared_answer');
   else
     select subpart.*
     into v_subpart
@@ -177,7 +177,7 @@ begin
     where subpart.assignment_version_id = v_generation.assignment_version_id
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
       and subpart.subpart_key = v_requested_subpart_key
-      and subpart.subpart_type in ('learner_answer', 'shared_answer');
+      and subpart.subpart_type in ('generated_answer', 'shared_answer');
 
     if not found then
       raise sqlstate 'PT404' using message = 'assignment_subpart_not_found';
@@ -218,7 +218,7 @@ begin
 
   if octet_length(p_answer) > v_subpart.max_answer_bytes then
     v_submission_verdict := 'invalid_format';
-  elsif v_subpart.grading_mode = 'manual' then
+  elsif v_subpart.scoring_mode = 'manual' then
     v_submission_verdict := 'submitted_for_review';
   else
     v_normalized_answer := private.normalize_assignment_answer(
@@ -274,7 +274,7 @@ begin
   end if;
 
   -- Correct answers remain durable attempts but do not consume rate-limit
-  -- budget. The learner-state and limiter row locks cover both admission and
+  -- budget. The participant-state and limiter row locks cover both admission and
   -- accounting, so concurrent submissions cannot overspend the window.
   if v_submission_verdict is distinct from 'correct' then
     perform private.consume_assignment_request_limit(v_actor_profile_id, v_assignment.id);
@@ -287,7 +287,7 @@ begin
    */
   select exists (
     select 1
-    from private.assignment_grading_events as event_row
+    from private.assignment_score_events as event_row
     where event_row.event_kind = 'review'
       and event_row.profile_id = v_actor_profile_id
       and event_row.assignment_id = v_assignment.id
@@ -403,9 +403,9 @@ begin
     and not v_already_completed
     and not v_has_staff_review
   then
-    v_grading_event_id := null;
+    v_score_event_id := null;
 
-    insert into private.assignment_grading_events (
+    insert into private.assignment_score_events (
       event_kind,
       profile_id,
       assignment_id,
@@ -422,7 +422,7 @@ begin
       points_awarded_denominator
     )
     values (
-      'award',
+      'solve',
       v_actor_profile_id,
       v_assignment.id,
       v_assignment.course_id,
@@ -438,13 +438,13 @@ begin
       (v_points_awarded).denominator
     )
     on conflict do nothing
-    returning grading_event_id into v_grading_event_id;
+    returning score_event_id into v_score_event_id;
 
-    if v_grading_event_id is null then
-      select event_row.grading_event_id
-      into strict v_grading_event_id
-      from private.assignment_grading_events as event_row
-      where event_row.event_kind = 'award'
+    if v_score_event_id is null then
+      select event_row.score_event_id
+      into strict v_score_event_id
+      from private.assignment_score_events as event_row
+      where event_row.event_kind = 'solve'
         and event_row.profile_id = v_actor_profile_id
         and event_row.assignment_id = v_assignment.id
         and event_row.subpart_key = v_subpart.subpart_key;
@@ -458,7 +458,7 @@ begin
       subpart_id,
       subpart_key,
       source_generation_id,
-      source_grading_event_id,
+      source_score_event_id,
       credit_numerator,
       credit_denominator
     )
@@ -470,14 +470,14 @@ begin
       v_subpart.id,
       v_subpart.subpart_key,
       v_generation.generation_id,
-      v_grading_event_id,
+      v_score_event_id,
       1,
       1
     )
     on conflict on constraint assignment_subpart_progress_pkey do nothing;
 
     if private.assignment_required_answers_complete(v_assignment.id, v_actor_profile_id) then
-      update private.assignment_learner_states as state
+      update private.assignment_participant_states as state
       set generation_locked_at = coalesce(state.generation_locked_at, clock_timestamp())
       where state.profile_id = v_actor_profile_id
         and state.assignment_id = v_assignment.id
@@ -567,7 +567,7 @@ begin
     on version.id = assignment.assignment_version_id
    and version.assignment_definition_id = assignment.assignment_definition_id
    and version.assignment_key = assignment.assignment_key
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
   where course.route_key = p_course_route_key;
@@ -600,7 +600,7 @@ begin
         where bookmark.profile_id = v_actor_profile_id
           and bookmark.assignment_id = v_assignment_id
       ) as has_activity
-    from private.assignment_learner_states as state
+    from private.assignment_participant_states as state
     where state.profile_id = v_actor_profile_id
       and state.assignment_id = v_assignment_id
       and state.course_id = v_course_id
@@ -648,7 +648,7 @@ begin
          end
   from subpart_rows as rows
   cross join summary
-  left join private.assignment_learner_states as state
+  left join private.assignment_participant_states as state
     on state.profile_id = v_actor_profile_id
    and state.assignment_id = v_assignment_id
    and state.course_id = v_course_id;
@@ -680,7 +680,7 @@ declare
 begin
   v_actor_profile_id := private.current_profile_id();
 
-  v_course_id := private.require_course(p_course_route_key, '{learner}');
+  v_course_id := private.require_course(p_course_route_key, '{participant}');
 
   return query
   with subpart_rows as (
@@ -731,7 +731,7 @@ returns table (
   assignment_key text,
   assignment_version text,
   subpart_key text,
-  grading_mode private.assignment_grading_mode,
+  scoring_mode private.assignment_scoring_mode,
   verdict private.assignment_submission_verdict,
   automatic_points_awarded_numerator text,
   automatic_points_awarded_denominator text,
@@ -771,7 +771,7 @@ begin
   join private.assignments as assignment
     on assignment.course_id = course.id
    and assignment.assignment_key = p_assignment_key
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
   where course.route_key = p_course_route_key;
@@ -791,7 +791,7 @@ begin
          detail.assignment_key::text,
          detail.assignment_version::text,
          detail.subpart_key::text,
-         detail.grading_mode,
+         detail.scoring_mode,
          detail.verdict,
          detail.automatic_points_awarded_numerator::text,
          detail.automatic_points_awarded_denominator::text,
@@ -836,7 +836,7 @@ returns table (
   assignment_key text,
   assignment_version text,
   subpart_key text,
-  grading_mode private.assignment_grading_mode,
+  scoring_mode private.assignment_scoring_mode,
   verdict private.assignment_submission_verdict,
   automatic_points_awarded_numerator text,
   automatic_points_awarded_denominator text,
@@ -875,7 +875,7 @@ begin
          detail.assignment_key::text,
          detail.assignment_version::text,
          detail.subpart_key::text,
-         detail.grading_mode,
+         detail.scoring_mode,
          detail.verdict,
          detail.automatic_points_awarded_numerator::text,
          detail.automatic_points_awarded_denominator::text,
@@ -898,7 +898,7 @@ begin
          detail.reviewer_role,
          detail.reviewed_at
   from private.assignment_submission_details as detail
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = detail.course_id
    and membership.profile_id = detail.profile_id
   where detail.submission_id = p_submission_id
@@ -911,15 +911,15 @@ end
 $function$;
 
 comment on function public.submit_assignment_answer(uuid, text, text, text) is
-  'Learner-only current-generation submission with manual-review routing or Vault-backed HMAC verification, durable attempts, and atomic automatic awards.';
+  'Participant-only current-generation submission with manual-review routing or Vault-backed HMAC verification, durable attempts, and atomic automatic awards.';
 comment on function public.get_my_assignment_progress(text, text) is
-  'Return the assignment identity, current learner subpart completion, points, bookmark state, deadline, and generation-lock summary.';
+  'Return the assignment identity, current participant subpart completion, points, bookmark state, deadline, and generation-lock summary.';
 comment on function public.get_my_course_progress(text) is
   'Return current offering totals, repricing stable completed subparts using published points without rewriting award history.';
 comment on function public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer) is
-  'List the active learner own submission outcomes and latest review metadata without returning answer payloads.';
+  'List the active participant own submission outcomes and latest review metadata without returning answer payloads.';
 comment on function public.get_my_assignment_submission(uuid) is
-  'Return one active learner own retained answer payload and latest review outcome.';
+  'Return one active participant own retained answer payload and latest review outcome.';
 
 create function private.refresh_assignment_generation_locks()
 returns trigger
@@ -930,7 +930,7 @@ as $function$
 begin
   -- A points-only edit preserves completion. New unfinished required answer
   -- parts unlock generation, while bookmarks never impose a generation lock.
-  update private.assignment_learner_states as state
+  update private.assignment_participant_states as state
   set generation_locked_at = case
     when private.assignment_required_answers_complete(new.id, state.profile_id) then coalesce(state.generation_locked_at, clock_timestamp())
     else null end

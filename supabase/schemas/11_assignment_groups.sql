@@ -1,4 +1,4 @@
--- Offering-specific assignment groups own shared deadlines. Learner-specific
+-- Offering-specific assignment groups own shared deadlines. Participant-specific
 -- extensions are kept separately so one offering never changes another.
 
 create table private.assignment_groups (
@@ -12,7 +12,7 @@ create table private.assignment_groups (
   constraint assignment_groups_course_key_unique unique (course_id, group_key)
 );
 
-create table private.assignment_group_learner_extensions (
+create table private.assignment_group_participant_extensions (
   assignment_group_id uuid not null,
   course_id uuid not null,
   profile_id uuid not null,
@@ -20,15 +20,15 @@ create table private.assignment_group_learner_extensions (
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
   primary key (assignment_group_id, profile_id),
-  constraint assignment_group_learner_extensions_group_fkey foreign key (
+  constraint assignment_group_participant_extensions_group_fkey foreign key (
     assignment_group_id,
     course_id
   ) references private.assignment_groups (id, course_id) on delete restrict,
-  constraint assignment_group_learner_extensions_membership_fkey foreign key (
+  constraint assignment_group_participant_extensions_membership_fkey foreign key (
     course_id,
     profile_id
   ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_group_learner_extensions_id_course_profile_unique unique (
+  constraint assignment_group_participant_extensions_id_course_profile_key unique (
     assignment_group_id,
     course_id,
     profile_id
@@ -71,7 +71,7 @@ create unique index assignment_group_deadline_events_idempotency_uidx
 create index assignment_groups_course_idx
   on private.assignment_groups (course_id, group_key);
 create index assignment_group_extensions_profile_idx
-  on private.assignment_group_learner_extensions (course_id, profile_id, assignment_group_id);
+  on private.assignment_group_participant_extensions (course_id, profile_id, assignment_group_id);
 create index assignment_group_deadline_events_course_idx
   on private.assignment_group_deadline_events (course_id, created_at desc, id desc);
 create index assignment_group_deadline_events_target_idx
@@ -81,8 +81,8 @@ create trigger assignment_groups_set_updated_at
 before update on private.assignment_groups
 for each row execute function private.set_updated_at();
 
-create trigger assignment_group_learner_extensions_set_updated_at
-before update on private.assignment_group_learner_extensions
+create trigger assignment_group_participant_extensions_set_updated_at
+before update on private.assignment_group_participant_extensions
 for each row execute function private.set_updated_at();
 
 create trigger assignment_group_deadline_events_reject_mutation
@@ -110,7 +110,7 @@ begin
   end
   into v_effective_deadline
   from private.assignment_groups as group_row
-  left join private.assignment_group_learner_extensions as extension_row
+  left join private.assignment_group_participant_extensions as extension_row
     on extension_row.assignment_group_id = group_row.id
    and extension_row.course_id = group_row.course_id
    and extension_row.profile_id = p_profile_id
@@ -123,7 +123,7 @@ $function$;
 
 comment on table private.assignment_groups is
   'Offering-specific assignment groups and their shared submission deadlines.';
-comment on table private.assignment_group_learner_extensions is
-  'Current learner-specific deadline extensions constrained to the same offering membership.';
+comment on table private.assignment_group_participant_extensions is
+  'Current participant-specific deadline extensions constrained to the same offering membership.';
 comment on table private.assignment_group_deadline_events is
-  'Append-only audit evidence for global and learner-specific deadline extensions.';
+  'Append-only audit evidence for global and participant-specific deadline extensions.';

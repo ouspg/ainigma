@@ -1,6 +1,6 @@
 -- Durable challenge ingress authorization, policy, routing, and session state.
 -- PostgreSQL owns admission and leases. Neither relay holds database locks
--- while opening sockets or forwarding learner payloads.
+-- while opening sockets or forwarding participant payloads.
 
 create type private.challenge_ingress_session_state as enum (
   'reserved',
@@ -23,7 +23,7 @@ create type private.ingress_transport_kind as enum (
 alter table private.assignments
   add column ingress_policy_revision private.positive_integer;
 
-create table private.learner_challenge_credentials (
+create table private.challenge_tickets (
   profile_id uuid primary key references public.profiles (id) on delete restrict,
   token text not null,
   token_digest private.sha256_digest not null unique,
@@ -32,18 +32,18 @@ create table private.learner_challenge_credentials (
   created_at timestamptz not null default clock_timestamp(),
   rotated_at timestamptz,
   updated_at timestamptz not null default clock_timestamp(),
-  constraint learner_challenge_credentials_token_check check (
+  constraint challenge_tickets_token_check check (
     char_length(token) = 48
     and token ~ '^ain1_[A-Za-z0-9_-]{43}$'
   ),
-  constraint learner_challenge_credentials_rotation_check check (
+  constraint challenge_tickets_rotation_check check (
     (generation = 1 and rotated_at is null)
     or (generation > 1 and rotated_at is not null)
   )
 );
 
-create trigger learner_challenge_credentials_set_updated_at
-before update on private.learner_challenge_credentials
+create trigger challenge_tickets_set_updated_at
+before update on private.challenge_tickets
 for each row execute function private.set_updated_at();
 
 create table private.assignment_ingress_policies (
@@ -196,7 +196,7 @@ create table private.challenge_ingress_sessions (
   profile_id uuid not null references public.profiles (id) on delete restrict,
   assignment_id uuid not null,
   course_id uuid not null,
-  credential_generation private.positive_integer not null,
+  ticket_generation private.positive_integer not null,
   instance_id uuid not null,
   instance_incarnation uuid not null,
   generation_id uuid not null,
@@ -307,7 +307,7 @@ as $function$
   from secret
 $function$;
 
-create function private.ensure_learner_challenge_credential(p_profile_id uuid)
+create function private.ensure_challenge_ticket(p_profile_id uuid)
 returns integer
 language plpgsql
 security definer
@@ -322,15 +322,15 @@ begin
   end if;
   if not exists (
     select 1
-    from private.active_learners as membership
+    from private.active_participants as membership
     where membership.profile_id = p_profile_id
   ) then
-    raise sqlstate 'PT409' using message = 'active_learner_membership_required';
+    raise sqlstate 'PT409' using message = 'active_participant_membership_required';
   end if;
 
   select generated.* into strict v_ticket
   from private.new_challenge_ticket() as generated;
-  insert into private.learner_challenge_credentials (
+  insert into private.challenge_tickets (
     profile_id, token, token_digest
   ) values (
     p_profile_id, v_ticket.token, v_ticket.token_digest
@@ -339,35 +339,35 @@ begin
   returning generation into v_generation;
 
   if v_generation is null then
-    select credential.generation into strict v_generation
-    from private.learner_challenge_credentials as credential
-    where credential.profile_id = p_profile_id;
+    select challenge_ticket.generation into strict v_generation
+    from private.challenge_tickets as challenge_ticket
+    where challenge_ticket.profile_id = p_profile_id;
   end if;
   return v_generation;
 end
 $function$;
 
-create function private.ensure_membership_challenge_credential()
+create function private.ensure_membership_challenge_ticket()
 returns trigger
 language plpgsql
 security definer
 set search_path = ''
 as $function$
 begin
-  if new.role = 'learner' and new.status = 'active'
+  if new.role = 'participant' and new.status = 'active'
     and (tg_op = 'INSERT' or old.role is distinct from new.role or old.status is distinct from new.status)
   then
-    perform private.ensure_learner_challenge_credential(new.profile_id);
+    perform private.ensure_challenge_ticket(new.profile_id);
   end if;
   return new;
 end
 $function$;
 
-create trigger course_memberships_ensure_challenge_credential
+create trigger course_memberships_ensure_challenge_ticket
 after insert or update of role, status on public.course_memberships
-for each row execute function private.ensure_membership_challenge_credential();
+for each row execute function private.ensure_membership_challenge_ticket();
 
-create function private.backfill_learner_challenge_credentials(
+create function private.backfill_challenge_tickets(
   p_after_profile_id uuid default null,
   p_limit integer default 500
 )
@@ -386,12 +386,12 @@ begin
   end if;
   for v_profile_id in
     select distinct membership.profile_id
-    from private.active_learners as membership
+    from private.active_participants as membership
     where p_after_profile_id is null or membership.profile_id > p_after_profile_id
     order by membership.profile_id
     limit p_limit
   loop
-    perform private.ensure_learner_challenge_credential(v_profile_id);
+    perform private.ensure_challenge_ticket(v_profile_id);
     v_processed := v_processed + 1;
     v_last := v_profile_id;
   end loop;
@@ -406,11 +406,11 @@ stable
 security definer
 set search_path = ''
 as $function$
-  select credential.token, credential.generation::integer,
-    credential.created_at, credential.rotated_at
-  from private.learner_challenge_credentials as credential
-  where credential.profile_id = private.current_profile_id()
-    and credential.revoked_at is null
+  select challenge_ticket.token, challenge_ticket.generation::integer,
+    challenge_ticket.created_at, challenge_ticket.rotated_at
+  from private.challenge_tickets as challenge_ticket
+  where challenge_ticket.profile_id = private.current_profile_id()
+    and challenge_ticket.revoked_at is null
 $function$;
 
 create function public.rotate_my_challenge_ticket(p_expected_generation integer)
@@ -421,7 +421,7 @@ set search_path = ''
 as $function$
 declare
   v_profile_id uuid := private.current_profile_id();
-  v_credential private.learner_challenge_credentials%rowtype;
+  v_challenge_ticket private.challenge_tickets%rowtype;
   v_ticket record;
   v_course_id uuid;
 begin
@@ -429,9 +429,9 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_challenge_ticket_generation';
   end if;
   -- Rotation closes the profile's live sessions in every course, so it locks
-  -- those learners first, in lock order (24_assignment_operations), and the
-  -- credential after them, as admission does. An admission that then waits
-  -- for the credential sees it rotated.
+  -- those participants first, in lock order (24_assignment_operations), and the
+  -- ticket after them, as admission does. An admission that then waits
+  -- for the ticket sees it rotated.
   for v_course_id in
     select distinct session.course_id
     from private.challenge_ingress_sessions as session
@@ -439,43 +439,43 @@ begin
       and session.state in ('reserved', 'active')
     order by session.course_id
   loop
-    perform private.lock_learner(v_course_id, v_profile_id);
+    perform private.lock_participant(v_course_id, v_profile_id);
   end loop;
-  select credential.* into v_credential
-  from private.learner_challenge_credentials as credential
-  where credential.profile_id = v_profile_id
+  select challenge_ticket.* into v_challenge_ticket
+  from private.challenge_tickets as challenge_ticket
+  where challenge_ticket.profile_id = v_profile_id
   for update;
   if not found then
     raise sqlstate 'PT404' using message = 'challenge_ticket_not_found';
   end if;
 
-  if v_credential.generation = p_expected_generation + 1 then
-    return query select v_credential.token, v_credential.generation::integer,
-      v_credential.created_at, v_credential.rotated_at;
+  if v_challenge_ticket.generation = p_expected_generation + 1 then
+    return query select v_challenge_ticket.token, v_challenge_ticket.generation::integer,
+      v_challenge_ticket.created_at, v_challenge_ticket.rotated_at;
     return;
   end if;
-  if v_credential.generation <> p_expected_generation then
+  if v_challenge_ticket.generation <> p_expected_generation then
     raise sqlstate 'PT409' using message = 'challenge_ticket_generation_conflict';
   end if;
 
   select generated.* into strict v_ticket
   from private.new_challenge_ticket() as generated;
-  update private.learner_challenge_credentials as credential
+  update private.challenge_tickets as challenge_ticket
   set token = v_ticket.token,
       token_digest = v_ticket.token_digest,
-      generation = credential.generation + 1,
+      generation = challenge_ticket.generation + 1,
       revoked_at = null,
       rotated_at = clock_timestamp()
-  where credential.profile_id = v_profile_id
-  returning credential.* into v_credential;
+  where challenge_ticket.profile_id = v_profile_id
+  returning challenge_ticket.* into v_challenge_ticket;
 
   update private.challenge_ingress_sessions as session
-  set state = 'closing', outcome = 'credential_rotated', close_reason = 'challenge credential rotated'
+  set state = 'closing', outcome = 'ticket_rotated', close_reason = 'challenge ticket rotated'
   where session.profile_id = v_profile_id
     and session.state in ('reserved', 'active');
 
-  return query select v_credential.token, v_credential.generation::integer,
-    v_credential.created_at, v_credential.rotated_at;
+  return query select v_challenge_ticket.token, v_challenge_ticket.generation::integer,
+    v_challenge_ticket.created_at, v_challenge_ticket.rotated_at;
 end
 $function$;
 
@@ -895,7 +895,7 @@ as $function$
     from private.assignments as assignment
     join public.courses as course
       on course.id = assignment.course_id
-    join private.active_learners as membership
+    join private.active_participants as membership
       on membership.course_id = assignment.course_id
      and membership.profile_id = p_profile_id
     where assignment.id = p_assignment_id
@@ -1038,7 +1038,7 @@ as $function$
   join private.assignment_ingress_policies as policy
     on policy.assignment_id = assignment.id
    and policy.revision = assignment.ingress_policy_revision
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = instance.course_id
    and membership.profile_id = instance.profile_id
   left join private.assignment_ingress_accounting as accounting
@@ -1102,12 +1102,12 @@ security definer
 set search_path = ''
 as $function$
 begin
-  if old.role = 'learner' and old.status = 'active'
-    and (new.role <> 'learner' or new.status <> 'active')
+  if old.role = 'participant' and old.status = 'active'
+    and (new.role <> 'participant' or new.status <> 'active')
   then
     update private.challenge_ingress_sessions as session
     set state = 'closing', outcome = coalesce(session.outcome, 'membership_revoked'),
-        close_reason = coalesce(session.close_reason, 'active learner membership ended')
+        close_reason = coalesce(session.close_reason, 'active participant membership ended')
     where session.profile_id = new.profile_id
       and session.course_id = new.course_id
       and session.state in ('reserved', 'active');
@@ -1136,8 +1136,8 @@ begin
 end
 $function$;
 
-create trigger assignment_learner_states_close_completed_execution
-after update of generation_locked_at on private.assignment_learner_states
+create trigger assignment_participant_states_close_completed_execution
+after update of generation_locked_at on private.assignment_participant_states
 for each row execute function private.close_completed_challenge_execution();
 
 create function private.close_archived_offering_execution()
@@ -1166,12 +1166,12 @@ create trigger courses_close_archived_challenge_execution
 after update of status on public.courses
 for each row execute function private.close_archived_offering_execution();
 
-comment on table private.learner_challenge_credentials is
+comment on table private.challenge_tickets is
   'One reusable opaque account ticket; plaintext is available only through owner-scoped HTTPS RPCs.';
 comment on table private.assignment_ingress_policies is
   'Immutable resolved challenge-ingress policy revisions for offering assignments.';
 comment on table private.assignment_ingress_accounting is
-  'Durable teaching admission state keyed only by learner profile and assignment.';
+  'Durable teaching admission state keyed only by participant profile and assignment.';
 comment on table private.ingress_hosts is
   'Operator-managed ingress identities derived from dedicated PostgreSQL logins.';
 comment on table private.worker_ingress_endpoints is
@@ -1280,7 +1280,7 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_challenge_renewal_report';
   end if;
 
-  -- Learners are locked in lock order (24_assignment_operations), whatever
+  -- Participants are locked in lock order (24_assignment_operations), whatever
   -- order the relay sent, so concurrent batches never wait on each other in a
   -- cycle. Each result row names its session and comes back in that order.
   for v_session_id, v_course_id, v_profile_id, v_input_bytes, v_output_bytes in
@@ -1297,11 +1297,11 @@ begin
         null::timestamptz, null::timestamptz, null::integer, null::bigint, null::bigint;
       continue;
     end if;
-    perform private.lock_learner(v_course_id, v_profile_id);
+    perform private.lock_participant(v_course_id, v_profile_id);
     select session.* into strict v_session
     from private.challenge_ingress_sessions as session
     where session.session_id = v_session_id for update;
-    -- Cleanup takes the same learner and instance locks. Once it changes the
+    -- Cleanup takes the same participant and instance locks. Once it changes the
     -- state, no renewal may extend or revive that incarnation.
     select instance.* into v_instance
     from private.assignment_instances as instance
@@ -1343,10 +1343,10 @@ begin
         v_session.profile_id, v_session.assignment_id, v_session.course_id, v_now
       )
       or not exists (
-        select 1 from private.learner_challenge_credentials as credential
-        where credential.profile_id = v_session.profile_id
-          and credential.generation = v_session.credential_generation
-          and credential.revoked_at is null
+        select 1 from private.challenge_tickets as challenge_ticket
+        where challenge_ticket.profile_id = v_session.profile_id
+          and challenge_ticket.generation = v_session.ticket_generation
+          and challenge_ticket.revoked_at is null
       )
       or v_instance.instance_id is null
       or v_instance.state <> 'ready'
@@ -1524,7 +1524,7 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_challenge_closure_report';
   end if;
 
-  -- Learners are locked in lock order, as in renew_challenge_sessions.
+  -- Participants are locked in lock order, as in renew_challenge_sessions.
   for v_session_id, v_course_id, v_profile_id, v_input_bytes, v_output_bytes, v_outcome, v_reason in
     select report.session_id, session.course_id, session.profile_id,
       report.input_bytes, report.output_bytes, report.outcome, report.reason
@@ -1537,7 +1537,7 @@ begin
     if v_course_id is null then
       continue;
     end if;
-    perform private.lock_learner(v_course_id, v_profile_id);
+    perform private.lock_participant(v_course_id, v_profile_id);
     select session.* into v_session
     from private.challenge_ingress_sessions as session
     where session.session_id = v_session_id for update;
@@ -1637,7 +1637,7 @@ as $function$
 declare
   v_now timestamptz;
   v_ingress private.ingress_hosts%rowtype;
-  v_credential private.learner_challenge_credentials%rowtype;
+  v_challenge_ticket private.challenge_tickets%rowtype;
   v_instance private.assignment_instances%rowtype;
   v_assignment private.assignments%rowtype;
   v_policy private.assignment_ingress_policies%rowtype;
@@ -1669,12 +1669,12 @@ begin
     raise sqlstate 'PT409' using message = 'ingress_process_fenced';
   end if;
 
-  -- These first reads discover the learner to lock. They establish no
-  -- authority; every value is re-read after the learner is locked.
-  select credential.* into v_credential
-  from private.learner_challenge_credentials as credential
-  where credential.token_digest = p_token_digest
-    and credential.revoked_at is null;
+  -- These first reads discover the participant to lock. They establish no
+  -- authority; every value is re-read after the participant is locked.
+  select challenge_ticket.* into v_challenge_ticket
+  from private.challenge_tickets as challenge_ticket
+  where challenge_ticket.token_digest = p_token_digest
+    and challenge_ticket.revoked_at is null;
   -- A refusal is the output row with only its verdict and reason set; every
   -- other output column stays NULL.
   if not found then
@@ -1682,26 +1682,26 @@ begin
   end if;
   select instance.* into v_instance
   from private.assignment_instances as instance
-  where instance.profile_id = v_credential.profile_id
+  where instance.profile_id = v_challenge_ticket.profile_id
     and instance.state = 'ready';
   if not found then
     admitted := false; result_code := 'backend_unavailable'; return next; return;
   end if;
 
-  perform private.lock_learner(v_instance.course_id, v_credential.profile_id);
+  perform private.lock_participant(v_instance.course_id, v_challenge_ticket.profile_id);
   v_now := clock_timestamp();
-  select credential.* into v_credential
-  from private.learner_challenge_credentials as credential
-  where credential.profile_id = v_credential.profile_id
-    and credential.token_digest = p_token_digest
-    and credential.revoked_at is null
+  select challenge_ticket.* into v_challenge_ticket
+  from private.challenge_tickets as challenge_ticket
+  where challenge_ticket.profile_id = v_challenge_ticket.profile_id
+    and challenge_ticket.token_digest = p_token_digest
+    and challenge_ticket.revoked_at is null
   for update;
   if not found then
     admitted := false; result_code := 'invalid_ticket'; return next; return;
   end if;
   select instance.* into v_instance
   from private.assignment_instances as instance
-  where instance.profile_id = v_credential.profile_id
+  where instance.profile_id = v_challenge_ticket.profile_id
     and instance.course_id = v_instance.course_id
     and instance.state = 'ready'
   for update;
@@ -1714,7 +1714,7 @@ begin
   where assignment.id = v_instance.assignment_id
     and assignment.course_id = v_instance.course_id;
   if not private.challenge_execution_eligible(
-    v_credential.profile_id, v_assignment.id, v_assignment.course_id, v_now
+    v_challenge_ticket.profile_id, v_assignment.id, v_assignment.course_id, v_now
   ) then
     admitted := false; result_code := 'access_closed'; return next; return;
   end if;
@@ -1749,8 +1749,8 @@ begin
   where session.session_id = p_session_id
   for update;
   if found then
-    if v_existing.profile_id <> v_credential.profile_id
-      or v_existing.credential_generation <> v_credential.generation
+    if v_existing.profile_id <> v_challenge_ticket.profile_id
+      or v_existing.ticket_generation <> v_challenge_ticket.generation
       or v_existing.ingress_host_id <> v_ingress.ingress_host_id
       or v_existing.ingress_process_generation <> p_process_generation
     then
@@ -1767,17 +1767,17 @@ begin
   end if;
 
   perform private.reap_challenge_ingress_sessions(
-    v_credential.profile_id, v_assignment.id, v_now
+    v_challenge_ticket.profile_id, v_assignment.id, v_now
   );
   insert into private.assignment_ingress_accounting (
     profile_id, assignment_id, applied_revision, bucket_tokens, bucket_updated_at
   ) values (
-    v_credential.profile_id, v_assignment.id, v_policy.revision,
+    v_challenge_ticket.profile_id, v_assignment.id, v_policy.revision,
     v_policy.bucket_capacity, v_now
   ) on conflict (profile_id, assignment_id) do nothing;
   select accounting.* into strict v_account
   from private.assignment_ingress_accounting as accounting
-  where accounting.profile_id = v_credential.profile_id
+  where accounting.profile_id = v_challenge_ticket.profile_id
     and accounting.assignment_id = v_assignment.id
   for update;
 
@@ -1815,7 +1815,7 @@ begin
 
   select count(*) into v_active_count
   from private.challenge_ingress_sessions as session
-  where session.profile_id = v_credential.profile_id
+  where session.profile_id = v_challenge_ticket.profile_id
     and session.assignment_id = v_assignment.id
     and session.state in ('reserved', 'active', 'closing')
     and not (
@@ -1842,7 +1842,7 @@ begin
   select count(*), min(session.admitted_at) + interval '1 hour'
   into v_hour_count, v_hour_retry
   from private.challenge_ingress_sessions as session
-  where session.profile_id = v_credential.profile_id
+  where session.profile_id = v_challenge_ticket.profile_id
     and session.assignment_id = v_assignment.id
     and session.admitted_at > v_now - interval '1 hour';
 
@@ -1906,14 +1906,14 @@ begin
   -- a deadline moved earlier ends them at their next renewal, within one lease.
   v_hard_deadline := v_now + pg_catalog.make_interval(secs => v_policy.session_duration_seconds);
   insert into private.challenge_ingress_sessions (
-    session_id, profile_id, assignment_id, course_id, credential_generation,
+    session_id, profile_id, assignment_id, course_id, ticket_generation,
     instance_id, instance_incarnation, generation_id, ingress_host_id, ingress_process_generation,
     worker_host_id, endpoint_id, endpoint_generation, policy_revision,
     admitted_at, hard_deadline_at, idle_timeout_seconds,
     max_input_bytes, max_output_bytes, ingress_lease_expires_at
   ) values (
-    p_session_id, v_credential.profile_id, v_assignment.id, v_assignment.course_id,
-    v_credential.generation, v_instance.instance_id, v_instance.instance_incarnation,
+    p_session_id, v_challenge_ticket.profile_id, v_assignment.id, v_assignment.course_id,
+    v_challenge_ticket.generation, v_instance.instance_id, v_instance.instance_incarnation,
     v_instance.generation_id,
     v_ingress.ingress_host_id, p_process_generation, v_instance.worker_host_id,
     v_endpoint.endpoint_id, v_endpoint.endpoint_generation, v_policy.revision,
@@ -1975,7 +1975,7 @@ begin
   if not found then
     raise sqlstate 'PT404' using message = 'challenge_session_not_found';
   end if;
-  perform private.lock_learner(v_session.course_id, v_session.profile_id);
+  perform private.lock_participant(v_session.course_id, v_session.profile_id);
   select instance.* into v_instance
   from private.assignment_instances as instance
   where instance.instance_id = v_session.instance_id
@@ -2003,10 +2003,10 @@ begin
       v_session.profile_id, v_session.assignment_id, v_session.course_id, v_now
     )
     or not exists (
-      select 1 from private.learner_challenge_credentials as credential
-      where credential.profile_id = v_session.profile_id
-        and credential.generation = v_session.credential_generation
-        and credential.revoked_at is null
+      select 1 from private.challenge_tickets as challenge_ticket
+      where challenge_ticket.profile_id = v_session.profile_id
+        and challenge_ticket.generation = v_session.ticket_generation
+        and challenge_ticket.revoked_at is null
     )
     or v_instance.instance_id is null
     or v_instance.state <> 'ready'

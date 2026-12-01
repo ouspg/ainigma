@@ -4,12 +4,12 @@ use crate::platform::ExternalPlatform;
 /// Covers the stable-ID happy path AND the uncertain external-side-effect
 /// window: crash after sending, competing claims, stale acknowledgement,
 /// restart/adoption, webhook verification without a snapshot/audit request,
-/// and repository creation only after a separate learner request.
+/// and repository creation only after a separate participant request.
 #[tokio::test]
 #[ignore = "requires a disposable local Supabase database"]
 async fn id_enrollment_recovers_an_unrecorded_send_and_requires_a_repository_request() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let provider_kind = fixture_provider_kind(OFFERING_KEY);
@@ -112,7 +112,7 @@ async fn id_enrollment_recovers_an_unrecorded_send_and_requires_a_repository_req
     assert_eq!(fake.call_count(op::FIND_OR_CREATE_REPOSITORY), 1);
 }
 
-/// A stable-ID learner may become an organization member through another
+/// A stable-ID participant may become an organization member through another
 /// route while the worker's invitation is still pending. Current membership
 /// for the approved external ID is authoritative; the provider does not need
 /// to prove that this particular invitation caused the membership.
@@ -120,7 +120,7 @@ async fn id_enrollment_recovers_an_unrecorded_send_and_requires_a_repository_req
 #[ignore = "requires a disposable local Supabase database"]
 async fn independent_id_membership_confirms_without_invitation_audit() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let external_user_id = auth_id.to_string();
     let fake = fixture_platform(OFFERING_KEY);
@@ -185,13 +185,13 @@ async fn independent_id_membership_confirms_without_invitation_audit() {
 
 /// Existing organization membership skips invitation delivery. A staff
 /// revocation defeats stale confirmations and an in-flight repository job, and
-/// the learner cannot ask again; only staff restore access. No GitHub removal
+/// the participant cannot ask again; only staff restore access. No GitHub removal
 /// is required.
 #[tokio::test]
 #[ignore = "requires a disposable local Supabase database"]
 async fn existing_member_revocation_and_staff_restore() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     let external_user_id = auth_id.to_string();
     let fake = fixture_platform(OFFERING_KEY);
     fake.add_member(&external_user_id, "existing-student");
@@ -273,7 +273,7 @@ async fn existing_member_revocation_and_staff_restore() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn cancelled_id_invitation_expires_after_configured_days() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let sender = fixture_platform(OFFERING_KEY);
     sender.add_user(&auth_id.to_string(), "expiry-student");

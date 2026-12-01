@@ -34,7 +34,7 @@ as $function$
   where course.status = 'published';
 $function$;
 
--- Learners see published or archived memberships; draft offerings remain visible only to active staff.
+-- Participants see published or archived memberships; draft offerings remain visible only to active staff.
 create function public.list_my_courses()
 returns jsonb
 language sql
@@ -218,7 +218,7 @@ begin
   end if;
 
   -- An approved request waits for the external group until that membership
-  -- lapses or the invitation expires; then the learner may ask again.
+  -- lapses or the invitation expires; then the participant may ask again.
   if v_request.status = 'approved'
     and v_course.membership_verification = 'external_membership'
     and v_membership.status is distinct from 'revoked'
@@ -317,7 +317,7 @@ begin
   end case;
 
   -- A requestable caller has no membership, or one the external group ended;
-  -- a learner whose external access lapsed waits for staff, not the allowlist.
+  -- a participant whose external access lapsed waits for staff, not the allowlist.
   select
       v_course.enrollment_mode = 'allowlist_auto'
     and not exists (
@@ -419,7 +419,7 @@ begin
     )
   into v_course_id, v_course_status, v_repository_available
   from public.courses as course
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = v_profile_id
   where course.route_key = p_course_route_key
@@ -457,7 +457,7 @@ begin
 end
 $function$;
 
--- Enqueue one optional submissions repository for the authenticated learner.
+-- Enqueue one optional submissions repository for the authenticated participant.
 -- Identity and offering values are derived from the authenticated profile and
 -- trusted rows. Repeating the request returns the same durable job.
 create function public.request_my_course_repository(p_course_route_key text)

@@ -34,9 +34,9 @@ const statusVariants: Record<CourseStatus, "neutral" | "accent" | "success"> = {
 
 const { accessState, course, locale, repository } = Astro.props;
 const courseRouteKey = buildCourseRouteKey(course.courseDefinitionKey, course.offeringKey);
-const learner = course.learner;
-const completedWeeks = learner
-  ? course.weeks.filter((week) => learner.weekStatuses[week.slug] === "completed").length
+const participant = course.participant;
+const completedWeeks = participant
+  ? course.weeks.filter((week) => participant.weekStatuses[week.slug] === "completed").length
   : 0;
 const copy = getMessages(locale).course;
 const labels = copy.status;
@@ -52,11 +52,11 @@ const pointsFormatter = new Intl.NumberFormat(locale === "fi" ? "fi-FI" : "en-GB
       <Text className="page-eyebrow" type="supporting" color="secondary" weight="medium">
         {course.code} · {copy.workspace}
       </Text>
-      {learner ? (
+      {participant ? (
         <>
-          <StatusDot label={labels[learner.status]} variant={statusVariants[learner.status]} />
+          <StatusDot label={labels[participant.status]} variant={statusVariants[participant.status]} />
           <Text type="supporting" color="secondary">
-            {labels[learner.status]}
+            {labels[participant.status]}
           </Text>
         </>
       ) : null}
@@ -70,7 +70,7 @@ const pointsFormatter = new Intl.NumberFormat(locale === "fi" ? "fi-FI" : "en-GB
   </VStack>
 
   <Layout className="course-overview-layout" height="auto">
-    {learner ? (
+    {participant ? (
       <LayoutPanel
         slot="end"
         className="course-overview-panel"
@@ -90,7 +90,7 @@ const pointsFormatter = new Intl.NumberFormat(locale === "fi" ? "fi-FI" : "en-GB
               </VStack>
               <HStack gap={2} vAlign="end">
                 <Text className="term-percentage" type="display-3" hasTabularNumbers>
-                  {learner.progress}%
+                  {participant.progress}%
                 </Text>
                 <Text type="supporting" color="secondary">
                   {copy.complete}
@@ -99,13 +99,13 @@ const pointsFormatter = new Intl.NumberFormat(locale === "fi" ? "fi-FI" : "en-GB
               <ProgressBar
                 isLabelHidden
                 label={`${course.title} completion`}
-                value={learner.progress}
+                value={participant.progress}
               />
               <Divider />
               <HStack gap={4}>
                 <VStack gap={0.5}>
                   <Text type="large" hasTabularNumbers>
-                    {pointsFormatter.format(learner.earnedPoints)}
+                    {pointsFormatter.format(participant.earnedPoints)}
                   </Text>
                   <Text type="supporting" color="secondary">
                     {copy.points}
@@ -153,7 +153,7 @@ const pointsFormatter = new Intl.NumberFormat(locale === "fi" ? "fi-FI" : "en-GB
 
     <LayoutContent isScrollable={false} label={copy.overview} padding={0}>
       <VStack gap={8}>
-        {learner && repository?.state === "ready" ? (
+        {participant && repository?.state === "ready" ? (
           <VStack className="course-repository-collapsed">
             <CourseRepositoryCard
               copy={copy.repository}
@@ -163,7 +163,7 @@ const pointsFormatter = new Intl.NumberFormat(locale === "fi" ? "fi-FI" : "en-GB
           </VStack>
         ) : null}
 
-        {learner && repository && repository.state !== "ready" ? (
+        {participant && repository && repository.state !== "ready" ? (
           <CourseRepositoryCard
             copy={copy.repository}
             courseRouteKey={courseRouteKey}
@@ -171,7 +171,7 @@ const pointsFormatter = new Intl.NumberFormat(locale === "fi" ? "fi-FI" : "en-GB
           />
         ) : null}
 
-        {learner && features.nextActivity ? (
+        {participant && features.nextActivity ? (
           <VStack as="section" aria-labelledby="next-activity-heading" gap={3}>
             <Heading id="next-activity-heading" level={2}>
               {copy.next}
@@ -180,17 +180,17 @@ const pointsFormatter = new Intl.NumberFormat(locale === "fi" ? "fi-FI" : "en-GB
               <VStack gap={4}>
                 <VStack gap={1}>
                   <Text type="supporting" color="secondary" weight="medium">
-                    {learner.nextActivity.eyebrow}
+                    {participant.nextActivity.eyebrow}
                   </Text>
-                  <Heading level={3}>{learner.nextActivity.title}</Heading>
+                  <Heading level={3}>{participant.nextActivity.title}</Heading>
                   <Text type="body" color="secondary">
-                    {learner.nextActivity.description}
+                    {participant.nextActivity.description}
                   </Text>
                 </VStack>
                 <HStack gap={3} vAlign="center" wrap="wrap">
                   <Button
-                    href={localizedPath(locale, learner.nextActivity.href)}
-                    label={learner.progress > 0 ? copy.continue : copy.start}
+                    href={localizedPath(locale, participant.nextActivity.href)}
+                    label={participant.progress > 0 ? copy.continue : copy.start}
                     variant="primary"
                   >
                     <ArrowRight slot="endContent" size={16} />
@@ -198,7 +198,7 @@ const pointsFormatter = new Intl.NumberFormat(locale === "fi" ? "fi-FI" : "en-GB
                   <HStack gap={1} vAlign="center">
                     <Clock3 size={14} aria-hidden="true" />
                     <Text type="supporting" color="secondary">
-                      {learner.nextActivity.estimatedMinutes}{" "}{copy.minutes}
+                      {participant.nextActivity.estimatedMinutes}{" "}{copy.minutes}
                     </Text>
                   </HStack>
                 </HStack>
@@ -207,7 +207,7 @@ const pointsFormatter = new Intl.NumberFormat(locale === "fi" ? "fi-FI" : "en-GB
           </VStack>
         ) : null}
 
-        {!learner ? (
+        {!participant ? (
           <CourseAccessGate
             {accessState}
             compact

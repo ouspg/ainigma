@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@ainigma/supabase-types/public";
-import { loadLearnerActivityPage, parseLearningSnapshot } from "./repository";
+import { loadParticipantActivityPage, parseLearningSnapshot } from "./repository";
 
 const response = {
   as_of: "2026-09-18T12:00:00+00:00",
@@ -81,7 +81,7 @@ describe("learning workspace repository", () => {
     const rpc = vi.fn();
     const supabase = { rpc } as unknown as SupabaseClient<Database>;
     const snapshot = parseLearningSnapshot({ ...response, activity_has_more: true });
-    await expect(loadLearnerActivityPage(supabase, snapshot, null)).resolves.toEqual({
+    await expect(loadParticipantActivityPage(supabase, snapshot, null)).resolves.toEqual({
       activity: snapshot.activity,
       hasMore: true,
     });
@@ -93,7 +93,7 @@ describe("learning workspace repository", () => {
     const supabase = { rpc } as unknown as SupabaseClient<Database>;
     const snapshot = parseLearningSnapshot(response);
     expect(snapshot.activityHasMore).toBeUndefined();
-    await expect(loadLearnerActivityPage(supabase, snapshot, null)).resolves.toEqual({
+    await expect(loadParticipantActivityPage(supabase, snapshot, null)).resolves.toEqual({
       activity: snapshot.activity,
       hasMore: false,
     });
@@ -107,7 +107,7 @@ describe("learning workspace repository", () => {
     }));
     const rpc = vi.fn().mockResolvedValue({ data: rows, error: null });
     const supabase = { rpc } as unknown as SupabaseClient<Database>;
-    const page = await loadLearnerActivityPage(
+    const page = await loadParticipantActivityPage(
       supabase,
       parseLearningSnapshot({ ...response, activity_has_more: false }),
       101,

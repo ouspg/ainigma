@@ -35,7 +35,7 @@ Prepare files / Start lab
   → expose instance downloads, ticket and connection commands when the instance is ready
 ```
 
-`public.request_assignment_generation` already performs learner authorization, deadline checks, idempotency, version checks and queueing in [29_assignment_learner_api.sql](/Users/nicce/teaching/ainigma/supabase/schemas/29_assignment_learner_api.sql:6).
+`public.request_assignment_generation` already performs learner authorization, deadline checks, idempotency, version checks and queueing in [29_assignment_participant_api.sql](/Users/nicce/teaching/ainigma/supabase/schemas/29_assignment_participant_api.sql:6).
 
 For challenges with instances, the remaining runtime requirements are:
 

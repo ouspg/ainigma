@@ -3,7 +3,7 @@ import { routes } from "../routes";
 import { isAssignmentKey, isCourseDefinitionKey, isCourseOfferingKey } from "./identifiers";
 import type { LearningActivitySnapshot } from "./repository";
 
-// ActivityCenter hydrates on every learner page, so these guards are hand-written
+// ActivityCenter hydrates on every participant page, so these guards are hand-written
 // rather than zod schemas: zod would add about 25 KB gzip to each of those pages.
 const assignmentActivityKinds = new Set([
   "artifact_ready",

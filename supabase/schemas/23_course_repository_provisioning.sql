@@ -109,7 +109,7 @@ $$;
 create trigger course_repository_enqueue after insert or update of access_request_id on private.course_repository_provisioning
 for each row execute function private.schedule_course_repository();
 
--- Enqueue one repository only after an explicit learner or operator request.
+-- Enqueue one repository only after an explicit participant or operator request.
 create function private.enqueue_course_repository_provisioning(
   p_course_id uuid,
   p_profile_id uuid
@@ -142,7 +142,7 @@ begin
     v_repository_template_owner,
     v_repository_template_name
   from public.courses as course
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = p_profile_id
   join private.course_access_requests as request_row

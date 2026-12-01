@@ -24,7 +24,7 @@ function fakeSupabase(responses: Readonly<Record<string, unknown>>) {
 }
 
 describe("assignment workspace RPC adapter", () => {
-  it("maps the learner-safe workspace lifecycle and requests generation idempotently", async () => {
+  it("maps the participant-safe workspace lifecycle and requests generation idempotently", async () => {
     const supabase = fakeSupabase({
       get_my_assignment_workspace_status: [
         {

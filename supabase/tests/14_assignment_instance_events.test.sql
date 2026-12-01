@@ -22,7 +22,7 @@ select extensions.ok(
   pg_get_function_result('public.get_my_assignment_instance(uuid)'::regprocedure) !~* 'provider_instance_ref|lease_token'
     and pg_get_function_result('public.list_my_assignment_instances(text,text)'::regprocedure) !~* 'provider_instance_ref|lease_token'
     and pg_get_function_result('public.get_my_assignment_instance(uuid)'::regprocedure) ~* 'connection_protocol',
-  'learner APIs expose only non-secret connection descriptors');
+  'participant APIs expose only non-secret connection descriptors');
 select extensions.ok(
   (select prosecdef and proconfig @> array['search_path=""']::text[]
    from pg_proc where oid = 'public.request_assignment_instance_stop(uuid,text)'::regprocedure)

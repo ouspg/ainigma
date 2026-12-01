@@ -25,7 +25,7 @@ export {
 } from "./registry";
 export {
   resolveAppRoute,
-  routePatternUsesLearnerShell,
+  routePatternUsesParticipantShell,
   type AppEndpointRouteMatch,
   type AppPageRouteMatch,
   type AppRouteMatch,

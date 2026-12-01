@@ -78,16 +78,16 @@ begin
     loop
       v_part := private.parse_assignment_subpart_input(v_part_json);
       if v_item->>'backend' = 'static'
-        and v_part.grading_mode = 'automatic'
+        and v_part.scoring_mode = 'automatic'
         and v_part.verifier_kind = 'generated'
       then
         raise sqlstate 'PT400' using message = 'static_assignment_requires_shared_verifier';
       end if;
       perform private.register_assignment_version_subpart(v_version_id, v_part.subpart_key,
         v_part.subpart_type, v_part.weight, v_part.is_required, v_part.normalizer,
-        v_part.verifier_kind, v_part.max_answer_bytes, v_part.grading_mode,
+        v_part.verifier_kind, v_part.max_answer_bytes, v_part.scoring_mode,
         v_part.allow_generated_answer_reuse);
-      if v_part.grading_mode = 'automatic' and v_part.verifier_kind = 'shared' then
+      if v_part.scoring_mode = 'automatic' and v_part.verifier_kind = 'shared' then
         perform private.register_shared_assignment_verifier(v_version_id, v_part.subpart_key,
           v_part.shared_answer, v_part.pepper_id);
       end if;

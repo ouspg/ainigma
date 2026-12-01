@@ -258,7 +258,7 @@ begin
   from private.assignment_instances as instance
   join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.course_id = instance.course_id
   join private.assignment_versions as version on version.id = assignment.assignment_version_id
-  join private.active_learners as membership on membership.course_id = instance.course_id
+  join private.active_participants as membership on membership.course_id = instance.course_id
     and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
@@ -281,7 +281,7 @@ declare v_profile_id uuid; v_course_id uuid; v_assignment_key private.assignment
 begin
   if p_course_route_key is null then raise sqlstate 'PT400' using message = 'offering_key_required'; end if;
   v_profile_id := private.current_profile_id();
-  v_course_id := private.require_course(p_course_route_key, '{learner}');
+  v_course_id := private.require_course(p_course_route_key, '{participant}');
   if p_assignment_key is not null then v_assignment_key := p_assignment_key::private.assignment_key; end if;
   return query
   select instance.instance_id, instance.assignment_id, assignment.assignment_key::text,
@@ -319,7 +319,7 @@ declare
   v_existing private.assignment_instance_control_operations%rowtype;
   v_pending_generation_id uuid;
 begin
-  perform private.lock_learner(target.course_id, target.profile_id)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   if p_instance_id is null or p_idempotency_key is null then
     raise sqlstate 'PT400' using message = 'instance_stop_request_required';
@@ -327,7 +327,7 @@ begin
   v_profile_id := private.current_profile_id();
   v_key := p_idempotency_key::private.assignment_idempotency_key;
   select instance.* into v_instance from private.assignment_instances as instance
-  join private.active_learners as membership on membership.course_id = instance.course_id
+  join private.active_participants as membership on membership.course_id = instance.course_id
     and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
@@ -387,14 +387,14 @@ declare
   v_key private.assignment_idempotency_key;
   v_instance private.assignment_instances%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_control private.assignment_instance_control_operations%rowtype;
   v_existing private.assignment_instance_control_operations%rowtype;
   v_version text;
   v_successor_generation_id uuid;
   v_successor_key private.assignment_idempotency_key;
 begin
-  perform private.lock_active_learner(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.course_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   if p_instance_id is null or p_idempotency_key is null then
     raise sqlstate 'PT400' using message = 'instance_restart_request_required';
@@ -402,7 +402,7 @@ begin
   v_profile_id := private.current_profile_id();
   v_key := p_idempotency_key::private.assignment_idempotency_key;
   select instance.* into v_instance from private.assignment_instances as instance
-  join private.active_learners as membership on membership.course_id = instance.course_id
+  join private.active_participants as membership on membership.course_id = instance.course_id
     and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
@@ -420,7 +420,7 @@ begin
   if not found or v_generation.status <> 'ready' or v_generation.slot <> 'current' then
     raise sqlstate 'PT409' using message = 'instance_instance_not_current';
   end if;
-  select state.* into v_state from private.assignment_learner_states as state
+  select state.* into v_state from private.assignment_participant_states as state
   where state.profile_id = v_profile_id and state.assignment_id = v_instance.assignment_id
     and state.course_id = v_instance.course_id for update;
   if not found or v_state.generation_locked_at is not null then
@@ -470,7 +470,7 @@ create function private.renew_assignment_instance_cleanup(
 returns timestamptz language plpgsql security definer set search_path = '' as $function$
 declare v_host private.worker_hosts%rowtype; v_expires_at timestamptz;
 begin
-  perform private.lock_learner(target.course_id, target.profile_id)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -502,7 +502,7 @@ declare
   v_control private.assignment_instance_control_operations%rowtype;
   v_instance private.assignment_instances%rowtype;
 begin
-  perform private.lock_learner(target.course_id, target.profile_id)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -586,7 +586,7 @@ declare
   v_control private.assignment_instance_control_operations%rowtype;
   v_instance private.assignment_instances%rowtype;
 begin
-  perform private.lock_learner(target.course_id, target.profile_id)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null or p_instance_id is null or p_instance_incarnation is null
   then raise sqlstate 'PT400' using message = 'instance_cleanup_completion_required'; end if;
@@ -625,7 +625,7 @@ $function$;
 
 -- The owning host's current process reports that a lab's sandbox is gone (its
 -- VM died, or the host restarted). A ready lab's cleanup becomes due at once
--- (schedule_assignment_instance_cleanup), which frees the learner's capacity
+-- (schedule_assignment_instance_cleanup), which frees the participant's capacity
 -- and lets them start a new lab; any other open state already has an owner, so
 -- a repeated or early report changes nothing. The result says whether an open
 -- lab of this host still owns that sandbox: false means none does (the lab
@@ -643,7 +643,7 @@ declare
 begin
   if p_process_generation is null or p_instance_id is null or p_instance_incarnation is null
   then raise sqlstate 'PT400' using message = 'instance_loss_report_required'; end if;
-  perform private.lock_learner(target.course_id, target.profile_id)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   v_host := private.require_worker_host('instance_worker', p_process_generation);
   select instance.* into v_instance from private.assignment_instances as instance
@@ -662,12 +662,12 @@ $function$;
 -- Revocation is a synchronous domain event. Its cleanup delivery is durable
 -- even when the worker is offline; the PGMQ visibility timeout handles retry.
 -- A membership change holds its course exclusively (24_assignment_operations),
--- so no learner work runs concurrently and none created before it is missed.
+-- so no participant work runs concurrently and none created before it is missed.
 create function private.revoke_assignment_execution()
 returns trigger language plpgsql security definer set search_path = '' as $function$
 begin
-  if old.role = 'learner' and old.status = 'active'
-    and (new.role <> 'learner' or new.status <> 'active')
+  if old.role = 'participant' and old.status = 'active'
+    and (new.role <> 'participant' or new.status <> 'active')
   then
     with cancelled as (
       update private.assignment_generations as generation
@@ -705,7 +705,7 @@ comment on function private.schedule_assignment_instance_cleanup() is
 comment on function public.get_my_assignment_instance(uuid) is
   'Return one authorized instance record and a non-secret connection descriptor.';
 comment on function public.list_my_assignment_instances(text, text) is
-  'List learner-owned instance records and their non-secret connection descriptors.';
+  'List participant-owned instance records and their non-secret connection descriptors.';
 comment on function public.request_assignment_instance_stop(uuid, text) is
   'Persist an immediate stop event and release any scheduled cleanup delivery.';
 comment on function public.request_assignment_instance_restart(uuid, text) is

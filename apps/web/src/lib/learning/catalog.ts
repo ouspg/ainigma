@@ -14,7 +14,7 @@ import type {
   LearningAnnouncementSnapshot,
   LearningSnapshot,
 } from "./repository";
-import { buildLearnerActivity } from "./activity";
+import { buildParticipantActivity } from "./activity";
 import { COURSE_DEFINITION_BY_KEY, type PublishedCourseDefinition } from "./course-manifest";
 import { buildCourseRouteKey } from "./identifiers";
 import type {
@@ -214,7 +214,7 @@ function buildCourse(
     assignmentCount: definition.assignmentCount,
     ...(snapshot
       ? {
-          learner: {
+          participant: {
             schedule: {
               startDate: snapshot.startDate,
               endDate: snapshot.endDate,
@@ -285,8 +285,8 @@ export function getCoursePageData(input: CoursePageInput): CoursePageData {
         );
   const course = snapshot ? buildCourse(offering, snapshot) : availableCourse;
 
-  if (accessState === "active" && !course.learner) {
-    throw new Error(`Active course access is missing learner state: ${offering.offeringKey}`);
+  if (accessState === "active" && !course.participant) {
+    throw new Error(`Active course access is missing participant state: ${offering.offeringKey}`);
   }
 
   return {
@@ -300,7 +300,7 @@ export function getCoursePageData(input: CoursePageInput): CoursePageData {
 
 /**
  * Available course information comes only from authored course overview files.
- * Learner enrollment and progress snapshots must never be needed to render
+ * Participant enrollment and progress snapshots must never be needed to render
  * the signed-out front page.
  */
 export function buildCourseCatalog(offerings: readonly AvailableCourseOffering[]): CourseInfo[] {
@@ -397,7 +397,7 @@ function buildWorkspace(
         href: announcementPage?.href ?? course.href,
       };
     }),
-    activity: buildLearnerActivity(learning.activity, courses),
+    activity: buildParticipantActivity(learning.activity, courses),
   };
 }
 

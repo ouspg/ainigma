@@ -3,7 +3,7 @@ import { withFetchTimeout, type Fetcher } from "./fetch-timeout";
 
 /**
  * Outcome of a browser call to one of the app's own JSON endpoints. The database
- * throttles learner mutations with 429, which is a wait rather than a broken
+ * throttles participant mutations with 429, which is a wait rather than a broken
  * service, so callers can say which one happened. Every other failure, including
  * a response that `parse` rejects, is `unavailable`.
  */
@@ -18,7 +18,7 @@ const requestTimeoutMilliseconds = 15_000;
  * GET when `body` is omitted, otherwise a same-origin JSON POST of `body`. `parse`
  * validates the response body and throws when it does not match. It is a plain
  * function so that islands without zod (such as ActivityCenter, which hydrates on
- * every learner page) do not have to ship it.
+ * every participant page) do not have to ship it.
  */
 export async function requestJson<T>(
   path: AppPath,

@@ -3,7 +3,7 @@ begin;
 
 select extensions.plan(9);
 
--- Learner activity reaches the browser as private Broadcast messages on the
+-- Participant activity reaches the browser as private Broadcast messages on the
 -- topic `user:<auth user id>`. Realtime sets `realtime.topic` to the channel a
 -- client joins and evaluates the policy as that client. These probes run the
 -- same policy as every actor and try each way a caller could reach another

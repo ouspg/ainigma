@@ -21,12 +21,12 @@ if (
   ) ||
   !personas.some((persona) =>
     persona?.courseSeedMemberships?.some(
-      (membership) => membership.offeringKey === "local" && membership.role === "learner",
+      (membership) => membership.offeringKey === "local" && membership.role === "participant",
     ),
   )
 ) {
   throw new Error(
-    "dev-personas.json must define the owner, local instructor, and local learner course memberships.",
+    "dev-personas.json must define the owner, local instructor, and local participant course memberships.",
   );
 }
 

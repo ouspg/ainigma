@@ -11,27 +11,27 @@ from unnest(array[
 select t.remember('profile_id', t.profile('memberCourseA')::text);
 
 select extensions.is(
-  private.ensure_learner_challenge_credential(t.id('profile_id')), 1,
-  'the bounded credential backfill creates generation one for an active learner');
+  private.ensure_challenge_ticket(t.id('profile_id')), 1,
+  'the bounded ticket backfill creates generation one for an active participant');
 select extensions.is(
-  private.ensure_learner_challenge_credential(t.id('profile_id')), 1,
-  'credential backfill is idempotent');
+  private.ensure_challenge_ticket(t.id('profile_id')), 1,
+  'ticket backfill is idempotent');
 select extensions.ok(
   (
-    select credential.token ~ '^ain1_[A-Za-z0-9_-]{43}$'
+    select challenge_ticket.token ~ '^ain1_[A-Za-z0-9_-]{43}$'
       and extensions.digest(
         pg_catalog.decode(
           pg_catalog.rpad(
-            pg_catalog.translate(pg_catalog.substr(credential.token, 6), '-_', '+/'),
+            pg_catalog.translate(pg_catalog.substr(challenge_ticket.token, 6), '-_', '+/'),
             44,
             '='
           ),
           'base64'
         ),
         'sha256'
-      ) = credential.token_digest
-    from private.learner_challenge_credentials as credential
-    where credential.profile_id = t.id('profile_id')
+      ) = challenge_ticket.token_digest
+    from private.challenge_tickets as challenge_ticket
+    where challenge_ticket.profile_id = t.id('profile_id')
   ),
   'canonical ticket text decodes to the secret used by the indexed digest');
 select t.remember('first_ticket', result ->> 'ticket')
@@ -41,7 +41,7 @@ from t.rows(
 ) as result;
 select t.is('memberCourseA',
   $$select t.ref('first_ticket') ~ '^ain1_[A-Za-z0-9_-]{43}$'$$, true,
-  'the learner can explicitly retrieve only their canonical ticket');
+  'the participant can explicitly retrieve only their canonical ticket');
 select t.remember('rotated_ticket', result ->> 'ticket')
 from t.rows(
   'memberCourseA',
@@ -49,7 +49,7 @@ from t.rows(
 ) as result;
 select t.is('memberCourseA',
   $$select t.ref('rotated_ticket') <> t.ref('first_ticket')$$, true,
-  'rotation replaces the credential secret');
+  'rotation replaces the ticket secret');
 select t.is('memberCourseA',
   $$select generation from public.rotate_my_challenge_ticket(1)$$, 2,
   'a retry of the immediately preceding rotation is idempotent');

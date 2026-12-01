@@ -27,19 +27,19 @@ returns jsonb language sql as $$
     ),
     'group_key', 'publication-week', 'submission_deadline', '2099-01-01T00:00:00Z',
     'subparts', jsonb_build_array(jsonb_build_object(
-      'subpart_key', 'answer', 'subpart_type', 'learner_answer', 'weight', p_points,
+      'subpart_key', 'answer', 'subpart_type', 'generated_answer', 'weight', p_points,
       'is_required', true, 'normalizer', 'trim-v1', 'verifier_kind', 'shared',
       'max_answer_bytes', 128, 'shared_answer', 'first-answer', 'pepper_id', t.ref('pepper')),
       jsonb_build_object('subpart_key', 'bookmark', 'subpart_type', 'bookmark', 'weight', 0, 'is_required', false))
     || case when p_extra then jsonb_build_array(jsonb_build_object(
-      'subpart_key', 'extra', 'subpart_type', 'learner_answer', 'weight', 3,
+      'subpart_key', 'extra', 'subpart_type', 'generated_answer', 'weight', 3,
       'is_required', true, 'normalizer', 'trim-v1', 'verifier_kind', 'shared',
       'max_answer_bytes', 128, 'shared_answer', 'extra-answer', 'pepper_id', t.ref('pepper')))
       else '[]'::jsonb end));
 $$;
 
 select extensions.ok(
-  not private.valid_assignment_subpart_contract('learner_answer', 5, 'trim-v1', 'shared', null),
+  not private.valid_assignment_subpart_contract('generated_answer', 5, 'trim-v1', 'shared', null),
   'answer contracts reject a missing size bound rather than returning SQL NULL');
 select extensions.ok(
   not private.valid_assignment_subpart_contract('bookmark', 1, null, null, null),
@@ -83,17 +83,17 @@ select extensions.throws_ok(
   'PT400', 'invalid_assignment_subpart_input', 'required fields cannot be null');
 select extensions.throws_ok(
   $$select private.parse_assignment_subpart_input(
-  '{"subpart_key":"answer","subpart_type":"learner_answer","weight":5,"is_required":true,"normalizer":"trim-v1","verifier_kind":"shared","max_answer_bytes":128}')$$,
+  '{"subpart_key":"answer","subpart_type":"generated_answer","weight":5,"is_required":true,"normalizer":"trim-v1","verifier_kind":"shared","max_answer_bytes":128}')$$,
   'PT400', 'invalid_assignment_subpart_input', 'shared publication requires its verifier input');
 select extensions.throws_ok(
   $$select private.parse_assignment_subpart_input(
-  '{"subpart_key":"answer","subpart_type":"learner_answer","weight":5,"is_required":true,"grading_mode":"peer","max_answer_bytes":128}')$$,
+  '{"subpart_key":"answer","subpart_type":"generated_answer","weight":5,"is_required":true,"scoring_mode":"peer","max_answer_bytes":128}')$$,
   'PT400', 'invalid_assignment_subpart_input',
   'publication maps invalid enum values to its stable boundary error');
 select extensions.throws_ok(
   $$select private.parse_assignment_subpart_input(
-  '{"subpart_key":"answer","subpart_type":"learner_answer","weight":5,"is_required":true,"normalizer":"trim-v1","verifier_kind":"shared","max_answer_bytes":128,"shared_answer":"fixed","pepper_id":"00000000-0000-0000-0000-000000000001","allow_generated_answer_reuse":true}')$$,
-  'PT400', 'invalid_assignment_subpart_input', 'only generated learner answers may permit reuse');
+  '{"subpart_key":"answer","subpart_type":"generated_answer","weight":5,"is_required":true,"normalizer":"trim-v1","verifier_kind":"shared","max_answer_bytes":128,"shared_answer":"fixed","pepper_id":"00000000-0000-0000-0000-000000000001","allow_generated_answer_reuse":true}')$$,
+  'PT400', 'invalid_assignment_subpart_input', 'only generated participant answers may permit reuse');
 select extensions.throws_ok(
   $$select private.parse_assignment_subpart_input(
   '{"subpart_key":"read","subpart_type":"bookmark","weight":0,"is_required":true,"allow_generated_answer_reuse":true}')$$,
@@ -194,7 +194,7 @@ select extensions.is(
   where generation_id=t.id('generation')),
   t.id('r1'), 'publication leaves existing generation provenance pinned');
 select extensions.is(
-  (select sum(points_awarded_numerator)::integer from private.assignment_grading_events
+  (select sum(points_awarded_numerator)::integer from private.assignment_score_events
   where assignment_id=t.id('assignment')),
   5, 'historical award retains five points');
 select t.is('memberCourseA',
@@ -277,12 +277,12 @@ select extensions.ok(
 select t.denied('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
   private.register_assignment_version(private.register_assignment_definition((t.course('a')).definition_key,'invalid-contract'), '1.0.0', 'static', 5),
-  'answer', 'learner_answer', 5, true, 'trim-v1', 'shared', null)$$,
+  'answer', 'generated_answer', 5, true, 'trim-v1', 'shared', null)$$,
   '23514', null, 'stored contract enforces answer bounds even through the lower-level API');
 select t.denied('ainigma_publisher',
   $$select private.publish_assignment_release(t.offering('a'), t.id('r3'),
   jsonb_set(pg_temp.publication_manifest('1.2.0', 9), '{0,subparts}',
-    '[{"subpart_key":"generated","subpart_type":"learner_answer","weight":1,"is_required":true,"normalizer":"trim-v1","verifier_kind":"generated","max_answer_bytes":128}]'),
+    '[{"subpart_key":"generated","subpart_type":"generated_answer","weight":1,"is_required":true,"normalizer":"trim-v1","verifier_kind":"generated","max_answer_bytes":128}]'),
   t.id('r2'))$$,
   'PT400', 'static_assignment_requires_shared_verifier',
   'static publication cannot require an unavailable builder flag');
@@ -306,7 +306,7 @@ select t.is('ainigma_publisher',
       'points', jsonb_build_object('numerator', 1, 'denominator', 1),
       'group_key', 'publication-week',
       'subparts', jsonb_build_array(jsonb_build_object(
-        'subpart_key', 'indicator', 'subpart_type', 'learner_answer', 'weight', 1,
+        'subpart_key', 'indicator', 'subpart_type', 'generated_answer', 'weight', 1,
         'is_required', true, 'normalizer', 'exact-v1', 'verifier_kind', 'generated',
         'max_answer_bytes', 128, 'allow_generated_answer_reuse', true))
     )), t.id('r2')
@@ -323,7 +323,7 @@ select t.denied('ainigma_publisher',
   private.register_assignment_version(
     private.register_assignment_definition((t.course('a')).definition_key, 'publication-reusable-indicator'),
     '1.1.0', 'artifact', 1),
-  'indicator', 'learner_answer', 1, true, 'exact-v1', 'generated', 128)$$,
+  'indicator', 'generated_answer', 1, true, 'exact-v1', 'generated', 128)$$,
   'PT409', 'assignment_subpart_identity_conflict',
   'an existing indicator key cannot silently change its reuse policy');
 select t.remember('structured_release',
@@ -340,7 +340,7 @@ select t.is('ainigma_publisher',
       'group_key', 'publication-week',
       'subparts', (
         select jsonb_agg(jsonb_build_object(
-          'subpart_key', part.key, 'subpart_type', 'learner_answer', 'weight', 1, 'is_required',
+          'subpart_key', part.key, 'subpart_type', 'generated_answer', 'weight', 1, 'is_required',
           true, 'normalizer', 'exact-v1', 'verifier_kind', 'generated', 'max_answer_bytes', 128,
           'allow_generated_answer_reuse', true
         ) order by part.position)

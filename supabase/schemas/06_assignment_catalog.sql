@@ -1,6 +1,6 @@
 -- Immutable assignment contracts and operator-managed worker compatibility.
--- Course presentation remains in Git; these relations are the trusted grading
--- and execution contract used by later learner and worker RPCs.
+-- Course presentation remains in Git; these relations are the trusted scoring
+-- and execution contract used by later participant and worker RPCs.
 
 create function private.valid_assignment_capabilities(
   p_capabilities private.assignment_capability[]
@@ -129,7 +129,7 @@ create table private.assignment_version_subparts (
   subpart_type private.assignment_subpart_type not null,
   weight private.assignment_weight not null default 0,
   is_required boolean not null default true,
-  grading_mode private.assignment_grading_mode not null default 'automatic',
+  scoring_mode private.assignment_scoring_mode not null default 'automatic',
   normalizer private.assignment_normalizer,
   verifier_kind private.assignment_verifier_kind,
   max_answer_bytes private.assignment_answer_byte_limit,
@@ -142,13 +142,13 @@ create table private.assignment_version_subparts (
   ) references private.assignment_versions (id, assignment_definition_id, assignment_key) on delete restrict,
   constraint assignment_version_subparts_contract_check check (
     private.valid_assignment_subpart_contract(
-      subpart_type, weight, normalizer, verifier_kind, max_answer_bytes, grading_mode
+      subpart_type, weight, normalizer, verifier_kind, max_answer_bytes, scoring_mode
     )
   ),
   constraint assignment_version_subparts_reuse_check check (
     not allow_generated_answer_reuse or (
-      subpart_type = 'learner_answer'
-      and grading_mode = 'automatic'
+      subpart_type = 'generated_answer'
+      and scoring_mode = 'automatic'
       and verifier_kind = 'generated'
     )
   ),
@@ -358,7 +358,7 @@ create function private.register_assignment_version_subpart(
   p_normalizer private.assignment_normalizer default null,
   p_verifier_kind private.assignment_verifier_kind default null,
   p_max_answer_bytes integer default null,
-  p_grading_mode private.assignment_grading_mode default 'automatic',
+  p_scoring_mode private.assignment_scoring_mode default 'automatic',
   p_allow_generated_answer_reuse boolean default false
 )
 returns uuid
@@ -391,7 +391,7 @@ begin
     subpart_type,
     weight,
     is_required,
-    grading_mode,
+    scoring_mode,
     normalizer,
     verifier_kind,
     max_answer_bytes,
@@ -405,7 +405,7 @@ begin
     p_subpart_type,
     p_weight,
     p_is_required,
-    p_grading_mode,
+    p_scoring_mode,
     p_normalizer,
     p_verifier_kind,
     p_max_answer_bytes,
@@ -424,7 +424,7 @@ begin
     if v_existing.subpart_type <> p_subpart_type
       or v_existing.weight <> p_weight
       or v_existing.is_required <> p_is_required
-      or v_existing.grading_mode <> p_grading_mode
+      or v_existing.scoring_mode <> p_scoring_mode
       or v_existing.normalizer is distinct from p_normalizer
       or v_existing.verifier_kind is distinct from p_verifier_kind
       or v_existing.max_answer_bytes is distinct from p_max_answer_bytes
@@ -597,7 +597,7 @@ begin
     where subpart.assignment_definition_id = new.assignment_definition_id
       and subpart.subpart_key = new.subpart_key
       and (subpart.subpart_type is distinct from new.subpart_type
-        or subpart.grading_mode is distinct from new.grading_mode
+        or subpart.scoring_mode is distinct from new.scoring_mode
         or subpart.normalizer is distinct from new.normalizer
         or subpart.verifier_kind is distinct from new.verifier_kind
         or subpart.allow_generated_answer_reuse is distinct from new.allow_generated_answer_reuse)

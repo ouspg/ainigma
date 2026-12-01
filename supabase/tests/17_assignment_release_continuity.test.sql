@@ -12,7 +12,7 @@ select t.remember('v1',
   t.value('ainigma_publisher', $$select private.register_assignment_version(t.id('definition'), '1.0.0', 'static', 5)::text$$));
 select t.act('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
-  t.id('v1'), 'answer', 'learner_answer', 5, true,
+  t.id('v1'), 'answer', 'generated_answer', 5, true,
   'trim-v1', 'shared', 128)$$);
 select t.act('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
@@ -32,7 +32,7 @@ select t.denied('ainigma_publisher',
   'PT409', 'assignment_version_published', 'published subpart contracts cannot be extended');
 select t.lives('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
-  t.id('v1'), 'answer', 'learner_answer', 5, true,
+  t.id('v1'), 'answer', 'generated_answer', 5, true,
   'trim-v1', 'shared', 128)$$,
   'identical published registration is idempotent');
 select t.remember('assignment', t.assignment_id('release-continuity')::text);
@@ -62,7 +62,7 @@ select t.denied('ainigma_publisher',
   'PT409', 'assignment_subpart_identity_conflict', 'a stable scoring key cannot become a bookmark');
 select t.act('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
-  t.id('v2'), 'answer', 'learner_answer', 8, true, 'trim-v1', 'shared', 256)$$);
+  t.id('v2'), 'answer', 'generated_answer', 8, true, 'trim-v1', 'shared', 256)$$);
 select t.act('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
   t.id('v2'), 'bookmark', 'bookmark', 0, false)$$);
@@ -110,7 +110,7 @@ select t.is('memberCourseA',
   from public.submit_assignment_answer(
   t.id('assignment'), 'answer-v1', 'release-old-current', 'answer')$$,
   'correct/0/1', 'old current generation remains usable without a second award');
-select t.row_count('private.assignment_grading_events',
+select t.row_count('private.assignment_score_events',
   jsonb_build_object('assignment_id', t.id('assignment')), 1,
   'point changes leave one immutable original award');
 select t.remember('v3',
@@ -118,10 +118,10 @@ select t.remember('v3',
     t.id('definition'), '1.2.0', 'static', 11)::text$$));
 select t.act('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
-  t.id('v3'), 'answer', 'learner_answer', 8, true, 'trim-v1', 'shared', 256)$$);
+  t.id('v3'), 'answer', 'generated_answer', 8, true, 'trim-v1', 'shared', 256)$$);
 select t.act('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
-  t.id('v3'), 'extra', 'learner_answer', 3, true, 'trim-v1', 'shared', 128)$$);
+  t.id('v3'), 'extra', 'generated_answer', 3, true, 'trim-v1', 'shared', 128)$$);
 select t.act('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
   t.id('v3'), 'bookmark', 'bookmark', 0, false)$$);
@@ -151,7 +151,7 @@ select t.is('memberCourseA',
 select t.lives('memberCourseA',
   $$select public.request_assignment_generation(
   t.id('assignment'), '1.2.0', 'release-generation-three')$$,
-  'learner can request the extended version without manual database edits');
+  'participant can request the extended version without manual database edits');
 select t.act('memberCourseA', $$select t.reset_submission_window()$$);
 select t.is('memberCourseA',
   $$select verdict from public.submit_assignment_answer(
@@ -174,13 +174,13 @@ select t.is('memberCourseA',
   from public.get_my_course_progress(t.offering('a'))$$,
   '11/1', 'all current published points can be earned');
 select extensions.is(
-  (select sum(points_awarded_numerator)::integer from private.assignment_grading_events
+  (select sum(points_awarded_numerator)::integer from private.assignment_score_events
   where assignment_id = t.id('assignment')),
   8, 'audit awards retain the original five plus the new three');
 select t.is('owner',
-  $$select sum(earned_points_numerator::numeric)::integer from public.list_course_assignment_grades(
+  $$select sum(earned_points_numerator::numeric)::integer from public.list_course_assignment_scores(
   t.offering('a'), 'release-continuity')$$,
-  11, 'staff and learner current grades agree');
+  11, 'staff and participant current grades agree');
 select t.remember('r4',
   t.value('ainigma_maintenance', $$select private.register_course_definition_release(
     (t.course('a')).definition_key, repeat('4',40), repeat('4',64), 'artifact://release-four')::text$$));
@@ -199,7 +199,7 @@ select t.remember('new_version',
     t.id('new_definition'), '1.0.0', 'static', 2)::text$$));
 select t.act('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
-  t.id('new_version'), 'answer', 'learner_answer', 2, true, 'trim-v1', 'shared', 128)$$);
+  t.id('new_version'), 'answer', 'generated_answer', 2, true, 'trim-v1', 'shared', 128)$$);
 select t.denied('ainigma_publisher',
   $$select private.publish_course_release_assignments(
   t.id('r3'),
@@ -210,10 +210,10 @@ select t.remember('v5',
     t.id('definition'), '1.3.0', 'static', 7)::text$$));
 select t.act('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
-  t.id('v5'), 'answer', 'learner_answer', 4, true, 'trim-v1', 'shared', 256)$$);
+  t.id('v5'), 'answer', 'generated_answer', 4, true, 'trim-v1', 'shared', 256)$$);
 select t.act('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
-  t.id('v5'), 'extra', 'learner_answer', 3, true, 'trim-v1', 'shared', 128)$$);
+  t.id('v5'), 'extra', 'generated_answer', 3, true, 'trim-v1', 'shared', 128)$$);
 select t.act('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
   t.id('v5'), 'bookmark', 'bookmark', 0, false)$$);

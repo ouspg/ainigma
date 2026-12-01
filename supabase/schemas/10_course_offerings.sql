@@ -45,7 +45,7 @@ comment on column public.courses.offering_key is
 comment on column public.courses.course_definition_key is
   'Immutable key of the reusable Git-authored course definition rendered for this offering.';
 comment on column public.courses.course_definition_release_id is
-  'Latest compiler release reached by this rolling offering. NULL means no compiler release has been published since the offering was created, so the web app follows deployed content by course_definition_key. Non-archived offerings advance from NULL and between releases; archived offerings retain their final pointer. Assignment publication and grading require a non-null value.';
+  'Latest compiler release reached by this rolling offering. NULL means no compiler release has been published since the offering was created, so the web app follows deployed content by course_definition_key. Non-archived offerings advance from NULL and between releases; archived offerings retain their final pointer. Assignment publication and scoring require a non-null value.';
 comment on column public.courses.membership_verification is
   'Post-approval course membership gate: external_membership requires the configured provider group; approval_only relies on first-party identity and request approval.';
 

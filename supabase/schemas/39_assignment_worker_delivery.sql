@@ -1,4 +1,4 @@
--- The learner lock (24_assignment_operations) precedes domain and queue locks
+-- The participant lock (24_assignment_operations) precedes domain and queue locks
 -- in every lifecycle path.
 -- Workers have no standalone acknowledge API:
 -- terminal domain state and PGMQ archival commit or roll back together.
@@ -123,10 +123,10 @@ begin
     limit 100
   loop
     begin
-      -- A busy learner is skipped, not waited for: the loop takes learners in
+      -- A busy participant is skipped, not waited for: the loop takes participants in
       -- delivery order, not lock order, so it never waits for one while it
       -- may hold another.
-      if not private.try_lock_learner(v_candidate.course_id, v_candidate.profile_id) then
+      if not private.try_lock_participant(v_candidate.course_id, v_candidate.profile_id) then
         continue;
       end if;
       -- A new process generation has already fenced its predecessor in the
@@ -196,7 +196,7 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_host private.worker_hosts%rowtype;
 begin
-  perform private.lock_active_learner(operation.course_id, operation.profile_id)
+  perform private.lock_active_participant(operation.course_id, operation.profile_id)
   from private.assignment_generation_operations as operation where operation.operation_id = p_operation_id;
   select * into v_host from private.worker_hosts
   where worker_host_id = private.current_worker_host_id();

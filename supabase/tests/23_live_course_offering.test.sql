@@ -95,7 +95,7 @@ select extensions.ok(
     t.id('short_key_course_id'),
   'the two offerings have independent course identities');
 select extensions.is(
-  private.build_course_repository_name('autumn-2026', 'learner'), 'submissions-autumn-2026-learner',
+  private.build_course_repository_name('autumn-2026', 'participant'), 'submissions-autumn-2026-participant',
   'repository naming uses the offering key alone');
 select t.is('owner',
   $$select public.set_course_enrollment_mode('test-course-a-autumn-2026', 'closed')::text$$,

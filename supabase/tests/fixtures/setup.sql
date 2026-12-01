@@ -39,7 +39,7 @@ begin
   return private.register_assignment_version_subpart(
     p_version_id, v_fixture.subpart_key, v_fixture.subpart_type, v_fixture.weight,
     v_fixture.is_required, v_fixture.normalizer, v_fixture.verifier_kind,
-    v_fixture.max_answer_bytes, v_fixture.grading_mode, v_fixture.allow_generated_answer_reuse
+    v_fixture.max_answer_bytes, v_fixture.scoring_mode, v_fixture.allow_generated_answer_reuse
   );
 end;
 $function$;
@@ -158,8 +158,8 @@ as $function$
   select t.publish_assignments(array[p_assignment_key], p_course);
 $function$;
 
--- Clears only the submission limiter ledger, so grading scenarios do not
--- depend on wall-clock pacing. Grading evidence stays intact.
+-- Clears only the submission limiter ledger, so scoring scenarios do not
+-- depend on wall-clock pacing. Scoring evidence stays intact.
 create function t.reset_submission_window()
 returns void language sql security definer set search_path = ''
 as $function$

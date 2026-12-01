@@ -31,7 +31,7 @@ select t.is('ainigma_publisher',
   'publisher registration returns a stable assignment version identity');
 select t.remember('subpart_id',
   t.value('ainigma_publisher', $$select private.register_assignment_version_subpart(
-      t.id('version_id'), 'answer', 'learner_answer', 5, true, 'trim-v1', 'generated', 128
+      t.id('version_id'), 'answer', 'generated_answer', 5, true, 'trim-v1', 'generated', 128
     )::text$$));
 select t.is('ainigma_publisher',
   $$select t.ref('subpart_id') <> ''$$, true,
@@ -140,11 +140,11 @@ select t.denied('owner',
 select t.is('instructor',
   $$select effective_deadline
   from public.extend_assignment_group_deadline(
-    t.offering('a'), 'week-1', '2099-01-04T00:00:00Z', 'learner extension', 'instructor-learner-1',
+    t.offering('a'), 'week-1', '2099-01-04T00:00:00Z', 'participant extension', 'instructor-participant-1',
     t.id('member_a_profile_id')
   )$$,
   '2099-01-04T00:00:00Z'::timestamptz,
-  'an instructor can extend an active learner in the same offering');
+  'an instructor can extend an active participant in the same offering');
 select t.denied('instructor',
   $$select * from public.extend_assignment_group_deadline(
       t.offering('a'), 'week-1', '2099-01-05T00:00:00Z', 'wrong offering target',
@@ -153,13 +153,13 @@ select t.denied('instructor',
   'PT404', 'course_not_found', 'staff cannot extend a profile outside the offering');
 select t.denied('memberCourseA',
   $$select * from public.extend_assignment_group_deadline(
-    t.offering('a'), 'week-1', '2099-01-05T00:00:00Z', 'learner attempt', 'learner-extension-1'
+    t.offering('a'), 'week-1', '2099-01-05T00:00:00Z', 'participant attempt', 'participant-extension-1'
   )$$,
-  'PT404', 'course_not_found', 'learners cannot call staff deadline extension RPCs');
+  'PT404', 'course_not_found', 'participants cannot call staff deadline extension RPCs');
 select t.remember('course_id', t.course_id('a')::text);
 select t.act('ainigma_maintenance',
   $$select private.transition_course_membership(
-    t.id('course_id'), t.id('member_a_profile_id'), 'learner', 'revoked', t.id('owner_profile_id'),
+    t.id('course_id'), t.id('member_a_profile_id'), 'participant', 'revoked', t.id('owner_profile_id'),
     'assignment deadline security test'
   )$$);
 select t.denied('instructor',
@@ -167,7 +167,7 @@ select t.denied('instructor',
       t.offering('a'), 'week-1', '2099-01-06T00:00:00Z', 'revoked target', 'instructor-revoked-1',
       t.id('member_a_profile_id')
   )$$,
-  'PT404', 'course_not_found', 'staff cannot extend a revoked learner');
+  'PT404', 'course_not_found', 'staff cannot extend a revoked participant');
 select extensions.throws_ok(
   $$update private.assignment_group_deadline_events set reason = 'tampered'$$, '55000', null,
   'deadline extension audit events are append-only');

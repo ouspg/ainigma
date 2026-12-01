@@ -120,7 +120,7 @@ export interface NextActivity {
   savedLabel: string;
 }
 
-export interface CourseLearnerState {
+export interface CourseParticipantState {
   schedule: CourseSchedule;
   progress: number;
   status: CourseStatus;
@@ -147,7 +147,7 @@ export interface CourseInfo extends CourseOverviewFields {
   weeks: readonly WeekInfo[];
   pages: readonly CoursePageInfo[];
   assignmentCount: number;
-  learner?: CourseLearnerState;
+  participant?: CourseParticipantState;
 }
 
 export interface DashboardAssignment {
@@ -170,7 +170,7 @@ export interface Announcement {
   href: AppPath;
 }
 
-interface LearnerActivityBase {
+interface ParticipantActivityBase {
   id: string;
   eventId: number;
   offeringKey: CourseOfferingKey;
@@ -180,7 +180,7 @@ interface LearnerActivityBase {
   isCleared: boolean;
 }
 
-export type LearnerActivity = LearnerActivityBase &
+export type ParticipantActivity = ParticipantActivityBase &
   (
     | {
         assignmentId: string;
@@ -211,5 +211,5 @@ export interface LearningWorkspace {
   courses: CourseInfo[];
   assignments: DashboardAssignment[];
   announcements: Announcement[];
-  activity: LearnerActivity[];
+  activity: ParticipantActivity[];
 }

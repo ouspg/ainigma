@@ -208,7 +208,7 @@ insert into private.course_access_requests (
 select
   course.id,
   link.profile_id,
-  'learner',
+  'participant',
   'fake platform durability test',
   'approved',
   'owner',
@@ -290,14 +290,14 @@ where s.external_user_id is not null
       and existing.revoked_at is null
   );
 
--- Active learner memberships for the already-active scenarios.
+-- Active participant memberships for the already-active scenarios.
 insert into public.course_memberships (
   course_id, profile_id, role, status, created_from_access_request_id
 )
 select
   course.id,
   link.profile_id,
-  'learner',
+  'participant',
   'active',
   request.id
 from fake_scenarios as s

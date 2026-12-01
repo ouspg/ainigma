@@ -1,7 +1,7 @@
 { ... }:
 {
   # Temporary shared-VM teaching profile: direct Rust workers with one
-  # rootless, user-namespaced Podman container per learner instance.
+  # rootless, user-namespaced Podman container per participant instance.
   ainigma.challengeWorkers = {
     runtime = "podman";
     guestPort = 1337;

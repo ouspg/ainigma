@@ -6,7 +6,7 @@ import { loadLearningPageContext } from "../../lib/learning/page-data";
 import { requireRouteContext } from "../../lib/middleware/request-state";
 import { routes } from "../../lib/routes";
 
-const routeContext = requireRouteContext(Astro.locals.routeContext, "learner");
+const routeContext = requireRouteContext(Astro.locals.routeContext, "participant");
 const { copy, locale, shell, workspace } = await loadLearningPageContext(
   routeContext,
   Astro.currentLocale,

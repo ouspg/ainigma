@@ -1,4 +1,4 @@
--- One learner-safe lifecycle for generated downloads and optional remote
+-- One participant-safe lifecycle for generated downloads and optional remote
 -- instances. Output locators and worker error text remain private.
 create function public.get_my_assignment_workspace_status(
   p_assignment_id uuid
@@ -45,7 +45,7 @@ begin
    and version.assignment_definition_id = assignment.assignment_definition_id
    and version.assignment_key = assignment.assignment_key
    and version.backend in ('artifact', 'instance')
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id
@@ -55,7 +55,7 @@ begin
     raise sqlstate 'PT404' using message = 'assignment_not_found';
   end if;
 
-  -- A pending replacement is what the learner is waiting for. Otherwise the
+  -- A pending replacement is what the participant is waiting for. Otherwise the
   -- current usable generation wins over historical terminal attempts.
   select generation.*
   into v_generation
@@ -162,4 +162,4 @@ end
 $function$;
 
 comment on function public.get_my_assignment_workspace_status(uuid) is
-  'Return the authenticated learner lifecycle for generated files and an optional remote instance without exposing worker errors.';
+  'Return the authenticated participant lifecycle for generated files and an optional remote instance without exposing worker errors.';

@@ -1,15 +1,15 @@
 ---
 import ActivityHistory from "../../components/pages/ActivityHistory.astro";
 import LearningLayout from "../../components/layout/LearningLayout.astro";
-import { buildLearnerActivity } from "../../lib/learning/activity";
+import { buildParticipantActivity } from "../../lib/learning/activity";
 import { loadLearningPageContext } from "../../lib/learning/page-data";
-import { loadLearnerActivityPage } from "../../lib/learning/repository";
+import { loadParticipantActivityPage } from "../../lib/learning/repository";
 import { logOperationError } from "../../lib/observability/log";
 import { requireRouteContext } from "../../lib/middleware/request-state";
 import { localizedPath, routes } from "../../lib/routes";
 import { getServerSupabaseClient } from "../../lib/supabase/server";
 
-const routeContext = requireRouteContext(Astro.locals.routeContext, "learner");
+const routeContext = requireRouteContext(Astro.locals.routeContext, "participant");
 const { copy, locale, shell, workspace } = await loadLearningPageContext(
   routeContext,
   Astro.currentLocale,
@@ -27,9 +27,9 @@ if (beforeParameter !== null) {
   beforeEventId = parsed;
 }
 
-let page: Awaited<ReturnType<typeof loadLearnerActivityPage>>;
+let page: Awaited<ReturnType<typeof loadParticipantActivityPage>>;
 try {
-  page = await loadLearnerActivityPage(
+  page = await loadParticipantActivityPage(
     getServerSupabaseClient(Astro),
     routeContext.learning,
     beforeEventId,
@@ -43,7 +43,7 @@ if (beforeEventId !== null && page.activity.length === 0) {
   return Astro.redirect(activityPath);
 }
 
-const activities = buildLearnerActivity(page.activity, workspace.courses);
+const activities = buildParticipantActivity(page.activity, workspace.courses);
 const oldestVisibleEventId = page.activity.at(-1)?.eventId;
 const olderHref =
   page.hasMore && oldestVisibleEventId

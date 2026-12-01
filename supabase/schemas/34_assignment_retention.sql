@@ -1,5 +1,5 @@
 -- Raw answer payloads are independently purgeable. Immutable submissions,
--- grading events, and progress projections remain after this cleanup.
+-- scoring events, and progress projections remain after this cleanup.
 
 create function private.purge_assignment_submission_answers(
   p_limit integer default 1000
@@ -25,10 +25,10 @@ begin
       on submission.submission_id = answer.submission_id
     left join lateral (
       select event_row.created_at
-      from private.assignment_grading_events as event_row
+      from private.assignment_score_events as event_row
       where event_row.event_kind = 'review'
         and event_row.source_submission_id = submission.submission_id
-      order by event_row.grading_event_id desc
+      order by event_row.score_event_id desc
       limit 1
     ) as latest_review on true
     where submission.answer_retention_until <= clock_timestamp()

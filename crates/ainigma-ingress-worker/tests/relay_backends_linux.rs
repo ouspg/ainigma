@@ -37,8 +37,8 @@ async fn tcp_pair() -> (TcpStream, TcpStream) {
         .await
         .unwrap();
     let address = listener.local_addr().unwrap();
-    let (learner, accepted) = tokio::join!(TcpStream::connect(address), listener.accept());
-    (learner.unwrap(), accepted.unwrap().0)
+    let (participant, accepted) = tokio::join!(TcpStream::connect(address), listener.accept());
+    (participant.unwrap(), accepted.unwrap().0)
 }
 
 fn spawn_relay(
@@ -64,7 +64,7 @@ fn spawn_relay(
 }
 
 async fn binary_half_close_case(backend: Backend) {
-    let (mut learner, ingress_client) = tcp_pair().await;
+    let (mut participant, ingress_client) = tcp_pair().await;
     let (ingress_worker, mut service) = UnixStream::pair().unwrap();
     let (_updates, receiver) = watch::channel(authorization(4 * 1024 * 1024, 1024));
     let relay = spawn_relay(
@@ -76,8 +76,8 @@ async fn binary_half_close_case(backend: Backend) {
     );
 
     let payload = vec![0xA5; 2 * 1024 * 1024];
-    learner.write_all(&payload).await.unwrap();
-    learner.shutdown().await.unwrap();
+    participant.write_all(&payload).await.unwrap();
+    participant.shutdown().await.unwrap();
     tokio::time::sleep(Duration::from_millis(20)).await;
     let mut received = Vec::new();
     service.read_to_end(&mut received).await.unwrap();
@@ -87,7 +87,7 @@ async fn binary_half_close_case(backend: Backend) {
     service.write_all(&[4, 0, 5, 255]).await.unwrap();
     service.shutdown().await.unwrap();
     let mut response = Vec::new();
-    learner.read_to_end(&mut response).await.unwrap();
+    participant.read_to_end(&mut response).await.unwrap();
     assert_eq!(response, [4, 0, 5, 255]);
 
     let report = relay.await.unwrap();
@@ -97,12 +97,12 @@ async fn binary_half_close_case(backend: Backend) {
 }
 
 async fn exact_cap_case(backend: Backend) {
-    let (mut learner, ingress_client) = tcp_pair().await;
+    let (mut participant, ingress_client) = tcp_pair().await;
     let (ingress_worker, mut service) = UnixStream::pair().unwrap();
     let (_updates, receiver) = watch::channel(authorization(4, 1024));
     let relay = spawn_relay(backend, ingress_client, ingress_worker, b"abc", receiver);
 
-    learner.write_all(b"defgh").await.unwrap();
+    participant.write_all(b"defgh").await.unwrap();
     let mut received = Vec::new();
     service.read_to_end(&mut received).await.unwrap();
     assert_eq!(received, b"abcd", "{backend:?}");
@@ -112,14 +112,14 @@ async fn exact_cap_case(backend: Backend) {
 }
 
 async fn cancellation_with_backpressure_case(backend: Backend) {
-    let (mut learner, ingress_client) = tcp_pair().await;
+    let (mut participant, ingress_client) = tcp_pair().await;
     let (ingress_worker, _service) = UnixStream::pair().unwrap();
     let (updates, receiver) = watch::channel(authorization(u64::MAX, u64::MAX));
     let relay = spawn_relay(backend, ingress_client, ingress_worker, &[], receiver);
     let writer = tokio::spawn(async move {
         let chunk = [7_u8; 64 * 1024];
         loop {
-            if learner.write_all(&chunk).await.is_err() {
+            if participant.write_all(&chunk).await.is_err() {
                 break;
             }
         }

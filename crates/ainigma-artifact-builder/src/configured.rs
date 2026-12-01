@@ -59,7 +59,7 @@ impl StderrPolicy<'_> {
 /// Who may see what an entrypoint prints to standard error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EntrypointStderr {
-    /// A learner's build: captured and cleared of derived flags, or discarded
+    /// A participant's build: captured and cleared of derived flags, or discarded
     /// when the entrypoint itself produces the answers.
     Private,
     /// A local generation from a throwaway secret: passed through unchanged.

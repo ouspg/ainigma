@@ -221,15 +221,15 @@ mod linux {
     }
 
     async fn bulk_session(backend: Backend, bytes: usize) -> io::Result<()> {
-        let (learner, relay_client) = tcp_pair().await?;
+        let (participant, relay_client) = tcp_pair().await?;
         if matches!(backend, Backend::Direct) {
-            let writer = tokio::spawn(write_pattern(learner, bytes));
+            let writer = tokio::spawn(write_pattern(participant, bytes));
             read_pattern(relay_client, bytes).await?;
             return writer.await.map_err(io::Error::other)?;
         }
         let (relay_worker, service) = UnixStream::pair()?;
         let relay = spawn_relay(backend, relay_client, relay_worker);
-        let writer = tokio::spawn(write_pattern(learner, bytes));
+        let writer = tokio::spawn(write_pattern(participant, bytes));
         read_pattern(service, bytes).await?;
         writer.await.map_err(io::Error::other)??;
         let report = relay.await.map_err(io::Error::other)??;
@@ -240,18 +240,18 @@ mod linux {
     }
 
     async fn interactive_session(backend: Backend, exchanges: usize) -> io::Result<Vec<u64>> {
-        let (learner, relay_client) = tcp_pair().await?;
+        let (participant, relay_client) = tcp_pair().await?;
         if matches!(backend, Backend::Direct) {
-            run_interactive(learner, relay_client, exchanges, None).await
+            run_interactive(participant, relay_client, exchanges, None).await
         } else {
             let (relay_worker, service) = UnixStream::pair()?;
             let relay = spawn_relay(backend, relay_client, relay_worker);
-            run_interactive(learner, service, exchanges, Some(relay)).await
+            run_interactive(participant, service, exchanges, Some(relay)).await
         }
     }
 
     async fn run_interactive<S>(
-        mut learner: TcpStream,
+        mut participant: TcpStream,
         server: S,
         exchanges: usize,
         relay: Option<JoinHandle<io::Result<ainigma_ingress_worker::relay::RelayReport>>>,
@@ -265,14 +265,14 @@ mod linux {
         let mut latencies = Vec::with_capacity(exchanges);
         for _ in 0..exchanges {
             let started = Instant::now();
-            learner.write_all(&payload).await?;
-            learner.read_exact(&mut response).await?;
+            participant.write_all(&payload).await?;
+            participant.read_exact(&mut response).await?;
             latencies.push(started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64);
             if response != payload {
                 return Err(io::Error::other("interactive payload corruption"));
             }
         }
-        learner.shutdown().await?;
+        participant.shutdown().await?;
         echo.await.map_err(io::Error::other)??;
         if let Some(relay) = relay {
             let report = relay.await.map_err(io::Error::other)??;
@@ -286,10 +286,10 @@ mod linux {
     }
 
     async fn churn_session(backend: Backend) -> io::Result<()> {
-        let (mut learner, relay_client) = tcp_pair().await?;
+        let (mut participant, relay_client) = tcp_pair().await?;
         if matches!(backend, Backend::Direct) {
-            learner.write_all(&[0xC3]).await?;
-            learner.shutdown().await?;
+            participant.write_all(&[0xC3]).await?;
+            participant.shutdown().await?;
             let mut server = relay_client;
             let mut byte = [0];
             server.read_exact(&mut byte).await?;
@@ -299,8 +299,8 @@ mod linux {
         }
         let (relay_worker, mut service) = UnixStream::pair()?;
         let relay = spawn_relay(backend, relay_client, relay_worker);
-        learner.write_all(&[0xC3]).await?;
-        learner.shutdown().await?;
+        participant.write_all(&[0xC3]).await?;
+        participant.shutdown().await?;
         let mut byte = [0];
         service.read_exact(&mut byte).await?;
         service.shutdown().await?;
@@ -312,17 +312,17 @@ mod linux {
     }
 
     async fn idle_session(backend: Backend, duration: Duration) -> io::Result<()> {
-        let (learner, relay_client) = tcp_pair().await?;
+        let (participant, relay_client) = tcp_pair().await?;
         if matches!(backend, Backend::Direct) {
             tokio::time::sleep(duration).await;
-            drop(learner);
+            drop(participant);
             drop(relay_client);
             return Ok(());
         }
         let (relay_worker, service) = UnixStream::pair()?;
         let relay = spawn_relay(backend, relay_client, relay_worker);
         tokio::time::sleep(duration).await;
-        drop(learner);
+        drop(participant);
         drop(service);
         let report = relay.await.map_err(io::Error::other)??;
         if report.reason != RelayCloseReason::Complete {
@@ -356,8 +356,8 @@ mod linux {
     async fn tcp_pair() -> io::Result<(TcpStream, TcpStream)> {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
         let address = listener.local_addr()?;
-        let (learner, accepted) = tokio::join!(TcpStream::connect(address), listener.accept());
-        Ok((learner?, accepted?.0))
+        let (participant, accepted) = tokio::join!(TcpStream::connect(address), listener.accept());
+        Ok((participant?, accepted?.0))
     }
 
     async fn write_pattern(mut stream: TcpStream, bytes: usize) -> io::Result<()> {

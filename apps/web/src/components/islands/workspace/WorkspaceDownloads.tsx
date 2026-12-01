@@ -13,7 +13,7 @@ interface Props {
   copy: WorkspaceCopy;
 }
 
-/** Files generated for this learner. Each link is a short-lived, authorized download. */
+/** Files generated for this participant. Each link is a short-lived, authorized download. */
 export default function WorkspaceDownloads({ downloads, copy }: Props) {
   return (
     <VStack gap={3}>

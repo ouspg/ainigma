@@ -7,7 +7,7 @@ import type { Database } from "@ainigma/supabase-types/public";
 import { localAuthPersonaRecords } from "../../dev/dev-local-auth.generated";
 import { loadVerifiedUserId } from "../auth/viewer";
 import { withFetchTimeout } from "../http/fetch-timeout";
-import { loadLearnerActivityPage, loadLearningSnapshot } from "../learning/repository";
+import { loadParticipantActivityPage, loadLearningSnapshot } from "../learning/repository";
 import { initializeRequestPipeline, requestPipelineState } from "../middleware/request-state";
 import { resolveAppRoute, routes } from "../routes";
 import { applySupabaseResponseHeaders } from "./response-headers";
@@ -123,7 +123,7 @@ describe.runIf(process.env.AINIGMA_AUTH_INTEGRATION === "1")("real SSR session l
     expect(cookieWrites.every(({ options }) => options.httpOnly && options.secure)).toBe(true);
 
     const snapshot = await loadLearningSnapshot(sessionClient);
-    const initialPage = await loadLearnerActivityPage(sessionClient, snapshot, null);
+    const initialPage = await loadParticipantActivityPage(sessionClient, snapshot, null);
     expect(initialPage.activity).toBe(snapshot.activity);
     expect(typeof snapshot.activityHasMore).toBe("boolean");
     expect(calls.filter((call) => call.startsWith("/rest/v1/rpc/list_my_activity"))).toHaveLength(

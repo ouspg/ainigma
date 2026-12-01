@@ -33,7 +33,7 @@
   applyAppearance(document.documentElement);
 
   // ClientRouter swaps the server-rendered <html> attributes as well as the
-  // page body. Apply the learner's preference to the incoming document so
+  // page body. Apply the participant's preference to the incoming document so
   // its defaults never replace the active appearance for one frame.
   document.addEventListener("astro:before-swap", (event) => {
     applyAppearance(event.newDocument.documentElement);

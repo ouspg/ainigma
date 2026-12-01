@@ -4,7 +4,7 @@ begin;
 select extensions.plan(52);
 
 -- Course authorization on the world's course A: its owner, instructor and
--- learner, and memberCourseB as a member of another course. Expectations that
+-- participant, and memberCourseB as a member of another course. Expectations that
 -- depend on how large the world is are read from the tables, not hard-coded.
 
 select extensions.ok(
@@ -83,7 +83,7 @@ select t.is('owner',
   1::bigint, 'the narrow preflight retains active staff access to draft offerings');
 select t.is('memberCourseA',
   $$select count(*) from public.get_my_course_membership(t.offering('a'))$$,
-  0::bigint, 'a learner has no preflight membership in a draft offering');
+  0::bigint, 'a participant has no preflight membership in a draft offering');
 select t.is('owner',
   $$select count(*)::bigint from jsonb_array_elements(public.list_my_courses()->'courses') as course
   where course->>'offering_key' = (t.course('a')).offering_key$$,
@@ -108,7 +108,7 @@ select t.is('owner',
 select t.is('memberCourseA',
   $$select offering_key from public.get_my_course_membership(t.offering('a'))$$,
   (t.course('a')).offering_key,
-  'the narrow preflight returns the selected active learner membership');
+  'the narrow preflight returns the selected active participant membership');
 select t.is('memberCourseA',
   $$select array_agg(key order by key) from public.get_my_course_membership(t.offering('a')) as membership,
   lateral jsonb_object_keys(to_jsonb(membership)) as key$$,
@@ -120,17 +120,17 @@ select t.is('memberCourseA',
 select t.is('memberCourseA',
   $$select count(*)::bigint from jsonb_array_elements(public.list_my_courses()->'courses') as course
   where course->>'offering_key' = (t.course('a')).offering_key$$,
-  1::bigint, 'an active learner sees their published course');
+  1::bigint, 'an active participant sees their published course');
 select t.is('memberCourseA',
   $$select jsonb_array_length(public.list_my_courses()->'inactive_memberships')$$, 0,
-  'an active learner has no inactive memberships');
+  'an active participant has no inactive memberships');
 select t.is('memberCourseA',
   $$select count(*)::bigint from public.get_my_profile()$$, 1::bigint,
-  'a learner receives only their own profile');
-select t.act('memberCourseA', $$select * from public.update_my_profile('Course Learner')$$);
+  'a participant receives only their own profile');
+select t.act('memberCourseA', $$select * from public.update_my_profile('Course Participant')$$);
 select t.is('memberCourseA',
-  $$select display_name from public.get_my_profile()$$, 'Course Learner'::text,
-  'a learner updates their own display name');
+  $$select display_name from public.get_my_profile()$$, 'Course Participant'::text,
+  'a participant updates their own display name');
 
 select t.is('memberCourseB',
   $$select count(*) from public.get_my_course_membership(t.offering('a'))$$,
@@ -216,7 +216,7 @@ select t.act('ainigma_maintenance',
   )$$);
 select t.denied('ainigma_maintenance',
   $$select private.transition_course_membership(
-    t.course_id('a'), t.profile('instructor'), 'learner', 'active', t.profile('owner'),
+    t.course_id('a'), t.profile('instructor'), 'participant', 'active', t.profile('owner'),
     'instructor cannot administer staff'
   )$$,
   '42501', null, 'an instructor cannot administer staff memberships');
@@ -246,27 +246,27 @@ select extensions.throws_ok(
 select extensions.is(
   (select array_agg(event_row.event_kind::text order by event_row.id)
   from private.course_membership_events as event_row
-  where event_row.course_id = t.course_id('a') and event_row.profile_id = t.profile('revokedLearner')),
+  where event_row.course_id = t.course_id('a') and event_row.profile_id = t.profile('revokedParticipant')),
   array['created', 'transitioned'],
   'a membership''s first event is its creation and later ones are transitions');
 select extensions.throws_ok(
   $$insert into private.course_membership_events (course_id, profile_id, event_kind, new_role, new_status, reason)
-  values (t.course_id('a'), t.profile('memberCourseA'), 'transitioned', 'learner', 'active', 'forged kind')$$,
+  values (t.course_id('a'), t.profile('memberCourseA'), 'transitioned', 'participant', 'active', 'forged kind')$$,
   '428C9', null, 'nobody can write a membership event kind');
 select extensions.throws_ok(
   $$insert into private.course_membership_events (course_id, profile_id, previous_role, new_role, new_status, reason)
-  values (t.course_id('a'), t.profile('memberCourseA'), 'learner', 'learner', 'active', 'half a previous state')$$,
+  values (t.course_id('a'), t.profile('memberCourseA'), 'participant', 'participant', 'active', 'half a previous state')$$,
   '23514', null, 'a previous role and status are recorded together');
 
--- Every learner-access check reads one definition of an active learner.
-select t.row_count('private.active_learners',
+-- Every participant-access check reads one definition of an active participant.
+select t.row_count('private.active_participants',
   jsonb_build_object('course_id', t.course_id('a'), 'profile_id', t.profile('memberCourseA')), 1,
-  'an active learner membership counts as an active learner');
+  'an active participant membership counts as an active participant');
 select extensions.is(
-  (select count(*)::integer from private.active_learners
+  (select count(*)::integer from private.active_participants
   where course_id = t.course_id('a')
-    and profile_id = any (array[t.profile('revokedLearner'), t.profile('suspendedLearner'), t.profile('owner')])),
-  0, 'revoked, suspended and staff memberships are not active learners');
+    and profile_id = any (array[t.profile('revokedParticipant'), t.profile('suspendedParticipant'), t.profile('owner')])),
+  0, 'revoked, suspended and staff memberships are not active participants');
 select extensions.throws_ok(
   $$update private.course_definition_releases set artifact_ref = 'tampered'$$, '55000', null,
   'course definition releases are immutable');

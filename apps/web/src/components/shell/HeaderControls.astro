@@ -4,7 +4,7 @@ import { HStack } from "@astryxdesign/core/Stack";
 import { getMessages, type Locale } from "../../lib/i18n";
 import type {
   CourseInfo,
-  LearnerActivity,
+  ParticipantActivity,
   StudentProfile,
 } from "../../lib/learning/types";
 import { localizedPath, routes, type AppPath } from "../../lib/routes";
@@ -16,7 +16,7 @@ import LocaleSwitcher from "./LocaleSwitcher.astro";
 import MobileNavToggle from "./MobileNavToggle";
 
 interface Props {
-  activities: LearnerActivity[];
+  activities: ParticipantActivity[];
   appearance: Appearance;
   courses: CourseInfo[];
   currentPath: AppPath;

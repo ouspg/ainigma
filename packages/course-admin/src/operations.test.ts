@@ -8,7 +8,7 @@ describe("offering operations", () => {
       {
         request_id: "11111111-1111-4111-8111-111111111111",
         offering_key: "security-2026",
-        display_name: "Learner One",
+        display_name: "Participant One",
         external_user_id: "12345678",
         external_user_handle: "learner-one",
         verified_email: "learner@example.com",
@@ -22,7 +22,7 @@ describe("offering operations", () => {
       {
         request_id: "22222222-2222-4222-8222-222222222222",
         offering_key: "security-2026",
-        display_name: "Learner Two",
+        display_name: "Participant Two",
         external_user_id: null,
         external_user_handle: null,
         verified_email: null,

@@ -82,7 +82,7 @@ function loadGuestContext(
   return null;
 }
 
-async function loadLearnerContext(
+async function loadParticipantContext(
   context: APIContext,
   _route: AppPageRouteMatch,
   viewer: LoadedViewer,
@@ -95,7 +95,7 @@ async function loadLearnerContext(
     loadLearningSnapshot(viewer.supabase),
   ]);
   context.locals.routeContext = {
-    kind: "learner",
+    kind: "participant",
     viewer: viewer.viewer,
     profile,
     offerings,
@@ -155,7 +155,7 @@ const routeContextControllers = {
   staticPublic: { needsViewer: false, load: loadPublicContext },
   accountAwareHome: { needsViewer: true, load: loadHomeContext },
   guestOnly: { needsViewer: true, load: loadGuestContext },
-  authenticatedLearner: { needsViewer: true, load: loadLearnerContext },
+  authenticatedParticipant: { needsViewer: true, load: loadParticipantContext },
   publicCourse: { needsViewer: true, load: loadPublicCourseContext },
   errorPage: { needsViewer: false, load: loadPublicContext },
 } as const satisfies Record<AppPageRouteMatch["profile"], RouteContextController>;

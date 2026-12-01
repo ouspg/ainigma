@@ -1,26 +1,26 @@
 -- Durable generation work ownership. Queue delivery is only a hint; these
--- rows, the learner lock, and the worker lease own authority.
+-- rows, the participant lock, and the worker lease own authority.
 
 -- Lock order. Every transaction that reads or changes a course's memberships,
--- configuration or learner work takes its locks in this order, so no two wait
+-- configuration or participant work takes its locks in this order, so no two wait
 -- on each other in a cycle:
 --   1. The course row. A change to the course itself, its memberships, access
 --      or assignment configuration locks it FOR NO KEY UPDATE. Work for one
---      learner shares it, through lock_learner.
---   2. The learner's membership row, through lock_learner. One learner's work
---      runs one transaction at a time; different learners run in parallel.
---   3. That learner's operations, states, generations, instances and sessions.
+--      participant shares it, through lock_participant.
+--   2. The participant's membership row, through lock_participant. One participant's work
+--      runs one transaction at a time; different participants run in parallel.
+--   3. That participant's operations, states, generations, instances and sessions.
 --   4. Rows every course shares: instance capacity, hosts and queues.
--- A transaction that locks several courses or learners takes them in
+-- A transaction that locks several courses or participants takes them in
 -- (course_id, profile_id) order, and one that shares a course never asks for
--- it exclusively. A course-wide change thus waits for the learner work in
--- flight and keeps new learner work out until it commits, so it may change any
--- of the course's learner rows without taking their learner locks.
+-- it exclusively. A course-wide change thus waits for the participant work in
+-- flight and keeps new participant work out until it commits, so it may change any
+-- of the course's participant rows without taking their participant locks.
 
--- Locks one learner's work and returns whether the profile is an active
--- learner. Membership changes are course-wide, so the answer holds until the
--- transaction ends. Cleanup locks a learner whose access has already ended.
-create function private.lock_learner(p_course_id uuid, p_profile_id uuid)
+-- Locks one participant's work and returns whether the profile is an active
+-- participant. Membership changes are course-wide, so the answer holds until the
+-- transaction ends. Cleanup locks a participant whose access has already ended.
+create function private.lock_participant(p_course_id uuid, p_profile_id uuid)
 returns boolean
 language plpgsql
 set search_path = ''
@@ -29,7 +29,7 @@ declare
   v_active boolean;
 begin
   perform 1 from public.courses as course where course.id = p_course_id for share;
-  select membership.role = 'learner' and membership.status = 'active'
+  select membership.role = 'participant' and membership.status = 'active'
   into v_active
   from public.course_memberships as membership
   where membership.course_id = p_course_id and membership.profile_id = p_profile_id
@@ -38,23 +38,23 @@ begin
 end
 $function$;
 
--- Locks one learner's work that only an active learner may start or continue.
-create function private.lock_active_learner(p_course_id uuid, p_profile_id uuid)
+-- Locks one participant's work that only an active participant may start or continue.
+create function private.lock_active_participant(p_course_id uuid, p_profile_id uuid)
 returns void
 language plpgsql
 set search_path = ''
 as $function$
 begin
-  if not private.lock_learner(p_course_id, p_profile_id) then
+  if not private.lock_participant(p_course_id, p_profile_id) then
     raise sqlstate 'PT403' using message = 'assignment_membership_inactive';
   end if;
 end
 $function$;
 
--- lock_learner without waiting, for workers choosing their next delivery: false
--- when a course-wide change or another transaction holds the learner, so the
+-- lock_participant without waiting, for workers choosing their next delivery: false
+-- when a course-wide change or another transaction holds the participant, so the
 -- worker moves on instead of queueing behind it. The claim checks activity.
-create function private.try_lock_learner(p_course_id uuid, p_profile_id uuid)
+create function private.try_lock_participant(p_course_id uuid, p_profile_id uuid)
 returns boolean
 language plpgsql
 set search_path = ''

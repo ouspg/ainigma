@@ -109,17 +109,6 @@ ALTER TABLE "private"."assignment_generations"
 ALTER TABLE "private"."assignment_generations"
   FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE "private"."assignment_grading_events" (
-  "grading_event_id" bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
-  CONSTRAINT "assignment_grading_events_pkey" PRIMARY KEY (grading_event_id)
-);
-
-ALTER TABLE "private"."assignment_grading_events"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."assignment_grading_events"
-  FORCE ROW LEVEL SECURITY;
-
 CREATE TABLE "private"."assignment_group_deadline_events" (
   "id"                  bigint                   GENERATED ALWAYS AS IDENTITY NOT NULL,
   "assignment_group_id" uuid                     NOT NULL,
@@ -139,21 +128,21 @@ ALTER TABLE "private"."assignment_group_deadline_events"
 ALTER TABLE "private"."assignment_group_deadline_events"
   FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE "private"."assignment_group_learner_extensions" (
+CREATE TABLE "private"."assignment_group_participant_extensions" (
   "assignment_group_id" uuid                     NOT NULL,
   "course_id"           uuid                     NOT NULL,
   "profile_id"          uuid                     NOT NULL,
   "extended_until"      timestamp with time zone NOT NULL,
   "created_at"          timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   "updated_at"          timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "assignment_group_learner_extensions_id_course_profile_unique" UNIQUE (assignment_group_id, course_id, profile_id),
-  CONSTRAINT "assignment_group_learner_extensions_pkey" PRIMARY KEY (assignment_group_id, profile_id)
+  CONSTRAINT "assignment_group_participant_extensions_id_course_profile_key" UNIQUE (assignment_group_id, course_id, profile_id),
+  CONSTRAINT "assignment_group_participant_extensions_pkey" PRIMARY KEY (assignment_group_id, profile_id)
 );
 
-ALTER TABLE "private"."assignment_group_learner_extensions"
+ALTER TABLE "private"."assignment_group_participant_extensions"
   ENABLE ROW LEVEL SECURITY;
 
-ALTER TABLE "private"."assignment_group_learner_extensions"
+ALTER TABLE "private"."assignment_group_participant_extensions"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."assignment_groups" (
@@ -237,7 +226,7 @@ ALTER TABLE "private"."assignment_instances"
 ALTER TABLE "private"."assignment_instances"
   FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE "private"."assignment_learner_states" (
+CREATE TABLE "private"."assignment_participant_states" (
   "profile_id"           uuid                     NOT NULL,
   "assignment_id"        uuid                     NOT NULL,
   "course_id"            uuid                     NOT NULL,
@@ -245,15 +234,15 @@ CREATE TABLE "private"."assignment_learner_states" (
   "generation_locked_at" timestamp with time zone,
   "created_at"           timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   "updated_at"           timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "assignment_learner_states_assignment_unique" UNIQUE (profile_id, assignment_id, course_id),
-  CONSTRAINT "assignment_learner_states_lock_check" CHECK (((generation_locked_at IS NULL) OR (generation_locked_at >= started_at))),
-  CONSTRAINT "assignment_learner_states_pkey" PRIMARY KEY (profile_id, assignment_id)
+  CONSTRAINT "assignment_participant_states_assignment_unique" UNIQUE (profile_id, assignment_id, course_id),
+  CONSTRAINT "assignment_participant_states_lock_check" CHECK (((generation_locked_at IS NULL) OR (generation_locked_at >= started_at))),
+  CONSTRAINT "assignment_participant_states_pkey" PRIMARY KEY (profile_id, assignment_id)
 );
 
-ALTER TABLE "private"."assignment_learner_states"
+ALTER TABLE "private"."assignment_participant_states"
   ENABLE ROW LEVEL SECURITY;
 
-ALTER TABLE "private"."assignment_learner_states"
+ALTER TABLE "private"."assignment_participant_states"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."assignment_request_limits" (
@@ -269,6 +258,17 @@ ALTER TABLE "private"."assignment_request_limits"
   ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE "private"."assignment_request_limits"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."assignment_score_events" (
+  "score_event_id" bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+  CONSTRAINT "assignment_score_events_pkey" PRIMARY KEY (score_event_id)
+);
+
+ALTER TABLE "private"."assignment_score_events"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."assignment_score_events"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."assignment_submission_answers" (
@@ -410,6 +410,19 @@ ALTER TABLE "private"."challenge_ingress_sessions"
   ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE "private"."challenge_ingress_sessions"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."challenge_tickets" (
+  "profile_id" uuid NOT NULL,
+  "token"      text NOT NULL,
+  CONSTRAINT "challenge_tickets_pkey" PRIMARY KEY (profile_id),
+  CONSTRAINT "challenge_tickets_token_check" CHECK (((char_length(token) = 48) AND (token ~ '^ain1_[A-Za-z0-9_-]{43}$'::text)))
+);
+
+ALTER TABLE "private"."challenge_tickets"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."challenge_tickets"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."course_access_requests" (
@@ -565,49 +578,36 @@ ALTER TABLE "private"."ingress_hosts"
 ALTER TABLE "private"."ingress_hosts"
   FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE "private"."learner_activity_events" (
+CREATE TABLE "private"."participant_activity_events" (
   "event_id"              bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
   "profile_id"            uuid   NOT NULL,
   "assignment_id"         uuid,
   "course_id"             uuid   NOT NULL,
   "generation_id"         uuid,
   "repository_profile_id" uuid,
-  CONSTRAINT "learner_activity_events_generation_key" UNIQUE (generation_id),
-  CONSTRAINT "learner_activity_events_pkey" PRIMARY KEY (event_id),
-  CONSTRAINT "learner_activity_events_profile_event_key" UNIQUE (profile_id, event_id)
+  CONSTRAINT "participant_activity_events_generation_key" UNIQUE (generation_id),
+  CONSTRAINT "participant_activity_events_pkey" PRIMARY KEY (event_id),
+  CONSTRAINT "participant_activity_events_profile_event_key" UNIQUE (profile_id, event_id)
 );
 
-ALTER TABLE "private"."learner_activity_events"
+ALTER TABLE "private"."participant_activity_events"
   ENABLE ROW LEVEL SECURITY;
 
-ALTER TABLE "private"."learner_activity_events"
+ALTER TABLE "private"."participant_activity_events"
   FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE "private"."learner_activity_inbox_states" (
+CREATE TABLE "private"."participant_activity_inbox_states" (
   "profile_id"               uuid                     NOT NULL,
   "cleared_through_event_id" bigint                   NOT NULL,
   "created_at"               timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   "updated_at"               timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "learner_activity_inbox_states_pkey" PRIMARY KEY (profile_id)
+  CONSTRAINT "participant_activity_inbox_states_pkey" PRIMARY KEY (profile_id)
 );
 
-ALTER TABLE "private"."learner_activity_inbox_states"
+ALTER TABLE "private"."participant_activity_inbox_states"
   ENABLE ROW LEVEL SECURITY;
 
-ALTER TABLE "private"."learner_activity_inbox_states"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."learner_challenge_credentials" (
-  "profile_id" uuid NOT NULL,
-  "token"      text NOT NULL,
-  CONSTRAINT "learner_challenge_credentials_pkey" PRIMARY KEY (profile_id),
-  CONSTRAINT "learner_challenge_credentials_token_check" CHECK (((char_length(token) = 48) AND (token ~ '^ain1_[A-Za-z0-9_-]{43}$'::text)))
-);
-
-ALTER TABLE "private"."learner_challenge_credentials"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."learner_challenge_credentials"
+ALTER TABLE "private"."participant_activity_inbox_states"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."profile_identifiers" (
@@ -1067,7 +1067,7 @@ ALTER TABLE "private"."assignment_instance_capacity"
   ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
 ALTER TABLE "private"."challenge_ingress_sessions"
-  ADD COLUMN "credential_generation" private.positive_integer NOT NULL;
+  ADD COLUMN "ticket_generation" private.positive_integer NOT NULL;
 
 ALTER TABLE "private"."challenge_ingress_sessions"
   ADD COLUMN "instance_id" uuid NOT NULL;
@@ -1156,22 +1156,22 @@ CREATE DOMAIN "private"."sha256_digest" AS bytea CONSTRAINT "sha256_digest_check
 ALTER TABLE "private"."assignment_submissions"
   ADD COLUMN "submission_fingerprint" private.sha256_digest NOT NULL;
 
-ALTER TABLE "private"."learner_challenge_credentials"
+ALTER TABLE "private"."challenge_tickets"
   ADD COLUMN "token_digest" private.sha256_digest NOT NULL;
 
-ALTER TABLE "private"."learner_challenge_credentials"
+ALTER TABLE "private"."challenge_tickets"
   ADD COLUMN "generation" private.positive_integer NOT NULL DEFAULT 1;
 
-ALTER TABLE "private"."learner_challenge_credentials"
+ALTER TABLE "private"."challenge_tickets"
   ADD COLUMN "revoked_at" timestamp WITH time zone;
 
-ALTER TABLE "private"."learner_challenge_credentials"
+ALTER TABLE "private"."challenge_tickets"
   ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
-ALTER TABLE "private"."learner_challenge_credentials"
+ALTER TABLE "private"."challenge_tickets"
   ADD COLUMN "rotated_at" timestamp WITH time zone;
 
-ALTER TABLE "private"."learner_challenge_credentials"
+ALTER TABLE "private"."challenge_tickets"
   ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
 CREATE DOMAIN "private"."unix_uid" AS bigint CONSTRAINT "unix_uid_check"
@@ -1233,8 +1233,8 @@ ALTER TABLE "private"."worker_assignment_support"
 
 CREATE TYPE "private"."assignment_completion_source" AS ENUM (
   'bookmark',
-  'verification',
-  'manual_review'
+  'solve',
+  'review'
 );
 
 CREATE TYPE "private"."assignment_generation_operation_kind" AS ENUM (
@@ -1385,63 +1385,6 @@ ALTER TABLE "private"."assignment_generations"
 ALTER TABLE "private"."assignment_generations"
   ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
-CREATE TYPE "private"."assignment_grading_event_kind" AS ENUM (
-  'award',
-  'revoke',
-  'restore',
-  'review'
-);
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "event_kind" private.assignment_grading_event_kind NOT NULL DEFAULT 'award'::private.assignment_grading_event_kind;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "profile_id" uuid NOT NULL;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "assignment_id" uuid NOT NULL;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "course_id" uuid NOT NULL;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "assignment_version_id" uuid NOT NULL;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "generation_id" uuid NOT NULL;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "subpart_id" uuid NOT NULL;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "subpart_key" private.assignment_subpart_key NOT NULL;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "source_submission_id" uuid;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "attempt_number" private.positive_integer NOT NULL;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "credit_numerator" numeric NOT NULL;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "credit_denominator" numeric NOT NULL;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "points_awarded_numerator" numeric NOT NULL;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "points_awarded_denominator" numeric NOT NULL;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD COLUMN "reviewer_profile_id" uuid;
-
-CREATE TYPE "private"."assignment_grading_mode" AS ENUM (
-  'automatic',
-  'manual'
-);
-
 CREATE TYPE "private"."assignment_instance_control_kind" AS ENUM (
   'stop',
   'restart'
@@ -1554,18 +1497,18 @@ CREATE TYPE "private"."assignment_normalizer" AS ENUM (
 );
 
 CREATE TYPE "private"."assignment_progress_source" AS ENUM (
-  'verification',
-  'manual_review'
+  'solve',
+  'review'
 );
 
 ALTER TABLE "private"."assignment_subpart_progress"
-  ADD COLUMN "source" private.assignment_progress_source NOT NULL DEFAULT 'verification'::private.assignment_progress_source;
+  ADD COLUMN "source" private.assignment_progress_source NOT NULL DEFAULT 'solve'::private.assignment_progress_source;
 
 ALTER TABLE "private"."assignment_subpart_progress"
   ADD COLUMN "source_generation_id" uuid NOT NULL;
 
 ALTER TABLE "private"."assignment_subpart_progress"
-  ADD COLUMN "source_grading_event_id" bigint NOT NULL;
+  ADD COLUMN "source_score_event_id" bigint NOT NULL;
 
 ALTER TABLE "private"."assignment_subpart_progress"
   ADD COLUMN "credit_numerator" numeric NOT NULL;
@@ -1574,7 +1517,7 @@ ALTER TABLE "private"."assignment_subpart_progress"
   ADD COLUMN "credit_denominator" numeric NOT NULL;
 
 ALTER TABLE "private"."assignment_subpart_progress"
-  ADD COLUMN "verified_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+  ADD COLUMN "completed_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
 ALTER TABLE "private"."assignment_subpart_progress"
   ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
@@ -1586,6 +1529,63 @@ CREATE TYPE "private"."assignment_progress_status" AS ENUM (
   'not_started',
   'in_progress',
   'completed'
+);
+
+CREATE TYPE "private"."assignment_score_event_kind" AS ENUM (
+  'solve',
+  'revoke',
+  'restore',
+  'review'
+);
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "event_kind" private.assignment_score_event_kind NOT NULL DEFAULT 'solve'::private.assignment_score_event_kind;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "profile_id" uuid NOT NULL;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "assignment_id" uuid NOT NULL;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "course_id" uuid NOT NULL;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "assignment_version_id" uuid NOT NULL;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "generation_id" uuid NOT NULL;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "subpart_id" uuid NOT NULL;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "subpart_key" private.assignment_subpart_key NOT NULL;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "source_submission_id" uuid;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "attempt_number" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "credit_numerator" numeric NOT NULL;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "credit_denominator" numeric NOT NULL;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "points_awarded_numerator" numeric NOT NULL;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "points_awarded_denominator" numeric NOT NULL;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "reviewer_profile_id" uuid;
+
+CREATE TYPE "private"."assignment_scoring_mode" AS ENUM (
+  'automatic',
+  'manual'
 );
 
 CREATE TYPE "private"."assignment_submission_verdict" AS ENUM (
@@ -1624,7 +1624,7 @@ ALTER TABLE "private"."assignment_submissions"
   ADD COLUMN "answer_retention_until" timestamp WITH time zone NOT NULL;
 
 CREATE TYPE "private"."assignment_subpart_type" AS ENUM (
-  'learner_answer',
+  'generated_answer',
   'shared_answer',
   'bookmark'
 );
@@ -1639,7 +1639,7 @@ ALTER TABLE "private"."assignment_version_subparts"
   ADD COLUMN "is_required" boolean NOT NULL DEFAULT true;
 
 ALTER TABLE "private"."assignment_version_subparts"
-  ADD COLUMN "grading_mode" private.assignment_grading_mode NOT NULL DEFAULT 'automatic'::private.assignment_grading_mode;
+  ADD COLUMN "scoring_mode" private.assignment_scoring_mode NOT NULL DEFAULT 'automatic'::private.assignment_scoring_mode;
 
 ALTER TABLE "private"."assignment_version_subparts"
   ADD COLUMN "normalizer" private.assignment_normalizer;
@@ -1709,7 +1709,7 @@ CREATE TYPE "private"."assignment_subpart_input" AS (
   "subpart_type"                 private.assignment_subpart_type,
   "weight"                       private.assignment_weight,
   "is_required"                  boolean,
-  "grading_mode"                 private.assignment_grading_mode,
+  "scoring_mode"                 private.assignment_scoring_mode,
   "normalizer"                   private.assignment_normalizer,
   "verifier_kind"                private.assignment_verifier_kind,
   "max_answer_bytes"             private.assignment_answer_byte_limit,
@@ -1820,29 +1820,29 @@ CREATE TYPE "private"."course_membership_revocation_source" AS ENUM (
 CREATE TYPE "private"."course_membership_role" AS ENUM (
   'owner',
   'instructor',
-  'learner'
+  'participant'
 );
 
-ALTER TABLE "private"."assignment_grading_events"
+ALTER TABLE "private"."assignment_score_events"
   ADD COLUMN "reviewer_role" private.course_membership_role;
 
-ALTER TABLE "private"."assignment_grading_events"
+ALTER TABLE "private"."assignment_score_events"
   ADD COLUMN "review_completed" boolean;
 
-ALTER TABLE "private"."assignment_grading_events"
+ALTER TABLE "private"."assignment_score_events"
   ADD COLUMN "feedback" text;
 
-ALTER TABLE "private"."assignment_grading_events"
+ALTER TABLE "private"."assignment_score_events"
   ADD COLUMN "idempotency_key" private.assignment_idempotency_key;
 
-ALTER TABLE "private"."assignment_grading_events"
+ALTER TABLE "private"."assignment_score_events"
   ADD COLUMN "reason" private.reason_text;
 
-ALTER TABLE "private"."assignment_grading_events"
+ALTER TABLE "private"."assignment_score_events"
   ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
 ALTER TABLE "private"."course_access_requests"
-  ADD COLUMN "requested_role" private.course_membership_role NOT NULL DEFAULT 'learner'::private.course_membership_role;
+  ADD COLUMN "requested_role" private.course_membership_role NOT NULL DEFAULT 'participant'::private.course_membership_role;
 
 ALTER TABLE "private"."course_access_requests"
   ADD COLUMN "reason" private.reason_text;
@@ -2075,7 +2075,7 @@ ALTER TABLE "private"."worker_ingress_endpoints"
 ALTER TABLE "private"."worker_ingress_endpoints"
   ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
-CREATE TYPE "private"."learner_activity_kind" AS ENUM (
+CREATE TYPE "private"."participant_activity_kind" AS ENUM (
   'artifact_ready',
   'instance_ready',
   'repository_ready',
@@ -2083,16 +2083,16 @@ CREATE TYPE "private"."learner_activity_kind" AS ENUM (
   'assignment_completed'
 );
 
-ALTER TABLE "private"."learner_activity_events"
-  ADD COLUMN "event_kind" private.learner_activity_kind NOT NULL;
+ALTER TABLE "private"."participant_activity_events"
+  ADD COLUMN "event_kind" private.participant_activity_kind NOT NULL;
 
-ALTER TABLE "private"."learner_activity_events"
+ALTER TABLE "private"."participant_activity_events"
   ADD COLUMN "occurred_at" timestamp WITH time zone NOT NULL;
 
-ALTER TABLE "private"."learner_activity_events"
+ALTER TABLE "private"."participant_activity_events"
   ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
-ALTER TABLE "private"."learner_activity_events"
+ALTER TABLE "private"."participant_activity_events"
   ADD COLUMN "course_membership_event_id" bigint;
 
 CREATE TYPE "private"."profile_identifier_kind" AS ENUM (
@@ -2152,7 +2152,7 @@ ALTER TABLE "private"."course_roster_allowlist"
   ADD COLUMN "normalized_identifier_value" private.normalized_identifier_value NOT NULL;
 
 ALTER TABLE "private"."course_roster_allowlist"
-  ADD COLUMN "role" private.course_membership_role NOT NULL DEFAULT 'learner'::private.course_membership_role;
+  ADD COLUMN "role" private.course_membership_role NOT NULL DEFAULT 'participant'::private.course_membership_role;
 
 ALTER TABLE "private"."course_roster_allowlist"
   ADD COLUMN "source" text NOT NULL;
@@ -2328,7 +2328,7 @@ begin
   join private.course_access_requests as request_row
     on request_row.course_id = course.id
   where request_row.id = p_access_request_id
-  for update of course;
+  for no key update of course;
 
   select request_row.*
   into v_request
@@ -2344,7 +2344,7 @@ begin
     raise object_not_in_prerequisite_state using message = 'course_access_not_approved';
   end if;
 
-  if v_request.requested_role <> 'learner' then
+  if v_request.requested_role <> 'participant' then
     raise invalid_parameter_value using message = 'requested_role_not_supported';
   end if;
 
@@ -2354,7 +2354,7 @@ begin
   insert into public.course_memberships (
     course_id, profile_id, role, status, created_from_access_request_id
   ) values (
-    v_request.course_id, v_request.requester_profile_id, 'learner', 'active', v_request.id
+    v_request.course_id, v_request.requester_profile_id, 'participant', 'active', v_request.id
   )
   on conflict (course_id, profile_id) do update
   set status = 'active', revoked_at = null, suspended_at = null, revocation_source = null,
@@ -2372,7 +2372,7 @@ begin
 
   perform private.record_course_membership_event(
     v_request.course_id, v_request.requester_profile_id, v_previous.role, v_previous.status,
-    coalesce(v_previous.role, 'learner'), 'active', null, p_reason
+    coalesce(v_previous.role, 'participant'), 'active', null, p_reason
   );
 end
 $function$;
@@ -2394,14 +2394,14 @@ CREATE OR REPLACE FUNCTION private.add_course_membership (
 declare
   v_actor_role private.course_membership_role;
 begin
-  if p_role is null or p_role not in ('instructor', 'learner') then
+  if p_role is null or p_role not in ('instructor', 'participant') then
     if p_role = 'owner' then
       raise object_not_in_prerequisite_state using message = 'course_owner_transfer_required';
     end if;
     raise invalid_parameter_value using message = 'invalid_course_membership_role';
   end if;
 
-  perform 1 from public.courses as course where course.id = p_course_id for update;
+  perform 1 from public.courses as course where course.id = p_course_id for no key update;
   if not found then
     raise no_data_found using message = 'course_not_found';
   end if;
@@ -2416,7 +2416,7 @@ begin
 
   if v_actor_role is null
     or (p_role in ('owner', 'instructor') and v_actor_role <> 'owner')
-    or (p_role = 'learner' and v_actor_role not in ('owner', 'instructor'))
+    or (p_role = 'participant' and v_actor_role not in ('owner', 'instructor'))
   then
     raise insufficient_privilege using message = 'course_membership_admin_required';
   end if;
@@ -2479,7 +2479,7 @@ CREATE OR REPLACE FUNCTION private.admit_challenge_connection (
 declare
   v_now timestamptz;
   v_ingress private.ingress_hosts%rowtype;
-  v_credential private.learner_challenge_credentials%rowtype;
+  v_challenge_ticket private.challenge_tickets%rowtype;
   v_instance private.assignment_instances%rowtype;
   v_assignment private.assignments%rowtype;
   v_policy private.assignment_ingress_policies%rowtype;
@@ -2493,7 +2493,7 @@ declare
   v_rate_retry timestamptz;
   v_cooldown_seconds integer;
   v_elapsed_seconds numeric;
-  v_deadline timestamptz;
+  v_hard_deadline timestamptz;
 begin
   if p_token_digest is null or octet_length(p_token_digest) <> 32
     or p_session_id is null or p_process_generation is null
@@ -2511,12 +2511,12 @@ begin
     raise sqlstate 'PT409' using message = 'ingress_process_fenced';
   end if;
 
-  -- These first reads discover the course lock. They establish no authority;
-  -- every value is re-read after the course row is locked.
-  select credential.* into v_credential
-  from private.learner_challenge_credentials as credential
-  where credential.token_digest = p_token_digest
-    and credential.revoked_at is null;
+  -- These first reads discover the participant to lock. They establish no
+  -- authority; every value is re-read after the participant is locked.
+  select challenge_ticket.* into v_challenge_ticket
+  from private.challenge_tickets as challenge_ticket
+  where challenge_ticket.token_digest = p_token_digest
+    and challenge_ticket.revoked_at is null;
   -- A refusal is the output row with only its verdict and reason set; every
   -- other output column stays NULL.
   if not found then
@@ -2524,27 +2524,27 @@ begin
   end if;
   select instance.* into v_instance
   from private.assignment_instances as instance
-  where instance.profile_id = v_credential.profile_id
+  where instance.profile_id = v_challenge_ticket.profile_id
     and instance.state = 'ready';
   if not found then
     admitted := false; result_code := 'backend_unavailable'; return next; return;
   end if;
 
-  perform 1 from public.courses as course
-  where course.id = v_instance.course_id for update;
+  perform private.lock_participant(v_instance.course_id, v_challenge_ticket.profile_id);
   v_now := clock_timestamp();
-  select credential.* into v_credential
-  from private.learner_challenge_credentials as credential
-  where credential.profile_id = v_credential.profile_id
-    and credential.token_digest = p_token_digest
-    and credential.revoked_at is null
+  select challenge_ticket.* into v_challenge_ticket
+  from private.challenge_tickets as challenge_ticket
+  where challenge_ticket.profile_id = v_challenge_ticket.profile_id
+    and challenge_ticket.token_digest = p_token_digest
+    and challenge_ticket.revoked_at is null
   for update;
   if not found then
     admitted := false; result_code := 'invalid_ticket'; return next; return;
   end if;
   select instance.* into v_instance
   from private.assignment_instances as instance
-  where instance.profile_id = v_credential.profile_id
+  where instance.profile_id = v_challenge_ticket.profile_id
+    and instance.course_id = v_instance.course_id
     and instance.state = 'ready'
   for update;
   if not found or v_instance.expires_at <= v_now then
@@ -2554,10 +2554,9 @@ begin
   select assignment.* into strict v_assignment
   from private.assignments as assignment
   where assignment.id = v_instance.assignment_id
-    and assignment.course_id = v_instance.course_id
-  for update;
+    and assignment.course_id = v_instance.course_id;
   if not private.challenge_execution_eligible(
-    v_credential.profile_id, v_assignment.id, v_assignment.course_id, v_now
+    v_challenge_ticket.profile_id, v_assignment.id, v_assignment.course_id, v_now
   ) then
     admitted := false; result_code := 'access_closed'; return next; return;
   end if;
@@ -2592,8 +2591,8 @@ begin
   where session.session_id = p_session_id
   for update;
   if found then
-    if v_existing.profile_id <> v_credential.profile_id
-      or v_existing.credential_generation <> v_credential.generation
+    if v_existing.profile_id <> v_challenge_ticket.profile_id
+      or v_existing.ticket_generation <> v_challenge_ticket.generation
       or v_existing.ingress_host_id <> v_ingress.ingress_host_id
       or v_existing.ingress_process_generation <> p_process_generation
     then
@@ -2610,17 +2609,17 @@ begin
   end if;
 
   perform private.reap_challenge_ingress_sessions(
-    v_credential.profile_id, v_assignment.id, v_now
+    v_challenge_ticket.profile_id, v_assignment.id, v_now
   );
   insert into private.assignment_ingress_accounting (
     profile_id, assignment_id, applied_revision, bucket_tokens, bucket_updated_at
   ) values (
-    v_credential.profile_id, v_assignment.id, v_policy.revision,
+    v_challenge_ticket.profile_id, v_assignment.id, v_policy.revision,
     v_policy.bucket_capacity, v_now
   ) on conflict (profile_id, assignment_id) do nothing;
   select accounting.* into strict v_account
   from private.assignment_ingress_accounting as accounting
-  where accounting.profile_id = v_credential.profile_id
+  where accounting.profile_id = v_challenge_ticket.profile_id
     and accounting.assignment_id = v_assignment.id
   for update;
 
@@ -2658,7 +2657,7 @@ begin
 
   select count(*) into v_active_count
   from private.challenge_ingress_sessions as session
-  where session.profile_id = v_credential.profile_id
+  where session.profile_id = v_challenge_ticket.profile_id
     and session.assignment_id = v_assignment.id
     and session.state in ('reserved', 'active', 'closing')
     and not (
@@ -2685,7 +2684,7 @@ begin
   select count(*), min(session.admitted_at) + interval '1 hour'
   into v_hour_count, v_hour_retry
   from private.challenge_ingress_sessions as session
-  where session.profile_id = v_credential.profile_id
+  where session.profile_id = v_challenge_ticket.profile_id
     and session.assignment_id = v_assignment.id
     and session.admitted_at > v_now - interval '1 hour';
 
@@ -2743,32 +2742,31 @@ begin
   where accounting.profile_id = v_account.profile_id
     and accounting.assignment_id = v_account.assignment_id;
 
-  -- The session/assignment deadline only tightens. The renewable leases enforce
-  -- the lab's adjustable expiry separately, so an extension keeps live sessions.
-  v_deadline := least(
-    v_now + pg_catalog.make_interval(secs => v_policy.session_duration_seconds),
-    private.effective_assignment_deadline(v_assignment.id, v_assignment.course_id, v_credential.profile_id)
-  );
+  -- A session lasts its policy duration. The assignment deadline is enforced
+  -- live instead: the lab never outlives it, leases never outlive the lab, and
+  -- every renewal rechecks eligibility. An extension thus reaches live sessions;
+  -- a deadline moved earlier ends them at their next renewal, within one lease.
+  v_hard_deadline := v_now + pg_catalog.make_interval(secs => v_policy.session_duration_seconds);
   insert into private.challenge_ingress_sessions (
-    session_id, profile_id, assignment_id, course_id, credential_generation,
+    session_id, profile_id, assignment_id, course_id, ticket_generation,
     instance_id, instance_incarnation, generation_id, ingress_host_id, ingress_process_generation,
     worker_host_id, endpoint_id, endpoint_generation, policy_revision,
     admitted_at, hard_deadline_at, idle_timeout_seconds,
     max_input_bytes, max_output_bytes, ingress_lease_expires_at
   ) values (
-    p_session_id, v_credential.profile_id, v_assignment.id, v_assignment.course_id,
-    v_credential.generation, v_instance.instance_id, v_instance.instance_incarnation,
+    p_session_id, v_challenge_ticket.profile_id, v_assignment.id, v_assignment.course_id,
+    v_challenge_ticket.generation, v_instance.instance_id, v_instance.instance_incarnation,
     v_instance.generation_id,
     v_ingress.ingress_host_id, p_process_generation, v_instance.worker_host_id,
     v_endpoint.endpoint_id, v_endpoint.endpoint_generation, v_policy.revision,
-    v_now, v_deadline, v_policy.idle_timeout_seconds,
+    v_now, v_hard_deadline, v_policy.idle_timeout_seconds,
     v_policy.max_input_bytes, v_policy.max_output_bytes,
-    least(v_now + interval '30 seconds', v_deadline, v_instance.expires_at)
+    least(v_now + interval '30 seconds', v_hard_deadline, v_instance.expires_at)
   );
 
   return query select true, 'admitted'::text, null::timestamptz,
     p_session_id, v_endpoint.endpoint_id, v_endpoint.endpoint_generation,
-    v_endpoint.unix_socket_path, v_endpoint.expected_peer_uid::bigint, v_deadline,
+    v_endpoint.unix_socket_path, v_endpoint.expected_peer_uid::bigint, v_hard_deadline,
     v_policy.idle_timeout_seconds::integer, v_policy.max_input_bytes,
     v_policy.max_output_bytes, v_policy.revision::integer;
 end
@@ -2819,6 +2817,16 @@ begin
   if v_course_definition_key is null then
     raise no_data_found using message = 'course_definition_release_not_found';
   end if;
+
+  -- One statement updates several offerings. Lock them first, in lock order
+  -- (24_assignment_operations), as the update itself takes rows in any order.
+  perform 1
+  from public.courses as course
+  where course.course_definition_key = v_course_definition_key
+    and course.status <> 'archived'
+    and course.course_definition_release_id is distinct from p_course_definition_release_id
+  order by course.id
+  for no key update;
 
   update public.courses as course
   set course_definition_release_id = p_course_definition_release_id
@@ -2909,8 +2917,8 @@ BEGIN ATOMIC
                     FROM private.assignment_version_subparts subpart
                    WHERE
                      ((subpart.assignment_version_id = generation.assignment_version_id) AND (subpart.assignment_definition_id = generation.assignment_definition_id) AND
-                     (subpart.subpart_type = ANY (ARRAY['learner_answer'::private.assignment_subpart_type, 'shared_answer'::private.assignment_subpart_type])) AND
-                     (subpart.grading_mode = 'automatic'::private.assignment_grading_mode) AND (NOT (EXISTS ( SELECT 1
+                     (subpart.subpart_type = ANY (ARRAY['generated_answer'::private.assignment_subpart_type, 'shared_answer'::private.assignment_subpart_type])) AND
+                     (subpart.scoring_mode = 'automatic'::private.assignment_scoring_mode) AND (NOT (EXISTS ( SELECT 1
                             FROM private.assignment_verifiers verifier
                            WHERE
                              ((verifier.assignment_version_id = subpart.assignment_version_id) AND (verifier.subpart_id = subpart.id) AND ((verifier.subpart_key)::text =
@@ -3144,7 +3152,7 @@ CREATE OR REPLACE FUNCTION private.assignment_subpart_scores (
     on bookmark.profile_id = p_profile_id and bookmark.assignment_id = contract.assignment_id
    and bookmark.subpart_key = contract.subpart_key
    and bookmark.assignment_definition_id = contract.assignment_definition_id
-  left join private.assignment_learner_states as state
+  left join private.assignment_participant_states as state
     on state.profile_id = p_profile_id and state.assignment_id = contract.assignment_id
    and state.course_id = contract.course_id
   cross join lateral private.weighted_points(
@@ -3181,7 +3189,7 @@ BEGIN ATOMIC
         earned_points_denominator, completed, completion_source, bookmarked, generation_locked, has_activity))
    WHERE
      ((assignment.id = assignment_required_answers_complete.p_assignment_id) AND score.is_required AND (score.subpart_type = ANY
-     (ARRAY['learner_answer'::private.assignment_subpart_type, 'shared_answer'::private.assignment_subpart_type])));
+     (ARRAY['generated_answer'::private.assignment_subpart_type, 'shared_answer'::private.assignment_subpart_type])));
 END;
 
 ALTER FUNCTION "private"."assignment_required_answers_complete"(uuid, uuid) OWNER TO "ainigma_function_owner";
@@ -3243,15 +3251,20 @@ begin
   if p_limit is null or p_limit not between 1 and 1000 then
     raise sqlstate 'PT400' using message = 'invalid_backfill_limit';
   end if;
+  -- The page is the next assignments by ID. Publishing locks each one's
+  -- course, so the page is processed in lock order (24_assignment_operations).
   for v_assignment_id in
-    select assignment.id from private.assignments as assignment
-    where assignment.ingress_policy_revision is null
-      and (p_after_assignment_id is null or assignment.id > p_after_assignment_id)
-    order by assignment.id limit p_limit
+    select page.id from (
+      select assignment.id, assignment.course_id from private.assignments as assignment
+      where assignment.ingress_policy_revision is null
+        and (p_after_assignment_id is null or assignment.id > p_after_assignment_id)
+      order by assignment.id limit p_limit
+    ) as page
+    order by page.course_id, page.id
   loop
     perform private.publish_assignment_ingress_policy(v_assignment_id, '{}'::jsonb);
     v_processed := v_processed + 1;
-    v_last := v_assignment_id;
+    v_last := greatest(v_last, v_assignment_id);
   end loop;
   return query select v_processed, v_last;
 end
@@ -3259,7 +3272,7 @@ $function$;
 
 ALTER FUNCTION "private"."backfill_assignment_ingress_policies"(uuid, integer) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.backfill_learner_challenge_credentials (
+CREATE OR REPLACE FUNCTION private.backfill_challenge_tickets (
   p_after_profile_id uuid    DEFAULT NULL::uuid,
   p_limit            integer DEFAULT 500
 )
@@ -3281,12 +3294,12 @@ begin
   end if;
   for v_profile_id in
     select distinct membership.profile_id
-    from private.active_learners as membership
+    from private.active_participants as membership
     where p_after_profile_id is null or membership.profile_id > p_after_profile_id
     order by membership.profile_id
     limit p_limit
   loop
-    perform private.ensure_learner_challenge_credential(v_profile_id);
+    perform private.ensure_challenge_ticket(v_profile_id);
     v_processed := v_processed + 1;
     v_last := v_profile_id;
   end loop;
@@ -3294,7 +3307,7 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."backfill_learner_challenge_credentials"(uuid, integer) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."backfill_challenge_tickets"(uuid, integer) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.bind_ingress_worker_endpoint (
   p_ingress_host_id uuid,
@@ -3543,7 +3556,7 @@ CREATE OR REPLACE FUNCTION private.challenge_execution_eligible (
     from private.assignments as assignment
     join public.courses as course
       on course.id = assignment.course_id
-    join private.active_learners as membership
+    join private.active_participants as membership
       on membership.course_id = assignment.course_id
      and membership.profile_id = p_profile_id
     where assignment.id = p_assignment_id
@@ -3585,10 +3598,10 @@ declare
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_assignment_version private.assignment_versions%rowtype;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -3613,7 +3626,7 @@ begin
 
   select state.*
   into v_state
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_operation.profile_id
     and state.assignment_id = v_operation.assignment_id
   for update;
@@ -3727,7 +3740,7 @@ declare
   v_control private.assignment_instance_control_operations%rowtype;
   v_instance private.assignment_instances%rowtype;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -3822,7 +3835,7 @@ declare
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_assignment_version private.assignment_versions%rowtype;
   v_instance private.assignment_instances%rowtype;
   v_capacity private.assignment_instance_capacity%rowtype;
@@ -3834,7 +3847,7 @@ declare
   v_expires_at timestamptz;
   v_lease_token uuid;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -3864,9 +3877,6 @@ begin
     if v_instance.provisioning_deadline_at <= clock_timestamp()
       or v_instance.expires_at <= clock_timestamp()
     then
-      update private.assignment_instances as instance
-      set state = 'cleanup_pending', failure_reason = 'instance_provisioning_deadline_expired'
-      where instance.instance_id = v_instance.instance_id;
       update private.assignment_generations as generation
       set slot = null, status = 'failed', failed_at = clock_timestamp(),
           terminal_reason = 'instance_provisioning_deadline_expired'
@@ -3876,6 +3886,9 @@ begin
       set status = 'failed', failed_at = clock_timestamp(),
           terminal_reason = 'instance_provisioning_deadline_expired'
       where operation.operation_id = v_operation.operation_id;
+      update private.assignment_instances as instance
+      set state = 'cleanup_pending', failure_reason = 'instance_provisioning_deadline_expired'
+      where instance.instance_id = v_instance.instance_id;
       return;
     end if;
     if v_operation.status = 'claimed' and v_operation.worker_host_id = v_worker_host_id
@@ -3920,7 +3933,7 @@ begin
       and (v_operation.worker_host_id is distinct from v_worker_host_id
         or v_operation.process_generation = p_process_generation))
   then raise sqlstate 'PT409' using message = 'assignment_operation_not_claimable'; end if;
-  select state.* into v_state from private.assignment_learner_states as state
+  select state.* into v_state from private.assignment_participant_states as state
   where state.profile_id = v_operation.profile_id and state.assignment_id = v_operation.assignment_id for update;
   if not found or v_state.generation_locked_at is not null then
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
@@ -3939,7 +3952,7 @@ begin
   if exists (select 1 from private.assignment_instances as instance
     where instance.profile_id = v_generation.profile_id
       and instance.state in ('provisioning', 'ready', 'cleanup_pending')) then
-    raise sqlstate 'PT409' using message = 'learner_instance_instance_exists';
+    raise sqlstate 'PT409' using message = 'participant_instance_instance_exists';
   end if;
   insert into private.assignment_instance_capacity (capacity_key) values (true)
   on conflict (capacity_key) do nothing;
@@ -3960,7 +3973,7 @@ begin
   -- A sandbox lifetime is bounded by the assignment deadline, so a pending
   -- generation whose deadline is missing or already closed can never be
   -- provisioned.  Fail it terminally; a rejection here would only be skipped
-  -- by the delivery loop and leave the learner waiting indefinitely.
+  -- by the delivery loop and leave the participant waiting indefinitely.
   if v_deadline is null or v_deadline <= clock_timestamp() then
     v_terminal_reason := case when v_deadline is null
       then 'instance_execution_deadline_required'
@@ -4151,7 +4164,7 @@ begin
       'provider_kind', p_provider_kind, 'course_id', p_course_id, 'profile_id', p_profile_id)));
     if not found then return; end if;
     -- Match the outcome RPC's queue -> course -> access lock order.
-    perform 1 from public.courses where id = (v_work.payload->>'course_id')::uuid for update;
+    perform 1 from public.courses where id = (v_work.payload->>'course_id')::uuid for no key update;
     select a.* into v_access from private.external_course_access a
       join private.course_access_requests r on r.id = a.access_request_id and r.status = 'approved'
       join public.courses c on c.id = a.course_id and c.status = 'published' and c.membership_verification = 'external_membership'
@@ -4260,7 +4273,8 @@ begin
   end if;
 
   for v_candidate in
-    select operation.operation_id as id, operation.course_id, operation.requested_at
+    select operation.operation_id as id, operation.course_id, operation.profile_id,
+      operation.requested_at
     from private.assignment_generation_operations as operation
     join private.assignment_generations as generation using (generation_id)
     where p_operation_kind <> 'cleanup_instance'
@@ -4281,7 +4295,8 @@ begin
       )
       and private.worker_supports_assignment_version(v_host.worker_host_id, generation.assignment_version_id)
     union all
-    select control.control_operation_id, control.course_id, control.requested_at
+    select control.control_operation_id, control.course_id, control.profile_id,
+      control.requested_at
     from private.assignment_instance_control_operations as control
     join private.assignment_instances as instance
       on instance.instance_id = control.instance_id
@@ -4297,8 +4312,12 @@ begin
     limit 100
   loop
     begin
-      perform 1 from public.courses where id = v_candidate.course_id for update skip locked;
-      if not found then continue; end if;
+      -- A busy participant is skipped, not waited for: the loop takes participants in
+      -- delivery order, not lock order, so it never waits for one while it
+      -- may hold another.
+      if not private.try_lock_participant(v_candidate.course_id, v_candidate.profile_id) then
+        continue;
+      end if;
       -- A new process generation has already fenced its predecessor in the
       -- domain rows. Release only that predecessor's PGMQ visibility before
       -- reading, so recovery is immediate instead of waiting for the old
@@ -4399,8 +4418,7 @@ begin
   if not found then
     raise sqlstate 'PT404' using message = 'challenge_session_not_found';
   end if;
-  perform 1 from public.courses as course
-  where course.id = v_session.course_id for update;
+  perform private.lock_participant(v_session.course_id, v_session.profile_id);
   select instance.* into v_instance
   from private.assignment_instances as instance
   where instance.instance_id = v_session.instance_id
@@ -4428,10 +4446,10 @@ begin
       v_session.profile_id, v_session.assignment_id, v_session.course_id, v_now
     )
     or not exists (
-      select 1 from private.learner_challenge_credentials as credential
-      where credential.profile_id = v_session.profile_id
-        and credential.generation = v_session.credential_generation
-        and credential.revoked_at is null
+      select 1 from private.challenge_tickets as challenge_ticket
+      where challenge_ticket.profile_id = v_session.profile_id
+        and challenge_ticket.generation = v_session.ticket_generation
+        and challenge_ticket.revoked_at is null
     )
     or v_instance.instance_id is null
     or v_instance.state <> 'ready'
@@ -4509,8 +4527,9 @@ declare
   v_ingress_id uuid;
   v_worker_id uuid;
   v_current_generation uuid;
-  v_report jsonb;
   v_session_id uuid;
+  v_course_id uuid;
+  v_profile_id uuid;
   v_input_bytes bigint;
   v_output_bytes bigint;
   v_outcome text;
@@ -4540,32 +4559,34 @@ begin
     raise sqlstate 'PT409' using message = 'relay_process_fenced';
   end if;
 
-  for v_report in
-    select value from pg_catalog.jsonb_array_elements(p_reports) as report(value)
-  loop
-    if not private.jsonb_matches_object_shape(
-      v_report,
-      '{"session_id":"string","input_bytes":"number","output_bytes":"number","outcome":"string","reason":"string"}'::jsonb
-    ) or not private.jsonb_is_nonnegative_integer(v_report->'input_bytes')
-      or not private.jsonb_is_nonnegative_integer(v_report->'output_bytes')
-    then
-      raise sqlstate 'PT400' using message = 'invalid_challenge_closure_report';
-    end if;
-    begin
-      v_session_id := (v_report->>'session_id')::uuid;
-      v_input_bytes := (v_report->>'input_bytes')::bigint;
-      v_output_bytes := (v_report->>'output_bytes')::bigint;
-    exception when invalid_text_representation or numeric_value_out_of_range then
-      raise sqlstate 'PT400' using message = 'invalid_challenge_closure_report';
-    end;
-    v_outcome := v_report->>'outcome';
-    v_reason := v_report->>'reason';
-    if v_outcome <> btrim(v_outcome) or char_length(v_outcome) not between 1 and 64
-      or v_reason <> btrim(v_reason) or char_length(v_reason) not between 1 and 255
-    then
-      raise sqlstate 'PT400' using message = 'invalid_challenge_closure_report';
-    end if;
+  if not private.valid_challenge_relay_reports(p_reports,
+    '{"session_id":"string","input_bytes":"number","output_bytes":"number","outcome":"string","reason":"string"}')
+    or exists (
+      select 1
+      from pg_catalog.jsonb_to_recordset(p_reports) as report(outcome text, reason text)
+      where report.outcome <> pg_catalog.btrim(report.outcome)
+        or pg_catalog.char_length(report.outcome) not between 1 and 64
+        or report.reason <> pg_catalog.btrim(report.reason)
+        or pg_catalog.char_length(report.reason) not between 1 and 255
+    )
+  then
+    raise sqlstate 'PT400' using message = 'invalid_challenge_closure_report';
+  end if;
 
+  -- Participants are locked in lock order, as in renew_challenge_sessions.
+  for v_session_id, v_course_id, v_profile_id, v_input_bytes, v_output_bytes, v_outcome, v_reason in
+    select report.session_id, session.course_id, session.profile_id,
+      report.input_bytes, report.output_bytes, report.outcome, report.reason
+    from pg_catalog.jsonb_to_recordset(p_reports)
+      as report(session_id uuid, input_bytes bigint, output_bytes bigint, outcome text, reason text)
+    left join private.challenge_ingress_sessions as session
+      on session.session_id = report.session_id
+    order by session.course_id, session.profile_id, report.session_id
+  loop
+    if v_course_id is null then
+      continue;
+    end if;
+    perform private.lock_participant(v_course_id, v_profile_id);
     select session.* into v_session
     from private.challenge_ingress_sessions as session
     where session.session_id = v_session_id for update;
@@ -4573,10 +4594,10 @@ begin
       continue;
     end if;
     if (v_side = 'ingress' and (
-        v_session.ingress_host_id <> v_ingress_id
-        or v_session.ingress_process_generation <> p_process_generation
+        v_session.ingress_host_id is distinct from v_ingress_id
+        or v_session.ingress_process_generation is distinct from p_process_generation
       )) or (v_side = 'worker' and (
-        v_session.worker_host_id <> v_worker_id
+        v_session.worker_host_id is distinct from v_worker_id
         or v_session.worker_process_generation is distinct from p_process_generation
       ))
     then
@@ -4665,12 +4686,12 @@ CREATE OR REPLACE FUNCTION private.close_membership_challenge_sessions()
   SET search_path TO ''
   AS $function$
 begin
-  if old.role = 'learner' and old.status = 'active'
-    and (new.role <> 'learner' or new.status <> 'active')
+  if old.role = 'participant' and old.status = 'active'
+    and (new.role <> 'participant' or new.status <> 'active')
   then
     update private.challenge_ingress_sessions as session
     set state = 'closing', outcome = coalesce(session.outcome, 'membership_revoked'),
-        close_reason = coalesce(session.close_reason, 'active learner membership ended')
+        close_reason = coalesce(session.close_reason, 'active participant membership ended')
     where session.profile_id = new.profile_id
       and session.course_id = new.course_id
       and session.state in ('reserved', 'active');
@@ -4704,10 +4725,10 @@ declare
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_artifact private.assignment_generation_artifacts%rowtype;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -4777,7 +4798,7 @@ begin
 
   select state.*
   into v_state
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_operation.profile_id
     and state.assignment_id = v_operation.assignment_id
   for update;
@@ -4834,8 +4855,8 @@ begin
     from private.assignment_version_subparts as subpart
     where subpart.assignment_version_id = v_generation.assignment_version_id
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
-      and subpart.subpart_type in ('learner_answer', 'shared_answer')
-      and subpart.grading_mode = 'automatic'
+      and subpart.subpart_type in ('generated_answer', 'shared_answer')
+      and subpart.scoring_mode = 'automatic'
       and not exists (
         select 1
         from private.assignment_verifiers as verifier
@@ -4964,7 +4985,7 @@ declare
   v_control private.assignment_instance_control_operations%rowtype;
   v_instance private.assignment_instances%rowtype;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null or p_instance_id is null or p_instance_incarnation is null
   then raise sqlstate 'PT400' using message = 'instance_cleanup_completion_required'; end if;
@@ -5036,10 +5057,11 @@ declare
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_instance private.assignment_instances%rowtype;
+  v_active boolean;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  select private.lock_participant(target.course_id, target.profile_id) into v_active
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_provider_instance_ref is null
@@ -5066,6 +5088,11 @@ begin
   if v_operation.operation_kind <> 'provision_instance'
     or not private.holds_worker_lease(v_host, v_operation, p_provision_lease_token)
   then raise sqlstate 'PT409' using message = 'assignment_operation_lease_conflict'; end if;
+  -- Its lab ended (schedule_assignment_instance_cleanup): not a lost lease.
+  if v_operation.status = 'cancelled' then
+    raise sqlstate 'PT409' using message = 'instance_provision_superseded';
+  end if;
+  if not v_active then raise sqlstate 'PT403' using message = 'assignment_membership_inactive'; end if;
   select instance.* into v_instance from private.assignment_instances as instance
   where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
     and instance.operation_id = v_operation.operation_id for update;
@@ -5096,7 +5123,7 @@ begin
   if not private.assignment_generation_instance_prerequisites_complete(v_generation.generation_id) then
     raise sqlstate 'PT409' using message = 'instance_generation_prerequisites_incomplete';
   end if;
-  select state.* into v_state from private.assignment_learner_states as state
+  select state.* into v_state from private.assignment_participant_states as state
   where state.profile_id = v_operation.profile_id and state.assignment_id = v_operation.assignment_id for update;
   if not found or v_state.generation_locked_at is not null then
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
@@ -5233,7 +5260,7 @@ CREATE OR REPLACE FUNCTION private.complete_external_invitation (
 declare v_access private.external_course_access%rowtype; v_group record;
 begin
   if not private.lock_work('course_invitations', p_message_id, p_receipt) then return; end if;
-  perform 1 from public.courses where id = p_course_id for update;
+  perform 1 from public.courses where id = p_course_id for no key update;
   select * into v_access from private.external_course_access
     where course_id = p_course_id and profile_id = p_profile_id for update;
   if not found or v_access.work_message_id is distinct from p_message_id
@@ -5474,7 +5501,7 @@ begin
     on organization.course_definition_key = course.course_definition_key
   where course.id = p_course_id
     and course.status = 'published'
-  for update of course;
+  for no key update of course;
 
   if not found then
     raise object_not_in_prerequisite_state using message = 'course_offering_not_reconcilable';
@@ -5690,7 +5717,7 @@ begin
   end if;
 
   -- An approved request waits for the external group until that membership
-  -- lapses or the invitation expires; then the learner may ask again.
+  -- lapses or the invitation expires; then the participant may ask again.
   if v_request.status = 'approved'
     and v_course.membership_verification = 'external_membership'
     and v_membership.status is distinct from 'revoked'
@@ -5812,7 +5839,7 @@ begin
   end
   into v_effective_deadline
   from private.assignment_groups as group_row
-  left join private.assignment_group_learner_extensions as extension_row
+  left join private.assignment_group_participant_extensions as extension_row
     on extension_row.assignment_group_id = group_row.id
    and extension_row.course_id = group_row.course_id
    and extension_row.profile_id = p_profile_id
@@ -6058,7 +6085,7 @@ begin
     v_repository_template_owner,
     v_repository_template_name
   from public.courses as course
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = p_profile_id
   join private.course_access_requests as request_row
@@ -6082,7 +6109,7 @@ begin
           and access_row.external_group_handle = organization.external_group_handle
       )
     )
-  for update of course;
+  for no key update of course;
 
   if v_access_request_id is null then
     return false;
@@ -6220,7 +6247,7 @@ $function$;
 
 ALTER FUNCTION "private"."ensure_auth_user_profile"(uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.ensure_learner_challenge_credential (
+CREATE OR REPLACE FUNCTION private.ensure_challenge_ticket (
   p_profile_id uuid
 )
   RETURNS integer
@@ -6237,15 +6264,15 @@ begin
   end if;
   if not exists (
     select 1
-    from private.active_learners as membership
+    from private.active_participants as membership
     where membership.profile_id = p_profile_id
   ) then
-    raise sqlstate 'PT409' using message = 'active_learner_membership_required';
+    raise sqlstate 'PT409' using message = 'active_participant_membership_required';
   end if;
 
   select generated.* into strict v_ticket
   from private.new_challenge_ticket() as generated;
-  insert into private.learner_challenge_credentials (
+  insert into private.challenge_tickets (
     profile_id, token, token_digest
   ) values (
     p_profile_id, v_ticket.token, v_ticket.token_digest
@@ -6254,33 +6281,33 @@ begin
   returning generation into v_generation;
 
   if v_generation is null then
-    select credential.generation into strict v_generation
-    from private.learner_challenge_credentials as credential
-    where credential.profile_id = p_profile_id;
+    select challenge_ticket.generation into strict v_generation
+    from private.challenge_tickets as challenge_ticket
+    where challenge_ticket.profile_id = p_profile_id;
   end if;
   return v_generation;
 end
 $function$;
 
-ALTER FUNCTION "private"."ensure_learner_challenge_credential"(uuid) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."ensure_challenge_ticket"(uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.ensure_membership_challenge_credential()
+CREATE OR REPLACE FUNCTION private.ensure_membership_challenge_ticket()
   RETURNS TRIGGER
   LANGUAGE plpgsql
   SECURITY DEFINER
   SET search_path TO ''
   AS $function$
 begin
-  if new.role = 'learner' and new.status = 'active'
+  if new.role = 'participant' and new.status = 'active'
     and (tg_op = 'INSERT' or old.role is distinct from new.role or old.status is distinct from new.status)
   then
-    perform private.ensure_learner_challenge_credential(new.profile_id);
+    perform private.ensure_challenge_ticket(new.profile_id);
   end if;
   return new;
 end
 $function$;
 
-ALTER FUNCTION "private"."ensure_membership_challenge_credential"() OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."ensure_membership_challenge_ticket"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.fail_assignment_artifact_build (
   p_operation_id uuid,
@@ -6303,7 +6330,7 @@ declare
   v_generation private.assignment_generations%rowtype;
   v_reason text;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -6349,7 +6376,7 @@ begin
   end if;
 
   perform 1
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_operation.profile_id
     and state.assignment_id = v_operation.assignment_id
   for update;
@@ -6423,7 +6450,7 @@ declare
   v_instance private.assignment_instances%rowtype;
   v_reason text;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_reason is null
@@ -6446,6 +6473,10 @@ begin
   if not found then raise sqlstate 'PT409' using message = 'instance_instance_not_found'; end if;
   select generation.* into v_generation from private.assignment_generations as generation
   where generation.generation_id = v_operation.generation_id for update;
+  -- Its lab ended (schedule_assignment_instance_cleanup): not a lost lease.
+  if v_operation.status = 'cancelled' then
+    raise sqlstate 'PT409' using message = 'instance_provision_superseded';
+  end if;
   if v_operation.status = 'failed' then
     return query select v_instance.instance_id, v_operation.operation_id, v_operation.generation_id,
       v_operation.status::text, v_generation.status::text, v_instance.state::text;
@@ -6454,15 +6485,15 @@ begin
   if v_operation.status <> 'claimed' or v_operation.lease_expires_at <= clock_timestamp()
     or v_instance.state <> 'provisioning'
   then raise sqlstate 'PT409' using message = 'assignment_operation_not_claimed'; end if;
-  update private.assignment_instances as instance
-  set state = 'cleanup_pending', failure_reason = v_reason
-  where instance.instance_id = v_instance.instance_id returning instance.* into v_instance;
   update private.assignment_generations as generation
   set slot = null, status = 'failed', failed_at = clock_timestamp(), terminal_reason = v_reason
   where generation.generation_id = v_generation.generation_id returning generation.* into v_generation;
   update private.assignment_generation_operations as operation
   set status = 'failed', failed_at = clock_timestamp(), terminal_reason = v_reason
   where operation.operation_id = v_operation.operation_id returning operation.* into v_operation;
+  update private.assignment_instances as instance
+  set state = 'cleanup_pending', failure_reason = v_reason
+  where instance.instance_id = v_instance.instance_id returning instance.* into v_instance;
   return query select v_instance.instance_id, v_operation.operation_id, v_operation.generation_id,
     v_operation.status::text, v_generation.status::text, v_instance.state::text;
 end
@@ -6516,7 +6547,7 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_host private.worker_hosts%rowtype;
 begin
-  perform private.lock_assignment_execution(operation.course_id, operation.profile_id, true)
+  perform private.lock_active_participant(operation.course_id, operation.profile_id)
   from private.assignment_generation_operations as operation where operation.operation_id = p_operation_id;
   select * into v_host from private.worker_hosts
   where worker_host_id = private.current_worker_host_id();
@@ -6694,30 +6725,22 @@ $function$;
 
 ALTER FUNCTION "private"."jsonb_matches_object_shape"(jsonb, jsonb, jsonb) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.lock_assignment_execution (
-  p_course_id      uuid,
-  p_profile_id     uuid,
-  p_require_active boolean DEFAULT true
+CREATE OR REPLACE FUNCTION private.lock_active_participant (
+  p_course_id  uuid,
+  p_profile_id uuid
 )
   RETURNS void
   LANGUAGE plpgsql
   SET search_path TO ''
   AS $function$
 begin
-  if p_course_id is null then
-    return;
-  end if;
-  perform 1 from public.courses where id = p_course_id for update;
-  if p_require_active and not exists (
-    select 1 from private.active_learners
-    where course_id = p_course_id and profile_id = p_profile_id
-  ) then
+  if not private.lock_participant(p_course_id, p_profile_id) then
     raise sqlstate 'PT403' using message = 'assignment_membership_inactive';
   end if;
 end
 $function$;
 
-ALTER FUNCTION "private"."lock_assignment_execution"(uuid, uuid, boolean) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."lock_active_participant"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.lock_assignment_operation (
   p_operation_id uuid
@@ -6743,6 +6766,29 @@ end
 $function$;
 
 ALTER FUNCTION "private"."lock_assignment_operation"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.lock_participant (
+  p_course_id  uuid,
+  p_profile_id uuid
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
+  v_active boolean;
+begin
+  perform 1 from public.courses as course where course.id = p_course_id for share;
+  select membership.role = 'participant' and membership.status = 'active'
+  into v_active
+  from public.course_memberships as membership
+  where membership.course_id = p_course_id and membership.profile_id = p_profile_id
+  for no key update;
+  return coalesce(v_active, false);
+end
+$function$;
+
+ALTER FUNCTION "private"."lock_participant"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.lock_work (
   p_queue      text,
@@ -6817,7 +6863,7 @@ declare v_part private.assignment_subpart_input;
 begin
   if not private.jsonb_matches_object_shape(p_value,
     '{"subpart_key":"string","subpart_type":"string","weight":"number","is_required":"boolean"}',
-    '{"grading_mode":"string","normalizer":"string","verifier_kind":"string","max_answer_bytes":"number","shared_answer":"string","pepper_id":"string","allow_generated_answer_reuse":"boolean"}')
+    '{"scoring_mode":"string","normalizer":"string","verifier_kind":"string","max_answer_bytes":"number","shared_answer":"string","pepper_id":"string","allow_generated_answer_reuse":"boolean"}')
     or not private.jsonb_is_nonnegative_integer(p_value->'weight')
     or (
       p_value ? 'max_answer_bytes'
@@ -6833,17 +6879,17 @@ begin
     when invalid_text_representation or numeric_value_out_of_range or check_violation then
       raise sqlstate 'PT400' using message = 'invalid_assignment_subpart_input';
   end;
-  v_part.grading_mode := coalesce(v_part.grading_mode, 'automatic');
+  v_part.scoring_mode := coalesce(v_part.scoring_mode, 'automatic');
   v_part.allow_generated_answer_reuse := coalesce(v_part.allow_generated_answer_reuse, false);
   if not private.valid_assignment_subpart_contract(v_part.subpart_type, v_part.weight,
-    v_part.normalizer, v_part.verifier_kind, v_part.max_answer_bytes, v_part.grading_mode)
+    v_part.normalizer, v_part.verifier_kind, v_part.max_answer_bytes, v_part.scoring_mode)
     or (v_part.allow_generated_answer_reuse and (
-      v_part.subpart_type <> 'learner_answer'
-      or v_part.grading_mode <> 'automatic'
+      v_part.subpart_type <> 'generated_answer'
+      or v_part.scoring_mode <> 'automatic'
       or v_part.verifier_kind is distinct from 'generated'))
-    or (v_part.grading_mode = 'automatic' and v_part.verifier_kind = 'shared'
+    or (v_part.scoring_mode = 'automatic' and v_part.verifier_kind = 'shared'
       and (v_part.shared_answer is null or v_part.pepper_id is null))
-    or ((v_part.grading_mode <> 'automatic' or v_part.verifier_kind is distinct from 'shared')
+    or ((v_part.scoring_mode <> 'automatic' or v_part.verifier_kind is distinct from 'shared')
       and (v_part.shared_answer is not null or v_part.pepper_id is not null)) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_subpart_input';
   end if;
@@ -6946,7 +6992,7 @@ begin
   from public.courses as course
   where course.offering_key = p_offering_key
     and course.course_definition_key = p_course_definition_key
-  for update;
+  for no key update;
 
   if found then
     select membership.profile_id
@@ -7085,8 +7131,13 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_ingress_policy';
   end if;
 
-  perform 1 from private.assignments as assignment
-  where assignment.id = p_assignment_id for update;
+  -- A policy is course configuration: publishing it waits for, and then
+  -- excludes, the course's admissions and renewals.
+  perform 1
+  from public.courses as course
+  join private.assignments as assignment on assignment.course_id = course.id
+  where assignment.id = p_assignment_id
+  for no key update of course;
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
   end if;
@@ -7177,7 +7228,7 @@ begin
     or (select count(*) <> count(distinct value->>'assignment_key') from jsonb_array_elements(p_assignments)) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_publication';
   end if;
-  select * into v_course from public.courses where route_key = p_course_route_key for update;
+  select * into v_course from public.courses where route_key = p_course_route_key for no key update;
   if not found then raise sqlstate 'PT404' using message = 'course_not_found'; end if;
   if v_course.status = 'archived' then
     raise sqlstate 'PT409' using message = 'course_offering_archived';
@@ -7216,16 +7267,16 @@ begin
     loop
       v_part := private.parse_assignment_subpart_input(v_part_json);
       if v_item->>'backend' = 'static'
-        and v_part.grading_mode = 'automatic'
+        and v_part.scoring_mode = 'automatic'
         and v_part.verifier_kind = 'generated'
       then
         raise sqlstate 'PT400' using message = 'static_assignment_requires_shared_verifier';
       end if;
       perform private.register_assignment_version_subpart(v_version_id, v_part.subpart_key,
         v_part.subpart_type, v_part.weight, v_part.is_required, v_part.normalizer,
-        v_part.verifier_kind, v_part.max_answer_bytes, v_part.grading_mode,
+        v_part.verifier_kind, v_part.max_answer_bytes, v_part.scoring_mode,
         v_part.allow_generated_answer_reuse);
-      if v_part.grading_mode = 'automatic' and v_part.verifier_kind = 'shared' then
+      if v_part.scoring_mode = 'automatic' and v_part.verifier_kind = 'shared' then
         perform private.register_shared_assignment_verifier(v_version_id, v_part.subpart_key,
           v_part.shared_answer, v_part.pepper_id);
       end if;
@@ -7292,7 +7343,7 @@ begin
        v_release_id
   from public.courses as course
   where course.route_key = p_course_route_key
-  for update;
+  for no key update;
 
   if v_course_id is null then
     raise sqlstate 'PT404' using message = 'course_not_found';
@@ -7565,10 +7616,10 @@ begin
       on submission.submission_id = answer.submission_id
     left join lateral (
       select event_row.created_at
-      from private.assignment_grading_events as event_row
+      from private.assignment_score_events as event_row
       where event_row.event_kind = 'review'
         and event_row.source_submission_id = submission.submission_id
-      order by event_row.grading_event_id desc
+      order by event_row.score_event_id desc
       limit 1
     ) as latest_review on true
     where submission.answer_retention_until <= clock_timestamp()
@@ -7795,7 +7846,7 @@ begin
     return new;
   end if;
 
-  insert into private.learner_activity_events (
+  insert into private.participant_activity_events (
     profile_id, assignment_id, course_id, event_kind, occurred_at
   ) values (
     new.profile_id, new.assignment_id, new.course_id,
@@ -7806,7 +7857,7 @@ begin
   returning event_id into v_event_id;
 
   if v_event_id is not null then
-    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
   end if;
 
   return new;
@@ -7824,7 +7875,7 @@ CREATE OR REPLACE FUNCTION private.record_course_access_granted_activity()
 declare
   v_event_id bigint;
 begin
-  insert into private.learner_activity_events (
+  insert into private.participant_activity_events (
     profile_id,
     course_id,
     event_kind,
@@ -7838,11 +7889,11 @@ begin
     new.created_at,
     new.id
   )
-  on conflict on constraint learner_activity_events_course_membership_event_key do nothing
+  on conflict on constraint participant_activity_events_course_membership_event_key do nothing
   returning event_id into v_event_id;
 
   if v_event_id is not null then
-    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
   end if;
 
   return new;
@@ -8059,7 +8110,7 @@ begin
   into v_membership_verification
   from public.courses as course
   where course.id = p_course_id
-  for update;
+  for no key update;
 
   if not found then
     raise no_data_found using message = 'course_not_found';
@@ -8159,7 +8210,7 @@ begin
   from public.courses as course
   where course.id = p_course_id
     and course.status = 'published'
-  for update;
+  for no key update;
 
   if not found then
     raise no_data_found using message = 'published_course_not_found';
@@ -8229,7 +8280,7 @@ begin
   perform 1
   from public.courses as course
   where course.id = p_course_id
-  for update;
+  for no key update;
 
   if not found then
     raise no_data_found using message = 'course_not_found';
@@ -8292,7 +8343,7 @@ begin
       failure_code = v_failure_code
   where course_id = p_course_id and profile_id = p_profile_id;
 
-  -- Each revocation is recorded exactly when it happens, so a learner who
+  -- Each revocation is recorded exactly when it happens, so a participant who
   -- returns and lapses again gets a second event.
   if p_state = 'revoked' then
     update public.course_memberships
@@ -8326,14 +8377,14 @@ CREATE OR REPLACE FUNCTION private.record_ready_assignment_activity()
   AS $function$
 declare
   v_event_id bigint;
-  v_event_kind private.learner_activity_kind;
+  v_event_kind private.participant_activity_kind;
 begin
   v_event_kind := case new.backend
-    when 'artifact' then 'artifact_ready'::private.learner_activity_kind
-    when 'instance' then 'instance_ready'::private.learner_activity_kind
+    when 'artifact' then 'artifact_ready'::private.participant_activity_kind
+    when 'instance' then 'instance_ready'::private.participant_activity_kind
   end;
 
-  insert into private.learner_activity_events (
+  insert into private.participant_activity_events (
     profile_id,
     assignment_id,
     course_id,
@@ -8349,11 +8400,11 @@ begin
     v_event_kind,
     new.ready_at
   )
-  on conflict on constraint learner_activity_events_generation_key do nothing
+  on conflict on constraint participant_activity_events_generation_key do nothing
   returning event_id into v_event_id;
 
   if v_event_id is not null then
-    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
   end if;
 
   return new;
@@ -8371,7 +8422,7 @@ CREATE OR REPLACE FUNCTION private.record_ready_repository_activity()
 declare
   v_event_id bigint;
 begin
-  insert into private.learner_activity_events (
+  insert into private.participant_activity_events (
     profile_id,
     course_id,
     repository_profile_id,
@@ -8391,7 +8442,7 @@ begin
   returning event_id into v_event_id;
 
   if v_event_id is not null then
-    perform private.send_learner_activity_broadcast(new.profile_id, v_event_id);
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
   end if;
 
   return new;
@@ -8440,7 +8491,7 @@ CREATE OR REPLACE FUNCTION private.refresh_assignment_generation_locks()
 begin
   -- A points-only edit preserves completion. New unfinished required answer
   -- parts unlock generation, while bookmarks never impose a generation lock.
-  update private.assignment_learner_states as state
+  update private.assignment_participant_states as state
   set generation_locked_at = case
     when private.assignment_required_answers_complete(new.id, state.profile_id) then coalesce(state.generation_locked_at, clock_timestamp())
     else null end
@@ -8767,7 +8818,7 @@ CREATE OR REPLACE FUNCTION private.register_assignment_version_subpart (
   p_normalizer                   private.assignment_normalizer    DEFAULT NULL::private.assignment_normalizer,
   p_verifier_kind                private.assignment_verifier_kind DEFAULT NULL::private.assignment_verifier_kind,
   p_max_answer_bytes             integer                          DEFAULT NULL::integer,
-  p_grading_mode                 private.assignment_grading_mode  DEFAULT 'automatic'::private.assignment_grading_mode,
+  p_scoring_mode                 private.assignment_scoring_mode  DEFAULT 'automatic'::private.assignment_scoring_mode,
   p_allow_generated_answer_reuse boolean                          DEFAULT false
 )
   RETURNS uuid
@@ -8800,7 +8851,7 @@ begin
     subpart_type,
     weight,
     is_required,
-    grading_mode,
+    scoring_mode,
     normalizer,
     verifier_kind,
     max_answer_bytes,
@@ -8814,7 +8865,7 @@ begin
     p_subpart_type,
     p_weight,
     p_is_required,
-    p_grading_mode,
+    p_scoring_mode,
     p_normalizer,
     p_verifier_kind,
     p_max_answer_bytes,
@@ -8833,7 +8884,7 @@ begin
     if v_existing.subpart_type <> p_subpart_type
       or v_existing.weight <> p_weight
       or v_existing.is_required <> p_is_required
-      or v_existing.grading_mode <> p_grading_mode
+      or v_existing.scoring_mode <> p_scoring_mode
       or v_existing.normalizer is distinct from p_normalizer
       or v_existing.verifier_kind is distinct from p_verifier_kind
       or v_existing.max_answer_bytes is distinct from p_max_answer_bytes
@@ -8851,7 +8902,7 @@ $function$;
 
 ALTER FUNCTION
   "private"."register_assignment_version_subpart"(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind,
-  integer, private.assignment_grading_mode, boolean) OWNER TO "ainigma_function_owner";
+  integer, private.assignment_scoring_mode, boolean) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.register_course_definition_release (
   p_course_definition_key text,
@@ -8918,7 +8969,7 @@ declare
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_subpart private.assignment_version_subparts%rowtype;
   v_normalized_answer text;
   v_expected_digest bytea;
@@ -8927,7 +8978,7 @@ declare
   v_previous private.assignment_verifiers%rowtype;
   v_previous_digest bytea;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -8954,7 +9005,7 @@ begin
 
   select state.*
   into v_state
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_operation.profile_id
     and state.assignment_id = v_operation.assignment_id
   for update;
@@ -8986,8 +9037,8 @@ begin
   where subpart.assignment_version_id = v_generation.assignment_version_id
     and subpart.assignment_definition_id = v_generation.assignment_definition_id
     and subpart.subpart_key = p_subpart_key
-    and subpart.subpart_type in ('learner_answer', 'shared_answer')
-    and subpart.grading_mode = 'automatic'
+    and subpart.subpart_type in ('generated_answer', 'shared_answer')
+    and subpart.scoring_mode = 'automatic'
     and subpart.verifier_kind = 'generated';
 
   if not found then
@@ -9033,7 +9084,7 @@ begin
     raise sqlstate 'PT500' using message = 'verifier_self_test_failed';
   end if;
 
-  -- The learner-assignment lock above serializes registration and promotion.
+  -- The participant-assignment lock above serializes registration and promotion.
   -- Replay-sensitive subparts compare using each historical pepper so rotation
   -- cannot permit flag reuse. Reusable indicators still keep the same-generation
   -- digest conflict check below.
@@ -9202,7 +9253,7 @@ begin
     and subpart.subpart_key = p_subpart_key;
 
   if not found
-    or v_subpart.grading_mode <> 'automatic'
+    or v_subpart.scoring_mode <> 'automatic'
     or v_subpart.verifier_kind <> 'shared'
     or v_subpart.subpart_type = 'bookmark'
   then
@@ -9551,7 +9602,7 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -9606,7 +9657,7 @@ CREATE OR REPLACE FUNCTION private.renew_assignment_instance_cleanup (
   AS $function$
 declare v_host private.worker_hosts%rowtype; v_expires_at timestamptz;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -9635,22 +9686,26 @@ CREATE OR REPLACE FUNCTION private.renew_assignment_instance_provision (
   SET search_path TO ''
   AS $function$
 declare
+  v_active boolean;
   v_host private.worker_hosts%rowtype;
+  v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  select private.lock_participant(target.course_id, target.profile_id) into v_active
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_instance_provision_renewal'; end if;
   v_host := private.require_worker_host('instance_worker');
-  if v_host.course_id is distinct from (
-    select operation.course_id
-    from private.assignment_generation_operations as operation
-    where operation.operation_id = p_operation_id
-  ) then
+  select operation.* into v_operation from private.assignment_generation_operations as operation
+  where operation.operation_id = p_operation_id for update;
+  if v_host.course_id is distinct from v_operation.course_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
+  -- Its lab ended (schedule_assignment_instance_cleanup): not a lost lease.
+  if v_operation.status = 'cancelled' and private.holds_worker_lease(v_host, v_operation, p_provision_lease_token)
+  then raise sqlstate 'PT409' using message = 'instance_provision_superseded'; end if;
+  if not v_active then raise sqlstate 'PT403' using message = 'assignment_membership_inactive'; end if;
   update private.assignment_generation_operations as operation
   set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
   where operation.operation_id = p_operation_id and operation.operation_kind = 'provision_instance'
@@ -9687,8 +9742,9 @@ declare
   v_ingress_id uuid;
   v_worker_id uuid;
   v_current_generation uuid;
-  v_report jsonb;
   v_session_id uuid;
+  v_course_id uuid;
+  v_profile_id uuid;
   v_input_bytes bigint;
   v_output_bytes bigint;
   v_session private.challenge_ingress_sessions%rowtype;
@@ -9720,52 +9776,50 @@ begin
     raise sqlstate 'PT409' using message = 'relay_process_fenced';
   end if;
 
-  for v_report in
-    select value from pg_catalog.jsonb_array_elements(p_reports) as report(value)
-  loop
-    if not private.jsonb_matches_object_shape(
-      v_report,
-      '{"session_id":"string","input_bytes":"number","output_bytes":"number"}'::jsonb
-    ) or not private.jsonb_is_nonnegative_integer(v_report->'input_bytes')
-      or not private.jsonb_is_nonnegative_integer(v_report->'output_bytes')
-    then
-      raise sqlstate 'PT400' using message = 'invalid_challenge_renewal_report';
-    end if;
-    begin
-      v_session_id := (v_report->>'session_id')::uuid;
-      v_input_bytes := (v_report->>'input_bytes')::bigint;
-      v_output_bytes := (v_report->>'output_bytes')::bigint;
-    exception when invalid_text_representation or numeric_value_out_of_range then
-      raise sqlstate 'PT400' using message = 'invalid_challenge_renewal_report';
-    end;
+  if not private.valid_challenge_relay_reports(p_reports,
+    '{"session_id":"string","input_bytes":"number","output_bytes":"number"}')
+  then
+    raise sqlstate 'PT400' using message = 'invalid_challenge_renewal_report';
+  end if;
 
-    select session.* into v_session
-    from private.challenge_ingress_sessions as session
-    where session.session_id = v_session_id;
-    if not found then
+  -- Participants are locked in lock order (24_assignment_operations), whatever
+  -- order the relay sent, so concurrent batches never wait on each other in a
+  -- cycle. Each result row names its session and comes back in that order.
+  for v_session_id, v_course_id, v_profile_id, v_input_bytes, v_output_bytes in
+    select report.session_id, session.course_id, session.profile_id,
+      report.input_bytes, report.output_bytes
+    from pg_catalog.jsonb_to_recordset(p_reports)
+      as report(session_id uuid, input_bytes bigint, output_bytes bigint)
+    left join private.challenge_ingress_sessions as session
+      on session.session_id = report.session_id
+    order by session.course_id, session.profile_id, report.session_id
+  loop
+    if v_course_id is null then
       return query select v_session_id, false, 'session_not_found'::text,
         null::timestamptz, null::timestamptz, null::integer, null::bigint, null::bigint;
       continue;
     end if;
-    perform 1 from public.courses as course where course.id = v_session.course_id for update;
-    -- Cleanup takes the same course/instance locks. Once it changes the state,
-    -- no renewal may extend or revive that incarnation.
+    perform private.lock_participant(v_course_id, v_profile_id);
+    select session.* into strict v_session
+    from private.challenge_ingress_sessions as session
+    where session.session_id = v_session_id for update;
+    -- Cleanup takes the same participant and instance locks. Once it changes the
+    -- state, no renewal may extend or revive that incarnation.
     select instance.* into v_instance
     from private.assignment_instances as instance
     where instance.instance_id = v_session.instance_id
       and instance.instance_incarnation = v_session.instance_incarnation
     for update;
     v_now := clock_timestamp();
-    select session.* into strict v_session
-    from private.challenge_ingress_sessions as session
-    where session.session_id = v_session_id for update;
 
+    -- A worker owns a session only once it has claimed it; an unclaimed
+    -- reservation has no worker process, so it never matches.
     if (v_side = 'ingress' and (
-        v_session.ingress_host_id <> v_ingress_id
-        or v_session.ingress_process_generation <> p_process_generation
+        v_session.ingress_host_id is distinct from v_ingress_id
+        or v_session.ingress_process_generation is distinct from p_process_generation
       )) or (v_side = 'worker' and (
-        v_session.worker_host_id <> v_worker_id
-        or v_session.worker_process_generation <> p_process_generation
+        v_session.worker_host_id is distinct from v_worker_id
+        or v_session.worker_process_generation is distinct from p_process_generation
       ))
     then
       return query select v_session_id, false, 'session_owner_mismatch'::text,
@@ -9791,10 +9845,10 @@ begin
         v_session.profile_id, v_session.assignment_id, v_session.course_id, v_now
       )
       or not exists (
-        select 1 from private.learner_challenge_credentials as credential
-        where credential.profile_id = v_session.profile_id
-          and credential.generation = v_session.credential_generation
-          and credential.revoked_at is null
+        select 1 from private.challenge_tickets as challenge_ticket
+        where challenge_ticket.profile_id = v_session.profile_id
+          and challenge_ticket.generation = v_session.ticket_generation
+          and challenge_ticket.revoked_at is null
       )
       or v_instance.instance_id is null
       or v_instance.state <> 'ready'
@@ -9811,13 +9865,12 @@ begin
       continue;
     end if;
 
-    -- Tightening is monotonic for a live session. Relaxed limits never enlarge it.
+    -- Policy limits only tighten for a live session; relaxed limits never
+    -- enlarge it. The assignment deadline is not a session limit: eligibility
+    -- above rechecks it and the lab expiry caps every lease.
     v_session.hard_deadline_at := least(
       v_session.hard_deadline_at,
-      v_session.admitted_at + pg_catalog.make_interval(secs => v_policy.session_duration_seconds),
-      private.effective_assignment_deadline(
-        v_session.assignment_id, v_session.course_id, v_session.profile_id
-      )
+      v_session.admitted_at + pg_catalog.make_interval(secs => v_policy.session_duration_seconds)
     );
     v_session.idle_timeout_seconds := least(
       v_session.idle_timeout_seconds::integer, v_policy.idle_timeout_seconds::integer
@@ -9915,6 +9968,40 @@ $function$;
 
 ALTER FUNCTION "private"."renew_challenge_sessions"(uuid, jsonb) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.report_assignment_instance_lost (
+  p_process_generation   uuid,
+  p_instance_id          uuid,
+  p_instance_incarnation uuid
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts%rowtype;
+  v_instance private.assignment_instances%rowtype;
+begin
+  if p_process_generation is null or p_instance_id is null or p_instance_incarnation is null
+  then raise sqlstate 'PT400' using message = 'instance_loss_report_required'; end if;
+  perform private.lock_participant(target.course_id, target.profile_id)
+  from private.assignment_instances as target where target.instance_id = p_instance_id;
+  v_host := private.require_worker_host('instance_worker', p_process_generation);
+  select instance.* into v_instance from private.assignment_instances as instance
+  where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
+    and instance.worker_host_id = v_host.worker_host_id
+  for update;
+  if not found then return false; end if;
+  if v_instance.state = 'ready' then
+    update private.assignment_instances as instance set state = 'cleanup_pending'
+    where instance.instance_id = v_instance.instance_id;
+  end if;
+  return v_instance.state in ('provisioning', 'ready', 'cleanup_pending');
+end
+$function$;
+
+ALTER FUNCTION "private"."report_assignment_instance_lost"(uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.request_auth_user_id()
   RETURNS uuid
   LANGUAGE sql
@@ -9990,10 +10077,9 @@ CREATE OR REPLACE FUNCTION private.revoke_assignment_execution()
   SET search_path TO ''
   AS $function$
 begin
-  if old.role = 'learner' and old.status = 'active'
-    and (new.role <> 'learner' or new.status <> 'active')
+  if old.role = 'participant' and old.status = 'active'
+    and (new.role <> 'participant' or new.status <> 'active')
   then
-    perform private.lock_assignment_execution(new.course_id, new.profile_id, false);
     with cancelled as (
       update private.assignment_generations as generation
       set slot = null, status = 'cancelled', cancelled_at = clock_timestamp(),
@@ -10037,6 +10123,14 @@ begin
     ))::integer);
     perform private.ensure_assignment_instance_cleanup(new.instance_id, v_delay_seconds);
   elsif new.state = 'cleanup_pending' and old.state is distinct from 'cleanup_pending' then
+    -- Whatever ended the lab, its provision ends with it, so its worker learns
+    -- the provision was superseded rather than fenced. A path that fails the
+    -- provision does so first, and this then changes nothing.
+    if old.state = 'provisioning' then
+      perform private.cancel_assignment_instance_generation(
+        new.generation_id, coalesce(new.failure_reason, 'instance stopped')
+      );
+    end if;
     perform private.ensure_assignment_instance_cleanup(new.instance_id, 0);
   end if;
   return new;
@@ -10085,7 +10179,7 @@ $function$;
 
 ALTER FUNCTION "private"."schedule_external_invitation"() OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.send_learner_activity_broadcast (
+CREATE OR REPLACE FUNCTION private.send_participant_activity_broadcast (
   p_profile_id uuid,
   p_event_id   bigint
 )
@@ -10112,7 +10206,7 @@ begin
       );
     exception
       when others then
-        raise warning 'best-effort learner activity broadcast failed for event %: %',
+        raise warning 'best-effort participant activity broadcast failed for event %: %',
           p_event_id,
           sqlerrm;
     end;
@@ -10220,7 +10314,7 @@ CREATE OR REPLACE FUNCTION private.start_external_course_access (
 declare v_request private.course_access_requests%rowtype; v_user_id text;
 begin
   select * into strict v_request from private.course_access_requests where id = p_request_id and status = 'approved';
-  if v_request.requested_role <> 'learner' then
+  if v_request.requested_role <> 'participant' then
     raise invalid_parameter_value using message = 'requested_role_not_supported';
   end if;
   select private.unique_active_profile_identifier(v_request.requester_profile_id, 'external_user_id', g.provider_issuer)
@@ -10509,11 +10603,11 @@ begin
   end if;
 
   -- All membership mutations lock the course row, so ownership changes are
-  -- serialized with staff and learner membership changes.
+  -- serialized with staff and participant membership changes.
   perform 1
   from public.courses as course
   where course.id = p_course_id
-  for update;
+  for no key update;
 
   if not found then
     raise no_data_found using message = 'course_not_found';
@@ -10599,7 +10693,7 @@ declare
   v_actor_role private.course_membership_role;
   v_active_owner_count integer;
 begin
-  if p_new_role is null or p_new_role not in ('owner', 'instructor', 'learner') then
+  if p_new_role is null or p_new_role not in ('owner', 'instructor', 'participant') then
     raise invalid_parameter_value using message = 'invalid_course_membership_role';
   end if;
 
@@ -10607,7 +10701,7 @@ begin
     raise object_not_in_prerequisite_state using message = 'course_owner_transfer_required';
   end if;
 
-  perform 1 from public.courses as course where course.id = p_course_id for update;
+  perform 1 from public.courses as course where course.id = p_course_id for no key update;
   if not found then
     raise no_data_found using message = 'course_not_found';
   end if;
@@ -10626,7 +10720,7 @@ begin
       and v_actor_role <> 'owner'
     )
     or (
-      p_new_role = 'learner'
+      p_new_role = 'participant'
       and v_actor_role not in ('owner', 'instructor')
     )
   then
@@ -10644,7 +10738,7 @@ begin
     raise no_data_found using message = 'course_membership_not_found';
   end if;
 
-  if v_actor_role = 'instructor' and v_membership.role <> 'learner' then
+  if v_actor_role = 'instructor' and v_membership.role <> 'participant' then
     raise insufficient_privilege using message = 'course_staff_admin_required';
   end if;
 
@@ -10702,6 +10796,28 @@ end
 $function$;
 
 ALTER FUNCTION "private"."transition_course_membership"(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.try_lock_participant (
+  p_course_id  uuid,
+  p_profile_id uuid
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+begin
+  perform 1 from public.courses as course where course.id = p_course_id for share skip locked;
+  if not found then
+    return false;
+  end if;
+  perform 1 from public.course_memberships as membership
+  where membership.course_id = p_course_id and membership.profile_id = p_profile_id
+  for no key update skip locked;
+  return found;
+end
+$function$;
+
+ALTER FUNCTION "private"."try_lock_participant"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.unique_active_profile_identifier (
   p_profile_id uuid,
@@ -10966,7 +11082,7 @@ CREATE OR REPLACE FUNCTION private.valid_assignment_subpart_contract (
   p_normalizer       private.assignment_normalizer,
   p_verifier_kind    private.assignment_verifier_kind,
   p_max_answer_bytes integer,
-  p_grading_mode     private.assignment_grading_mode  DEFAULT 'automatic'::private.assignment_grading_mode
+  p_scoring_mode     private.assignment_scoring_mode  DEFAULT 'automatic'::private.assignment_scoring_mode
 )
   RETURNS boolean
   LANGUAGE sql
@@ -10976,14 +11092,14 @@ CREATE OR REPLACE FUNCTION private.valid_assignment_subpart_contract (
   select coalesce(p_weight >= 0 and (
     (p_type = 'bookmark' and p_weight = 0 and p_normalizer is null
       and p_verifier_kind is null and p_max_answer_bytes is null
-      and p_grading_mode = 'automatic')
-    or (p_grading_mode = 'automatic'
-      and p_type in ('learner_answer', 'shared_answer')
+      and p_scoring_mode = 'automatic')
+    or (p_scoring_mode = 'automatic'
+      and p_type in ('generated_answer', 'shared_answer')
       and (p_type <> 'shared_answer' or p_weight = 0)
       and p_normalizer is not null and p_verifier_kind is not null
       and p_max_answer_bytes is not null and p_max_answer_bytes between 1 and 65536)
-    or (p_grading_mode = 'manual'
-      and p_type = 'learner_answer'
+    or (p_scoring_mode = 'manual'
+      and p_type = 'generated_answer'
       and p_normalizer is null and p_verifier_kind is null
       and p_max_answer_bytes is not null and p_max_answer_bytes between 1 and 65536)
   ), false);
@@ -10991,7 +11107,29 @@ $function$;
 
 ALTER FUNCTION
   "private"."valid_assignment_subpart_contract"(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer,
-  private.assignment_grading_mode) OWNER TO "ainigma_function_owner";
+  private.assignment_scoring_mode) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.valid_challenge_relay_reports (
+  p_reports jsonb,
+  p_shape   jsonb
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+  AS $function$
+  select coalesce(pg_catalog.bool_and(
+    private.jsonb_matches_object_shape(report.value, p_shape)
+    and private.jsonb_is_nonnegative_integer(report.value->'input_bytes')
+    and private.jsonb_is_nonnegative_integer(report.value->'output_bytes')
+    and pg_catalog.pg_input_is_valid(report.value->>'session_id', 'uuid')
+    and pg_catalog.pg_input_is_valid(report.value->>'input_bytes', 'bigint')
+    and pg_catalog.pg_input_is_valid(report.value->>'output_bytes', 'bigint')
+  ), false)
+  from pg_catalog.jsonb_array_elements(p_reports) as report(value)
+$function$;
+
+ALTER FUNCTION "private"."valid_challenge_relay_reports"(jsonb, jsonb) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.valid_credit_rational (
   p_numerator   numeric,
@@ -11099,7 +11237,22 @@ $function$;
 
 ALTER FUNCTION "private"."validate_assignment_bookmark_subpart"() OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.validate_assignment_grading_event()
+CREATE OR REPLACE FUNCTION private.validate_assignment_release_publication()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'assignment-contract:' || new.assignment_definition_id::text, 0
+  ));
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."validate_assignment_release_publication"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.validate_assignment_score_event()
   RETURNS TRIGGER
   LANGUAGE plpgsql
   SET search_path TO ''
@@ -11212,33 +11365,18 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."validate_assignment_grading_event"() OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."validate_assignment_score_event"() OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.validate_assignment_release_publication()
-  RETURNS TRIGGER
-  LANGUAGE plpgsql
-  SET search_path TO ''
-  AS $function$
-begin
-  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
-    'assignment-contract:' || new.assignment_definition_id::text, 0
-  ));
-  return new;
-end
-$function$;
-
-ALTER FUNCTION "private"."validate_assignment_release_publication"() OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION private.validate_assignment_submission_grading_mode()
+CREATE OR REPLACE FUNCTION private.validate_assignment_submission_scoring_mode()
   RETURNS TRIGGER
   LANGUAGE plpgsql
   SET search_path TO ''
   AS $function$
 declare
-  v_grading_mode private.assignment_grading_mode;
+  v_scoring_mode private.assignment_scoring_mode;
 begin
-  select subpart.grading_mode
-  into v_grading_mode
+  select subpart.scoring_mode
+  into v_scoring_mode
   from private.assignment_version_subparts as subpart
   where subpart.id = new.subpart_id
     and subpart.assignment_version_id = new.assignment_version_id
@@ -11249,20 +11387,20 @@ begin
   end if;
 
   if (
-    v_grading_mode = 'manual'
+    v_scoring_mode = 'manual'
     and new.verdict not in ('submitted_for_review', 'invalid_format')
   ) or (
-    v_grading_mode = 'automatic'
+    v_scoring_mode = 'automatic'
     and new.verdict = 'submitted_for_review'
   ) then
-    raise check_violation using message = 'assignment_submission_grading_mode_mismatch';
+    raise check_violation using message = 'assignment_submission_scoring_mode_mismatch';
   end if;
 
   return new;
 end
 $function$;
 
-ALTER FUNCTION "private"."validate_assignment_submission_grading_mode"() OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."validate_assignment_submission_scoring_mode"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.validate_assignment_subpart_publication()
   RETURNS TRIGGER
@@ -11291,7 +11429,7 @@ begin
     where subpart.assignment_definition_id = new.assignment_definition_id
       and subpart.subpart_key = new.subpart_key
       and (subpart.subpart_type is distinct from new.subpart_type
-        or subpart.grading_mode is distinct from new.grading_mode
+        or subpart.scoring_mode is distinct from new.scoring_mode
         or subpart.normalizer is distinct from new.normalizer
         or subpart.verifier_kind is distinct from new.verifier_kind
         or subpart.allow_generated_answer_reuse is distinct from new.allow_generated_answer_reuse)
@@ -11381,7 +11519,7 @@ begin
   join private.course_definition_external_groups as organization
     on organization.course_definition_key = course.course_definition_key
   where course.route_key = p_course_route_key
-  for update of course;
+  for no key update of course;
 
   if v_course_id is null
     or not private.has_course_role(
@@ -11444,7 +11582,7 @@ begin
        and identifier.revoked_at is null
       where request_row.course_id = v_course_id
         and request_row.status = 'pending'
-        and request_row.requested_role = 'learner'
+        and request_row.requested_role = 'participant'
       order by request_row.requested_at, request_row.id
       for update of request_row
     loop
@@ -11528,7 +11666,7 @@ begin
   join private.course_definition_external_groups as organization
     on organization.course_definition_key = course.course_definition_key
   where course.route_key = p_course_route_key
-  for update of course;
+  for no key update of course;
   if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
     raise sqlstate 'PT404' using message = 'course_not_found';
   end if;
@@ -11539,9 +11677,9 @@ begin
     where request_row.id = any (p_request_ids)
       and request_row.course_id = v_course_id
       and request_row.status = 'pending'
-      and request_row.requested_role <> 'learner'
+      and request_row.requested_role <> 'participant'
   ) then
-    raise sqlstate 'PT403' using message = 'learner_access_requests_only';
+    raise sqlstate 'PT403' using message = 'participant_access_requests_only';
   end if;
 
   if v_membership_verification = 'external_membership'
@@ -11550,7 +11688,7 @@ begin
     from private.course_access_requests as request_row
     where request_row.course_id = v_course_id
       and request_row.status = 'pending'
-      and request_row.requested_role = 'learner'
+      and request_row.requested_role = 'participant'
       and (p_request_ids is null or request_row.id = any (p_request_ids))
       and not exists (
         select 1 from private.profile_identifiers as identifier
@@ -11568,7 +11706,7 @@ begin
     from private.course_access_requests as request_row
     where request_row.course_id = v_course_id
       and request_row.status = 'pending'
-      and request_row.requested_role = 'learner'
+      and request_row.requested_role = 'participant'
       and (p_request_ids is null or request_row.id = any (p_request_ids))
     for update
   ), changed as (
@@ -11622,7 +11760,7 @@ begin
   end if;
 
   perform 1
-  from private.learner_activity_events as activity
+  from private.participant_activity_events as activity
   where activity.profile_id = v_profile_id
     and activity.event_id = p_through_event_id;
 
@@ -11630,7 +11768,7 @@ begin
     raise sqlstate 'PT404' using message = 'activity_not_found';
   end if;
 
-  insert into private.learner_activity_inbox_states as inbox (
+  insert into private.participant_activity_inbox_states as inbox (
     profile_id,
     cleared_through_event_id
   )
@@ -11644,14 +11782,14 @@ begin
   returning inbox.cleared_through_event_id into v_cleared_through_event_id;
 
   if found then
-    perform private.send_learner_activity_broadcast(
+    perform private.send_participant_activity_broadcast(
       v_profile_id,
       v_cleared_through_event_id
     );
   else
     select inbox.cleared_through_event_id
     into strict v_cleared_through_event_id
-    from private.learner_activity_inbox_states as inbox
+    from private.participant_activity_inbox_states as inbox
     where inbox.profile_id = v_profile_id;
   end if;
 
@@ -11725,7 +11863,7 @@ begin
     on group_row.course_id = course.id
    and group_row.group_key = v_group_key
   where course.route_key = p_course_route_key
-  for update of course, group_row;
+  for no key update of course, group_row;
 
   if v_course_id is null
     or not private.has_course_role(
@@ -11744,7 +11882,7 @@ begin
       and membership.profile_id = p_target_profile_id
     for share;
 
-    if v_membership_role is distinct from 'learner'
+    if v_membership_role is distinct from 'participant'
       or v_membership_status is distinct from 'active'
     then
       raise sqlstate 'PT404' using message = 'course_not_found';
@@ -11752,7 +11890,7 @@ begin
 
     select extension_row.extended_until
     into v_old_extension
-    from private.assignment_group_learner_extensions as extension_row
+    from private.assignment_group_participant_extensions as extension_row
     where extension_row.assignment_group_id = v_group_id
       and extension_row.course_id = v_course_id
       and extension_row.profile_id = p_target_profile_id
@@ -11806,7 +11944,7 @@ begin
       raise sqlstate 'PT400' using message = 'deadline_must_extend';
     end if;
 
-    insert into private.assignment_group_learner_extensions (
+    insert into private.assignment_group_participant_extensions (
       assignment_group_id,
       course_id,
       profile_id,
@@ -11898,12 +12036,12 @@ CREATE OR REPLACE FUNCTION public.get_course_assignment_submission (
   RETURNS TABLE (
     submission_id                        uuid,
     profile_id                           uuid,
-    learner_display_name                 text,
+    participant_display_name             text,
     assignment_id                        uuid,
     assignment_key                       text,
     assignment_version                   text,
     subpart_key                          text,
-    grading_mode                         private.assignment_grading_mode,
+    scoring_mode                         private.assignment_scoring_mode,
     verdict                              private.assignment_submission_verdict,
     automatic_points_awarded_numerator   text,
     automatic_points_awarded_denominator text,
@@ -11941,12 +12079,12 @@ begin
   return query
   select detail.submission_id,
          detail.profile_id,
-         learner.display_name,
+         participant.display_name,
          detail.assignment_id,
          detail.assignment_key::text,
          detail.assignment_version::text,
          detail.subpart_key::text,
-         detail.grading_mode,
+         detail.scoring_mode,
          detail.verdict,
          detail.automatic_points_awarded_numerator::text,
          detail.automatic_points_awarded_denominator::text,
@@ -11971,7 +12109,7 @@ begin
          detail.reviewer_role,
          detail.reviewed_at
   from private.assignment_submission_details as detail
-  join public.profiles as learner on learner.id = detail.profile_id
+  join public.profiles as participant on participant.id = detail.profile_id
   left join public.profiles as reviewer on reviewer.id = detail.reviewer_profile_id
   where detail.submission_id = p_submission_id
     and detail.course_id = v_course_id;
@@ -12027,7 +12165,7 @@ begin
   join public.courses as course
     on course.id = output.course_id
    and course.status = 'published'
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = output.course_id
    and membership.profile_id = v_profile_id
   where output.output_id = p_output_id
@@ -12080,7 +12218,7 @@ begin
   from public.courses as course
   join private.assignments as assignment
     on assignment.course_id = course.id
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id;
@@ -12103,7 +12241,7 @@ begin
          state.generation_locked_at is not null,
          state.started_at
   from (select 1) as anchor
-  left join private.assignment_learner_states as state
+  left join private.assignment_participant_states as state
     on state.profile_id = v_actor_profile_id
    and state.assignment_id = p_assignment_id
    and state.course_id = v_course_id
@@ -12162,7 +12300,7 @@ begin
   from private.assignment_instances as instance
   join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.course_id = instance.course_id
   join private.assignment_versions as version on version.id = assignment.assignment_version_id
-  join private.active_learners as membership on membership.course_id = instance.course_id
+  join private.active_participants as membership on membership.course_id = instance.course_id
     and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
@@ -12196,7 +12334,7 @@ declare v_profile_id uuid := private.current_profile_id();
 begin
   if not exists (
     select 1 from private.assignments as assignment
-    join private.active_learners as membership on membership.course_id = assignment.course_id
+    join private.active_participants as membership on membership.course_id = assignment.course_id
       and membership.profile_id = v_profile_id
     where assignment.id = p_assignment_id
   ) then raise sqlstate 'PT404' using message = 'assignment_not_found'; end if;
@@ -12289,7 +12427,7 @@ begin
     on version.id = assignment.assignment_version_id
    and version.assignment_definition_id = assignment.assignment_definition_id
    and version.assignment_key = assignment.assignment_key
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
   where course.route_key = p_course_route_key;
@@ -12322,7 +12460,7 @@ begin
         where bookmark.profile_id = v_actor_profile_id
           and bookmark.assignment_id = v_assignment_id
       ) as has_activity
-    from private.assignment_learner_states as state
+    from private.assignment_participant_states as state
     where state.profile_id = v_actor_profile_id
       and state.assignment_id = v_assignment_id
       and state.course_id = v_course_id
@@ -12370,7 +12508,7 @@ begin
          end
   from subpart_rows as rows
   cross join summary
-  left join private.assignment_learner_states as state
+  left join private.assignment_participant_states as state
     on state.profile_id = v_actor_profile_id
    and state.assignment_id = v_assignment_id
    and state.course_id = v_course_id;
@@ -12390,7 +12528,7 @@ CREATE OR REPLACE FUNCTION public.get_my_assignment_submission (
     assignment_key                       text,
     assignment_version                   text,
     subpart_key                          text,
-    grading_mode                         private.assignment_grading_mode,
+    scoring_mode                         private.assignment_scoring_mode,
     verdict                              private.assignment_submission_verdict,
     automatic_points_awarded_numerator   text,
     automatic_points_awarded_denominator text,
@@ -12429,7 +12567,7 @@ begin
          detail.assignment_key::text,
          detail.assignment_version::text,
          detail.subpart_key::text,
-         detail.grading_mode,
+         detail.scoring_mode,
          detail.verdict,
          detail.automatic_points_awarded_numerator::text,
          detail.automatic_points_awarded_denominator::text,
@@ -12452,7 +12590,7 @@ begin
          detail.reviewer_role,
          detail.reviewed_at
   from private.assignment_submission_details as detail
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = detail.course_id
    and membership.profile_id = detail.profile_id
   where detail.submission_id = p_submission_id
@@ -12513,7 +12651,7 @@ begin
    and version.assignment_definition_id = assignment.assignment_definition_id
    and version.assignment_key = assignment.assignment_key
    and version.backend in ('artifact', 'instance')
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id
@@ -12523,7 +12661,7 @@ begin
     raise sqlstate 'PT404' using message = 'assignment_not_found';
   end if;
 
-  -- A pending replacement is what the learner is waiting for. Otherwise the
+  -- A pending replacement is what the participant is waiting for. Otherwise the
   -- current usable generation wins over historical terminal attempts.
   select generation.*
   into v_generation
@@ -12701,7 +12839,7 @@ CREATE OR REPLACE FUNCTION public.get_my_challenge_connection_status()
   join private.assignment_ingress_policies as policy
     on policy.assignment_id = assignment.id
    and policy.revision = assignment.ingress_policy_revision
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = instance.course_id
    and membership.profile_id = instance.profile_id
   left join private.assignment_ingress_accounting as accounting
@@ -12743,11 +12881,11 @@ CREATE OR REPLACE FUNCTION public.get_my_challenge_ticket()
   SECURITY DEFINER
   SET search_path TO ''
   AS $function$
-  select credential.token, credential.generation::integer,
-    credential.created_at, credential.rotated_at
-  from private.learner_challenge_credentials as credential
-  where credential.profile_id = private.current_profile_id()
-    and credential.revoked_at is null
+  select challenge_ticket.token, challenge_ticket.generation::integer,
+    challenge_ticket.created_at, challenge_ticket.rotated_at
+  from private.challenge_tickets as challenge_ticket
+  where challenge_ticket.profile_id = private.current_profile_id()
+    and challenge_ticket.revoked_at is null
 $function$;
 
 REVOKE ALL ON FUNCTION "public"."get_my_challenge_ticket"() FROM PUBLIC, "anon", "service_role";
@@ -12841,7 +12979,7 @@ declare
 begin
   v_actor_profile_id := private.current_profile_id();
 
-  v_course_id := private.require_course(p_course_route_key, '{learner}');
+  v_course_id := private.require_course(p_course_route_key, '{participant}');
 
   return query
   with subpart_rows as (
@@ -12909,7 +13047,7 @@ begin
     )
   into v_course_id, v_course_status, v_repository_available
   from public.courses as course
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = v_profile_id
   where course.route_key = p_course_route_key
@@ -13032,7 +13170,7 @@ begin
     join private.assignments as assignment on assignment.course_id = course.id
     left join assignment_progress as progress on progress.assignment_id = assignment.id
     where course.status = 'published'
-      and course.role = 'learner'
+      and course.role = 'participant'
       and assignment.availability = 'enabled'
   ),
   recent_activity as materialized (
@@ -13294,7 +13432,7 @@ begin
     end::private.course_access_authorization_status as status
   ) as authz
   where request_row.course_id = v_course_id
-    and request_row.requested_role = 'learner'
+    and request_row.requested_role = 'participant'
     and (p_status is null or request_row.status = p_status)
     and (
       v_authorization_filter is null
@@ -13308,7 +13446,7 @@ REVOKE ALL ON FUNCTION "public"."list_course_access_requests"(text, public.cours
 
 ALTER FUNCTION "public"."list_course_access_requests"(text, public.course_access_request_status, text) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION public.list_course_assignment_grades (
+CREATE OR REPLACE FUNCTION public.list_course_assignment_scores (
   p_course_route_key text,
   p_assignment_key   text    DEFAULT NULL::text,
   p_cursor_event_id  bigint  DEFAULT NULL::bigint,
@@ -13316,7 +13454,7 @@ CREATE OR REPLACE FUNCTION public.list_course_assignment_grades (
 )
   RETURNS TABLE (
     profile_id                   uuid,
-    learner_display_name         text,
+    participant_display_name     text,
     assignment_id                uuid,
     assignment_key               text,
     assignment_version           text,
@@ -13331,9 +13469,9 @@ CREATE OR REPLACE FUNCTION public.list_course_assignment_grades (
     credit_denominator           text,
     completion_source            private.assignment_completion_source,
     generation_id                uuid,
-    grading_event_id             bigint,
+    score_event_id               bigint,
     attempt_number               integer,
-    verified_at                  timestamp with time zone,
+    completed_at                 timestamp with time zone,
     effective_deadline           timestamp with time zone,
     generation_locked            boolean
   )
@@ -13370,9 +13508,9 @@ begin
          progress.credit_denominator::text,
          progress.source::text::private.assignment_completion_source,
          progress.source_generation_id,
-         event_row.grading_event_id,
+         event_row.score_event_id,
          event_row.attempt_number::integer,
-         progress.verified_at,
+         progress.completed_at,
          private.effective_assignment_deadline(
            progress.assignment_id,
            progress.course_id,
@@ -13402,9 +13540,9 @@ begin
     progress.credit_numerator,
     progress.credit_denominator
   ) as earned_points
-  join private.assignment_grading_events as event_row
-    on event_row.grading_event_id = progress.source_grading_event_id
-  left join private.assignment_learner_states as state
+  join private.assignment_score_events as event_row
+    on event_row.score_event_id = progress.source_score_event_id
+  left join private.assignment_participant_states as state
     on state.profile_id = progress.profile_id
    and state.assignment_id = progress.assignment_id
    and state.course_id = progress.course_id
@@ -13415,16 +13553,16 @@ begin
     )
     and (
       p_cursor_event_id is null
-      or event_row.grading_event_id < p_cursor_event_id
+      or event_row.score_event_id < p_cursor_event_id
     )
-  order by event_row.grading_event_id desc
+  order by event_row.score_event_id desc
   limit v_limit;
 end
 $function$;
 
-REVOKE ALL ON FUNCTION "public"."list_course_assignment_grades"(text, text, bigint, integer) FROM PUBLIC, "anon", "service_role";
+REVOKE ALL ON FUNCTION "public"."list_course_assignment_scores"(text, text, bigint, integer) FROM PUBLIC, "anon", "service_role";
 
-ALTER FUNCTION "public"."list_course_assignment_grades"(text, text, bigint, integer) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "public"."list_course_assignment_scores"(text, text, bigint, integer) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.list_course_assignment_submissions (
   p_course_route_key     text,
@@ -13436,12 +13574,12 @@ CREATE OR REPLACE FUNCTION public.list_course_assignment_submissions (
   RETURNS TABLE (
     submission_id                        uuid,
     profile_id                           uuid,
-    learner_display_name                 text,
+    participant_display_name             text,
     assignment_id                        uuid,
     assignment_key                       text,
     assignment_version                   text,
     subpart_key                          text,
-    grading_mode                         private.assignment_grading_mode,
+    scoring_mode                         private.assignment_scoring_mode,
     verdict                              private.assignment_submission_verdict,
     automatic_points_awarded_numerator   text,
     automatic_points_awarded_denominator text,
@@ -13479,12 +13617,12 @@ begin
   return query
   select detail.submission_id,
          detail.profile_id,
-         learner.display_name,
+         participant.display_name,
          detail.assignment_id,
          detail.assignment_key::text,
          detail.assignment_version::text,
          detail.subpart_key::text,
-         detail.grading_mode,
+         detail.scoring_mode,
          detail.verdict,
          detail.automatic_points_awarded_numerator::text,
          detail.automatic_points_awarded_denominator::text,
@@ -13503,7 +13641,7 @@ begin
          detail.review_points_awarded_denominator::text,
          detail.reviewed_at
   from private.assignment_submission_details as detail
-  join public.profiles as learner on learner.id = detail.profile_id
+  join public.profiles as participant on participant.id = detail.profile_id
   where detail.course_id = v_course_id
     and (
       p_assignment_key is null
@@ -13578,7 +13716,7 @@ CREATE OR REPLACE FUNCTION public.list_my_activity (
     course_definition_key text,
     assignment_id         uuid,
     assignment_key        text,
-    activity_kind         private.learner_activity_kind,
+    activity_kind         private.participant_activity_kind,
     occurred_at           timestamp with time zone,
     is_cleared            boolean
   )
@@ -13608,7 +13746,7 @@ begin
     activity.event_kind,
     activity.occurred_at,
     activity.event_id <= coalesce(inbox.cleared_through_event_id, 0)
-  from private.learner_activity_events as activity
+  from private.participant_activity_events as activity
   left join private.assignment_generations as generation
     on generation.generation_id = activity.generation_id
    and generation.profile_id = activity.profile_id
@@ -13619,10 +13757,10 @@ begin
    and assignment.course_id = activity.course_id
   join public.courses as course
     on course.id = activity.course_id
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = activity.course_id
    and membership.profile_id = activity.profile_id
-  left join private.learner_activity_inbox_states as inbox
+  left join private.participant_activity_inbox_states as inbox
     on inbox.profile_id = activity.profile_id
   where activity.profile_id = v_profile_id
     and (p_before_event_id is null or activity.event_id < p_before_event_id)
@@ -13662,7 +13800,7 @@ declare v_profile_id uuid; v_course_id uuid; v_assignment_key private.assignment
 begin
   if p_course_route_key is null then raise sqlstate 'PT400' using message = 'offering_key_required'; end if;
   v_profile_id := private.current_profile_id();
-  v_course_id := private.require_course(p_course_route_key, '{learner}');
+  v_course_id := private.require_course(p_course_route_key, '{participant}');
   if p_assignment_key is not null then v_assignment_key := p_assignment_key::private.assignment_key; end if;
   return query
   select instance.instance_id, instance.assignment_id, assignment.assignment_key::text,
@@ -13695,7 +13833,7 @@ CREATE OR REPLACE FUNCTION public.list_my_assignment_submissions (
     assignment_key                       text,
     assignment_version                   text,
     subpart_key                          text,
-    grading_mode                         private.assignment_grading_mode,
+    scoring_mode                         private.assignment_scoring_mode,
     verdict                              private.assignment_submission_verdict,
     automatic_points_awarded_numerator   text,
     automatic_points_awarded_denominator text,
@@ -13735,7 +13873,7 @@ begin
   join private.assignments as assignment
     on assignment.course_id = course.id
    and assignment.assignment_key = p_assignment_key
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
   where course.route_key = p_course_route_key;
@@ -13755,7 +13893,7 @@ begin
          detail.assignment_key::text,
          detail.assignment_version::text,
          detail.subpart_key::text,
-         detail.grading_mode,
+         detail.scoring_mode,
          detail.verdict,
          detail.automatic_points_awarded_numerator::text,
          detail.automatic_points_awarded_denominator::text,
@@ -13968,9 +14106,9 @@ begin
     where request_row.id = any (p_request_ids)
       and request_row.course_id = v_course_id
       and request_row.status = 'pending'
-      and request_row.requested_role <> 'learner'
+      and request_row.requested_role <> 'participant'
   ) then
-    raise sqlstate 'PT403' using message = 'learner_access_requests_only';
+    raise sqlstate 'PT403' using message = 'participant_access_requests_only';
   end if;
 
   if char_length(btrim(p_decision_reason)) > 2000 then
@@ -13982,7 +14120,7 @@ begin
       decision_reason = nullif(btrim(p_decision_reason), '')
   where request_row.course_id = v_course_id
     and request_row.status = 'pending'
-    and request_row.requested_role = 'learner'
+    and request_row.requested_role = 'participant'
     and (p_request_ids is null or request_row.id = any (p_request_ids));
 
   get diagnostics v_count = row_count;
@@ -14021,28 +14159,25 @@ declare
   v_assignment private.assignments%rowtype;
   v_assignment_version private.assignment_semver;
   v_backend private.assignment_backend;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_existing_generation private.assignment_generations%rowtype;
   v_current_generation private.assignment_generations%rowtype;
   v_deadline timestamptz;
   v_generation private.assignment_generations%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_assignment_execution(assignment.course_id, v_actor_profile_id, false)
+  perform private.lock_participant(assignment.course_id, v_actor_profile_id)
   from private.assignments as assignment where assignment.id = p_assignment_id;
 
   -- Resolve membership before validating caller-supplied version/key domains.
   -- An unauthorized assignment therefore has one stable outward error.
   select assignment.*
   into v_assignment
-  from public.courses as course
-  join private.assignments as assignment
-    on assignment.course_id = course.id
-  join private.active_learners as membership
-    on membership.course_id = course.id
+  from private.assignments as assignment
+  join private.active_participants as membership
+    on membership.course_id = assignment.course_id
    and membership.profile_id = v_actor_profile_id
-  where assignment.id = p_assignment_id
-  for update of course, assignment;
+  where assignment.id = p_assignment_id;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
@@ -14063,8 +14198,8 @@ begin
     and version.assignment_key = v_assignment.assignment_key;
 
   -- This row is the serialization point for current/pending replacement
-  -- requests and the future grading/promotion transaction.
-  insert into private.assignment_learner_states (
+  -- requests and the future scoring/promotion transaction.
+  insert into private.assignment_participant_states (
     profile_id,
     assignment_id,
     course_id
@@ -14074,11 +14209,11 @@ begin
     v_assignment.id,
     v_assignment.course_id
   )
-  on conflict on constraint assignment_learner_states_pkey do nothing;
+  on conflict on constraint assignment_participant_states_pkey do nothing;
 
   select state.*
   into v_state
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_actor_profile_id
     and state.assignment_id = v_assignment.id
   for update;
@@ -14179,7 +14314,7 @@ begin
   for update;
 
   -- Downloadable assignments have one ready file set per published version.
-  -- A fresh request key must not let learners replace their files/answers.
+  -- A fresh request key must not let participants replace their files/answers.
   -- Failed builds (no ready current generation) and newly published versions
   -- can still be generated. Instance-backed labs retain their lifecycle.
   if v_backend = 'artifact'
@@ -14290,14 +14425,14 @@ declare
   v_key private.assignment_idempotency_key;
   v_instance private.assignment_instances%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_control private.assignment_instance_control_operations%rowtype;
   v_existing private.assignment_instance_control_operations%rowtype;
   v_version text;
   v_successor_generation_id uuid;
   v_successor_key private.assignment_idempotency_key;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, true)
+  perform private.lock_active_participant(target.course_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   if p_instance_id is null or p_idempotency_key is null then
     raise sqlstate 'PT400' using message = 'instance_restart_request_required';
@@ -14305,7 +14440,7 @@ begin
   v_profile_id := private.current_profile_id();
   v_key := p_idempotency_key::private.assignment_idempotency_key;
   select instance.* into v_instance from private.assignment_instances as instance
-  join private.active_learners as membership on membership.course_id = instance.course_id
+  join private.active_participants as membership on membership.course_id = instance.course_id
     and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
@@ -14323,7 +14458,7 @@ begin
   if not found or v_generation.status <> 'ready' or v_generation.slot <> 'current' then
     raise sqlstate 'PT409' using message = 'instance_instance_not_current';
   end if;
-  select state.* into v_state from private.assignment_learner_states as state
+  select state.* into v_state from private.assignment_participant_states as state
   where state.profile_id = v_profile_id and state.assignment_id = v_instance.assignment_id
     and state.course_id = v_instance.course_id for update;
   if not found or v_state.generation_locked_at is not null then
@@ -14351,25 +14486,15 @@ begin
       v_successor_generation_id, v_key, clock_timestamp()
     ) returning * into v_control;
   else
-    for v_existing in select control.* from private.assignment_instance_control_operations as control
-      where control.instance_id = v_instance.instance_id and control.instance_incarnation = v_instance.instance_incarnation
-        and control.status in ('queued', 'claimed') for update
-    loop
-      update private.assignment_instance_control_operations as control
-      set status = 'cancelled', cancelled_at = clock_timestamp(), terminal_reason = 'superseded by restart request'
-      where control.control_operation_id = v_existing.control_operation_id;
-    end loop;
-    insert into private.assignment_instance_control_operations (
-      generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
-      control_kind, status, successor_generation_id, request_idempotency_key
-    ) values (
-      v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
-      v_instance.instance_id, v_instance.instance_incarnation, 'restart', 'queued',
-      v_successor_generation_id, v_key
-    ) returning * into v_control;
+    -- A ready lab's one cleanup is queued for its expiry. The restart takes it
+    -- over and makes it due now; the successor waits for it to finish.
     update private.assignment_instances as instance set state = 'cleanup_pending'
     where instance.instance_id = v_instance.instance_id;
-    perform private.emit_assignment_instance_cleanup(v_control.control_operation_id, 0);
+    v_control.control_operation_id := private.ensure_assignment_instance_cleanup(v_instance.instance_id, 0);
+    update private.assignment_instance_control_operations as control
+    set control_kind = 'restart', successor_generation_id = v_successor_generation_id,
+        request_idempotency_key = v_key
+    where control.control_operation_id = v_control.control_operation_id;
   end if;
   return query select * from private.assignment_instance_control_result(v_control.control_operation_id, v_profile_id);
 end
@@ -14407,7 +14532,7 @@ declare
   v_existing private.assignment_instance_control_operations%rowtype;
   v_pending_generation_id uuid;
 begin
-  perform private.lock_assignment_execution(target.course_id, target.profile_id, false)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   if p_instance_id is null or p_idempotency_key is null then
     raise sqlstate 'PT400' using message = 'instance_stop_request_required';
@@ -14415,7 +14540,7 @@ begin
   v_profile_id := private.current_profile_id();
   v_key := p_idempotency_key::private.assignment_idempotency_key;
   select instance.* into v_instance from private.assignment_instances as instance
-  join private.active_learners as membership on membership.course_id = instance.course_id
+  join private.active_participants as membership on membership.course_id = instance.course_id
     and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
@@ -14442,28 +14567,15 @@ begin
       v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'completed', v_key, clock_timestamp()
     ) returning * into v_control;
   else
-    for v_existing in select control.* from private.assignment_instance_control_operations as control
-      where control.instance_id = v_instance.instance_id and control.instance_incarnation = v_instance.instance_incarnation
-        and control.status in ('queued', 'claimed') for update
-    loop
-      if v_existing.successor_generation_id is not null then
-        perform private.cancel_assignment_instance_generation(v_existing.successor_generation_id, 'superseded by stop request');
-      end if;
-      update private.assignment_instance_control_operations as control
-      set status = 'cancelled', cancelled_at = clock_timestamp(), terminal_reason = 'superseded by stop request'
-      where control.control_operation_id = v_existing.control_operation_id;
-    end loop;
-    insert into private.assignment_instance_control_operations (
-      generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
-      control_kind, status, request_idempotency_key
-    ) values (
-      v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
-      v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'queued', v_key
-    ) returning * into v_control;
-    update private.assignment_instances as instance
-    set state = 'cleanup_pending'
-    where instance.instance_id = v_instance.instance_id;
-    perform private.emit_assignment_instance_cleanup(v_control.control_operation_id, 0);
+    -- A stop joins the lab's one cleanup, due now, and never replaces it: a
+    -- worker that holds it finishes it. A restart in flight becomes a plain
+    -- stop, as its successor was cancelled above.
+    update private.assignment_instances as instance set state = 'cleanup_pending'
+    where instance.instance_id = v_instance.instance_id and instance.state <> 'cleanup_pending';
+    v_control.control_operation_id := private.ensure_assignment_instance_cleanup(v_instance.instance_id, 0);
+    update private.assignment_instance_control_operations as control
+    set control_kind = 'stop', successor_generation_id = null
+    where control.control_operation_id = v_control.control_operation_id and control.control_kind = 'restart';
   end if;
   return query select * from private.assignment_instance_control_result(v_control.control_operation_id, v_profile_id);
 end
@@ -14497,7 +14609,7 @@ begin
   from public.courses as course
   where course.route_key = p_course_route_key
     and course.status = 'published'
-  for update of course;
+  for no key update of course;
 
   if v_course.id is null then
     raise sqlstate 'PT404' using message = 'course_not_found';
@@ -14529,7 +14641,7 @@ begin
   end case;
 
   -- A requestable caller has no membership, or one the external group ended;
-  -- a learner whose external access lapsed waits for staff, not the allowlist.
+  -- a participant whose external access lapsed waits for staff, not the allowlist.
   select
       v_course.enrollment_mode = 'allowlist_auto'
     and not exists (
@@ -14625,7 +14737,7 @@ begin
   into v_course_id
   from public.courses as course
   where course.route_key = p_course_route_key
-  for update;
+  for no key update;
 
   if v_course_id is null then
     raise sqlstate 'PT403' using message = 'course_repository_request_not_allowed';
@@ -14653,7 +14765,7 @@ CREATE OR REPLACE FUNCTION public.review_assignment_submission (
   p_idempotency_key            text
 )
   RETURNS TABLE (
-    grading_event_id           bigint,
+    score_event_id             bigint,
     submission_id              uuid,
     profile_id                 uuid,
     assignment_id              uuid,
@@ -14685,8 +14797,8 @@ declare
   v_requested_points private.rational_value;
   v_current_max_points private.rational_value;
   v_credit private.rational_value;
-  v_existing_review private.assignment_grading_events%rowtype;
-  v_review private.assignment_grading_events%rowtype;
+  v_existing_review private.assignment_score_events%rowtype;
+  v_review private.assignment_score_events%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
 
@@ -14727,7 +14839,9 @@ begin
     raise sqlstate 'PT404' using message = 'course_not_found';
   end if;
 
-  perform private.lock_assignment_execution(v_course_id, v_actor_profile_id, false);
+  -- Reviews are course-wide: they serialize with each other, so a retried
+  -- idempotency key replays, and with the reviewer's own membership changes.
+  perform 1 from public.courses as course where course.id = v_course_id for no key update;
 
   select course.status, membership.role
   into v_course_status, v_reviewer_role
@@ -14747,7 +14861,7 @@ begin
   -- mutate the projection of an archived offering.
   select event_row.*
   into v_existing_review
-  from private.assignment_grading_events as event_row
+  from private.assignment_score_events as event_row
   where event_row.event_kind = 'review'
     and event_row.reviewer_profile_id = v_actor_profile_id
     and event_row.course_id = v_course_id
@@ -14764,7 +14878,7 @@ begin
     end if;
 
     return query
-    select v_existing_review.grading_event_id,
+    select v_existing_review.score_event_id,
            v_existing_review.source_submission_id,
            v_existing_review.profile_id,
            v_existing_review.assignment_id,
@@ -14836,17 +14950,17 @@ begin
   end;
 
   perform 1
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_submission.profile_id
     and state.assignment_id = v_submission.assignment_id
     and state.course_id = v_submission.course_id
   for update;
 
   if not found then
-    raise sqlstate 'PT409' using message = 'assignment_learner_state_missing';
+    raise sqlstate 'PT409' using message = 'assignment_participant_state_missing';
   end if;
 
-  insert into private.assignment_grading_events (
+  insert into private.assignment_score_events (
     event_kind,
     profile_id,
     assignment_id,
@@ -14900,10 +15014,10 @@ begin
       subpart_key,
       source,
       source_generation_id,
-      source_grading_event_id,
+      source_score_event_id,
       credit_numerator,
       credit_denominator,
-      verified_at
+      completed_at
     )
     values (
       v_submission.profile_id,
@@ -14912,9 +15026,9 @@ begin
       v_submission.assignment_version_id,
       v_submission.subpart_id,
       v_submission.subpart_key,
-      'manual_review',
+      'review',
       v_submission.generation_id,
-      v_review.grading_event_id,
+      v_review.score_event_id,
       (v_credit).numerator,
       (v_credit).denominator,
       v_review.created_at
@@ -14925,10 +15039,10 @@ begin
         subpart_id = excluded.subpart_id,
         source = excluded.source,
         source_generation_id = excluded.source_generation_id,
-        source_grading_event_id = excluded.source_grading_event_id,
+        source_score_event_id = excluded.source_score_event_id,
         credit_numerator = excluded.credit_numerator,
         credit_denominator = excluded.credit_denominator,
-        verified_at = excluded.verified_at;
+        completed_at = excluded.completed_at;
   else
     delete from private.assignment_subpart_progress as progress
     where progress.profile_id = v_submission.profile_id
@@ -14940,7 +15054,7 @@ begin
     v_submission.assignment_id,
     v_submission.profile_id
   ) then
-    update private.assignment_learner_states as state
+    update private.assignment_participant_states as state
     set generation_locked_at = coalesce(state.generation_locked_at, clock_timestamp())
     where state.profile_id = v_submission.profile_id
       and state.assignment_id = v_submission.assignment_id
@@ -14955,7 +15069,7 @@ begin
       and generation.assignment_id = v_submission.assignment_id
       and generation.slot = 'pending';
   else
-    update private.assignment_learner_states as state
+    update private.assignment_participant_states as state
     set generation_locked_at = null
     where state.profile_id = v_submission.profile_id
       and state.assignment_id = v_submission.assignment_id
@@ -14963,7 +15077,7 @@ begin
   end if;
 
   return query
-  select v_review.grading_event_id,
+  select v_review.score_event_id,
          v_review.source_submission_id,
          v_review.profile_id,
          v_review.assignment_id,
@@ -14999,47 +15113,61 @@ CREATE OR REPLACE FUNCTION public.rotate_my_challenge_ticket (
   AS $function$
 declare
   v_profile_id uuid := private.current_profile_id();
-  v_credential private.learner_challenge_credentials%rowtype;
+  v_challenge_ticket private.challenge_tickets%rowtype;
   v_ticket record;
+  v_course_id uuid;
 begin
   if p_expected_generation is null or p_expected_generation < 1 then
     raise sqlstate 'PT400' using message = 'invalid_challenge_ticket_generation';
   end if;
-  select credential.* into v_credential
-  from private.learner_challenge_credentials as credential
-  where credential.profile_id = v_profile_id
+  -- Rotation closes the profile's live sessions in every course, so it locks
+  -- those participants first, in lock order (24_assignment_operations), and the
+  -- ticket after them, as admission does. An admission that then waits
+  -- for the ticket sees it rotated.
+  for v_course_id in
+    select distinct session.course_id
+    from private.challenge_ingress_sessions as session
+    where session.profile_id = v_profile_id
+      and session.state in ('reserved', 'active')
+    order by session.course_id
+  loop
+    perform private.lock_participant(v_course_id, v_profile_id);
+  end loop;
+  select challenge_ticket.* into v_challenge_ticket
+  from private.challenge_tickets as challenge_ticket
+  where challenge_ticket.profile_id = v_profile_id
   for update;
   if not found then
     raise sqlstate 'PT404' using message = 'challenge_ticket_not_found';
   end if;
 
-  if v_credential.generation = p_expected_generation + 1 then
-    return query select v_credential.token, v_credential.generation::integer,
-      v_credential.created_at, v_credential.rotated_at;
+  if v_challenge_ticket.generation = p_expected_generation + 1 then
+    return query select v_challenge_ticket.token, v_challenge_ticket.generation::integer,
+      v_challenge_ticket.created_at, v_challenge_ticket.rotated_at;
     return;
   end if;
-  if v_credential.generation <> p_expected_generation then
+  if v_challenge_ticket.generation <> p_expected_generation then
     raise sqlstate 'PT409' using message = 'challenge_ticket_generation_conflict';
   end if;
 
   select generated.* into strict v_ticket
   from private.new_challenge_ticket() as generated;
-  update private.learner_challenge_credentials as credential
+  update private.challenge_tickets as challenge_ticket
   set token = v_ticket.token,
       token_digest = v_ticket.token_digest,
-      generation = credential.generation + 1,
+      generation = challenge_ticket.generation + 1,
       revoked_at = null,
       rotated_at = clock_timestamp()
-  where credential.profile_id = v_profile_id
-  returning credential.* into v_credential;
+  where challenge_ticket.profile_id = v_profile_id
+  returning challenge_ticket.* into v_challenge_ticket;
 
   update private.challenge_ingress_sessions as session
-  set state = 'closing', outcome = 'credential_rotated', close_reason = 'challenge credential rotated'
+  set state = 'closing', outcome = 'ticket_rotated', close_reason = 'challenge ticket rotated'
   where session.profile_id = v_profile_id
     and session.state in ('reserved', 'active');
 
-  return query select v_credential.token, v_credential.generation::integer,
-    v_credential.created_at, v_credential.rotated_at;
+  return query select v_challenge_ticket.token, v_challenge_ticket.generation::integer,
+    v_challenge_ticket.created_at, v_challenge_ticket.rotated_at;
 end
 $function$;
 
@@ -15067,7 +15195,7 @@ begin
   into v_course_id
   from public.courses as course
   where course.route_key = p_course_route_key
-  for update;
+  for no key update;
 
   if v_course_id is null
     or not private.has_course_role(
@@ -15123,15 +15251,15 @@ declare
   v_updated_at timestamptz;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_assignment_execution(course.id, v_actor_profile_id, false)
+  perform private.lock_participant(course.id, v_actor_profile_id)
   from public.courses as course where course.route_key = p_course_route_key;
 
   if p_completed is null then
     raise sqlstate 'PT400' using message = 'bookmark_completion_required';
   end if;
 
-  -- Assignment/version/subpart resolution and learner membership are one
-  -- predicate, so staff, revoked learners, stale versions, and answer
+  -- Assignment/version/subpart resolution and participant membership are one
+  -- predicate, so staff, revoked participants, stale versions, and answer
   -- subparts receive the same not-found response.
   select course.id,
          assignment.id,
@@ -15167,11 +15295,10 @@ begin
    and subpart.assignment_key = version.assignment_key
    and subpart.subpart_key = p_subpart_key
    and subpart.subpart_type = 'bookmark'
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
-  where course.route_key = p_course_route_key
-  for update of course;
+  where course.route_key = p_course_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
@@ -15261,27 +15388,24 @@ declare
   v_answer_subpart_count integer;
   v_already_completed boolean := false;
   v_has_staff_review boolean := false;
-  v_grading_event_id bigint;
+  v_score_event_id bigint;
   v_deadline timestamptz;
   v_retention_until timestamptz;
   v_submission private.assignment_submissions%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_assignment_execution(assignment.course_id, v_actor_profile_id, false)
+  perform private.lock_participant(assignment.course_id, v_actor_profile_id)
   from private.assignments as assignment where assignment.id = p_assignment_id;
 
-  -- Assignment and active learner membership are resolved before validating
+  -- Assignment and active participant membership are resolved before validating
   -- any answer, idempotency, or subpart input.
   select assignment.*
   into v_assignment
-  from public.courses as course
-  join private.assignments as assignment
-    on assignment.course_id = course.id
-  join private.active_learners as membership
-    on membership.course_id = course.id
+  from private.assignments as assignment
+  join private.active_participants as membership
+    on membership.course_id = assignment.course_id
    and membership.profile_id = v_actor_profile_id
-  where assignment.id = p_assignment_id
-  for update of course, assignment;
+  where assignment.id = p_assignment_id;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
@@ -15296,10 +15420,10 @@ begin
     v_requested_subpart_key := p_subpart_key::private.assignment_subpart_key;
   end if;
 
-  -- All mutable grading operations serialize on this row. A missing row means
-  -- the learner has not requested a generation, so no answer can be graded.
+  -- All mutable scoring operations serialize on this row. A missing row means
+  -- the participant has not requested a generation, so no answer can be graded.
   perform 1
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_actor_profile_id
     and state.assignment_id = v_assignment.id
     and state.course_id = v_assignment.course_id
@@ -15376,7 +15500,7 @@ begin
     from private.assignment_version_subparts as subpart
     where subpart.assignment_version_id = v_generation.assignment_version_id
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
-      and subpart.subpart_type in ('learner_answer', 'shared_answer');
+      and subpart.subpart_type in ('generated_answer', 'shared_answer');
 
     if v_answer_subpart_count <> 1 then
       raise sqlstate 'PT400' using message = 'answer_subpart_required';
@@ -15387,7 +15511,7 @@ begin
     from private.assignment_version_subparts as subpart
     where subpart.assignment_version_id = v_generation.assignment_version_id
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
-      and subpart.subpart_type in ('learner_answer', 'shared_answer');
+      and subpart.subpart_type in ('generated_answer', 'shared_answer');
   else
     select subpart.*
     into v_subpart
@@ -15395,7 +15519,7 @@ begin
     where subpart.assignment_version_id = v_generation.assignment_version_id
       and subpart.assignment_definition_id = v_generation.assignment_definition_id
       and subpart.subpart_key = v_requested_subpart_key
-      and subpart.subpart_type in ('learner_answer', 'shared_answer');
+      and subpart.subpart_type in ('generated_answer', 'shared_answer');
 
     if not found then
       raise sqlstate 'PT404' using message = 'assignment_subpart_not_found';
@@ -15436,7 +15560,7 @@ begin
 
   if octet_length(p_answer) > v_subpart.max_answer_bytes then
     v_submission_verdict := 'invalid_format';
-  elsif v_subpart.grading_mode = 'manual' then
+  elsif v_subpart.scoring_mode = 'manual' then
     v_submission_verdict := 'submitted_for_review';
   else
     v_normalized_answer := private.normalize_assignment_answer(
@@ -15492,7 +15616,7 @@ begin
   end if;
 
   -- Correct answers remain durable attempts but do not consume rate-limit
-  -- budget. The learner-state and limiter row locks cover both admission and
+  -- budget. The participant-state and limiter row locks cover both admission and
   -- accounting, so concurrent submissions cannot overspend the window.
   if v_submission_verdict is distinct from 'correct' then
     perform private.consume_assignment_request_limit(v_actor_profile_id, v_assignment.id);
@@ -15505,7 +15629,7 @@ begin
    */
   select exists (
     select 1
-    from private.assignment_grading_events as event_row
+    from private.assignment_score_events as event_row
     where event_row.event_kind = 'review'
       and event_row.profile_id = v_actor_profile_id
       and event_row.assignment_id = v_assignment.id
@@ -15621,9 +15745,9 @@ begin
     and not v_already_completed
     and not v_has_staff_review
   then
-    v_grading_event_id := null;
+    v_score_event_id := null;
 
-    insert into private.assignment_grading_events (
+    insert into private.assignment_score_events (
       event_kind,
       profile_id,
       assignment_id,
@@ -15640,7 +15764,7 @@ begin
       points_awarded_denominator
     )
     values (
-      'award',
+      'solve',
       v_actor_profile_id,
       v_assignment.id,
       v_assignment.course_id,
@@ -15656,13 +15780,13 @@ begin
       (v_points_awarded).denominator
     )
     on conflict do nothing
-    returning grading_event_id into v_grading_event_id;
+    returning score_event_id into v_score_event_id;
 
-    if v_grading_event_id is null then
-      select event_row.grading_event_id
-      into strict v_grading_event_id
-      from private.assignment_grading_events as event_row
-      where event_row.event_kind = 'award'
+    if v_score_event_id is null then
+      select event_row.score_event_id
+      into strict v_score_event_id
+      from private.assignment_score_events as event_row
+      where event_row.event_kind = 'solve'
         and event_row.profile_id = v_actor_profile_id
         and event_row.assignment_id = v_assignment.id
         and event_row.subpart_key = v_subpart.subpart_key;
@@ -15676,7 +15800,7 @@ begin
       subpart_id,
       subpart_key,
       source_generation_id,
-      source_grading_event_id,
+      source_score_event_id,
       credit_numerator,
       credit_denominator
     )
@@ -15688,14 +15812,14 @@ begin
       v_subpart.id,
       v_subpart.subpart_key,
       v_generation.generation_id,
-      v_grading_event_id,
+      v_score_event_id,
       1,
       1
     )
     on conflict on constraint assignment_subpart_progress_pkey do nothing;
 
     if private.assignment_required_answers_complete(v_assignment.id, v_actor_profile_id) then
-      update private.assignment_learner_states as state
+      update private.assignment_participant_states as state
       set generation_locked_at = coalesce(state.generation_locked_at, clock_timestamp())
       where state.profile_id = v_actor_profile_id
         and state.assignment_id = v_assignment.id
@@ -15845,31 +15969,14 @@ ALTER TABLE "private"."assignment_generations"
 ALTER TABLE "private"."assignment_generations"
   ADD CONSTRAINT "assignment_generations_request_unique" UNIQUE (profile_id, assignment_id, request_idempotency_key);
 
-ALTER TABLE "private"."assignment_grading_events"
-  ADD CONSTRAINT "assignment_grading_events_feedback_check"
-    CHECK (((feedback IS NULL) OR ((btrim(feedback) <> ''::text) AND (char_length(feedback) <= 10000) AND (octet_length(feedback) <= 65536))));
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD CONSTRAINT "assignment_grading_events_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
-    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id, assignment_version_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD CONSTRAINT "assignment_grading_events_review_shape_check" CHECK ((((event_kind = 'review'::private.assignment_grading_event_kind) AND (source_submission_id IS
-    NOT NULL) AND (reviewer_profile_id IS
-    NOT NULL) AND (reviewer_role = ANY (ARRAY['owner'::private.course_membership_role, 'instructor'::private.course_membership_role])) AND (review_completed IS
-    NOT NULL) AND (idempotency_key IS
-    NOT NULL) AND (reason IS NULL)) OR
-    ((event_kind <> 'review'::private.assignment_grading_event_kind) AND (reviewer_profile_id IS NULL) AND (reviewer_role IS NULL) AND (review_completed IS NULL) AND (feedback IS
-    NULL) AND (idempotency_key IS NULL))));
-
 ALTER TABLE "private"."assignment_groups"
   ADD CONSTRAINT "assignment_groups_course_key_unique" UNIQUE (course_id, group_key);
 
 ALTER TABLE "private"."assignment_group_deadline_events"
   ADD CONSTRAINT "assignment_group_deadline_events_group_fkey" FOREIGN KEY (assignment_group_id, course_id) REFERENCES private.assignment_groups(id, course_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."assignment_group_learner_extensions"
-  ADD CONSTRAINT "assignment_group_learner_extensions_group_fkey" FOREIGN KEY (assignment_group_id, course_id) REFERENCES private.assignment_groups(id, course_id)
+ALTER TABLE "private"."assignment_group_participant_extensions"
+  ADD CONSTRAINT "assignment_group_participant_extensions_group_fkey" FOREIGN KEY (assignment_group_id, course_id) REFERENCES private.assignment_groups(id, course_id)
     ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_ingress_accounting"
@@ -15994,14 +16101,31 @@ ALTER TABLE "private"."assignment_instances"
 
 ALTER TABLE "private"."assignment_generations"
   ADD CONSTRAINT "assignment_generations_state_fkey" FOREIGN KEY (profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_learner_states(profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+    REFERENCES private.assignment_participant_states(profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD CONSTRAINT "assignment_score_events_feedback_check"
+    CHECK (((feedback IS NULL) OR ((btrim(feedback) <> ''::text) AND (char_length(feedback) <= 10000) AND (octet_length(feedback) <= 65536))));
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD CONSTRAINT "assignment_score_events_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
+    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id, assignment_version_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD CONSTRAINT "assignment_score_events_review_shape_check" CHECK ((((event_kind = 'review'::private.assignment_score_event_kind) AND (source_submission_id IS
+    NOT NULL) AND (reviewer_profile_id IS
+    NOT NULL) AND (reviewer_role = ANY (ARRAY['owner'::private.course_membership_role, 'instructor'::private.course_membership_role])) AND (review_completed IS
+    NOT NULL) AND (idempotency_key IS
+    NOT NULL) AND (reason IS NULL)) OR
+    ((event_kind <> 'review'::private.assignment_score_event_kind) AND (reviewer_profile_id IS NULL) AND (reviewer_role IS NULL) AND (review_completed IS NULL) AND (feedback IS
+    NULL) AND (idempotency_key IS NULL))));
 
 ALTER TABLE "private"."assignment_submissions"
   ADD CONSTRAINT "assignment_submissions_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
     REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id, assignment_version_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."assignment_grading_events"
-  ADD CONSTRAINT "assignment_grading_events_submission_fkey" FOREIGN KEY (source_submission_id, profile_id, assignment_id, course_id)
+ALTER TABLE "private"."assignment_score_events"
+  ADD CONSTRAINT "assignment_score_events_submission_fkey" FOREIGN KEY (source_submission_id, profile_id, assignment_id, course_id)
     REFERENCES private.assignment_submissions(submission_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_submission_answers"
@@ -16023,11 +16147,10 @@ ALTER TABLE "private"."assignment_subpart_progress"
     REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id, assignment_version_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_subpart_progress"
-  ADD CONSTRAINT "assignment_subpart_progress_grading_event_fkey" FOREIGN KEY (source_grading_event_id) REFERENCES private.assignment_grading_events(grading_event_id)
-    ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_subpart_progress_pkey" PRIMARY KEY (profile_id, assignment_id, subpart_key);
 
 ALTER TABLE "private"."assignment_subpart_progress"
-  ADD CONSTRAINT "assignment_subpart_progress_pkey" PRIMARY KEY (profile_id, assignment_id, subpart_key);
+  ADD CONSTRAINT "assignment_subpart_progress_score_event_fkey" FOREIGN KEY (source_score_event_id) REFERENCES private.assignment_score_events(score_event_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_verifier_peppers"
   ADD CONSTRAINT "assignment_verifier_peppers_lifecycle_check"
@@ -16065,7 +16188,7 @@ ALTER TABLE "private"."assignment_version_subparts"
 ALTER TABLE "private"."assignment_version_subparts"
   ADD CONSTRAINT "assignment_version_subparts_reuse_check"
     CHECK
-    (((NOT allow_generated_answer_reuse) OR ((subpart_type = 'learner_answer'::private.assignment_subpart_type) AND (grading_mode = 'automatic'::private.assignment_grading_mode)
+    (((NOT allow_generated_answer_reuse) OR ((subpart_type = 'generated_answer'::private.assignment_subpart_type) AND (scoring_mode = 'automatic'::private.assignment_scoring_mode)
     AND (verifier_kind = 'generated'::private.assignment_verifier_kind))));
 
 ALTER TABLE "private"."assignment_version_subparts"
@@ -16075,8 +16198,8 @@ ALTER TABLE "private"."assignment_bookmarks"
   ADD CONSTRAINT "assignment_bookmarks_subpart_fkey" FOREIGN KEY (subpart_id, assignment_version_id, subpart_key)
     REFERENCES private.assignment_version_subparts(id, assignment_version_id, subpart_key) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."assignment_grading_events"
-  ADD CONSTRAINT "assignment_grading_events_subpart_fkey" FOREIGN KEY (subpart_id, assignment_version_id, subpart_key)
+ALTER TABLE "private"."assignment_score_events"
+  ADD CONSTRAINT "assignment_score_events_subpart_fkey" FOREIGN KEY (subpart_id, assignment_version_id, subpart_key)
     REFERENCES private.assignment_version_subparts(id, assignment_version_id, subpart_key) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_submissions"
@@ -16130,8 +16253,8 @@ ALTER TABLE "private"."assignment_generations"
 ALTER TABLE "private"."assignments"
   ADD CONSTRAINT "assignments_group_fkey" FOREIGN KEY (assignment_group_id, course_id) REFERENCES private.assignment_groups(id, course_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."assignment_learner_states"
-  ADD CONSTRAINT "assignment_learner_states_assignment_fkey" FOREIGN KEY (assignment_id, course_id) REFERENCES private.assignments(id, course_id) ON DELETE RESTRICT;
+ALTER TABLE "private"."assignment_participant_states"
+  ADD CONSTRAINT "assignment_participant_states_assignment_fkey" FOREIGN KEY (assignment_id, course_id) REFERENCES private.assignments(id, course_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignments"
   ADD CONSTRAINT "assignments_ingress_policy_fkey" FOREIGN KEY (id, ingress_policy_revision) REFERENCES private.assignment_ingress_policies(assignment_id, revision) DEFERRABLE
@@ -16186,6 +16309,12 @@ ALTER TABLE "private"."challenge_ingress_sessions"
 
 ALTER TABLE "private"."challenge_ingress_sessions"
   ADD CONSTRAINT "challenge_ingress_sessions_service_check" CHECK ((service_name = 'main'::text));
+
+ALTER TABLE "private"."challenge_tickets"
+  ADD CONSTRAINT "challenge_tickets_rotation_check" CHECK (((((generation)::integer = 1) AND (rotated_at IS NULL)) OR (((generation)::integer > 1) AND (rotated_at IS NOT NULL))));
+
+ALTER TABLE "private"."challenge_tickets"
+  ADD CONSTRAINT "challenge_tickets_token_digest_key" UNIQUE (token_digest);
 
 ALTER TABLE "private"."course_access_requests"
   ADD CONSTRAINT "course_access_requests_decision_reason_check" CHECK (((decision_reason IS NULL) OR (status = 'rejected'::public.course_access_request_status)));
@@ -16393,48 +16522,41 @@ ALTER TABLE "private"."challenge_ingress_sessions"
 ALTER TABLE "private"."ingress_allowed_worker_endpoints"
   ADD CONSTRAINT "ingress_allowed_worker_endpoints_ingress_host_id_fkey" FOREIGN KEY (ingress_host_id) REFERENCES private.ingress_hosts(ingress_host_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."learner_activity_events"
-  ADD CONSTRAINT "learner_activity_events_assignment_fkey" FOREIGN KEY (assignment_id, course_id) REFERENCES private.assignments(id, course_id) ON DELETE RESTRICT;
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_assignment_fkey" FOREIGN KEY (assignment_id, course_id) REFERENCES private.assignments(id, course_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."learner_activity_events"
-  ADD CONSTRAINT "learner_activity_events_course_membership_event_fkey" FOREIGN KEY (course_membership_event_id, profile_id, course_id)
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_course_membership_event_fkey" FOREIGN KEY (course_membership_event_id, profile_id, course_id)
     REFERENCES private.course_membership_events(id, profile_id, course_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."learner_activity_events"
-  ADD CONSTRAINT "learner_activity_events_course_membership_event_key" UNIQUE (course_membership_event_id);
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_course_membership_event_key" UNIQUE (course_membership_event_id);
 
-ALTER TABLE "private"."learner_activity_events"
-  ADD CONSTRAINT "learner_activity_events_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id)
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id)
     REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."learner_activity_events"
-  ADD CONSTRAINT "learner_activity_events_repository_fkey" FOREIGN KEY (course_id, repository_profile_id) REFERENCES private.course_repository_provisioning(course_id, profile_id)
-    ON DELETE RESTRICT;
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_repository_fkey" FOREIGN KEY (course_id, repository_profile_id)
+    REFERENCES private.course_repository_provisioning(course_id, profile_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."learner_activity_events"
-  ADD CONSTRAINT "learner_activity_events_target_check"
-    CHECK ((((event_kind = ANY (ARRAY['artifact_ready'::private.learner_activity_kind, 'instance_ready'::private.learner_activity_kind])) AND (assignment_id IS
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_target_check"
+    CHECK ((((event_kind = ANY (ARRAY['artifact_ready'::private.participant_activity_kind, 'instance_ready'::private.participant_activity_kind])) AND (assignment_id IS
     NOT NULL) AND (generation_id IS
     NOT NULL) AND (repository_profile_id IS NULL) AND (course_membership_event_id IS NULL)) OR
-    ((event_kind = 'repository_ready'::private.learner_activity_kind) AND (assignment_id IS NULL) AND (generation_id IS NULL) AND (repository_profile_id IS
+    ((event_kind = 'repository_ready'::private.participant_activity_kind) AND (assignment_id IS NULL) AND (generation_id IS NULL) AND (repository_profile_id IS
     NOT NULL) AND (repository_profile_id = profile_id) AND (course_membership_event_id IS NULL)) OR
-    ((event_kind = 'course_access_granted'::private.learner_activity_kind) AND (assignment_id IS NULL) AND (generation_id IS NULL) AND (repository_profile_id IS NULL) AND
-    (course_membership_event_id IS NOT NULL)) OR ((event_kind = 'assignment_completed'::private.learner_activity_kind) AND (assignment_id IS
+    ((event_kind = 'course_access_granted'::private.participant_activity_kind) AND (assignment_id IS NULL) AND (generation_id IS NULL) AND (repository_profile_id IS NULL) AND
+    (course_membership_event_id IS NOT NULL)) OR ((event_kind = 'assignment_completed'::private.participant_activity_kind) AND (assignment_id IS
     NOT NULL) AND (generation_id IS NULL) AND (repository_profile_id IS NULL) AND (course_membership_event_id IS NULL))));
 
-ALTER TABLE "private"."learner_activity_events"
-  ADD CONSTRAINT "learner_activity_events_time_check" CHECK ((created_at >= occurred_at));
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_time_check" CHECK ((created_at >= occurred_at));
 
-ALTER TABLE "private"."learner_activity_inbox_states"
-  ADD CONSTRAINT "learner_activity_inbox_states_cursor_fkey" FOREIGN KEY (profile_id, cleared_through_event_id) REFERENCES private.learner_activity_events(profile_id, event_id)
-    ON DELETE RESTRICT;
-
-ALTER TABLE "private"."learner_challenge_credentials"
-  ADD CONSTRAINT "learner_challenge_credentials_rotation_check" CHECK (((((generation)::integer = 1) AND (rotated_at IS NULL)) OR (((generation)::integer > 1) AND (rotated_at IS
-    NOT NULL))));
-
-ALTER TABLE "private"."learner_challenge_credentials"
-  ADD CONSTRAINT "learner_challenge_credentials_token_digest_key" UNIQUE (token_digest);
+ALTER TABLE "private"."participant_activity_inbox_states"
+  ADD CONSTRAINT "participant_activity_inbox_states_cursor_fkey" FOREIGN KEY (profile_id, cleared_through_event_id)
+    REFERENCES private.participant_activity_events(profile_id, event_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."profile_identifiers"
   ADD CONSTRAINT "profile_identifiers_source_auth_user_id_fkey" FOREIGN KEY (source_auth_user_id) REFERENCES auth.users(id) ON DELETE SET NULL;
@@ -16501,23 +16623,23 @@ ALTER TABLE "private"."assignment_bookmarks"
 ALTER TABLE "private"."assignment_generations"
   ADD CONSTRAINT "assignment_generations_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."assignment_grading_events"
-  ADD CONSTRAINT "assignment_grading_events_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."assignment_grading_events"
-  ADD CONSTRAINT "assignment_grading_events_reviewer_membership_fkey" FOREIGN KEY (course_id, reviewer_profile_id) REFERENCES public.course_memberships(course_id, profile_id)
-    ON DELETE RESTRICT;
-
 ALTER TABLE "private"."assignment_group_deadline_events"
   ADD CONSTRAINT "assignment_group_deadline_events_target_membership_fkey" FOREIGN KEY (course_id, target_profile_id) REFERENCES public.course_memberships(course_id, profile_id)
     ON DELETE RESTRICT;
 
-ALTER TABLE "private"."assignment_group_learner_extensions"
-  ADD CONSTRAINT "assignment_group_learner_extensions_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id)
+ALTER TABLE "private"."assignment_group_participant_extensions"
+  ADD CONSTRAINT "assignment_group_participant_extensions_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id)
     ON DELETE RESTRICT;
 
-ALTER TABLE "private"."assignment_learner_states"
-  ADD CONSTRAINT "assignment_learner_states_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id) ON DELETE RESTRICT;
+ALTER TABLE "private"."assignment_participant_states"
+  ADD CONSTRAINT "assignment_participant_states_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD CONSTRAINT "assignment_score_events_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD CONSTRAINT "assignment_score_events_reviewer_membership_fkey" FOREIGN KEY (course_id, reviewer_profile_id) REFERENCES public.course_memberships(course_id, profile_id)
+    ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_submissions"
   ADD CONSTRAINT "assignment_submissions_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id) ON DELETE RESTRICT;
@@ -16605,6 +16727,9 @@ ALTER TABLE "private"."auth_user_links"
 ALTER TABLE "private"."challenge_ingress_sessions"
   ADD CONSTRAINT "challenge_ingress_sessions_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
+ALTER TABLE "private"."challenge_tickets"
+  ADD CONSTRAINT "challenge_tickets_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
 ALTER TABLE "private"."course_access_requests"
   ADD CONSTRAINT "course_access_requests_decided_by_fkey" FOREIGN KEY (decided_by) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
@@ -16623,11 +16748,8 @@ ALTER TABLE "private"."course_roster_allowlist"
 ALTER TABLE "private"."external_course_access"
   ADD CONSTRAINT "external_course_access_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."learner_activity_inbox_states"
-  ADD CONSTRAINT "learner_activity_inbox_states_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."learner_challenge_credentials"
-  ADD CONSTRAINT "learner_challenge_credentials_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+ALTER TABLE "private"."participant_activity_inbox_states"
+  ADD CONSTRAINT "participant_activity_inbox_states_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."profile_identifiers"
   ADD CONSTRAINT "profile_identifiers_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
@@ -16635,11 +16757,11 @@ ALTER TABLE "private"."profile_identifiers"
 ALTER TABLE "public"."course_memberships"
   ADD CONSTRAINT "course_memberships_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
-CREATE VIEW "private"."active_learners" WITH (security_invoker=true) AS  SELECT course_id,
+CREATE VIEW "private"."active_participants" WITH (security_invoker=true) AS  SELECT course_id,
     profile_id,
     created_from_access_request_id
    FROM public.course_memberships membership
-  WHERE ((role = 'learner'::private.course_membership_role) AND (status = 'active'::private.course_membership_status));
+  WHERE ((role = 'participant'::private.course_membership_role) AND (status = 'active'::private.course_membership_status));
 
 CREATE OR REPLACE FUNCTION private.can_download_assignment_object (
   p_bucket_id   text,
@@ -16667,7 +16789,7 @@ BEGIN ATOMIC
                 'enabled'::private.assignment_availability))))
               JOIN public.courses course ON (((course.id = output.course_id) AND (course.status = 'published'::private.course_offering_status))))
               JOIN private.auth_user_links auth_link ON (((auth_link.profile_id = output.profile_id) AND (auth_link.auth_user_id = private.request_auth_user_id()))))
-              JOIN private.active_learners membership ON (((membership.course_id = output.course_id) AND (membership.profile_id = output.profile_id))))
+              JOIN private.active_participants membership ON (((membership.course_id = output.course_id) AND (membership.profile_id = output.profile_id))))
            WHERE
              ((output.output_kind = 'download'::private.assignment_generation_output_kind) AND (output.object_ref = can_download_assignment_object.p_object_name) AND
              (generation.slot = 'current'::private.assignment_generation_slot) AND (generation.status = 'ready'::private.assignment_generation_status))))), false)
@@ -16754,25 +16876,6 @@ CREATE UNIQUE INDEX assignment_generations_pending_instance_profile_uidx ON priv
 CREATE UNIQUE INDEX assignment_generations_pending_uidx ON private.assignment_generations USING btree (profile_id, assignment_id)
   WHERE (slot = 'pending'::private.assignment_generation_slot);
 
-CREATE UNIQUE INDEX assignment_grading_events_award_uidx ON private.assignment_grading_events USING btree (profile_id, assignment_id, subpart_key)
-  WHERE (event_kind = 'award'::private.assignment_grading_event_kind);
-
-CREATE INDEX assignment_grading_events_course_created_idx ON private.assignment_grading_events USING btree (course_id, created_at DESC, grading_event_id DESC);
-
-CREATE INDEX assignment_grading_events_learner_assignment_idx ON private.assignment_grading_events USING btree (profile_id, assignment_id, subpart_id, grading_event_id);
-
-CREATE UNIQUE INDEX assignment_grading_events_review_idempotency_uidx ON private.assignment_grading_events USING btree (reviewer_profile_id, course_id, idempotency_key)
-  WHERE (event_kind = 'review'::private.assignment_grading_event_kind);
-
-CREATE INDEX assignment_grading_events_reviewer_membership_idx ON private.assignment_grading_events USING btree (course_id, reviewer_profile_id)
-  WHERE (reviewer_profile_id IS NOT NULL);
-
-CREATE INDEX assignment_grading_events_submission_review_idx ON private.assignment_grading_events USING btree (source_submission_id, grading_event_id DESC)
-  WHERE (event_kind = 'review'::private.assignment_grading_event_kind);
-
-CREATE INDEX assignment_grading_events_subpart_review_idx ON private.assignment_grading_events USING btree (profile_id, assignment_id, subpart_key, grading_event_id DESC)
-  WHERE (event_kind = 'review'::private.assignment_grading_event_kind);
-
 CREATE INDEX assignment_group_deadline_events_course_idx ON private.assignment_group_deadline_events USING btree (course_id, created_at DESC, id DESC);
 
 CREATE UNIQUE INDEX assignment_group_deadline_events_idempotency_uidx ON private.assignment_group_deadline_events
@@ -16780,7 +16883,7 @@ CREATE UNIQUE INDEX assignment_group_deadline_events_idempotency_uidx ON private
 
 CREATE INDEX assignment_group_deadline_events_target_idx ON private.assignment_group_deadline_events USING btree (course_id, target_profile_id, created_at DESC, id DESC);
 
-CREATE INDEX assignment_group_extensions_profile_idx ON private.assignment_group_learner_extensions USING btree (course_id, profile_id, assignment_group_id);
+CREATE INDEX assignment_group_extensions_profile_idx ON private.assignment_group_participant_extensions USING btree (course_id, profile_id, assignment_group_id);
 
 CREATE INDEX assignment_groups_course_idx ON private.assignment_groups USING btree (course_id, group_key);
 
@@ -16801,7 +16904,26 @@ CREATE UNIQUE INDEX assignment_instances_provider_ref_uidx ON private.assignment
 
 CREATE INDEX assignment_instances_worker_state_idx ON private.assignment_instances USING btree (worker_host_id, state, expires_at);
 
-CREATE INDEX assignment_learner_states_course_profile_idx ON private.assignment_learner_states USING btree (course_id, profile_id, assignment_id);
+CREATE INDEX assignment_participant_states_course_profile_idx ON private.assignment_participant_states USING btree (course_id, profile_id, assignment_id);
+
+CREATE INDEX assignment_score_events_course_created_idx ON private.assignment_score_events USING btree (course_id, created_at DESC, score_event_id DESC);
+
+CREATE INDEX assignment_score_events_participant_assignment_idx ON private.assignment_score_events USING btree (profile_id, assignment_id, subpart_id, score_event_id);
+
+CREATE UNIQUE INDEX assignment_score_events_review_idempotency_uidx ON private.assignment_score_events USING btree (reviewer_profile_id, course_id, idempotency_key)
+  WHERE (event_kind = 'review'::private.assignment_score_event_kind);
+
+CREATE INDEX assignment_score_events_reviewer_membership_idx ON private.assignment_score_events USING btree (course_id, reviewer_profile_id)
+  WHERE (reviewer_profile_id IS NOT NULL);
+
+CREATE UNIQUE INDEX assignment_score_events_solve_uidx ON private.assignment_score_events USING btree (profile_id, assignment_id, subpart_key)
+  WHERE (event_kind = 'solve'::private.assignment_score_event_kind);
+
+CREATE INDEX assignment_score_events_submission_review_idx ON private.assignment_score_events USING btree (source_submission_id, score_event_id DESC)
+  WHERE (event_kind = 'review'::private.assignment_score_event_kind);
+
+CREATE INDEX assignment_score_events_subpart_review_idx ON private.assignment_score_events USING btree (profile_id, assignment_id, subpart_key, score_event_id DESC)
+  WHERE (event_kind = 'review'::private.assignment_score_event_kind);
 
 CREATE INDEX assignment_submission_answers_retention_idx ON private.assignment_submission_answers USING btree (created_at, submission_id);
 
@@ -16809,7 +16931,7 @@ CREATE INDEX assignment_submissions_answer_retention_idx ON private.assignment_s
 
 CREATE INDEX assignment_submissions_course_created_idx ON private.assignment_submissions USING btree (course_id, submitted_at DESC, submission_id DESC);
 
-CREATE INDEX assignment_submissions_learner_assignment_idx ON private.assignment_submissions USING btree (profile_id, assignment_id, subpart_key, attempt_number DESC);
+CREATE INDEX assignment_submissions_participant_assignment_idx ON private.assignment_submissions USING btree (profile_id, assignment_id, subpart_key, attempt_number DESC);
 
 CREATE INDEX assignment_subpart_progress_course_profile_idx ON private.assignment_subpart_progress USING btree (course_id, profile_id, assignment_id, subpart_key);
 
@@ -16886,10 +17008,10 @@ CREATE UNIQUE INDEX external_course_access_work_uidx ON private.external_course_
 
 CREATE UNIQUE INDEX external_platform_webhook_work_uidx ON private.external_platform_webhook_events USING btree (work_message_id);
 
-CREATE UNIQUE INDEX learner_activity_events_assignment_completion_key ON private.learner_activity_events USING btree (profile_id, assignment_id)
-  WHERE (event_kind = 'assignment_completed'::private.learner_activity_kind);
+CREATE UNIQUE INDEX participant_activity_events_assignment_completion_key ON private.participant_activity_events USING btree (profile_id, assignment_id)
+  WHERE (event_kind = 'assignment_completed'::private.participant_activity_kind);
 
-CREATE UNIQUE INDEX learner_activity_events_repository_key ON private.learner_activity_events USING btree (course_id, repository_profile_id)
+CREATE UNIQUE INDEX participant_activity_events_repository_key ON private.participant_activity_events USING btree (course_id, repository_profile_id)
   WHERE (repository_profile_id IS NOT NULL);
 
 CREATE UNIQUE INDEX profile_identifiers_active_external_user_uidx ON private.profile_identifiers USING btree (profile_id, issuer, scheme_version)
@@ -16981,23 +17103,13 @@ CREATE TRIGGER assignment_generations_record_ready_activity
     (ARRAY['artifact'::private.assignment_backend, 'instance'::private.assignment_backend]))))
   EXECUTE FUNCTION private.record_ready_assignment_activity();
 
-CREATE TRIGGER assignment_grading_events_reject_mutation
-  BEFORE DELETE OR UPDATE ON private.assignment_grading_events
-  FOR EACH ROW
-  EXECUTE FUNCTION private.reject_mutation();
-
-CREATE TRIGGER assignment_grading_events_validate
-  BEFORE INSERT ON private.assignment_grading_events
-  FOR EACH ROW
-  EXECUTE FUNCTION private.validate_assignment_grading_event();
-
 CREATE TRIGGER assignment_group_deadline_events_reject_mutation
   BEFORE DELETE OR UPDATE ON private.assignment_group_deadline_events
   FOR EACH ROW
   EXECUTE FUNCTION private.reject_mutation();
 
-CREATE TRIGGER assignment_group_learner_extensions_set_updated_at
-  BEFORE UPDATE ON private.assignment_group_learner_extensions
+CREATE TRIGGER assignment_group_participant_extensions_set_updated_at
+  BEFORE UPDATE ON private.assignment_group_participant_extensions
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
@@ -17036,25 +17148,35 @@ CREATE TRIGGER assignment_instances_set_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
-CREATE TRIGGER assignment_learner_states_close_completed_execution
-  AFTER UPDATE OF generation_locked_at ON private.assignment_learner_states
+CREATE TRIGGER assignment_participant_states_close_completed_execution
+  AFTER UPDATE OF generation_locked_at ON private.assignment_participant_states
   FOR EACH ROW
   EXECUTE FUNCTION private.close_completed_challenge_execution();
 
-CREATE TRIGGER assignment_learner_states_set_updated_at
-  BEFORE UPDATE ON private.assignment_learner_states
+CREATE TRIGGER assignment_participant_states_set_updated_at
+  BEFORE UPDATE ON private.assignment_participant_states
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER assignment_score_events_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.assignment_score_events
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER assignment_score_events_validate
+  BEFORE INSERT ON private.assignment_score_events
+  FOR EACH ROW
+  EXECUTE FUNCTION private.validate_assignment_score_event();
 
 CREATE TRIGGER assignment_submissions_reject_mutation
   BEFORE DELETE OR UPDATE ON private.assignment_submissions
   FOR EACH ROW
   EXECUTE FUNCTION private.reject_mutation();
 
-CREATE TRIGGER assignment_submissions_validate_grading_mode
+CREATE TRIGGER assignment_submissions_validate_scoring_mode
   BEFORE INSERT ON private.assignment_submissions
   FOR EACH ROW
-  EXECUTE FUNCTION private.validate_assignment_submission_grading_mode();
+  EXECUTE FUNCTION private.validate_assignment_submission_scoring_mode();
 
 CREATE TRIGGER assignment_subpart_progress_record_completed_activity
   AFTER INSERT OR UPDATE ON private.assignment_subpart_progress
@@ -17107,6 +17229,11 @@ CREATE TRIGGER challenge_ingress_sessions_set_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
+CREATE TRIGGER challenge_tickets_set_updated_at
+  BEFORE UPDATE ON private.challenge_tickets
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
 CREATE TRIGGER course_announcements_reject_mutation
   BEFORE DELETE OR UPDATE ON private.course_announcements
   FOR EACH ROW
@@ -17121,7 +17248,7 @@ CREATE TRIGGER course_membership_events_record_access_granted_activity
   AFTER INSERT ON private.course_membership_events
   FOR EACH ROW
   WHEN
-    (((new.new_role = 'learner'::private.course_membership_role) AND (new.new_status = 'active'::private.course_membership_status) AND ((new.previous_status IS NULL) OR
+    (((new.new_role = 'participant'::private.course_membership_role) AND (new.new_status = 'active'::private.course_membership_status) AND ((new.previous_status IS NULL) OR
     (new.previous_status <> 'active'::private.course_membership_status))))
   EXECUTE FUNCTION private.record_course_access_granted_activity();
 
@@ -17171,18 +17298,13 @@ CREATE TRIGGER ingress_hosts_set_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
-CREATE TRIGGER learner_activity_events_immutable
-  BEFORE DELETE OR UPDATE ON private.learner_activity_events
+CREATE TRIGGER participant_activity_events_immutable
+  BEFORE DELETE OR UPDATE ON private.participant_activity_events
   FOR EACH ROW
   EXECUTE FUNCTION private.reject_mutation();
 
-CREATE TRIGGER learner_activity_inbox_states_set_updated_at
-  BEFORE UPDATE ON private.learner_activity_inbox_states
-  FOR EACH ROW
-  EXECUTE FUNCTION private.set_updated_at();
-
-CREATE TRIGGER learner_challenge_credentials_set_updated_at
-  BEFORE UPDATE ON private.learner_challenge_credentials
+CREATE TRIGGER participant_activity_inbox_states_set_updated_at
+  BEFORE UPDATE ON private.participant_activity_inbox_states
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
@@ -17206,10 +17328,10 @@ CREATE TRIGGER course_memberships_close_challenge_sessions
   FOR EACH ROW
   EXECUTE FUNCTION private.close_membership_challenge_sessions();
 
-CREATE TRIGGER course_memberships_ensure_challenge_credential
+CREATE TRIGGER course_memberships_ensure_challenge_ticket
   AFTER INSERT OR UPDATE OF ROLE, status ON public.course_memberships
   FOR EACH ROW
-  EXECUTE FUNCTION private.ensure_membership_challenge_credential();
+  EXECUTE FUNCTION private.ensure_membership_challenge_ticket();
 
 CREATE TRIGGER course_memberships_revoke_assignment_execution
   AFTER UPDATE OF ROLE, status ON public.course_memberships
@@ -17272,19 +17394,13 @@ CREATE POLICY "assignment_generations_function_access" ON "private"."assignment_
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "assignment_grading_events_function_access" ON "private"."assignment_grading_events"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
 CREATE POLICY "assignment_group_deadline_events_function_access" ON "private"."assignment_group_deadline_events"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "assignment_group_learner_extensions_function_access" ON "private"."assignment_group_learner_extensions"
+CREATE POLICY "assignment_group_participant_extensions_function_access" ON "private"."assignment_group_participant_extensions"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
@@ -17326,13 +17442,19 @@ CREATE POLICY "assignment_instances_function_access" ON "private"."assignment_in
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "assignment_learner_states_function_access" ON "private"."assignment_learner_states"
+CREATE POLICY "assignment_participant_states_function_access" ON "private"."assignment_participant_states"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
   WITH CHECK (true);
 
 CREATE POLICY "assignment_request_limits_function_access" ON "private"."assignment_request_limits"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "assignment_score_events_function_access" ON "private"."assignment_score_events"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
@@ -17393,6 +17515,12 @@ CREATE POLICY "auth_user_links_function_access" ON "private"."auth_user_links"
   WITH CHECK (true);
 
 CREATE POLICY "challenge_ingress_sessions_function_access" ON "private"."challenge_ingress_sessions"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "challenge_tickets_function_access" ON "private"."challenge_tickets"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
@@ -17510,19 +17638,13 @@ CREATE POLICY "ingress_hosts_function_access" ON "private"."ingress_hosts"
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "learner_activity_events_function_access" ON "private"."learner_activity_events"
+CREATE POLICY "participant_activity_events_function_access" ON "private"."participant_activity_events"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "learner_activity_inbox_states_function_access" ON "private"."learner_activity_inbox_states"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "learner_challenge_credentials_function_access" ON "private"."learner_challenge_credentials"
+CREATE POLICY "participant_activity_inbox_states_function_access" ON "private"."participant_activity_inbox_states"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
@@ -17577,14 +17699,14 @@ CREATE POLICY "profiles_function_access" ON "public"."profiles"
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "learner_activity_broadcast_receive" ON "realtime"."messages"
+CREATE POLICY "participant_activity_broadcast_receive" ON "realtime"."messages"
   FOR SELECT
   TO "authenticated"
   USING
     (((EXTENSION = 'broadcast'::text) AND (topic = ( SELECT realtime.topic() AS topic)) AND (( SELECT realtime.topic() AS topic) = ('user:'::text || (( SELECT auth.uid() AS
     uid))::text))));
 
-CREATE POLICY "assignment_downloads_learner_download" ON "storage"."objects"
+CREATE POLICY "assignment_downloads_participant_download" ON "storage"."objects"
   FOR SELECT
   TO "authenticated"
   USING
@@ -17632,7 +17754,7 @@ COMMENT ON COLUMN "private"."external_platform_webhook_events"."payload" IS 'Par
 
 COMMENT ON COLUMN "public"."courses"."course_definition_key" IS 'Immutable key of the reusable Git-authored course definition rendered for this offering.';
 
-COMMENT ON COLUMN "public"."courses"."course_definition_release_id" IS 'Latest compiler release reached by this rolling offering. NULL means no compiler release has been published since the offering was created, so the web app follows deployed content by course_definition_key. Non-archived offerings advance from NULL and between releases; archived offerings retain their final pointer. Assignment publication and grading require a non-null value.';
+COMMENT ON COLUMN "public"."courses"."course_definition_release_id" IS 'Latest compiler release reached by this rolling offering. NULL means no compiler release has been published since the offering was created, so the web app follows deployed content by course_definition_key. Non-archived offerings advance from NULL and between releases; archived offerings retain their final pointer. Assignment publication and scoring require a non-null value.';
 
 COMMENT ON COLUMN "public"."courses"."membership_verification" IS 'Post-approval course membership gate: external_membership requires the configured provider group; approval_only relies on first-party identity and request approval.';
 
@@ -17703,39 +17825,39 @@ COMMENT ON FUNCTION "private"."unique_active_profile_identifier"(uuid, private.p
 
 COMMENT ON FUNCTION "private"."validate_assignment_bookmark_subpart"() IS 'Defensive trigger validation preventing answer subparts from being stored as bookmarks.';
 
-COMMENT ON FUNCTION "public"."clear_my_activity"(bigint) IS 'Advance the authenticated learner clear cursor through one owned activity event.';
+COMMENT ON FUNCTION "public"."clear_my_activity"(bigint) IS 'Advance the authenticated participant clear cursor through one owned activity event.';
 
 COMMENT ON FUNCTION "public"."extend_assignment_group_deadline"(text, text, timestamp with time zone, text, text, uuid) IS 'Owner/instructor-only audited deadline extension; caller identity is derived from Auth.';
 
 COMMENT ON FUNCTION "public"."get_course_assignment_submission"(text, uuid) IS 'Return one retained answer and latest review to an active owner/instructor of the same offering.';
 
-COMMENT ON FUNCTION "public"."get_my_assignment_download"(uuid, uuid) IS 'Authorize one learner-owned download from the current ready generation and return its private storage locator to the delivery layer.';
+COMMENT ON FUNCTION "public"."get_my_assignment_download"(uuid, uuid) IS 'Authorize one participant-owned download from the current ready generation and return its private storage locator to the delivery layer.';
 
-COMMENT ON FUNCTION "public"."get_my_assignment_generation"(uuid) IS 'Return only the authenticated learner current/pending generation summary.';
+COMMENT ON FUNCTION "public"."get_my_assignment_generation"(uuid) IS 'Return only the authenticated participant current/pending generation summary.';
 
 COMMENT ON FUNCTION "public"."get_my_assignment_instance"(uuid) IS 'Return one authorized instance record and a non-secret connection descriptor.';
 
-COMMENT ON FUNCTION "public"."get_my_assignment_progress"(text, text) IS 'Return the assignment identity, current learner subpart completion, points, bookmark state, deadline, and generation-lock summary.';
+COMMENT ON FUNCTION "public"."get_my_assignment_progress"(text, text) IS 'Return the assignment identity, current participant subpart completion, points, bookmark state, deadline, and generation-lock summary.';
 
-COMMENT ON FUNCTION "public"."get_my_assignment_submission"(uuid) IS 'Return one active learner own retained answer payload and latest review outcome.';
+COMMENT ON FUNCTION "public"."get_my_assignment_submission"(uuid) IS 'Return one active participant own retained answer payload and latest review outcome.';
 
-COMMENT ON FUNCTION "public"."get_my_assignment_workspace_status"(uuid) IS 'Return the authenticated learner lifecycle for generated files and an optional remote instance without exposing worker errors.';
+COMMENT ON FUNCTION "public"."get_my_assignment_workspace_status"(uuid) IS 'Return the authenticated participant lifecycle for generated files and an optional remote instance without exposing worker errors.';
 
 COMMENT ON FUNCTION "public"."get_my_course_progress"(text) IS 'Return current offering totals, repricing stable completed subparts using published points without rewriting award history.';
 
-COMMENT ON FUNCTION "public"."get_my_learning_workspace"() IS 'Return the authenticated learner workspace projection without authored course content or verifier material.';
+COMMENT ON FUNCTION "public"."get_my_learning_workspace"() IS 'Return the authenticated participant workspace projection without authored course content or verifier material.';
 
-COMMENT ON FUNCTION "public"."list_course_assignment_grades"(text, text, bigint, integer) IS 'Owner/instructor offering-scoped progress review with an event-id keyset cursor; no answer or verifier material.';
+COMMENT ON FUNCTION "public"."list_course_assignment_scores"(text, text, bigint, integer) IS 'Owner/instructor offering-scoped progress review with an event-id keyset cursor; no answer or verifier material.';
 
 COMMENT ON FUNCTION "public"."list_course_assignment_submissions"(text, text, timestamp with time zone, uuid, integer) IS 'Owner/instructor offering-scoped submission verdict review with a timestamp/UUID keyset cursor; no answer payload.';
 
-COMMENT ON FUNCTION "public"."list_my_activity"(bigint, integer) IS 'Return one bounded keyset page of the authenticated learner activity history.';
+COMMENT ON FUNCTION "public"."list_my_activity"(bigint, integer) IS 'Return one bounded keyset page of the authenticated participant activity history.';
 
-COMMENT ON FUNCTION "public"."list_my_assignment_instances"(text, text) IS 'List learner-owned instance records and their non-secret connection descriptors.';
+COMMENT ON FUNCTION "public"."list_my_assignment_instances"(text, text) IS 'List participant-owned instance records and their non-secret connection descriptors.';
 
-COMMENT ON FUNCTION "public"."list_my_assignment_submissions"(text, text, timestamp with time zone, uuid, integer) IS 'List the active learner own submission outcomes and latest review metadata without returning answer payloads.';
+COMMENT ON FUNCTION "public"."list_my_assignment_submissions"(text, text, timestamp with time zone, uuid, integer) IS 'List the active participant own submission outcomes and latest review metadata without returning answer payloads.';
 
-COMMENT ON FUNCTION "public"."request_assignment_generation"(uuid, text, text) IS 'Learner-owned generation request with exact-version, deadline, lock, and idempotency enforcement.';
+COMMENT ON FUNCTION "public"."request_assignment_generation"(uuid, text, text) IS 'Participant-owned generation request with exact-version, deadline, lock, and idempotency enforcement.';
 
 COMMENT ON FUNCTION "public"."request_assignment_instance_restart"(uuid, text) IS 'Persist a replacement generation and an immediate cleanup event.';
 
@@ -17743,11 +17865,11 @@ COMMENT ON FUNCTION "public"."request_assignment_instance_stop"(uuid, text) IS '
 
 COMMENT ON FUNCTION "public"."review_assignment_submission"(text, uuid, boolean, integer, integer, text, text) IS 'Append one offering-scoped owner/instructor review and atomically replace the current score/completion projection.';
 
-COMMENT ON FUNCTION "public"."set_my_assignment_bookmark"(text, text, text, text, boolean) IS 'Set one authenticated learner bookmark without affecting grading or generation locks.';
+COMMENT ON FUNCTION "public"."set_my_assignment_bookmark"(text, text, text, text, boolean) IS 'Set one authenticated participant bookmark without affecting scoring or generation locks.';
 
-COMMENT ON FUNCTION "public"."submit_assignment_answer"(uuid, text, text, text) IS 'Learner-only current-generation submission with manual-review routing or Vault-backed HMAC verification, durable attempts, and atomic automatic awards.';
+COMMENT ON FUNCTION "public"."submit_assignment_answer"(uuid, text, text, text) IS 'Participant-only current-generation submission with manual-review routing or Vault-backed HMAC verification, durable attempts, and atomic automatic awards.';
 
-COMMENT ON TABLE "private"."assignment_bookmarks" IS 'Learner-controlled completion projection restricted to bookmark subparts; it does not affect grades or generation locks.';
+COMMENT ON TABLE "private"."assignment_bookmarks" IS 'Participant-controlled completion projection restricted to bookmark subparts; it does not affect grades or generation locks.';
 
 COMMENT ON TABLE "private"."assignment_definitions" IS 'Stable authored assignment identities within a reusable course definition.';
 
@@ -17755,17 +17877,15 @@ COMMENT ON TABLE "private"."assignment_generation_artifacts" IS 'Private artifac
 
 COMMENT ON TABLE "private"."assignment_generation_operations" IS 'Fenced generation work operations; PGMQ delivery does not grant authority by itself.';
 
-COMMENT ON TABLE "private"."assignment_generations" IS 'Durable learner generation history pinned to one exact offering release and assignment version.';
+COMMENT ON TABLE "private"."assignment_generations" IS 'Durable participant generation history pinned to one exact offering release and assignment version.';
 
-COMMENT ON TABLE "private"."assignment_grading_events" IS 'Append-only automatic award and staff review evidence; it contains no submitted or expected answer.';
+COMMENT ON TABLE "private"."assignment_group_deadline_events" IS 'Append-only audit evidence for global and participant-specific deadline extensions.';
 
-COMMENT ON TABLE "private"."assignment_group_deadline_events" IS 'Append-only audit evidence for global and learner-specific deadline extensions.';
-
-COMMENT ON TABLE "private"."assignment_group_learner_extensions" IS 'Current learner-specific deadline extensions constrained to the same offering membership.';
+COMMENT ON TABLE "private"."assignment_group_participant_extensions" IS 'Current participant-specific deadline extensions constrained to the same offering membership.';
 
 COMMENT ON TABLE "private"."assignment_groups" IS 'Offering-specific assignment groups and their shared submission deadlines.';
 
-COMMENT ON TABLE "private"."assignment_ingress_accounting" IS 'Durable teaching admission state keyed only by learner profile and assignment.';
+COMMENT ON TABLE "private"."assignment_ingress_accounting" IS 'Durable teaching admission state keyed only by participant profile and assignment.';
 
 COMMENT ON TABLE "private"."assignment_ingress_policies" IS 'Immutable resolved challenge-ingress policy revisions for offering assignments.';
 
@@ -17775,17 +17895,19 @@ COMMENT ON TABLE "private"."assignment_instance_control_operations" IS 'Durable 
 
 COMMENT ON TABLE "private"."assignment_instances" IS 'Fenced instance reservations; ready means verified during provisioning only.';
 
-COMMENT ON TABLE "private"."assignment_learner_states" IS 'One serialized learner-assignment state row; generation requests, promotion, and grading lock this row.';
+COMMENT ON TABLE "private"."assignment_participant_states" IS 'One serialized participant-assignment state row; generation requests, promotion, and scoring lock this row.';
+
+COMMENT ON TABLE "private"."assignment_score_events" IS 'Append-only solve and staff review evidence; it contains no submitted or expected answer.';
 
 COMMENT ON TABLE "private"."assignment_submission_answers" IS 'Separately retained raw/normalized answer payloads subject to bounded cleanup.';
 
 COMMENT ON TABLE "private"."assignment_submissions" IS 'Immutable non-answer verdict and context evidence with durable idempotency and keyed fingerprint.';
 
-COMMENT ON TABLE "private"."assignment_subpart_progress" IS 'Current completion and score projection; append-only grading evidence remains authoritative history.';
+COMMENT ON TABLE "private"."assignment_subpart_progress" IS 'Current completion and score projection; append-only scoring evidence remains authoritative history.';
 
 COMMENT ON TABLE "private"."assignment_verifier_peppers" IS 'Opaque references to Vault secrets; plaintext pepper values never enter the application schema.';
 
-COMMENT ON TABLE "private"."assignment_verifiers" IS 'HMAC verifier material scoped to one shared version/subpart or one generated learner generation.';
+COMMENT ON TABLE "private"."assignment_verifiers" IS 'HMAC verifier material scoped to one shared version/subpart or one generated participant generation.';
 
 COMMENT ON TABLE "private"."assignment_version_subparts" IS 'Immutable version-scoped interaction and scoring contracts.';
 
@@ -17794,6 +17916,8 @@ COMMENT ON TABLE "private"."assignment_versions" IS 'Immutable exact-SemVer assi
 COMMENT ON TABLE "private"."assignments" IS 'Stable offering assignment identities with current release/version pointers; evidence is independently pinned. A rolling offering with a NULL course release cannot publish assignments until its first release is published.';
 
 COMMENT ON TABLE "private"."challenge_ingress_sessions" IS 'Durable idempotent admission reservations and independently leased relay observations.';
+
+COMMENT ON TABLE "private"."challenge_tickets" IS 'One reusable opaque account ticket; plaintext is available only through owner-scoped HTTPS RPCs.';
 
 COMMENT ON TABLE "private"."course_announcements" IS 'Append-only dated announcements shown to active members of one course offering.';
 
@@ -17811,11 +17935,9 @@ COMMENT ON TABLE "private"."external_platform_webhook_events" IS 'Durable, dedup
 
 COMMENT ON TABLE "private"."ingress_hosts" IS 'Operator-managed ingress identities derived from dedicated PostgreSQL logins.';
 
-COMMENT ON TABLE "private"."learner_activity_events" IS 'Immutable learner-visible course and readiness history. Each event kind has a constrained relational target; Broadcast is derived delivery only.';
+COMMENT ON TABLE "private"."participant_activity_events" IS 'Immutable participant-visible course and readiness history. Each event kind has a constrained relational target; Broadcast is derived delivery only.';
 
-COMMENT ON TABLE "private"."learner_activity_inbox_states" IS 'One monotonic per-profile cursor hiding recent notifications without deleting activity history.';
-
-COMMENT ON TABLE "private"."learner_challenge_credentials" IS 'One reusable opaque account ticket; plaintext is available only through owner-scoped HTTPS RPCs.';
+COMMENT ON TABLE "private"."participant_activity_inbox_states" IS 'One monotonic per-profile cursor hiding recent notifications without deleting activity history.';
 
 COMMENT ON TABLE "private"."worker_hosts" IS 'Operator-managed bindings between worker hosts, dedicated database login roles, and one offering per active instance worker; legacy unbound instance workers are denied new work until bound.';
 
@@ -17877,9 +17999,9 @@ REVOKE ALL ON FUNCTION "private"."backfill_assignment_ingress_policies"(uuid, in
 
 GRANT EXECUTE ON FUNCTION "private"."backfill_assignment_ingress_policies"(uuid, integer) TO "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."backfill_learner_challenge_credentials"(uuid, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."backfill_challenge_tickets"(uuid, integer) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."backfill_learner_challenge_credentials"(uuid, integer) TO "ainigma_maintenance";
+GRANT EXECUTE ON FUNCTION "private"."backfill_challenge_tickets"(uuid, integer) TO "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."bind_ingress_worker_endpoint"(uuid, uuid) FROM PUBLIC;
 
@@ -18025,9 +18147,9 @@ REVOKE ALL ON FUNCTION "private"."ensure_auth_user_profile"(uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."ensure_auth_user_profile"(uuid) TO "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."ensure_learner_challenge_credential"(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."ensure_challenge_ticket"(uuid) FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."ensure_membership_challenge_credential"() FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."ensure_membership_challenge_ticket"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."fail_assignment_artifact_build"(uuid, uuid, text) FROM PUBLIC;
 
@@ -18065,9 +18187,11 @@ REVOKE ALL ON FUNCTION "private"."list_external_course_access_to_reconcile"() FR
 
 GRANT EXECUTE ON FUNCTION "private"."list_external_course_access_to_reconcile"() TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."lock_assignment_execution"(uuid, uuid, boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."lock_active_participant"(uuid, uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."lock_assignment_operation"(uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."lock_participant"(uuid, uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."lock_work"(text, bigint, integer) FROM PUBLIC;
 
@@ -18192,13 +18316,13 @@ GRANT EXECUTE
 REVOKE ALL
   ON FUNCTION
     "private"."register_assignment_version_subpart"(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind,
-    integer, private.assignment_grading_mode, boolean)
+    integer, private.assignment_scoring_mode, boolean)
   FROM PUBLIC;
 
 GRANT EXECUTE
   ON FUNCTION
     "private"."register_assignment_version_subpart"(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind,
-    integer, private.assignment_grading_mode, boolean)
+    integer, private.assignment_scoring_mode, boolean)
   TO "ainigma_publisher";
 
 REVOKE ALL ON FUNCTION "private"."register_course_definition_release"(text, text, text, text) FROM PUBLIC;
@@ -18249,6 +18373,10 @@ REVOKE ALL ON FUNCTION "private"."renew_challenge_sessions"(uuid, jsonb) FROM PU
 
 GRANT EXECUTE ON FUNCTION "private"."renew_challenge_sessions"(uuid, jsonb) TO "ainigma_ingress", "ainigma_instance_worker";
 
+REVOKE ALL ON FUNCTION "private"."report_assignment_instance_lost"(uuid, uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."report_assignment_instance_lost"(uuid, uuid, uuid) TO "ainigma_instance_worker";
+
 REVOKE ALL ON FUNCTION "private"."report_identity_anomalies"() FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."report_identity_anomalies"() TO "ainigma_maintenance";
@@ -18271,9 +18399,9 @@ REVOKE ALL ON FUNCTION "private"."schedule_course_repository"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."schedule_external_invitation"() FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."send_learner_activity_broadcast"(uuid, bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."send_participant_activity_broadcast"(uuid, bigint) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."send_learner_activity_broadcast"(uuid, bigint) TO "ainigma_function_owner";
+GRANT EXECUTE ON FUNCTION "private"."send_participant_activity_broadcast"(uuid, bigint) TO "ainigma_function_owner";
 
 REVOKE ALL ON FUNCTION "private"."send_work"(text, jsonb, integer) FROM PUBLIC;
 
@@ -18311,6 +18439,8 @@ GRANT EXECUTE
   ON FUNCTION "private"."transition_course_membership"(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text)
   TO "ainigma_maintenance";
 
+REVOKE ALL ON FUNCTION "private"."try_lock_participant"(uuid, uuid) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."unique_active_profile_identifier"(uuid, private.profile_identifier_kind, text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."upsert_verified_identifier"(uuid, private.profile_identifier_kind, text, integer, text, timestamp WITH time zone, uuid, text) FROM PUBLIC;
@@ -18326,8 +18456,10 @@ REVOKE ALL ON FUNCTION "private"."valid_assignment_semver_range"(text) FROM PUBL
 REVOKE ALL
   ON FUNCTION
     "private"."valid_assignment_subpart_contract"(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer,
-    private.assignment_grading_mode)
+    private.assignment_scoring_mode)
   FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."valid_challenge_relay_reports"(jsonb, jsonb) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."valid_credit_rational"(numeric, numeric) FROM PUBLIC;
 
@@ -18341,11 +18473,11 @@ REVOKE ALL ON FUNCTION "private"."valid_worker_lease_seconds"(integer) FROM PUBL
 
 REVOKE ALL ON FUNCTION "private"."validate_assignment_bookmark_subpart"() FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."validate_assignment_grading_event"() FROM PUBLIC;
-
 REVOKE ALL ON FUNCTION "private"."validate_assignment_release_publication"() FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."validate_assignment_submission_grading_mode"() FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."validate_assignment_score_event"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."validate_assignment_submission_scoring_mode"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."validate_assignment_subpart_publication"() FROM PUBLIC;
 
@@ -18483,11 +18615,11 @@ GRANT EXECUTE ON FUNCTION "public"."list_course_access_requests"(text, public.co
 
 GRANT EXECUTE ON FUNCTION "public"."list_course_access_requests"(text, public.course_access_request_status, text) TO "authenticated";
 
-REVOKE ALL ON FUNCTION "public"."list_course_assignment_grades"(text, text, bigint, integer) FROM "ainigma_function_owner";
+REVOKE ALL ON FUNCTION "public"."list_course_assignment_scores"(text, text, bigint, integer) FROM "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."list_course_assignment_grades"(text, text, bigint, integer) TO "ainigma_function_owner";
+GRANT EXECUTE ON FUNCTION "public"."list_course_assignment_scores"(text, text, bigint, integer) TO "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."list_course_assignment_grades"(text, text, bigint, integer) TO "authenticated";
+GRANT EXECUTE ON FUNCTION "public"."list_course_assignment_scores"(text, text, bigint, integer) TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."list_course_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) FROM "ainigma_function_owner";
 
@@ -18653,13 +18785,13 @@ REVOKE ALL ON SCHEMA "private" FROM "service_role";
 
 GRANT USAGE ON SCHEMA "private" TO "service_role";
 
-GRANT SELECT, USAGE ON SEQUENCE "private"."assignment_grading_events_grading_event_id_seq" TO "ainigma_function_owner";
-
 GRANT SELECT, USAGE ON SEQUENCE "private"."assignment_group_deadline_events_id_seq" TO "ainigma_function_owner";
+
+GRANT SELECT, USAGE ON SEQUENCE "private"."assignment_score_events_score_event_id_seq" TO "ainigma_function_owner";
 
 GRANT SELECT, USAGE ON SEQUENCE "private"."course_membership_events_id_seq" TO "ainigma_function_owner";
 
-GRANT SELECT, USAGE ON SEQUENCE "private"."learner_activity_events_event_id_seq" TO "ainigma_function_owner";
+GRANT SELECT, USAGE ON SEQUENCE "private"."participant_activity_events_event_id_seq" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_bookmarks" TO "ainigma_function_owner";
 
@@ -18673,11 +18805,9 @@ GRANT INSERT, SELECT ON TABLE "private"."assignment_generation_outputs" TO "aini
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_generations" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT ON TABLE "private"."assignment_grading_events" TO "ainigma_function_owner";
-
 GRANT INSERT, SELECT ON TABLE "private"."assignment_group_deadline_events" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_group_learner_extensions" TO "ainigma_function_owner";
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_group_participant_extensions" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_groups" TO "ainigma_function_owner";
 
@@ -18691,9 +18821,11 @@ GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_instance_control_ope
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_instances" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_learner_states" TO "ainigma_function_owner";
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_participant_states" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignment_request_limits" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."assignment_score_events" TO "ainigma_function_owner";
 
 GRANT DELETE, INSERT, SELECT ON TABLE "private"."assignment_submission_answers" TO "ainigma_function_owner";
 
@@ -18714,6 +18846,8 @@ GRANT INSERT, SELECT, UPDATE ON TABLE "private"."assignments" TO "ainigma_functi
 GRANT INSERT, SELECT ON TABLE "private"."auth_user_links" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."challenge_ingress_sessions" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."challenge_tickets" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."course_access_requests" TO "ainigma_function_owner", "ainigma_maintenance";
 
@@ -18751,11 +18885,9 @@ GRANT DELETE, INSERT, SELECT, UPDATE ON TABLE "private"."ingress_allowed_worker_
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."ingress_hosts" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT ON TABLE "private"."learner_activity_events" TO "ainigma_function_owner";
+GRANT INSERT, SELECT ON TABLE "private"."participant_activity_events" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT, UPDATE ON TABLE "private"."learner_activity_inbox_states" TO "ainigma_function_owner";
-
-GRANT INSERT, SELECT, UPDATE ON TABLE "private"."learner_challenge_credentials" TO "ainigma_function_owner";
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."participant_activity_inbox_states" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."profile_identifiers" TO "ainigma_function_owner";
 
@@ -18779,7 +18911,7 @@ REVOKE ALL ON TYPE "public"."course_roster_identifier_kind" FROM PUBLIC;
 
 GRANT USAGE ON TYPE "public"."course_roster_identifier_kind" TO "authenticated";
 
-GRANT SELECT ON TABLE "private"."active_learners" TO "ainigma_function_owner";
+GRANT SELECT ON TABLE "private"."active_participants" TO "ainigma_function_owner";
 
 GRANT SELECT ON TABLE "private"."auth_identities" TO "ainigma_function_owner";
 
@@ -18977,7 +19109,7 @@ CREATE VIEW "private"."assignment_submission_details" WITH (security_invoker=tru
     assignment.assignment_key,
     version.assignment_version,
     submission.subpart_key,
-    submitted_subpart.grading_mode,
+    submitted_subpart.scoring_mode,
     submission.verdict,
     submission.points_awarded_numerator AS automatic_points_awarded_numerator,
     submission.points_awarded_denominator AS automatic_points_awarded_denominator,
@@ -18990,7 +19122,7 @@ CREATE VIEW "private"."assignment_submission_details" WITH (security_invoker=tru
     COALESCE(current_points.numerator, (0)::numeric) AS current_points_awarded_numerator,
     COALESCE(current_points.denominator, (1)::numeric) AS current_points_awarded_denominator,
     ((progress.source)::text)::private.assignment_completion_source AS completion_source,
-    review.grading_event_id AS review_event_id,
+    review.score_event_id AS review_event_id,
     review.review_completed,
     review.credit_numerator AS review_credit_numerator,
     review.credit_denominator AS review_credit_denominator,
@@ -19008,7 +19140,7 @@ CREATE VIEW "private"."assignment_submission_details" WITH (security_invoker=tru
      LEFT JOIN private.assignment_submission_answers answer ON (((answer.submission_id = submission.submission_id) AND (answer.profile_id = submission.profile_id) AND (answer.assignment_id = submission.assignment_id) AND (answer.course_id = submission.course_id))))
      LEFT JOIN private.assignment_subpart_progress progress ON (((progress.profile_id = submission.profile_id) AND (progress.assignment_id = submission.assignment_id) AND (progress.course_id = submission.course_id) AND ((progress.subpart_key)::text = (submission.subpart_key)::text))))
      LEFT JOIN LATERAL private.assignment_version_subpart_points(assignment.assignment_version_id, current_subpart.id, COALESCE(progress.credit_numerator, (0)::numeric), COALESCE(progress.credit_denominator, (1)::numeric)) current_points(numerator, denominator) ON (true))
-     LEFT JOIN LATERAL ( SELECT event_row.grading_event_id,
+     LEFT JOIN LATERAL ( SELECT event_row.score_event_id,
             event_row.event_kind,
             event_row.profile_id,
             event_row.assignment_id,
@@ -19030,9 +19162,9 @@ CREATE VIEW "private"."assignment_submission_details" WITH (security_invoker=tru
             event_row.idempotency_key,
             event_row.reason,
             event_row.created_at
-           FROM private.assignment_grading_events event_row
-          WHERE ((event_row.event_kind = 'review'::private.assignment_grading_event_kind) AND (event_row.source_submission_id = submission.submission_id))
-          ORDER BY event_row.grading_event_id DESC
+           FROM private.assignment_score_events event_row
+          WHERE ((event_row.event_kind = 'review'::private.assignment_score_event_kind) AND (event_row.source_submission_id = submission.submission_id))
+          ORDER BY event_row.score_event_id DESC
          LIMIT 1) review ON (true));
 
 REVOKE ALL ON FUNCTION "private"."worker_supports_assignment_version"(uuid, uuid) FROM PUBLIC;
@@ -19064,17 +19196,17 @@ ALTER TABLE "private"."assignment_generation_outputs"
     IS NULL) AND (media_type IS NULL) AND (instruction_data IS
     NOT NULL) AND (jsonb_typeof(instruction_data) = 'object'::text) AND (octet_length((instruction_data)::text) <= 65536))));
 
-ALTER TABLE "private"."assignment_grading_events"
-  ADD CONSTRAINT "assignment_grading_events_credit_check"
+ALTER TABLE "private"."assignment_score_events"
+  ADD CONSTRAINT "assignment_score_events_credit_check"
     CHECK
-    ((private.valid_credit_rational(credit_numerator, credit_denominator) AND ((event_kind <> 'award'::private.assignment_grading_event_kind) OR ((credit_numerator = (1)::numeric)
-    AND (credit_denominator = (1)::numeric))) AND ((event_kind <> 'review'::private.assignment_grading_event_kind) OR review_completed OR (credit_numerator = (0)::numeric))));
+    ((private.valid_credit_rational(credit_numerator, credit_denominator) AND ((event_kind <> 'solve'::private.assignment_score_event_kind) OR ((credit_numerator = (1)::numeric)
+    AND (credit_denominator = (1)::numeric))) AND ((event_kind <> 'review'::private.assignment_score_event_kind) OR review_completed OR (credit_numerator = (0)::numeric))));
 
-ALTER TABLE "private"."assignment_grading_events"
-  ADD CONSTRAINT "assignment_grading_events_points_check"
+ALTER TABLE "private"."assignment_score_events"
+  ADD CONSTRAINT "assignment_score_events_points_check"
     CHECK
-    ((private.valid_reduced_rational(points_awarded_numerator, points_awarded_denominator) AND ((event_kind <> 'review'::private.assignment_grading_event_kind) OR review_completed
-    OR (points_awarded_numerator = (0)::numeric))));
+    ((private.valid_reduced_rational(points_awarded_numerator, points_awarded_denominator) AND ((event_kind <> 'review'::private.assignment_score_event_kind) OR review_completed OR
+    (points_awarded_numerator = (0)::numeric))));
 
 ALTER TABLE "private"."assignment_submissions"
   ADD CONSTRAINT "assignment_submissions_credit_check"
@@ -19091,12 +19223,12 @@ ALTER TABLE "private"."assignment_submissions"
 ALTER TABLE "private"."assignment_subpart_progress"
   ADD CONSTRAINT "assignment_subpart_progress_credit_check"
     CHECK
-    ((private.valid_credit_rational(credit_numerator, credit_denominator) AND ((source = 'manual_review'::private.assignment_progress_source) OR ((credit_numerator = (1)::numeric)
-    AND (credit_denominator = (1)::numeric)))));
+    ((private.valid_credit_rational(credit_numerator, credit_denominator) AND ((source = 'review'::private.assignment_progress_source) OR ((credit_numerator = (1)::numeric) AND
+    (credit_denominator = (1)::numeric)))));
 
 ALTER TABLE "private"."assignment_version_subparts"
   ADD CONSTRAINT "assignment_version_subparts_contract_check"
-    CHECK (private.valid_assignment_subpart_contract(subpart_type, (weight)::integer, normalizer, verifier_kind, (max_answer_bytes)::integer, grading_mode));
+    CHECK (private.valid_assignment_subpart_contract(subpart_type, (weight)::integer, normalizer, verifier_kind, (max_answer_bytes)::integer, scoring_mode));
 
 ALTER TABLE "private"."assignment_versions"
   ADD CONSTRAINT "assignment_versions_definition_version_unique" UNIQUE (assignment_definition_id, assignment_version);

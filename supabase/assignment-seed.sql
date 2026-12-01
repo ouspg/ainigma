@@ -42,7 +42,7 @@ select private.publish_assignment_release(
       'subparts', jsonb_build_array(
         jsonb_build_object(
           'subpart_key', 'answer',
-          'subpart_type', 'learner_answer',
+          'subpart_type', 'generated_answer',
           'weight', 1,
           'is_required', true,
           'normalizer', 'trim-v1',
@@ -62,7 +62,7 @@ select private.publish_assignment_release(
       'subparts', jsonb_build_array(
         jsonb_build_object(
           'subpart_key', 'application-protocol',
-          'subpart_type', 'learner_answer',
+          'subpart_type', 'generated_answer',
           'weight', 1,
           'is_required', true,
           'normalizer', 'trim-v1',
@@ -107,8 +107,8 @@ select set_config(
   false
 );
 
--- Static assignments need a current generation before the learner can submit.
--- Seed it through the learner RPC for the two course-A personas used locally.
+-- Static assignments need a current generation before the participant can submit.
+-- Seed it through the participant RPC for the two course-A personas used locally.
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000002', true);
 select public.request_assignment_generation(
@@ -126,12 +126,12 @@ select set_config('request.jwt.claim.sub', '50000000-0000-0000-0000-000000000007
 select public.request_assignment_generation(
   current_setting('ainigma_seed.flag_assignment_id')::uuid,
   '1.0.0',
-  'seed-multiCourseLearner-flag'
+  'seed-multiCourseParticipant-flag'
 );
 select public.request_assignment_generation(
   current_setting('ainigma_seed.packet_assignment_id')::uuid,
   '1.0.0',
-  'seed-multiCourseLearner-packet'
+  'seed-multiCourseParticipant-packet'
 );
 reset role;
 

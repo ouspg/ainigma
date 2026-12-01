@@ -1,4 +1,4 @@
--- Offering-scoped staff grading and review of authoritative progress and
+-- Offering-scoped staff scoring and review of authoritative progress and
 -- submission evidence. List RPCs omit answer payloads; a separate detail RPC
 -- exposes one retained answer only after offering-scoped authorization.
 
@@ -12,7 +12,7 @@ create function public.review_assignment_submission(
   p_idempotency_key text
 )
 returns table (
-  grading_event_id bigint,
+  score_event_id bigint,
   submission_id uuid,
   profile_id uuid,
   assignment_id uuid,
@@ -44,8 +44,8 @@ declare
   v_requested_points private.rational_value;
   v_current_max_points private.rational_value;
   v_credit private.rational_value;
-  v_existing_review private.assignment_grading_events%rowtype;
-  v_review private.assignment_grading_events%rowtype;
+  v_existing_review private.assignment_score_events%rowtype;
+  v_review private.assignment_score_events%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
 
@@ -108,7 +108,7 @@ begin
   -- mutate the projection of an archived offering.
   select event_row.*
   into v_existing_review
-  from private.assignment_grading_events as event_row
+  from private.assignment_score_events as event_row
   where event_row.event_kind = 'review'
     and event_row.reviewer_profile_id = v_actor_profile_id
     and event_row.course_id = v_course_id
@@ -125,7 +125,7 @@ begin
     end if;
 
     return query
-    select v_existing_review.grading_event_id,
+    select v_existing_review.score_event_id,
            v_existing_review.source_submission_id,
            v_existing_review.profile_id,
            v_existing_review.assignment_id,
@@ -197,17 +197,17 @@ begin
   end;
 
   perform 1
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_submission.profile_id
     and state.assignment_id = v_submission.assignment_id
     and state.course_id = v_submission.course_id
   for update;
 
   if not found then
-    raise sqlstate 'PT409' using message = 'assignment_learner_state_missing';
+    raise sqlstate 'PT409' using message = 'assignment_participant_state_missing';
   end if;
 
-  insert into private.assignment_grading_events (
+  insert into private.assignment_score_events (
     event_kind,
     profile_id,
     assignment_id,
@@ -261,10 +261,10 @@ begin
       subpart_key,
       source,
       source_generation_id,
-      source_grading_event_id,
+      source_score_event_id,
       credit_numerator,
       credit_denominator,
-      verified_at
+      completed_at
     )
     values (
       v_submission.profile_id,
@@ -273,9 +273,9 @@ begin
       v_submission.assignment_version_id,
       v_submission.subpart_id,
       v_submission.subpart_key,
-      'manual_review',
+      'review',
       v_submission.generation_id,
-      v_review.grading_event_id,
+      v_review.score_event_id,
       (v_credit).numerator,
       (v_credit).denominator,
       v_review.created_at
@@ -286,10 +286,10 @@ begin
         subpart_id = excluded.subpart_id,
         source = excluded.source,
         source_generation_id = excluded.source_generation_id,
-        source_grading_event_id = excluded.source_grading_event_id,
+        source_score_event_id = excluded.source_score_event_id,
         credit_numerator = excluded.credit_numerator,
         credit_denominator = excluded.credit_denominator,
-        verified_at = excluded.verified_at;
+        completed_at = excluded.completed_at;
   else
     delete from private.assignment_subpart_progress as progress
     where progress.profile_id = v_submission.profile_id
@@ -301,7 +301,7 @@ begin
     v_submission.assignment_id,
     v_submission.profile_id
   ) then
-    update private.assignment_learner_states as state
+    update private.assignment_participant_states as state
     set generation_locked_at = coalesce(state.generation_locked_at, clock_timestamp())
     where state.profile_id = v_submission.profile_id
       and state.assignment_id = v_submission.assignment_id
@@ -316,7 +316,7 @@ begin
       and generation.assignment_id = v_submission.assignment_id
       and generation.slot = 'pending';
   else
-    update private.assignment_learner_states as state
+    update private.assignment_participant_states as state
     set generation_locked_at = null
     where state.profile_id = v_submission.profile_id
       and state.assignment_id = v_submission.assignment_id
@@ -324,7 +324,7 @@ begin
   end if;
 
   return query
-  select v_review.grading_event_id,
+  select v_review.score_event_id,
          v_review.source_submission_id,
          v_review.profile_id,
          v_review.assignment_id,
@@ -341,7 +341,7 @@ begin
 end
 $function$;
 
-create function public.list_course_assignment_grades(
+create function public.list_course_assignment_scores(
   p_course_route_key text,
   p_assignment_key text default null,
   p_cursor_event_id bigint default null,
@@ -349,7 +349,7 @@ create function public.list_course_assignment_grades(
 )
 returns table (
   profile_id uuid,
-  learner_display_name text,
+  participant_display_name text,
   assignment_id uuid,
   assignment_key text,
   assignment_version text,
@@ -364,9 +364,9 @@ returns table (
   credit_denominator text,
   completion_source private.assignment_completion_source,
   generation_id uuid,
-  grading_event_id bigint,
+  score_event_id bigint,
   attempt_number integer,
-  verified_at timestamptz,
+  completed_at timestamptz,
   effective_deadline timestamptz,
   generation_locked boolean
 )
@@ -403,9 +403,9 @@ begin
          progress.credit_denominator::text,
          progress.source::text::private.assignment_completion_source,
          progress.source_generation_id,
-         event_row.grading_event_id,
+         event_row.score_event_id,
          event_row.attempt_number::integer,
-         progress.verified_at,
+         progress.completed_at,
          private.effective_assignment_deadline(
            progress.assignment_id,
            progress.course_id,
@@ -435,9 +435,9 @@ begin
     progress.credit_numerator,
     progress.credit_denominator
   ) as earned_points
-  join private.assignment_grading_events as event_row
-    on event_row.grading_event_id = progress.source_grading_event_id
-  left join private.assignment_learner_states as state
+  join private.assignment_score_events as event_row
+    on event_row.score_event_id = progress.source_score_event_id
+  left join private.assignment_participant_states as state
     on state.profile_id = progress.profile_id
    and state.assignment_id = progress.assignment_id
    and state.course_id = progress.course_id
@@ -448,9 +448,9 @@ begin
     )
     and (
       p_cursor_event_id is null
-      or event_row.grading_event_id < p_cursor_event_id
+      or event_row.score_event_id < p_cursor_event_id
     )
-  order by event_row.grading_event_id desc
+  order by event_row.score_event_id desc
   limit v_limit;
 end
 $function$;
@@ -465,12 +465,12 @@ create function public.list_course_assignment_submissions(
 returns table (
   submission_id uuid,
   profile_id uuid,
-  learner_display_name text,
+  participant_display_name text,
   assignment_id uuid,
   assignment_key text,
   assignment_version text,
   subpart_key text,
-  grading_mode private.assignment_grading_mode,
+  scoring_mode private.assignment_scoring_mode,
   verdict private.assignment_submission_verdict,
   automatic_points_awarded_numerator text,
   automatic_points_awarded_denominator text,
@@ -508,12 +508,12 @@ begin
   return query
   select detail.submission_id,
          detail.profile_id,
-         learner.display_name,
+         participant.display_name,
          detail.assignment_id,
          detail.assignment_key::text,
          detail.assignment_version::text,
          detail.subpart_key::text,
-         detail.grading_mode,
+         detail.scoring_mode,
          detail.verdict,
          detail.automatic_points_awarded_numerator::text,
          detail.automatic_points_awarded_denominator::text,
@@ -532,7 +532,7 @@ begin
          detail.review_points_awarded_denominator::text,
          detail.reviewed_at
   from private.assignment_submission_details as detail
-  join public.profiles as learner on learner.id = detail.profile_id
+  join public.profiles as participant on participant.id = detail.profile_id
   where detail.course_id = v_course_id
     and (
       p_assignment_key is null
@@ -559,12 +559,12 @@ create function public.get_course_assignment_submission(
 returns table (
   submission_id uuid,
   profile_id uuid,
-  learner_display_name text,
+  participant_display_name text,
   assignment_id uuid,
   assignment_key text,
   assignment_version text,
   subpart_key text,
-  grading_mode private.assignment_grading_mode,
+  scoring_mode private.assignment_scoring_mode,
   verdict private.assignment_submission_verdict,
   automatic_points_awarded_numerator text,
   automatic_points_awarded_denominator text,
@@ -602,12 +602,12 @@ begin
   return query
   select detail.submission_id,
          detail.profile_id,
-         learner.display_name,
+         participant.display_name,
          detail.assignment_id,
          detail.assignment_key::text,
          detail.assignment_version::text,
          detail.subpart_key::text,
-         detail.grading_mode,
+         detail.scoring_mode,
          detail.verdict,
          detail.automatic_points_awarded_numerator::text,
          detail.automatic_points_awarded_denominator::text,
@@ -632,7 +632,7 @@ begin
          detail.reviewer_role,
          detail.reviewed_at
   from private.assignment_submission_details as detail
-  join public.profiles as learner on learner.id = detail.profile_id
+  join public.profiles as participant on participant.id = detail.profile_id
   left join public.profiles as reviewer on reviewer.id = detail.reviewer_profile_id
   where detail.submission_id = p_submission_id
     and detail.course_id = v_course_id;
@@ -645,7 +645,7 @@ $function$;
 
 comment on function public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text) is
   'Append one offering-scoped owner/instructor review and atomically replace the current score/completion projection.';
-comment on function public.list_course_assignment_grades(text, text, bigint, integer) is
+comment on function public.list_course_assignment_scores(text, text, bigint, integer) is
   'Owner/instructor offering-scoped progress review with an event-id keyset cursor; no answer or verifier material.';
 comment on function public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer) is
   'Owner/instructor offering-scoped submission verdict review with a timestamp/UUID keyset cursor; no answer payload.';

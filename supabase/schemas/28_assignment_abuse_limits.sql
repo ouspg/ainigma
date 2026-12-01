@@ -1,6 +1,6 @@
 -- Small rolling windows, independent of generation/answer retention. New
 -- generation requests and non-correct submissions consume a slot. Call after
--- authorization; grading checks admission before inspecting the answer and
+-- authorization; scoring checks admission before inspecting the answer and
 -- consumes a slot only after a non-correct verdict. Replays never consume one.
 create table private.assignment_request_limits (
   profile_id uuid not null references public.profiles(id) on delete restrict,

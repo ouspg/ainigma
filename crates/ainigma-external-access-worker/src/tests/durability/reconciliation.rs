@@ -132,7 +132,7 @@ async fn member_absence_requires_three_consecutive_snapshots_before_revocation()
 #[ignore = "requires a disposable local Supabase database"]
 async fn pagination_drift_does_not_count_as_absence() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let external_user_id = auth_id.to_string();
     let fake = fixture_platform(OFFERING_KEY);
@@ -256,7 +256,7 @@ async fn make_email_invitation(
 #[ignore = "requires a disposable local Supabase database"]
 async fn accepted_invitation_for_another_identity_fails_the_access() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (_group_id, group_handle) = fixture_group(OFFERING_KEY);
@@ -300,7 +300,7 @@ async fn accepted_invitation_for_another_identity_fails_the_access() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn accepted_invitation_without_active_membership_fails_the_access() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (_group_id, group_handle) = fixture_group(OFFERING_KEY);
@@ -337,7 +337,7 @@ async fn accepted_invitation_without_active_membership_fails_the_access() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn unconfirmed_email_invitation_is_recorded_failed() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     make_email_invitation(
@@ -367,7 +367,7 @@ async fn unconfirmed_email_invitation_is_recorded_failed() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn existing_membership_confirms_without_an_invitation() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let external_user_id = auth_id.to_string();
@@ -408,7 +408,7 @@ async fn existing_membership_confirms_without_an_invitation() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn unsupported_provider_instance_is_recorded_without_losing_state() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
 
     let rejecting = fixture_platform(OFFERING_KEY);

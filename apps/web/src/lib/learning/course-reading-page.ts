@@ -196,7 +196,7 @@ async function loadAssignmentContent(
   const nextAssignment = assignmentIndex >= 0 ? week.assignments[assignmentIndex + 1] : undefined;
   const locale = getLocale(currentLocale);
   const workspaces = content.entry.data.workspaces;
-  // The deadline of the page lives in the learner's own workspace projection, so a
+  // The deadline of the page lives in the participant's own workspace projection, so a
   // route without accepted membership resolves nothing to show.
   const deadline =
     workspaces && "learning" in context

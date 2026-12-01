@@ -5,17 +5,17 @@ select extensions.no_plan();
 
 select extensions.ok(
   private.valid_assignment_subpart_contract(
-    'learner_answer', 10, null, null, 4096, 'manual'
+    'generated_answer', 10, null, null, 4096, 'manual'
   ),
-  'manual learner answers need only a byte limit');
+  'manual participant answers need only a byte limit');
 select extensions.ok(
   not private.valid_assignment_subpart_contract(
     'shared_answer', 0, null, null, 4096, 'manual'
   )
     and not private.valid_assignment_subpart_contract(
-      'learner_answer', 10, 'trim-v1', 'shared', 4096, 'manual'
+      'generated_answer', 10, 'trim-v1', 'shared', 4096, 'manual'
     ),
-  'manual grading rejects shared answers and verifier contracts');
+  'manual scoring rejects shared answers and verifier contracts');
 
 select t.remember('vault_secret_id',
   vault.create_secret(
@@ -39,8 +39,8 @@ select t.is('ainigma_publisher',
         'group_key', 'manual-review-week',
         'submission_deadline', '2099-01-01T00:00:00Z',
         'subparts', jsonb_build_array(jsonb_build_object(
-          'subpart_key', 'response', 'subpart_type', 'learner_answer', 'weight', 1, 'is_required',
-          true, 'grading_mode', 'manual', 'max_answer_bytes', 4096
+          'subpart_key', 'response', 'subpart_type', 'generated_answer', 'weight', 1, 'is_required',
+          true, 'scoring_mode', 'manual', 'max_answer_bytes', 4096
         ))
       ),
       jsonb_build_object(
@@ -51,7 +51,7 @@ select t.is('ainigma_publisher',
         'group_key', 'manual-review-week',
         'submission_deadline', '2099-01-01T00:00:00Z',
         'subparts', jsonb_build_array(jsonb_build_object(
-          'subpart_key', 'answer', 'subpart_type', 'learner_answer', 'weight', 1, 'is_required',
+          'subpart_key', 'answer', 'subpart_type', 'generated_answer', 'weight', 1, 'is_required',
           true, 'normalizer', 'trim-v1', 'verifier_kind', 'shared', 'max_answer_bytes', 128,
           'shared_answer', 'automatic-answer', 'pepper_id', t.ref('pepper_key_id')
         ))
@@ -71,7 +71,7 @@ select extensions.is(
     select count(*)::integer
     from private.assignment_verifiers as verifier
     join private.assignment_version_subparts as subpart on subpart.id = verifier.subpart_id
-    where subpart.grading_mode = 'manual'
+    where subpart.scoring_mode = 'manual'
   ),
   0, 'manual assignments do not create verifier material');
 select t.act('memberCourseA',
@@ -85,7 +85,7 @@ select t.act('memberCourseA',
 select t.remember('manual_submission_id',
   t.value('memberCourseA', $$select submission_id::text
   from public.submit_assignment_answer(
-    t.id('manual_assignment_id'), 'A learner-written explanation.', 'manual-submission-one',
+    t.id('manual_assignment_id'), 'A participant-written explanation.', 'manual-submission-one',
     'response'
   )$$));
 select t.is('memberCourseA',
@@ -100,20 +100,20 @@ select t.is('memberCourseA',
 select t.is('memberCourseA',
   $$select submitted_answer
   from public.get_my_assignment_submission(t.id('manual_submission_id'))$$,
-  'A learner-written explanation.', 'a learner can read their own retained answer');
+  'A participant-written explanation.', 'a participant can read their own retained answer');
 select t.denied('memberCourseA',
   format(
     'select * from public.review_assignment_submission(%L, %L::uuid, true, 7, 1, %L, %L)',
     t.offering('a'),
     t.ref('manual_submission_id'),
     'self review is forbidden',
-    'learner-review-attempt'
+    'participant-review-attempt'
   ),
-  'PT404', 'course_not_found', 'learners cannot review their own offering submissions');
+  'PT404', 'course_not_found', 'participants cannot review their own offering submissions');
 select t.is('instructor',
   $$select submitted_answer
   from public.get_course_assignment_submission(t.offering('a'), t.id('manual_submission_id'))$$,
-  'A learner-written explanation.', 'an instructor can read a retained answer in their own offering');
+  'A participant-written explanation.', 'an instructor can read a retained answer in their own offering');
 select t.denied('instructor',
   format(
     'select * from public.get_course_assignment_submission(%L, %L::uuid)',
@@ -131,17 +131,17 @@ select t.denied('instructor',
   'PT400', 'assignment_review_points_exceed_maximum',
   'manual points cannot exceed the current subpart maximum');
 select t.remember('instructor_event_id',
-  t.value('instructor', $$select grading_event_id::text
+  t.value('instructor', $$select score_event_id::text
   from public.review_assignment_submission(
     t.offering('a'), t.id('manual_submission_id'), true, 7, 1,
     'Good reasoning; clarify the final step.', 'manual-review-instructor-one'
   )$$));
 select t.is('instructor',
   $$select earned_points_numerator || '/' || earned_points_denominator
-  from public.list_course_assignment_grades(t.offering('a'), 'manual-review-task', null, 10)$$,
+  from public.list_course_assignment_scores(t.offering('a'), 'manual-review-task', null, 10)$$,
   '7/1', 'the instructor review becomes the current score projection');
 select t.is('instructor',
-  $$select grading_event_id::text
+  $$select score_event_id::text
   from public.review_assignment_submission(
     t.offering('a'), t.id('manual_submission_id'), true, 7, 1,
     'Good reasoning; clarify the final step.', 'manual-review-instructor-one'
@@ -168,7 +168,7 @@ select t.returns('memberCourseA',
     review_feedback
   from public.get_my_assignment_submission(t.id('manual_submission_id'))$$,
   jsonb_build_object('value_1', '9/1', 'review_feedback', 'Owner override.'),
-  'the learner sees the latest current manual score; the learner sees feedback from the latest review of that submission');
+  'the participant sees the latest current manual score; the participant sees feedback from the latest review of that submission');
 select t.remember('automatic_submission_id',
   t.value('memberCourseA', $$select submission_id::text
   from public.submit_assignment_answer(
@@ -177,7 +177,7 @@ select t.remember('automatic_submission_id',
 select t.is('memberCourseA',
   $$select earned_points_numerator || '/' || earned_points_denominator
   from public.get_my_assignment_progress(t.offering('a'), 'automatic-review-task')$$,
-  '5/1', 'automatic grading initially awards the published points');
+  '5/1', 'automatic scoring initially awards the published points');
 select t.is('instructor',
   $$select points_awarded_numerator || '/' || points_awarded_denominator || ':'
     || credit_numerator || '/' || credit_denominator
@@ -189,7 +189,7 @@ select t.is('instructor',
 select t.is('memberCourseA',
   $$select earned_points_numerator || '/' || earned_points_denominator
   from public.get_my_assignment_progress(t.offering('a'), 'automatic-review-task')$$,
-  '10/3', 'learner progress uses manual partial credit after an automatic override');
+  '10/3', 'participant progress uses manual partial credit after an automatic override');
 select t.remember('automatic_retry_submission_id',
   t.value('memberCourseA', $$select submission_id::text
   from public.submit_assignment_answer(
@@ -225,20 +225,20 @@ select t.row_count('private.assignment_subpart_progress',
 select extensions.ok(
   (
     select generation_locked_at is null
-    from private.assignment_learner_states
+    from private.assignment_participant_states
     where assignment_id = t.id('automatic_assignment_id')
       and profile_id = t.profile('memberCourseA')
   ),
   'an incomplete review unlocks generation for revision');
--- A second learner supplies an unreviewed manual answer for retention and
--- archived-offering checks without disturbing the first learner's review trail.
+-- A second participant supplies an unreviewed manual answer for retention and
+-- archived-offering checks without disturbing the first participant's review trail.
 
-select t.act('multiCourseLearner',
+select t.act('multiCourseParticipant',
   $$select public.request_assignment_generation(
     t.id('manual_assignment_id'), '1.0.0', 'manual-generation-two'
   )$$);
 select t.remember('unreviewed_submission_id',
-  t.value('multiCourseLearner', $$select submission_id::text
+  t.value('multiCourseParticipant', $$select submission_id::text
   from public.submit_assignment_answer(
     t.id('manual_assignment_id'), 'This answer still needs a human review.',
     'manual-submission-two', 'response'
@@ -267,11 +267,11 @@ select extensions.is(
   2, 'both protected manual answer payloads remain available');
 select extensions.throws_ok(
   format(
-    'update private.assignment_grading_events set feedback = %L where grading_event_id = %s',
+    'update private.assignment_score_events set feedback = %L where score_event_id = %s',
     'rewritten feedback',
     t.ref('instructor_event_id')
   ),
-  '55000', 'private.assignment_grading_events is append-only', 'review evidence is append-only');
+  '55000', 'private.assignment_score_events is append-only', 'review evidence is append-only');
 
 update public.courses
 set status = 'archived'
@@ -283,9 +283,9 @@ select t.denied('instructor',
     t.ref('unreviewed_submission_id'),
     'archived-review-attempt'
   ),
-  'PT409', 'course_archived_read_only', 'archived offerings reject new grading changes');
+  'PT409', 'course_archived_read_only', 'archived offerings reject new scoring changes');
 select t.is('instructor',
-  $$select grading_event_id::text
+  $$select score_event_id::text
   from public.review_assignment_submission(
     t.offering('a'), t.id('manual_submission_id'), true, 7, 1,
     'Good reasoning; clarify the final step.', 'manual-review-instructor-one'

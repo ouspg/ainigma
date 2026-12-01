@@ -1,7 +1,7 @@
 import type { CoursePageData, LearningShellData } from "./catalog";
 import { getCoursePageData, getLearningShellData } from "./catalog";
 import { getLocale, getMessages, type AppMessages, type Locale } from "../i18n";
-import type { CourseRouteContext, LearnerRouteContext } from "../middleware/request-state";
+import type { CourseRouteContext, ParticipantRouteContext } from "../middleware/request-state";
 
 export interface LearningPageContext {
   copy: AppMessages;
@@ -29,13 +29,13 @@ export async function loadCoursePageData(context: CourseRouteContext): Promise<C
 }
 
 export async function loadLearningShellData(
-  context: LearnerRouteContext,
+  context: ParticipantRouteContext,
 ): Promise<LearningShellData> {
   return getLearningShellData(context.profile, context.offerings, context.learning);
 }
 
 export async function loadLearningPageContext(
-  context: LearnerRouteContext,
+  context: ParticipantRouteContext,
   currentLocale: string | undefined,
 ): Promise<LearningPageContext> {
   const shell = await loadLearningShellData(context);

@@ -263,7 +263,7 @@ insert into private.course_access_requests (
 select
   course.id,
   profile.profile_id,
-  'learner',
+  'participant',
   'real GitHub email invitation test',
   'approved',
   'owner',

@@ -201,7 +201,7 @@ pub struct Verifier {
     pub expected_answer: String,
 }
 
-/// An immutable JSON object exposed by the learner output API. Its shape is
+/// An immutable JSON object exposed by the participant output API. Its shape is
 /// assignment-specific; the database enforces the same 64 KiB object limit.
 #[derive(Clone, Debug)]
 pub struct InstructionOutput {

@@ -239,7 +239,8 @@ try {
   });
   assert.equal(crossOrigin.status, 403, "Mutation origin must be enforced by the real pipeline.");
 
-  const persona = localAuthPersonaRecords[benchmarking ? "multiCourseLearner" : "memberCourseA"];
+  const persona =
+    localAuthPersonaRecords[benchmarking ? "multiCourseParticipant" : "memberCourseA"];
   const link = await admin.auth.admin.generateLink({ type: "magiclink", email: persona.email });
   assert(
     link.error === null && link.data.user.id === persona.userId,

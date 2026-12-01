@@ -16,7 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("learner activity browser API", () => {
+describe("participant activity browser API", () => {
   it("validates activity events returned by the same-origin endpoint", async () => {
     vi.stubGlobal(
       "fetch",

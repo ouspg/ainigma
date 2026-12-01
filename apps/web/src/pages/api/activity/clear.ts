@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { jsonResponse, requireEndpointRequest } from "../../../lib/http/endpoint";
 import { readBoundedJson } from "../../../lib/http/request-body";
-import { clearLearnerActivity } from "../../../lib/learning/repository";
+import { clearParticipantActivity } from "../../../lib/learning/repository";
 import { logOperationError } from "../../../lib/observability/log";
 
 function clearThroughEventId(value: unknown): number | null {
@@ -24,7 +24,7 @@ export const POST: APIRoute = async (context) => {
   const authenticated = requireEndpointRequest(context, "activityClear");
 
   try {
-    const clearedThroughEventId = await clearLearnerActivity(authenticated.supabase, eventId);
+    const clearedThroughEventId = await clearParticipantActivity(authenticated.supabase, eventId);
     return jsonResponse({ clearedThroughEventId });
   } catch (error) {
     logOperationError(context, "supabase.rpc.clear_my_activity.endpoint.error", error);

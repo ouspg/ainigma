@@ -1,5 +1,5 @@
 -- Course-wide announcements are operational data. Authored long-form course
--- material remains in Git; this table stores only the dated learner feed item.
+-- material remains in Git; this table stores only the dated participant feed item.
 create table private.course_announcements (
   id uuid primary key default gen_random_uuid(),
   course_id uuid not null references public.courses (id) on delete restrict,

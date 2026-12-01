@@ -14,7 +14,7 @@ import {
 import type { CourseStatus } from "./types";
 
 type DatabaseProgressStatus = PublicRpcRow<"get_my_course_progress">["progress_status"];
-type ActivityEventRow = PrivateTables<{ schema: "private" }, "learner_activity_events">;
+type ActivityEventRow = PrivateTables<{ schema: "private" }, "participant_activity_events">;
 type DatabaseActivityKind = ActivityEventRow["event_kind"];
 const ACTIVITY_PAGE_SIZE = 50;
 type DatabaseActivityRow = PublicRpcRow<"list_my_activity", "assignment_id" | "assignment_key">;
@@ -275,7 +275,7 @@ export async function loadLearningSnapshot(
   return parseLearningSnapshot(data);
 }
 
-export async function loadLearnerActivity(
+export async function loadParticipantActivity(
   supabase: SupabaseClient<Database>,
   beforeEventId: number | null = null,
   limit = ACTIVITY_PAGE_SIZE,
@@ -291,7 +291,7 @@ export async function loadLearnerActivity(
 }
 
 /** Reuse the initial workspace page; retain the old query until its metadata is deployed. */
-export async function loadLearnerActivityPage(
+export async function loadParticipantActivityPage(
   supabase: SupabaseClient<Database>,
   snapshot: Pick<LearningSnapshot, "activity" | "activityHasMore">,
   beforeEventId: number | null,
@@ -299,14 +299,14 @@ export async function loadLearnerActivityPage(
   if (beforeEventId === null && snapshot.activityHasMore !== undefined) {
     return { activity: snapshot.activity, hasMore: snapshot.activityHasMore };
   }
-  const activity = await loadLearnerActivity(supabase, beforeEventId, ACTIVITY_PAGE_SIZE + 1);
+  const activity = await loadParticipantActivity(supabase, beforeEventId, ACTIVITY_PAGE_SIZE + 1);
   return {
     activity: activity.slice(0, ACTIVITY_PAGE_SIZE),
     hasMore: activity.length > ACTIVITY_PAGE_SIZE,
   };
 }
 
-export async function clearLearnerActivity(
+export async function clearParticipantActivity(
   supabase: SupabaseClient<Database>,
   throughEventId: number,
 ): Promise<number> {

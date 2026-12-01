@@ -171,22 +171,22 @@ where offering_key = 'access-gate-auto-course-test';
 
 select t.is('requester',
   $$select public.request_course_access('access-gate-course-access-gate-course-test', 'I am enrolled in the university course.')->>'state'$$,
-  'pending', 'a learner can submit a request with a reason');
+  'pending', 'a participant can submit a request with a reason');
 select t.is('requester',
   $$select jsonb_array_length(public.list_my_courses()->'courses')$$, 0,
   'a requester cannot access course content before approval');
 select t.is('requester',
   $$select count(*)::bigint from public.list_my_course_access_requests() where status = 'pending'$$,
-  1::bigint, 'the learner sees their pending request');
+  1::bigint, 'the participant sees their pending request');
 select t.denied('requester',
   $$select count(*) from public.list_course_access_requests('access-gate-course-access-gate-course-test', 'pending', 'all')$$,
-  'PT404', 'course_not_found', 'a learner cannot inspect the staff access-request queue');
+  'PT404', 'course_not_found', 'a participant cannot inspect the staff access-request queue');
 select t.denied('requester',
   $$select public.approve_course_access_requests('access-gate-course-access-gate-course-test')$$,
-  'PT404', 'course_not_found', 'a learner cannot approve access requests');
+  'PT404', 'course_not_found', 'a participant cannot approve access requests');
 select t.denied('requester',
   $$select public.reject_course_access_requests('access-gate-course-access-gate-course-test')$$,
-  'PT404', 'course_not_found', 'a learner cannot reject access requests');
+  'PT404', 'course_not_found', 'a participant cannot reject access requests');
 
 select t.is('owner',
   $$select external_user_id
@@ -311,7 +311,7 @@ select t.act('ainigma_maintenance',
 select extensions.is(
   (select count(*)::text || '/' || min(activity.event_kind::text) || '/' ||
      bool_and(activity.course_membership_event_id is not null)::text
-  from private.learner_activity_events as activity
+  from private.participant_activity_events as activity
   where activity.course_id = t.id('course_id')
     and activity.profile_id = t.id('requester_profile_id')),
   '1/course_access_granted/true'::text,
@@ -319,7 +319,7 @@ select extensions.is(
 select extensions.ok(
   exists (
     select 1
-    from private.learner_activity_events as activity
+    from private.participant_activity_events as activity
     join realtime.messages as message
       on (message.payload ->> 'event_id')::bigint = activity.event_id
     where activity.course_id = t.id('course_id')
@@ -341,7 +341,7 @@ select t.is('requester',
   where offering_key = 'access-gate-course-test'
     and activity_kind = 'course_access_granted'$$,
   'course_access_granted/true/true'::text,
-  'the learner activity API exposes granted course access without an assignment target');
+  'the participant activity API exposes granted course access without an assignment target');
 select t.is('requester',
   $$select (public.request_course_access('access-gate-course-access-gate-course-test', null)->>'state')$$,
   'active', 'a repeated request returns the existing active course');
@@ -359,13 +359,13 @@ select t.row_count('private.course_repository_provisioning',
   'GitHub confirmation leaves repository provisioning unrequested');
 select t.is('requester',
   $$select public.request_my_course_repository('access-gate-course-access-gate-course-test')->>'state'$$,
-  'queued'::text, 'an active learner can explicitly request a repository');
+  'queued'::text, 'an active participant can explicitly request a repository');
 select t.is('requester',
   $$select public.request_my_course_repository('access-gate-course-access-gate-course-test')->>'state'$$,
   'queued'::text, 'repeating the repository request returns the existing job');
 
 -- Asking again revives only a job a revocation blocked, which needs active
--- access to reach; one blocked for any other reason stays blocked, so a learner
+-- access to reach; one blocked for any other reason stays blocked, so a participant
 -- cannot buy unlimited retries.
 savepoint blocked_repository;
 update private.course_repository_provisioning
@@ -447,11 +447,11 @@ select extensions.is(
   'ready'::text, 'repository completion records the ready state');
 select extensions.is(
   (select count(*)::text || '/' || min(event_kind::text)
-  from private.learner_activity_events
+  from private.participant_activity_events
   where course_id = t.id('course_id')
     and profile_id = t.id('requester_profile_id')
     and repository_profile_id = t.id('requester_profile_id')),
-  '1/repository_ready'::text, 'repository completion records one typed learner activity event');
+  '1/repository_ready'::text, 'repository completion records one typed participant activity event');
 select t.act('ainigma_maintenance',
   $$select private.complete_course_repository_provisioning(
     t.id('course_id'), t.id('requester_profile_id'), t.id('repository_lease_token'), '99000001',
@@ -461,19 +461,19 @@ select t.act('ainigma_maintenance',
 select t.row_count('private.course_repository_provisioning',
   jsonb_build_object('course_id', t.id('course_id'), 'profile_id', t.id('requester_profile_id')), 1,
   'repeating repository completion does not create a duplicate job');
-select t.row_count('private.learner_activity_events',
+select t.row_count('private.participant_activity_events',
   jsonb_build_object('course_id', t.id('course_id'), 'repository_profile_id', t.id('requester_profile_id')),
   1, 'repeating repository completion does not create duplicate activity');
 select t.is('requester',
   $$select public.get_my_course_repository('access-gate-course-access-gate-course-test')->>'state'$$,
-  'ready'::text, 'the learner can read the completed repository state');
+  'ready'::text, 'the participant can read the completed repository state');
 select t.is('requester',
   $$select activity_kind::text || '/' || (assignment_id is null)::text || '/' || (assignment_key is null)::text
   from public.list_my_activity(null, 50)
   where offering_key = 'access-gate-course-test'
     and activity_kind = 'repository_ready'$$,
   'repository_ready/true/true'::text,
-  'the learner activity API exposes repository readiness without an assignment target');
+  'the participant activity API exposes repository readiness without an assignment target');
 select extensions.throws_ok(
   $$
     update private.course_repository_provisioning
@@ -623,25 +623,25 @@ select t.is('requester',
   $$select (public.list_my_courses()->'inactive_memberships'->0->>'membership_status')$$,
   'revoked'::text, 'revoked GitHub membership records a revoked local membership');
 
--- The GitHub group dropping a learner is a lapse they may fix by asking
+-- The GitHub group dropping a participant is a lapse they may fix by asking
 -- again; course staff revoking them is final until staff restore it. Each
 -- step below tries to cross from the second case back into the first.
 savepoint revocation_sources;
 select t.is('requester', $$select public.get_my_course_access_state('access-gate-auto-course-access-gate-auto-course-test')::text$$,
-  'requestable', 'a learner the GitHub group dropped may request access again');
+  'requestable', 'a participant the GitHub group dropped may request access again');
 select t.is('requester', $$select public.request_course_access('access-gate-auto-course-access-gate-auto-course-test', 'rejoined the organization')->>'state'$$,
   'pending', 'their new request waits for staff instead of the allowlist');
 select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.id('auto_course_id'),
-  t.id('requester_profile_id'), 'learner', 'revoked', t.profile('owner'), 'staff decision')$$);
+  t.id('requester_profile_id'), 'participant', 'revoked', t.profile('owner'), 'staff decision')$$);
 select t.is('requester', $$select public.get_my_course_access_state('access-gate-auto-course-access-gate-auto-course-test')::text$$,
   'revoked', 'staff revoking a membership the group already ended makes it their decision');
 select t.row_count('private.course_access_requests', jsonb_build_object('course_id', t.id('auto_course_id'),
     'requester_profile_id', t.id('requester_profile_id'), 'status', 'pending'),
-  0, 'the staff revocation answers the learner''s open request');
+  0, 'the staff revocation answers the participant''s open request');
 select t.denied('requester', $$select public.request_course_access('access-gate-auto-course-access-gate-auto-course-test', 'let me back in')$$,
-  'PT403', 'course_membership_revoked', 'a learner revoked by staff cannot request access again');
+  'PT403', 'course_membership_revoked', 'a participant revoked by staff cannot request access again');
 select t.is('owner', $$select public.approve_course_access_requests('access-gate-auto-course-access-gate-auto-course-test', null)$$,
-  0, 'approving every pending request does not restore a learner staff revoked');
+  0, 'approving every pending request does not restore a participant staff revoked');
 select t.act('ainigma_maintenance',
   $$select private.confirm_external_course_access(
     t.id('auto_course_id'), t.id('requester_profile_id'), '88000002',
@@ -661,12 +661,12 @@ select extensions.throws_ok(
   where course_id = t.id('auto_course_id') and profile_id = t.id('requester_profile_id')$$,
   '23514', null, 'a revoked membership always records who revoked it');
 select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.id('auto_course_id'),
-  t.id('requester_profile_id'), 'learner', 'active', t.profile('owner'), 'staff restored access')$$);
+  t.id('requester_profile_id'), 'participant', 'active', t.profile('owner'), 'staff restored access')$$);
 select t.is('requester', $$select public.get_my_course_access_state('access-gate-auto-course-access-gate-auto-course-test')::text$$,
-  'active', 'only course staff restore a learner they revoked');
+  'active', 'only course staff restore a participant they revoked');
 rollback to savepoint revocation_sources;
 
--- Every lapse is recorded, also when the learner returned and lapses again.
+-- Every lapse is recorded, also when the participant returned and lapses again.
 savepoint second_lapse;
 select t.act('requester', $$select public.request_course_access('access-gate-auto-course-access-gate-auto-course-test', 'back in the organization')$$);
 select t.act('owner', $$select public.approve_course_access_requests('access-gate-auto-course-access-gate-auto-course-test', null)$$);
@@ -680,8 +680,8 @@ select t.act('ainigma_maintenance',
     'access-gate-auto-course-test-org', '98000004', '97000001', 'requester-test'
   )$$);
 select t.is('requester', $$select public.get_my_course_access_state('access-gate-auto-course-access-gate-auto-course-test')::text$$,
-  'active', 'a new approved request restores a learner the GitHub group dropped');
--- Three complete snapshots without the learner, one call each.
+  'active', 'a new approved request restores a participant the GitHub group dropped');
+-- Three complete snapshots without the participant, one call each.
 select t.act('ainigma_external_provisioning_worker',
   $$select private.record_external_course_access_membership_absence(t.id('auto_course_id'), t.id('requester_profile_id'))
   from generate_series(1, 3)$$);
@@ -693,13 +693,13 @@ select t.row_count('private.course_membership_events', jsonb_build_object('cours
 rollback to savepoint second_lapse;
 
 -- Course-staff-managed allowlist entries are offering-scoped and can approve matching
--- pending requests when allowlist_auto is enabled. A learner cannot mutate it.
+-- pending requests when allowlist_auto is enabled. A participant cannot mutate it.
 
 select t.denied('requester',
   $$select public.add_course_roster_allowlist_entry(
     'access-gate-auto-course-access-gate-auto-course-test', 'external_user_id', '97000001'
   )$$,
-  'PT404', 'course_not_found', 'a learner cannot modify an offering allowlist');
+  'PT404', 'course_not_found', 'a participant cannot modify an offering allowlist');
 select t.act('ainigma_maintenance',
   $$insert into private.course_access_requests (
     course_id, requester_profile_id, reason, status, decision_source
@@ -793,21 +793,21 @@ select extensions.is(
   0::bigint, 'archived offerings stop GitHub membership reconciliation');
 
 -- People of course A whose access staff closed are told so, not invited to ask.
-select t.is('revokedLearner', $$select public.get_my_course_access_state(t.offering('a'))::text$$,
-  'revoked', 'a learner staff revoked sees that their access was revoked');
-select t.denied('revokedLearner', $$select public.request_course_access(t.offering('a'), 'again')$$,
-  'PT403', 'course_membership_revoked', 'a learner staff revoked cannot request access again');
-select t.is('suspendedLearner', $$select public.get_my_course_access_state(t.offering('a'))::text$$,
-  'suspended', 'a suspended learner sees that their access is suspended');
-select t.denied('suspendedLearner', $$select public.request_course_access(t.offering('a'), 'again')$$,
-  'PT403', 'course_membership_suspended', 'a suspended learner cannot request access again');
-select t.is('emptyLearner', $$select public.get_my_course_access_state(t.offering('a'))::text$$,
+select t.is('revokedParticipant', $$select public.get_my_course_access_state(t.offering('a'))::text$$,
+  'revoked', 'a participant staff revoked sees that their access was revoked');
+select t.denied('revokedParticipant', $$select public.request_course_access(t.offering('a'), 'again')$$,
+  'PT403', 'course_membership_revoked', 'a participant staff revoked cannot request access again');
+select t.is('suspendedParticipant', $$select public.get_my_course_access_state(t.offering('a'))::text$$,
+  'suspended', 'a suspended participant sees that their access is suspended');
+select t.denied('suspendedParticipant', $$select public.request_course_access(t.offering('a'), 'again')$$,
+  'PT403', 'course_membership_suspended', 'a suspended participant cannot request access again');
+select t.is('emptyParticipant', $$select public.get_my_course_access_state(t.offering('a'))::text$$,
   'requestable', 'a person without membership or request may ask for access');
-select t.act('emptyLearner', $$select public.request_course_access(t.offering('a'), 'state probe')$$);
-select t.is('emptyLearner', $$select public.get_my_course_access_state(t.offering('a'))::text$$,
+select t.act('emptyParticipant', $$select public.request_course_access(t.offering('a'), 'state probe')$$);
+select t.is('emptyParticipant', $$select public.get_my_course_access_state(t.offering('a'))::text$$,
   'pending', 'an open request shows as pending');
 select t.act('owner', $$select public.set_course_enrollment_mode(t.offering('b'), 'closed')$$);
-select t.is('emptyLearner', $$select public.get_my_course_access_state(t.offering('b'))::text$$,
+select t.is('emptyParticipant', $$select public.get_my_course_access_state(t.offering('b'))::text$$,
   'enrollment_closed', 'an offering that takes no requests says so');
 select t.is('memberCourseB', $$select public.get_my_course_access_state(t.offering('b'))::text$$,
   'active', 'closing enrollment leaves members active');

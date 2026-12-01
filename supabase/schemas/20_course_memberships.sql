@@ -36,16 +36,16 @@ create unique index course_memberships_one_active_owner_uidx
   on public.course_memberships (course_id)
   where role = 'owner' and status = 'active';
 
--- An active learner of an offering: a learner membership that is neither
+-- An active participant of an offering: a participant membership that is neither
 -- suspended nor revoked, with the access request that admitted it. Every
--- learner-access check joins this view instead of repeating the rule, so no
+-- participant-access check joins this view instead of repeating the rule, so no
 -- query can forget the status.
-create view private.active_learners
+create view private.active_participants
 with (security_invoker = true)
 as
 select membership.course_id, membership.profile_id, membership.created_from_access_request_id
 from public.course_memberships as membership
-where membership.role = 'learner'
+where membership.role = 'participant'
   and membership.status = 'active';
 
 create table private.course_membership_events (
@@ -179,7 +179,7 @@ begin
 end
 $function$;
 
--- Staff authority is asymmetric: instructors may admit learners, while only owners may add staff.
+-- Staff authority is asymmetric: instructors may admit participants, while only owners may add staff.
 create function private.add_course_membership(
   p_course_id uuid,
   p_profile_id uuid,
@@ -195,7 +195,7 @@ as $function$
 declare
   v_actor_role private.course_membership_role;
 begin
-  if p_role is null or p_role not in ('instructor', 'learner') then
+  if p_role is null or p_role not in ('instructor', 'participant') then
     if p_role = 'owner' then
       raise object_not_in_prerequisite_state using message = 'course_owner_transfer_required';
     end if;
@@ -217,7 +217,7 @@ begin
 
   if v_actor_role is null
     or (p_role in ('owner', 'instructor') and v_actor_role <> 'owner')
-    or (p_role = 'learner' and v_actor_role not in ('owner', 'instructor'))
+    or (p_role = 'participant' and v_actor_role not in ('owner', 'instructor'))
   then
     raise insufficient_privilege using message = 'course_membership_admin_required';
   end if;
@@ -250,7 +250,7 @@ declare
   v_actor_role private.course_membership_role;
   v_active_owner_count integer;
 begin
-  if p_new_role is null or p_new_role not in ('owner', 'instructor', 'learner') then
+  if p_new_role is null or p_new_role not in ('owner', 'instructor', 'participant') then
     raise invalid_parameter_value using message = 'invalid_course_membership_role';
   end if;
 
@@ -277,7 +277,7 @@ begin
       and v_actor_role <> 'owner'
     )
     or (
-      p_new_role = 'learner'
+      p_new_role = 'participant'
       and v_actor_role not in ('owner', 'instructor')
     )
   then
@@ -295,7 +295,7 @@ begin
     raise no_data_found using message = 'course_membership_not_found';
   end if;
 
-  if v_actor_role = 'instructor' and v_membership.role <> 'learner' then
+  if v_actor_role = 'instructor' and v_membership.role <> 'participant' then
     raise insufficient_privilege using message = 'course_staff_admin_required';
   end if;
 
@@ -377,7 +377,7 @@ begin
   end if;
 
   -- All membership mutations lock the course row, so ownership changes are
-  -- serialized with staff and learner membership changes.
+  -- serialized with staff and participant membership changes.
   perform 1
   from public.courses as course
   where course.id = p_course_id

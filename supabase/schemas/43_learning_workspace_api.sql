@@ -1,4 +1,4 @@
--- One request-sized learner projection. Course structure and presentation stay
+-- One request-sized participant projection. Course structure and presentation stay
 -- in the compiled Git manifest; progress is calculated from durable assignment
 -- state, and announcements come from the operational course feed.
 create function public.get_my_learning_workspace()
@@ -82,7 +82,7 @@ begin
     join private.assignments as assignment on assignment.course_id = course.id
     left join assignment_progress as progress on progress.assignment_id = assignment.id
     where course.status = 'published'
-      and course.role = 'learner'
+      and course.role = 'participant'
       and assignment.availability = 'enabled'
   ),
   recent_activity as materialized (
@@ -183,4 +183,4 @@ end
 $function$;
 
 comment on function public.get_my_learning_workspace() is
-  'Return the authenticated learner workspace projection without authored course content or verifier material.';
+  'Return the authenticated participant workspace projection without authored course content or verifier material.';

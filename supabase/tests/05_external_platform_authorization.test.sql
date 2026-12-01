@@ -11,19 +11,19 @@ select extensions.plan(43);
 -- A GitHub member without an access request must not be enrolled.
 select extensions.throws_ok(
   $$select private.confirm_external_course_access(
-    t.course_id('a'), t.profile('emptyLearner'), (t.external_group('a')).external_group_id,
-    (t.external_group('a')).external_group_handle, null, t.external_user_id('emptyLearner'),
-    t.external_user_name('emptyLearner')
+    t.course_id('a'), t.profile('emptyParticipant'), (t.external_group('a')).external_group_id,
+    (t.external_group('a')).external_group_handle, null, t.external_user_id('emptyParticipant'),
+    t.external_user_name('emptyParticipant')
   )$$,
   'P0002', 'external_access_not_started',
   'organization membership alone cannot create course access');
 select t.row_count('public.course_memberships',
-  jsonb_build_object('profile_id', t.profile('emptyLearner'), 'course_id', t.course_id('a')), 0,
+  jsonb_build_object('profile_id', t.profile('emptyParticipant'), 'course_id', t.course_id('a')), 0,
   'a member without an access request has no local course membership');
 select extensions.is(
   (select count(*)::bigint
   from private.list_external_course_access_to_reconcile() access_row
-  where access_row.profile_id = t.profile('emptyLearner')
+  where access_row.profile_id = t.profile('emptyParticipant')
     and access_row.course_id = t.course_id('a')),
   0::bigint, 'a member without an access request is not returned for reconciliation');
 
@@ -31,22 +31,22 @@ select extensions.is(
 
 select extensions.throws_ok(
   $$select private.record_external_course_access_invitation(
-    t.course_id('a'), t.profile('pendingLearner'), 'external_user_id',
-    t.external_user_id('pendingLearner'), '99000004'
+    t.course_id('a'), t.profile('pendingParticipant'), 'external_user_id',
+    t.external_user_id('pendingParticipant'), '99000004'
   )$$,
   'P0002', 'external_access_not_started',
   'a pending request cannot start external invitation provisioning');
 select t.row_count('private.external_course_access',
-  jsonb_build_object('profile_id', t.profile('pendingLearner'), 'course_id', t.course_id('a')), 0,
+  jsonb_build_object('profile_id', t.profile('pendingParticipant'), 'course_id', t.course_id('a')), 0,
   'a pending request has no external access record');
 select t.row_count('public.course_memberships',
-  jsonb_build_object('profile_id', t.profile('pendingLearner'), 'course_id', t.course_id('a')), 0,
+  jsonb_build_object('profile_id', t.profile('pendingParticipant'), 'course_id', t.course_id('a')), 0,
   'a pending request has no local membership');
 
 -- Approval for a non-member starts invitation provisioning, but does not
--- activate local access yet. The empty learner is the non-member fixture.
+-- activate local access yet. The empty participant is the non-member fixture.
 
-select t.act('emptyLearner',
+select t.act('emptyParticipant',
   $$select public.request_course_access(t.offering('a'), 'external platform test')$$);
 select t.is('owner',
   $$select public.approve_course_access_requests(t.offering('a'))$$, 2,
@@ -54,27 +54,27 @@ select t.is('owner',
 select extensions.is(
   (select count(*)::bigint
   from private.list_external_course_access_to_reconcile() access_row
-  where access_row.profile_id = t.profile('pendingLearner')
+  where access_row.profile_id = t.profile('pendingParticipant')
     and access_row.course_id = t.course_id('a')
     and access_row.state = 'not_started'),
   1::bigint, 'an approved request without an invitation is returned for reconciliation');
 select private.record_external_course_access_invitation(
   t.course_id('a'),
-  t.profile('emptyLearner'),
+  t.profile('emptyParticipant'),
   'external_user_id',
-  t.external_user_id('emptyLearner'),
+  t.external_user_id('emptyParticipant'),
   '99000003'
 );
 select extensions.is(
   (select state::text from private.external_course_access access_row
-  where access_row.profile_id = t.profile('emptyLearner')
+  where access_row.profile_id = t.profile('emptyParticipant')
     and access_row.course_id = t.course_id('a')),
   'invitation_pending', 'the non-member invitation workflow starts after approval');
 select extensions.throws_ok(
   $$select private.confirm_external_course_access(
-    t.course_id('a'), t.profile('emptyLearner'), (t.external_group('a')).external_group_id,
-    (t.external_group('a')).external_group_handle, null, t.external_user_id('emptyLearner'),
-    t.external_user_name('emptyLearner')
+    t.course_id('a'), t.profile('emptyParticipant'), (t.external_group('a')).external_group_id,
+    (t.external_group('a')).external_group_handle, null, t.external_user_id('emptyParticipant'),
+    t.external_user_name('emptyParticipant')
   )$$,
   '42501', 'external_invitation_mismatch',
   'an invitation-backed access row cannot be confirmed without its invitation ID');
@@ -83,7 +83,7 @@ select t.remember('pending_request_id',
   (
     select request_row.id::text
     from private.course_access_requests request_row
-    where request_row.requester_profile_id = t.profile('pendingLearner')
+    where request_row.requester_profile_id = t.profile('pendingParticipant')
       and request_row.course_id = t.course_id('a')
   ));
 select t.is('owner',
@@ -91,43 +91,43 @@ select t.is('owner',
   0, 'already approved requests are not approved twice');
 
 -- Approval for an existing organization member can confirm access without an
--- invitation identifier. The seeded pending learner represents that member.
+-- invitation identifier. The seeded pending participant represents that member.
 
 select private.confirm_external_course_access(
   t.course_id('a'),
-  t.profile('pendingLearner'),
+  t.profile('pendingParticipant'),
   (t.external_group('a')).external_group_id,
   (t.external_group('a')).external_group_handle,
   null,
-  t.external_user_id('pendingLearner'),
-  t.external_user_name('pendingLearner')
+  t.external_user_id('pendingParticipant'),
+  t.external_user_name('pendingParticipant')
 );
 select extensions.is(
   (select state::text from private.external_course_access access_row
-  where access_row.profile_id = t.profile('pendingLearner')
+  where access_row.profile_id = t.profile('pendingParticipant')
     and access_row.course_id = t.course_id('a')),
   'active', 'an existing organization member can be confirmed after approval');
 select extensions.throws_ok(
   $$select private.confirm_external_course_access(
-    t.course_id('a'), t.profile('pendingLearner'), (t.external_group('a')).external_group_id,
-    (t.external_group('a')).external_group_handle, '99000004', t.external_user_id('pendingLearner'),
-    t.external_user_name('pendingLearner')
+    t.course_id('a'), t.profile('pendingParticipant'), (t.external_group('a')).external_group_id,
+    (t.external_group('a')).external_group_handle, '99000004', t.external_user_id('pendingParticipant'),
+    t.external_user_name('pendingParticipant')
   )$$,
   '42501', 'external_invitation_mismatch',
   'an existing-member access row cannot be confirmed with a fabricated invitation ID');
 select extensions.ok(
   (select external_invitation_id is null from private.external_course_access access_row
-  where access_row.profile_id = t.profile('pendingLearner')
+  where access_row.profile_id = t.profile('pendingParticipant')
     and access_row.course_id = t.course_id('a')),
   'an existing organization member has no invitation identifier');
 select extensions.is(
   (select jsonb_build_object('status', membership.status::text, 'created_from_access_request_id', membership.created_from_access_request_id)
   from public.course_memberships membership
-  where membership.profile_id = t.profile('pendingLearner')
+  where membership.profile_id = t.profile('pendingParticipant')
     and membership.course_id = t.course_id('a')),
   jsonb_build_object('status', 'active', 'created_from_access_request_id', (select access_row.access_request_id
    from private.external_course_access access_row
-   where access_row.profile_id = t.profile('pendingLearner')
+   where access_row.profile_id = t.profile('pendingParticipant')
      and access_row.course_id = t.course_id('a'))),
   'existing organization membership creates local course membership; the local membership records its approved access request');
 select extensions.is(
@@ -146,25 +146,25 @@ select extensions.is(
   0, 'every externally activated membership has an approved access request');
 select private.confirm_external_course_access(
   t.course_id('a'),
-  t.profile('pendingLearner'),
+  t.profile('pendingParticipant'),
   (t.external_group('a')).external_group_id,
   (t.external_group('a')).external_group_handle,
   null,
-  t.external_user_id('pendingLearner'),
-  t.external_user_name('pendingLearner')
+  t.external_user_id('pendingParticipant'),
+  t.external_user_name('pendingParticipant')
 );
 select t.row_count('public.course_memberships',
-  jsonb_build_object('profile_id', t.profile('pendingLearner'), 'course_id', t.course_id('a')), 1,
+  jsonb_build_object('profile_id', t.profile('pendingParticipant'), 'course_id', t.course_id('a')), 1,
   'repeated confirmation does not create a duplicate membership');
 select t.row_count('private.course_membership_events',
-  jsonb_build_object('profile_id', t.profile('pendingLearner'), 'course_id', t.course_id('a'), 'event_kind', 'created', 'new_role', 'learner', 'new_status', 'active'),
+  jsonb_build_object('profile_id', t.profile('pendingParticipant'), 'course_id', t.course_id('a'), 'event_kind', 'created', 'new_role', 'participant', 'new_status', 'active'),
   1, 'repeated confirmation does not create a duplicate membership event');
 
 -- A rejected request never creates external access or local membership.
 
 select t.is('memberCourseB',
   $$select (public.request_course_access(t.offering('a'), 'rejection test') ->> 'state')$$,
-  'pending', 'a learner can submit a request that will be rejected');
+  'pending', 'a participant can submit a request that will be rejected');
 select t.is('owner',
   $$select public.reject_course_access_requests(t.offering('a'))$$, 1,
   'the owner can reject a pending request');
@@ -184,50 +184,50 @@ select t.row_count('public.course_memberships',
 select extensions.is(
   private.record_external_course_access_membership_absence(
     t.course_id('a'),
-    t.profile('pendingLearner')
+    t.profile('pendingParticipant')
   ),
   false, 'one missing organization snapshot does not revoke access');
 select private.confirm_external_course_access(
   t.course_id('a'),
-  t.profile('pendingLearner'),
+  t.profile('pendingParticipant'),
   (t.external_group('a')).external_group_id,
   (t.external_group('a')).external_group_handle,
   null,
-  t.external_user_id('pendingLearner'),
-  t.external_user_name('pendingLearner')
+  t.external_user_id('pendingParticipant'),
+  t.external_user_name('pendingParticipant')
 );
 select extensions.is(
   (select consecutive_membership_absences::integer
   from private.external_course_access access_row
-  where access_row.profile_id = t.profile('pendingLearner')
+  where access_row.profile_id = t.profile('pendingParticipant')
     and access_row.course_id = t.course_id('a')),
   0, 'a confirmed member reappearing resets the absence counter');
 select extensions.is(
   private.record_external_course_access_membership_absence(
     t.course_id('a'),
-    t.profile('pendingLearner')
+    t.profile('pendingParticipant')
   ),
   false, 'one missing snapshot after reappearance does not revoke access');
 select extensions.is(
   private.record_external_course_access_membership_absence(
     t.course_id('a'),
-    t.profile('pendingLearner')
+    t.profile('pendingParticipant')
   ),
   false, 'two missing snapshots after reappearance do not revoke access');
 select extensions.is(
   private.record_external_course_access_membership_absence(
     t.course_id('a'),
-    t.profile('pendingLearner')
+    t.profile('pendingParticipant')
   ),
   true, 'the configured third absence after reappearance revokes access');
 select extensions.is(
   (select state::text from private.external_course_access access_row
-  where access_row.profile_id = t.profile('pendingLearner')
+  where access_row.profile_id = t.profile('pendingParticipant')
     and access_row.course_id = t.course_id('a')),
   'revoked', 'external access is revoked after the absence threshold');
 select extensions.is(
   (select status::text from public.course_memberships membership
-  where membership.profile_id = t.profile('pendingLearner')
+  where membership.profile_id = t.profile('pendingParticipant')
     and membership.course_id = t.course_id('a')),
   'revoked', 'local course membership is revoked with external access');
 
@@ -237,35 +237,35 @@ select extensions.is(
 update public.courses
 set membership_verification = 'approval_only'
 where offering_key = (t.course('b')).offering_key;
-select t.is('emptyLearner',
+select t.is('emptyParticipant',
   $$select (public.request_course_access(t.offering('b'), 'direct SSO request')->>'state')$$,
   'pending', 'approval-only access still requires an access request');
 select t.row_count('private.external_course_access',
-  jsonb_build_object('profile_id', t.profile('emptyLearner'), 'course_id', t.course_id('b')), 0,
+  jsonb_build_object('profile_id', t.profile('emptyParticipant'), 'course_id', t.course_id('b')), 0,
   'approval-only requests do not create external access records');
 select t.is('owner',
   $$select public.approve_course_access_requests(t.offering('b'))$$, 1,
-  'owner approval activates an approval-only learner');
+  'owner approval activates an approval-only participant');
 select extensions.is(
   (select jsonb_build_object('status', status::text, 'created_from_access_request_id', membership.created_from_access_request_id)
   from public.course_memberships membership
-  where membership.profile_id = t.profile('emptyLearner')
+  where membership.profile_id = t.profile('emptyParticipant')
     and membership.course_id = t.course_id('b')),
   jsonb_build_object('status', 'active', 'created_from_access_request_id', (select request_row.id
    from private.course_access_requests request_row
-   where request_row.requester_profile_id = t.profile('emptyLearner')
+   where request_row.requester_profile_id = t.profile('emptyParticipant')
      and request_row.course_id = t.course_id('b'))),
   'approval-only access creates local course membership; approval-only membership records its approved request');
 select extensions.throws_ok(
   $$select private.record_external_course_access_invitation(
-    t.course_id('b'), t.profile('emptyLearner'), 'external_user_id',
-    t.external_user_id('emptyLearner'), '99100003'
+    t.course_id('b'), t.profile('emptyParticipant'), 'external_user_id',
+    t.external_user_id('emptyParticipant'), '99100003'
   )$$,
   '55000', 'external_access_not_required',
   'external invitations cannot bypass approval-only course access');
-select t.is('emptyLearner',
+select t.is('emptyParticipant',
   $$select (public.request_my_course_repository(t.offering('b'))->>'state')$$, 'queued',
-  'an approval-only learner can request a repository');
+  'an approval-only participant can request a repository');
 
 -- A stale external-access row must not become the identity source for an
 -- approval-only repository. The profile identifier remains authoritative.
@@ -298,7 +298,7 @@ join private.course_definition_external_groups as organization
 join private.course_access_requests as request_row
   on request_row.course_id = course.id
 where course.offering_key = (t.course('b')).offering_key
-  and request_row.requester_profile_id = t.profile('emptyLearner')
+  and request_row.requester_profile_id = t.profile('emptyParticipant')
   and request_row.status = 'approved';
 select extensions.is(
   (select count(*)::bigint
@@ -311,7 +311,7 @@ select extensions.is(
     from private.claim_course_repository_provisioning(
       1,
       t.course_id('b'),
-      t.profile('emptyLearner'),
+      t.profile('emptyParticipant'),
       'forgejo'
     )
   ),
@@ -321,15 +321,15 @@ select extensions.is(
   from private.claim_course_repository_provisioning(
     1,
     t.course_id('b'),
-    t.profile('emptyLearner'))),
-  lower(t.external_user_name('emptyLearner')) || ':' || t.external_user_id('emptyLearner'),
+    t.profile('emptyParticipant'))),
+  lower(t.external_user_name('emptyParticipant')) || ':' || t.external_user_id('emptyParticipant'),
   'approval-only repository provisioning ignores a stale external access identity');
 select extensions.is(
   (select repository_name
   from private.course_repository_provisioning repository
-  where repository.profile_id = t.profile('emptyLearner')
+  where repository.profile_id = t.profile('emptyParticipant')
     and repository.course_id = t.course_id('b')),
-  'submissions-test-course-b-local-' || lower(t.external_user_name('emptyLearner')),
+  'submissions-test-course-b-local-' || lower(t.external_user_name('emptyParticipant')),
   'approval-only repository claims keep deterministic repository naming');
 
 -- Allowlist auto-approval still creates the request first, then activates the
@@ -355,19 +355,19 @@ select
   'direct-sso-test',
   t.profile('owner')
 from private.profile_identifiers identifier
-where identifier.profile_id = t.profile('pendingLearner')
+where identifier.profile_id = t.profile('pendingParticipant')
   and identifier.kind = 'email'
   and identifier.revoked_at is null;
-select t.is('pendingLearner',
+select t.is('pendingParticipant',
   $$select (public.request_course_access(t.offering('b'), 'allowlist direct SSO request')->>'state')$$,
   'active', 'allowlisted approval-only access activates immediately after the request');
 select t.row_count('private.external_course_access',
-  jsonb_build_object('profile_id', t.profile('pendingLearner'), 'course_id', t.course_id('b')), 0,
+  jsonb_build_object('profile_id', t.profile('pendingParticipant'), 'course_id', t.course_id('b')), 0,
   'allowlisted approval-only access has no external access record');
 select extensions.is(
   (select request_row.decision_source
   from private.course_access_requests request_row
-  where request_row.requester_profile_id = t.profile('pendingLearner')
+  where request_row.requester_profile_id = t.profile('pendingParticipant')
     and request_row.course_id = t.course_id('b')
   order by request_row.requested_at desc
   limit 1),

@@ -38,7 +38,7 @@ insert into t.assignment_fixtures (
   assignment_key, backend, points_numerator, group_key
 ) values
   ('static-one', 'static', 10, 'week-1'),
-  ('grading-one', 'static', 7, 'grading-week'),
+  ('scoring-one', 'static', 7, 'scoring-week'),
   ('staff-review-one', 'static', 5, 'staff-review-week'),
   ('retention-one', 'static', 3, 'retention-week');
 
@@ -64,7 +64,7 @@ insert into t.assignment_fixtures (assignment_key, backend, points_numerator, gr
 
 -- Course B copies, for attacks that cross from one offering to another.
 insert into t.assignment_fixtures (assignment_key, course, backend, points_numerator, group_key) values
-  ('grading-b', 'b', 'static', 7, 'grading-week-b'),
+  ('scoring-b', 'b', 'static', 7, 'scoring-week-b'),
   ('manual-review-b', 'b', 'static', 10, 'manual-week-b');
 
 insert into t.assignment_fixtures (
@@ -83,7 +83,7 @@ create table t.subpart_fixtures (
   normalizer private.assignment_normalizer,
   verifier_kind private.assignment_verifier_kind,
   max_answer_bytes private.assignment_answer_byte_limit,
-  grading_mode private.assignment_grading_mode not null default 'automatic',
+  scoring_mode private.assignment_scoring_mode not null default 'automatic',
   allow_generated_answer_reuse boolean not null default false,
   shared_answer text,
   primary key (assignment_key, subpart_key)
@@ -94,35 +94,35 @@ insert into t.subpart_fixtures (
   normalizer, verifier_kind, max_answer_bytes, shared_answer
 ) values
   ('static-one', 'bookmark', 'bookmark', 0, true, null, null, null, null),
-  ('static-one', 'answer', 'learner_answer', 10, true, 'exact-v1', 'shared', 128, null),
-  ('artifact-one', 'answer', 'learner_answer', 5, true, 'trim-v1', 'generated', 128, null),
-  ('instance-one', 'answer', 'learner_answer', 5, true, 'exact-v1', 'generated', 128, null),
-  ('expired-one', 'answer', 'learner_answer', 1, true, 'exact-v1', 'shared', 128, null),
-  ('grading-one', 'required', 'learner_answer', 5, true, 'trim-v1', 'shared', 128, 'letmein'),
-  ('grading-one', 'zero', 'shared_answer', 0, true, 'exact-v1', 'shared', 128, 'zero-answer'),
-  ('grading-one', 'optional', 'learner_answer', 2, false, 'trim-v1', 'shared', 128, 'optional-answer'),
-  ('grading-one', 'bookmark', 'bookmark', 0, false, null, null, null, null),
-  ('staff-review-one', 'answer', 'learner_answer', 5, true, 'trim-v1', 'shared', 128, 'letmein'),
-  ('retention-one', 'answer', 'learner_answer', 3, true, 'exact-v1', 'shared', 128, 'keep-me'),
-  ('grading-b', 'required', 'learner_answer', 7, true, 'trim-v1', 'shared', 128, 'letmein'),
-  ('builder-artifact-one', 'answer', 'learner_answer', 5, true, 'trim-v1', 'generated', 128, null),
-  ('builder-instance-one', 'answer', 'learner_answer', 5, true, 'exact-v1', 'generated', 128, null),
-  ('delivery-instance', 'answer', 'learner_answer', 5, true, 'trim-v1', 'generated', 128, null),
-  ('delivery-static', 'answer', 'learner_answer', 5, true, 'trim-v1', 'shared', 128, 'right'),
-  ('ingress-contract', 'answer', 'learner_answer', 1, true, 'trim-v1', 'generated', 128, null);
+  ('static-one', 'answer', 'generated_answer', 10, true, 'exact-v1', 'shared', 128, null),
+  ('artifact-one', 'answer', 'generated_answer', 5, true, 'trim-v1', 'generated', 128, null),
+  ('instance-one', 'answer', 'generated_answer', 5, true, 'exact-v1', 'generated', 128, null),
+  ('expired-one', 'answer', 'generated_answer', 1, true, 'exact-v1', 'shared', 128, null),
+  ('scoring-one', 'required', 'generated_answer', 5, true, 'trim-v1', 'shared', 128, 'letmein'),
+  ('scoring-one', 'zero', 'shared_answer', 0, true, 'exact-v1', 'shared', 128, 'zero-answer'),
+  ('scoring-one', 'optional', 'generated_answer', 2, false, 'trim-v1', 'shared', 128, 'optional-answer'),
+  ('scoring-one', 'bookmark', 'bookmark', 0, false, null, null, null, null),
+  ('staff-review-one', 'answer', 'generated_answer', 5, true, 'trim-v1', 'shared', 128, 'letmein'),
+  ('retention-one', 'answer', 'generated_answer', 3, true, 'exact-v1', 'shared', 128, 'keep-me'),
+  ('scoring-b', 'required', 'generated_answer', 7, true, 'trim-v1', 'shared', 128, 'letmein'),
+  ('builder-artifact-one', 'answer', 'generated_answer', 5, true, 'trim-v1', 'generated', 128, null),
+  ('builder-instance-one', 'answer', 'generated_answer', 5, true, 'exact-v1', 'generated', 128, null),
+  ('delivery-instance', 'answer', 'generated_answer', 5, true, 'trim-v1', 'generated', 128, null),
+  ('delivery-static', 'answer', 'generated_answer', 5, true, 'trim-v1', 'shared', 128, 'right'),
+  ('ingress-contract', 'answer', 'generated_answer', 1, true, 'trim-v1', 'generated', 128, null);
 
 insert into t.subpart_fixtures (
   assignment_key, subpart_key, subpart_type, weight, is_required,
-  normalizer, verifier_kind, max_answer_bytes, grading_mode
+  normalizer, verifier_kind, max_answer_bytes, scoring_mode
 ) values
-  ('manual-review-one', 'answer', 'learner_answer', 10, true, null, null, 4096, 'manual'),
-  ('manual-review-b', 'answer', 'learner_answer', 10, true, null, null, 4096, 'manual');
+  ('manual-review-one', 'answer', 'generated_answer', 10, true, null, null, 4096, 'manual'),
+  ('manual-review-b', 'answer', 'generated_answer', 10, true, null, null, 4096, 'manual');
 
 insert into t.subpart_fixtures (
   assignment_key, subpart_key, subpart_type, weight, is_required,
   normalizer, verifier_kind, max_answer_bytes, allow_generated_answer_reuse
 ) values
-  ('builder-artifact-one', 'indicator', 'learner_answer', 0, false, 'exact-v1', 'generated', 128, true);
+  ('builder-artifact-one', 'indicator', 'generated_answer', 0, false, 'exact-v1', 'generated', 128, true);
 
 -- Input data only: reading it confers no authority on application tables.
 grant select on t.assignment_fixtures, t.subpart_fixtures to ainigma_publisher;

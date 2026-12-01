@@ -187,8 +187,8 @@ returns boolean language sql stable security definer set search_path = '' begin 
         select 1 from private.assignment_version_subparts as subpart
         where subpart.assignment_version_id = generation.assignment_version_id
           and subpart.assignment_definition_id = generation.assignment_definition_id
-          and subpart.subpart_type in ('learner_answer', 'shared_answer')
-          and subpart.grading_mode = 'automatic'
+          and subpart.subpart_type in ('generated_answer', 'shared_answer')
+          and subpart.scoring_mode = 'automatic'
           and not exists (
             select 1 from private.assignment_verifiers as verifier
             where verifier.assignment_version_id = subpart.assignment_version_id
@@ -218,7 +218,7 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
-  select private.lock_learner(target.course_id, target.profile_id) into v_active
+  select private.lock_participant(target.course_id, target.profile_id) into v_active
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -260,7 +260,7 @@ declare
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_assignment_version private.assignment_versions%rowtype;
   v_instance private.assignment_instances%rowtype;
   v_capacity private.assignment_instance_capacity%rowtype;
@@ -272,7 +272,7 @@ declare
   v_expires_at timestamptz;
   v_lease_token uuid;
 begin
-  perform private.lock_active_learner(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -358,7 +358,7 @@ begin
       and (v_operation.worker_host_id is distinct from v_worker_host_id
         or v_operation.process_generation = p_process_generation))
   then raise sqlstate 'PT409' using message = 'assignment_operation_not_claimable'; end if;
-  select state.* into v_state from private.assignment_learner_states as state
+  select state.* into v_state from private.assignment_participant_states as state
   where state.profile_id = v_operation.profile_id and state.assignment_id = v_operation.assignment_id for update;
   if not found or v_state.generation_locked_at is not null then
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
@@ -377,7 +377,7 @@ begin
   if exists (select 1 from private.assignment_instances as instance
     where instance.profile_id = v_generation.profile_id
       and instance.state in ('provisioning', 'ready', 'cleanup_pending')) then
-    raise sqlstate 'PT409' using message = 'learner_instance_instance_exists';
+    raise sqlstate 'PT409' using message = 'participant_instance_instance_exists';
   end if;
   insert into private.assignment_instance_capacity (capacity_key) values (true)
   on conflict (capacity_key) do nothing;
@@ -398,7 +398,7 @@ begin
   -- A sandbox lifetime is bounded by the assignment deadline, so a pending
   -- generation whose deadline is missing or already closed can never be
   -- provisioned.  Fail it terminally; a rejection here would only be skipped
-  -- by the delivery loop and leave the learner waiting indefinitely.
+  -- by the delivery loop and leave the participant waiting indefinitely.
   if v_deadline is null or v_deadline <= clock_timestamp() then
     v_terminal_reason := case when v_deadline is null
       then 'instance_execution_deadline_required'
@@ -468,11 +468,11 @@ declare
   v_host private.worker_hosts%rowtype;
   v_operation private.assignment_generation_operations%rowtype;
   v_generation private.assignment_generations%rowtype;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_instance private.assignment_instances%rowtype;
   v_active boolean;
 begin
-  select private.lock_learner(target.course_id, target.profile_id) into v_active
+  select private.lock_participant(target.course_id, target.profile_id) into v_active
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_provider_instance_ref is null
@@ -534,7 +534,7 @@ begin
   if not private.assignment_generation_instance_prerequisites_complete(v_generation.generation_id) then
     raise sqlstate 'PT409' using message = 'instance_generation_prerequisites_incomplete';
   end if;
-  select state.* into v_state from private.assignment_learner_states as state
+  select state.* into v_state from private.assignment_participant_states as state
   where state.profile_id = v_operation.profile_id and state.assignment_id = v_operation.assignment_id for update;
   if not found or v_state.generation_locked_at is not null then
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
@@ -586,7 +586,7 @@ declare
   v_instance private.assignment_instances%rowtype;
   v_reason text;
 begin
-  perform private.lock_learner(target.course_id, target.profile_id)
+  perform private.lock_participant(target.course_id, target.profile_id)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_reason is null

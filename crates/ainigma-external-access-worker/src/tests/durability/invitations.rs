@@ -191,7 +191,7 @@ async fn transient_invitation_failure_retries_after_backoff() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn invitation_failures_exhaust_after_bounded_attempts_with_growing_backoff() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let external_user_id = auth_id.to_string();
@@ -255,7 +255,7 @@ async fn invitation_failures_exhaust_after_bounded_attempts_with_growing_backoff
 async fn queued_email_requires_an_explicit_allowed_target() {
     let h = harness().await;
     for target in [None, Some("student@not-allowed.invalid")] {
-        let (auth_id, course_id, profile_id) = learner(&h).await;
+        let (auth_id, course_id, profile_id) = participant(&h).await;
         request_and_approve(&h, auth_id).await;
         // Model a malformed privileged email enqueue. Even if a bad row
         // reaches the queue, dispatch must validate it before contacting GitHub.
@@ -285,7 +285,7 @@ async fn queued_email_requires_an_explicit_allowed_target() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn a_raced_duplicate_invitation_is_adopted_without_sending_again() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let external_user_id = auth_id.to_string();
@@ -325,7 +325,7 @@ async fn a_raced_duplicate_invitation_is_adopted_without_sending_again() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn unsupported_provider_instance_is_recorded_and_never_sent() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = learner(&h).await;
+    let (auth_id, course_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     fake.reject_issuer(&fixture_issuer(OFFERING_KEY));

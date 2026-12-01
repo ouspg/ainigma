@@ -85,10 +85,10 @@ describe("TOML assignment publication", () => {
       expect(assignment.subparts).toEqual([
         {
           subpart_key: "answer",
-          subpart_type: "learner_answer",
+          subpart_type: "generated_answer",
           weight: 1,
           is_required: true,
-          grading_mode: "automatic",
+          scoring_mode: "automatic",
           normalizer: "exact-v1",
           verifier_kind: "generated",
           max_answer_bytes: 128,
@@ -141,7 +141,7 @@ describe("TOML assignment publication", () => {
     );
   });
 
-  it("keeps published Week 3 assignment keys aligned with the learner workspaces", () => {
+  it("keeps published Week 3 assignment keys aligned with the participant workspaces", () => {
     const result = parseAssignmentContract(source);
     expect(result.ok).toBe(true);
     if (!result.ok) return;

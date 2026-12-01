@@ -73,7 +73,7 @@ when the boundary it guards is broken.
 - **World.** `fixtures/world.sql` is the only place that names seeded courses,
   catalog fixtures, trusted platform roles and the SQLSTATEs that count as a
   denial. Suites refer to `t.offering('a')`, `t.course_id('a')`,
-  `t.profile('owner')` and `t.assignment_id('grading-one')`. Seeded people are
+  `t.profile('owner')` and `t.assignment_id('scoring-one')`. Seeded people are
   resolved by persona key from `dev-personas.json`, never copied.
 - **Scenario values.** `t.remember(name, value)` writes a name once;
   `t.id(name)` and `t.ref(name)` read it and raise if it is missing.
@@ -89,7 +89,7 @@ when the boundary it guards is broken.
   Every other actor must be refused with the SQLSTATE the world assigns to its
   kind: `PT404` for a known person, `PT401` for a JWT without a subject,
   `PT403` for a user without a profile, `42501` for a role without a grant.
-  The world includes a revoked and a suspended learner of course A, so access
+  The world includes a revoked and a suspended participant of course A, so access
   that survives a revocation fails. An actor added later is denied until a
   suite allows it.
 - **Exact grants.** Grants on application objects belong in
@@ -130,8 +130,8 @@ database into a disposable one and never write to the development database.
   the Rust artifact builder against the clone, then grades the downloads.
 - `vp run supabase:test:concurrency` drives separate, restricted database
   logins to check lock ordering and lease renewal across real connections.
-  It proves the lock order in `24_assignment_operations.sql`: learners in one
-  course run in parallel, while one learner's work and course-wide changes
+  It proves the lock order in `24_assignment_operations.sql`: participants in one
+  course run in parallel, while one participant's work and course-wide changes
   wait for each other.
   Challenge admission, claim, renewal and close identify the relay by its
   database login, which a suite cannot change, so their ownership and deadline

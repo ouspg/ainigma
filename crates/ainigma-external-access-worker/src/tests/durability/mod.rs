@@ -246,10 +246,10 @@ const ORCH_HINT_FAILURE_OFFERING_KEY: &str = "fake-durability-orch-4";
 const MULTI_OFFERING_KEY_FIRST: &str = "fake-durability-multi-1";
 const MULTI_OFFERING_KEY_SECOND: &str = "fake-durability-multi-2";
 
-/// Create a learner with a verified stable external ID and an approved
+/// Create a participant with a verified stable external ID and an approved
 /// request, returning the auth user, course, and profile IDs. Only fixture
 /// identity setup is privileged; enrollment and approval run as real roles.
-async fn learner(h: &Harness) -> (Uuid, Uuid, Uuid) {
+async fn participant(h: &Harness) -> (Uuid, Uuid, Uuid) {
     let offering = fixture_offering(OFFERING_KEY);
     let auth_id = Uuid::new_v4();
     sqlx::query("insert into auth.users(id, email) values ($1, $2)")
@@ -287,8 +287,8 @@ fn course_route_key() -> String {
     format!("{OFFERING_KEY}-definition-{OFFERING_KEY}")
 }
 
-/// Act as a signed-in learner for the rest of the transaction.
-async fn become_learner(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, auth_id: Uuid) {
+/// Act as a signed-in participant for the rest of the transaction.
+async fn become_participant(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, auth_id: Uuid) {
     sqlx::query("select set_config('request.jwt.claim.sub', $1, true)")
         .bind(auth_id.to_string())
         .execute(&mut **tx)
@@ -300,10 +300,10 @@ async fn become_learner(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, auth_id:
         .unwrap();
 }
 
-/// Approve the learner's request through the real public RPCs.
+/// Approve the participant's request through the real public RPCs.
 async fn request_and_approve(h: &Harness, auth_id: Uuid) {
     let mut tx = h.admin.begin().await.unwrap();
-    become_learner(&mut tx, auth_id).await;
+    become_participant(&mut tx, auth_id).await;
     let request: Value =
         sqlx::query_scalar("select public.request_course_access($1, 'durability test')")
             .bind(course_route_key())
@@ -325,10 +325,10 @@ async fn request_and_approve(h: &Harness, auth_id: Uuid) {
     tx.commit().await.unwrap();
 }
 
-/// The message with which the database refuses the learner's access request.
+/// The message with which the database refuses the participant's access request.
 async fn request_refusal(h: &Harness, auth_id: Uuid) -> String {
     let mut tx = h.admin.begin().await.unwrap();
-    become_learner(&mut tx, auth_id).await;
+    become_participant(&mut tx, auth_id).await;
     let error = sqlx::query("select public.request_course_access($1, 'durability test')")
         .bind(course_route_key())
         .execute(&mut *tx)
@@ -341,11 +341,11 @@ async fn request_refusal(h: &Harness, auth_id: Uuid) -> String {
         .to_owned()
 }
 
-/// Move a localized learner membership to `status` as the course owner,
+/// Move a localized participant membership to `status` as the course owner,
 /// through the real transition RPC.
 async fn transition_membership(database: &PgPool, course_id: Uuid, profile_id: Uuid, status: &str) {
     sqlx::query(
-        "select private.transition_course_membership($1, $2, 'learner', $4::private.course_membership_status, (select profile_id from private.auth_user_links where auth_user_id = $3), 'durability test transition')",
+        "select private.transition_course_membership($1, $2, 'participant', $4::private.course_membership_status, (select profile_id from private.auth_user_links where auth_user_id = $3), 'durability test transition')",
     )
     .bind(course_id)
     .bind(profile_id)
@@ -383,15 +383,15 @@ async fn invitation_backoff_seconds(
     .expect("invitation backoff lookup")
 }
 
-/// Request a repository for the fixture learner through the real public RPC.
-/// The worker role cannot request a repository for a learner.
+/// Request a repository for the fixture participant through the real public RPC.
+/// The worker role cannot request a repository for a participant.
 async fn enqueue_repository_job(
     database: &PgPool,
     course_id: Uuid,
     profile_id: Uuid,
 ) -> Result<(), Box<dyn Error>> {
-    // Authenticate as the fixture learner through the real public RPC. The
-    // worker role deliberately cannot request repositories on a learner's behalf.
+    // Authenticate as the fixture participant through the real public RPC. The
+    // worker role deliberately cannot request repositories on a participant's behalf.
     let mut tx = database.begin().await?;
     sqlx::query("select set_config('request.jwt.claim.sub', auth_user_id::text, true) from private.auth_user_links where profile_id = $1")
         .bind(profile_id).execute(&mut *tx).await?;

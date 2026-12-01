@@ -2,12 +2,12 @@
 export type AppPath = `/${string}`;
 export type AstroRoutePattern = `/${string}`;
 export type RouteCacheProfile = "public" | "privateNoStore";
-export type RouteShellProfile = "none" | "learner";
+export type RouteShellProfile = "none" | "participant";
 export type PageRouteProfile =
   | "staticPublic"
   | "accountAwareHome"
   | "guestOnly"
-  | "authenticatedLearner"
+  | "authenticatedParticipant"
   | "publicCourse"
   | "errorPage";
 export type EndpointRouteProfile =
@@ -27,8 +27,8 @@ const profilePolicies = {
   guestOnly: { cache: "privateNoStore", shell: "none" },
   authProtocol: { cache: "privateNoStore", shell: "none", authPolicy: "public" },
   authenticated: { cache: "privateNoStore", shell: "none", authPolicy: "authenticated" },
-  authenticatedLearner: { cache: "privateNoStore", shell: "learner" },
-  publicCourse: { cache: "privateNoStore", shell: "learner" },
+  authenticatedParticipant: { cache: "privateNoStore", shell: "participant" },
+  publicCourse: { cache: "privateNoStore", shell: "participant" },
   courseMember: { cache: "privateNoStore", shell: "none", authPolicy: "courseMember" },
   publicCourseAsset: { cache: "public", shell: "none", authPolicy: "public" },
   errorPage: { cache: "public", shell: "none" },

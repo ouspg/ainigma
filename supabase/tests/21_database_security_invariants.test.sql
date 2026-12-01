@@ -132,7 +132,7 @@ select extensions.is_empty(
       and procedure.prosecdef
       and pg_catalog.pg_get_userbyid(procedure.proowner) <> 'ainigma_function_owner'
       and procedure.oid not in (
-        'private.send_learner_activity_broadcast(uuid,bigint)'::regprocedure,
+        'private.send_participant_activity_broadcast(uuid,bigint)'::regprocedure,
         'private.send_work(text,jsonb,integer)'::regprocedure,
         'private.read_work(text,jsonb)'::regprocedure,
         'private.lock_work(text,bigint,integer)'::regprocedure,
@@ -605,7 +605,7 @@ select extensions.ok(
     select 1
     from pg_catalog.pg_policy as policy
     where policy.polrelid = 'realtime.messages'::regclass
-      and policy.polname = 'learner_activity_broadcast_receive'
+      and policy.polname = 'participant_activity_broadcast_receive'
       and policy.polcmd = 'r'
       and (select oid from pg_catalog.pg_roles where rolname = 'authenticated') = any(policy.polroles)
       and pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) like '%realtime.topic()%'
@@ -615,7 +615,7 @@ select extensions.ok(
     select 1
     from pg_catalog.pg_policy as policy
     where policy.polrelid = 'realtime.messages'::regclass
-      and policy.polname <> 'learner_activity_broadcast_receive'
+      and policy.polname <> 'participant_activity_broadcast_receive'
       and policy.polcmd in ('r', '*')
       and (
         0 = any(policy.polroles)

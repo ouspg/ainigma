@@ -1,7 +1,7 @@
--- Learner-facing generation and bookmark APIs.
+-- Participant-facing generation and bookmark APIs.
 -- Generation orchestration for artifact and instance backends will attach worker
 -- operations in a later stage; this stage makes their pending candidate and
--- learner-assignment serialization durable.
+-- participant-assignment serialization durable.
 
 create function public.request_assignment_generation(
   p_assignment_id uuid,
@@ -30,14 +30,14 @@ declare
   v_assignment private.assignments%rowtype;
   v_assignment_version private.assignment_semver;
   v_backend private.assignment_backend;
-  v_state private.assignment_learner_states%rowtype;
+  v_state private.assignment_participant_states%rowtype;
   v_existing_generation private.assignment_generations%rowtype;
   v_current_generation private.assignment_generations%rowtype;
   v_deadline timestamptz;
   v_generation private.assignment_generations%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_learner(assignment.course_id, v_actor_profile_id)
+  perform private.lock_participant(assignment.course_id, v_actor_profile_id)
   from private.assignments as assignment where assignment.id = p_assignment_id;
 
   -- Resolve membership before validating caller-supplied version/key domains.
@@ -45,7 +45,7 @@ begin
   select assignment.*
   into v_assignment
   from private.assignments as assignment
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = assignment.course_id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id;
@@ -69,8 +69,8 @@ begin
     and version.assignment_key = v_assignment.assignment_key;
 
   -- This row is the serialization point for current/pending replacement
-  -- requests and the future grading/promotion transaction.
-  insert into private.assignment_learner_states (
+  -- requests and the future scoring/promotion transaction.
+  insert into private.assignment_participant_states (
     profile_id,
     assignment_id,
     course_id
@@ -80,11 +80,11 @@ begin
     v_assignment.id,
     v_assignment.course_id
   )
-  on conflict on constraint assignment_learner_states_pkey do nothing;
+  on conflict on constraint assignment_participant_states_pkey do nothing;
 
   select state.*
   into v_state
-  from private.assignment_learner_states as state
+  from private.assignment_participant_states as state
   where state.profile_id = v_actor_profile_id
     and state.assignment_id = v_assignment.id
   for update;
@@ -185,7 +185,7 @@ begin
   for update;
 
   -- Downloadable assignments have one ready file set per published version.
-  -- A fresh request key must not let learners replace their files/answers.
+  -- A fresh request key must not let participants replace their files/answers.
   -- Failed builds (no ready current generation) and newly published versions
   -- can still be generated. Instance-backed labs retain their lifecycle.
   if v_backend = 'artifact'
@@ -300,7 +300,7 @@ begin
   from public.courses as course
   join private.assignments as assignment
     on assignment.course_id = course.id
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id;
@@ -323,7 +323,7 @@ begin
          state.generation_locked_at is not null,
          state.started_at
   from (select 1) as anchor
-  left join private.assignment_learner_states as state
+  left join private.assignment_participant_states as state
     on state.profile_id = v_actor_profile_id
    and state.assignment_id = p_assignment_id
    and state.course_id = v_course_id
@@ -377,15 +377,15 @@ declare
   v_updated_at timestamptz;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_learner(course.id, v_actor_profile_id)
+  perform private.lock_participant(course.id, v_actor_profile_id)
   from public.courses as course where course.route_key = p_course_route_key;
 
   if p_completed is null then
     raise sqlstate 'PT400' using message = 'bookmark_completion_required';
   end if;
 
-  -- Assignment/version/subpart resolution and learner membership are one
-  -- predicate, so staff, revoked learners, stale versions, and answer
+  -- Assignment/version/subpart resolution and participant membership are one
+  -- predicate, so staff, revoked participants, stale versions, and answer
   -- subparts receive the same not-found response.
   select course.id,
          assignment.id,
@@ -421,7 +421,7 @@ begin
    and subpart.assignment_key = version.assignment_key
    and subpart.subpart_key = p_subpart_key
    and subpart.subpart_type = 'bookmark'
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = course.id
    and membership.profile_id = v_actor_profile_id
   where course.route_key = p_course_route_key;
@@ -467,8 +467,8 @@ end
 $function$;
 
 comment on function public.request_assignment_generation(uuid, text, text) is
-  'Learner-owned generation request with exact-version, deadline, lock, and idempotency enforcement.';
+  'Participant-owned generation request with exact-version, deadline, lock, and idempotency enforcement.';
 comment on function public.get_my_assignment_generation(uuid) is
-  'Return only the authenticated learner current/pending generation summary.';
+  'Return only the authenticated participant current/pending generation summary.';
 comment on function public.set_my_assignment_bookmark(text, text, text, text, boolean) is
-  'Set one authenticated learner bookmark without affecting grading or generation locks.';
+  'Set one authenticated participant bookmark without affecting scoring or generation locks.';

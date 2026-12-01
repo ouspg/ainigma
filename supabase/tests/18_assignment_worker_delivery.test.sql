@@ -57,7 +57,7 @@ select t.remember('other_instance', t.assignment_id('delivery-other-instance')::
 select t.remember('download_assignment', t.assignment_id('delivery-download')::text);
 select t.is('memberCourseA',
   $$select workspace_state::text from public.get_my_assignment_workspace_status(t.id('assignment'))$$,
-  'not_started', 'learner lab status starts without an infrastructure instance');
+  'not_started', 'participant lab status starts without an infrastructure instance');
 select t.remember('generation',
   t.value('memberCourseA', $$select generation_id::text from public.request_assignment_generation(
     t.id('assignment'), t.assignment_version('delivery-instance'), 'delivery-first')$$));
@@ -253,7 +253,7 @@ select t.act('ainigma_artifact_builder',
     repeat('e',64)
   )$$);
 
--- Storage boundary. The learner's download is served only through the
+-- Storage boundary. The participant's download is served only through the
 -- Storage policy; each probe below tries to reach it some other way.
 savepoint storage_download_boundary;
 create function t.read_object(p_operation text, p_bucket text, p_name text)
@@ -272,7 +272,7 @@ insert into storage.objects (bucket_id, name) values ('assignment-downloads', t.
 -- it only through the Storage policy, so every probe reads through the policy.
 select t.visible_only(
   $$select * from t.read_object('object.get_authenticated', 'assignment-downloads', t.ref('download_object'))$$,
-  array['memberCourseA', 'service_role'], 'the Storage read policy admits only the owning learner');
+  array['memberCourseA', 'service_role'], 'the Storage read policy admits only the owning participant');
 select t.visible_only(
   $$select 1 where private.can_download_assignment_object('assignment-downloads', t.ref('download_object'))$$,
   '{}', 'no browser or worker role can call the download check directly');
@@ -310,10 +310,10 @@ select t.visible_only(
 -- Each loss of standing ends the download.
 savepoint download_standing;
 select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
-  t.profile('memberCourseA'), 'learner', 'suspended', t.profile('owner'), 'download boundary')$$);
+  t.profile('memberCourseA'), 'participant', 'suspended', t.profile('owner'), 'download boundary')$$);
 select t.visible_only(
   $$select * from t.read_object('object.get_authenticated', 'assignment-downloads', t.ref('download_object'))$$,
-  array['service_role'], 'a suspended learner can no longer download');
+  array['service_role'], 'a suspended participant can no longer download');
 rollback to savepoint download_standing;
 update public.courses set status = 'archived' where id = t.course_id('a');
 select t.visible_only(
@@ -521,7 +521,7 @@ savepoint ended_provision;
 select t.is('memberCourseA',
   $$select control_kind::text || '/' || control_status::text
   from public.request_assignment_instance_stop(t.id('instance'), 'provisioning-stop')$$,
-  'stop/queued', 'a learner can stop a lab that is still provisioning');
+  'stop/queued', 'a participant can stop a lab that is still provisioning');
 select extensions.ok(
   (select status = 'cancelled' from private.assignment_generation_operations
    where operation_id = t.id('instance_op'))
@@ -544,7 +544,7 @@ select t.denied('ainigma_instance_worker',
   $$select private.renew_assignment_instance_provision(t.id('instance_op'), t.id('instance_token_old'), 300)$$,
   'PT409', 'assignment_operation_lease_conflict', 'only the holder of the provision learns it was superseded');
 rollback to savepoint ended_provision;
-update private.assignment_learner_states set generation_locked_at = clock_timestamp()
+update private.assignment_participant_states set generation_locked_at = clock_timestamp()
 where profile_id = t.profile('memberCourseA') and assignment_id = t.id('assignment');
 select t.denied('ainigma_instance_worker', $$select private.complete_assignment_instance_provision(t.id('instance_op'), t.id('instance_token'),
     t.id('instance'), t.id('incarnation'), 'provider-delivery')$$,
@@ -555,9 +555,9 @@ select t.denied('ainigma_instance_worker', $$select private.renew_assignment_ins
   'PT409', 'instance_provision_superseded', 'archiving the offering ends the provision of its labs');
 rollback to savepoint ended_provision;
 select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
-  t.profile('memberCourseA'), 'learner', 'suspended', t.profile('owner'), 'provisioning revocation')$$);
+  t.profile('memberCourseA'), 'participant', 'suspended', t.profile('owner'), 'provisioning revocation')$$);
 select t.denied('ainigma_instance_worker', $$select private.renew_assignment_instance_provision(t.id('instance_op'), t.id('instance_token'), 300)$$,
-  'PT409', 'instance_provision_superseded', 'revoking a learner ends the provision of their lab');
+  'PT409', 'instance_provision_superseded', 'revoking a participant ends the provision of their lab');
 rollback to savepoint ended_provision;
 release savepoint ended_provision;
 select t.is('memberCourseA',
@@ -585,11 +585,11 @@ select extensions.ok(
 select t.remember('activity_event',
   (
     select activity.event_id::text
-    from private.learner_activity_events as activity
+    from private.participant_activity_events as activity
     where activity.generation_id = t.id('generation')
   ));
 select extensions.ok(t.ref('activity_event') <> '',
-  'instance readiness records one durable learner activity event');
+  'instance readiness records one durable participant activity event');
 select extensions.ok(
   exists (
     select 1
@@ -666,18 +666,18 @@ select t.is('memberCourseA',
   $$select activity.activity_kind::text || '/' || activity.is_cleared::text
   from public.list_my_activity(null, 50) as activity
   where activity.event_id = t.ref('activity_event')::bigint$$,
-  'instance_ready/false', 'the owning learner sees the uncleared instance-ready activity');
+  'instance_ready/false', 'the owning participant sees the uncleared instance-ready activity');
 select t.is('memberCourseB',
   $$select count(*)::integer
   from public.list_my_activity(null, 50) as activity
   where activity.event_id = t.ref('activity_event')::bigint$$,
-  0, 'another learner cannot read the activity event');
+  0, 'another participant cannot read the activity event');
 select t.denied('memberCourseB',
   $$select public.clear_my_activity(t.ref('activity_event')::bigint)$$, 'PT404',
-  'activity_not_found', 'another learner cannot clear the activity event');
+  'activity_not_found', 'another participant cannot clear the activity event');
 select t.is('memberCourseA',
   $$select public.clear_my_activity(t.ref('activity_event')::bigint)$$,
-  t.ref('activity_event')::bigint, 'the owning learner advances the durable clear cursor');
+  t.ref('activity_event')::bigint, 'the owning participant advances the durable clear cursor');
 select t.is('memberCourseA',
   $$select activity.is_cleared
   from public.list_my_activity(null, 50) as activity
@@ -689,7 +689,7 @@ select t.is('memberCourseA',
 -- CONCURRENCY_INSTANCE_READY
 -- Challenge sessions end with the access that admitted them. Admission needs a
 -- relay's own database login, which only the concurrency harness has, so live
--- and finished sessions on the learner's ready lab are written directly here.
+-- and finished sessions on the participant's ready lab are written directly here.
 -- Every closing path must end the live ones and leave the finished one as it was.
 savepoint challenge_session_closing;
 select t.remember('closing_ingress', pg_catalog.gen_random_uuid()::text),
@@ -702,7 +702,7 @@ values (t.id('closing_ingress'), 'ingress_closing_probe', 700, 'closing-probe');
 select t.act('ainigma_maintenance',
   $$select private.register_worker_ingress_endpoint(t.id('closing_endpoint'), t.id('closing_worker_host'),
     t.id('closing_endpoint_generation'), 'local_unix', '/run/ainigma-challenge/closing.sock', 701)$$);
-select private.ensure_learner_challenge_credential(t.profile('memberCourseA'));
+select private.ensure_challenge_ticket(t.profile('memberCourseA'));
 
 create function t.challenge_session(
   p_name text, p_state private.challenge_ingress_session_state,
@@ -718,7 +718,7 @@ begin
   select instance.* into strict v_instance
   from private.assignment_instances as instance where instance.instance_id = t.id('instance');
   insert into private.challenge_ingress_sessions (
-    session_id, profile_id, assignment_id, course_id, credential_generation,
+    session_id, profile_id, assignment_id, course_id, ticket_generation,
     instance_id, instance_incarnation, generation_id, ingress_host_id, ingress_process_generation,
     worker_host_id, worker_process_generation, endpoint_id, endpoint_generation, policy_revision,
     state, admitted_at, activated_at, hard_deadline_at, idle_timeout_seconds,
@@ -726,7 +726,7 @@ begin
     closed_at, outcome, close_reason
   )
   select t.id(p_name), v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
-    credential.generation, v_instance.instance_id, v_instance.instance_incarnation, v_instance.generation_id,
+    challenge_ticket.generation, v_instance.instance_id, v_instance.instance_incarnation, v_instance.generation_id,
     t.id('closing_ingress'), pg_catalog.gen_random_uuid(), v_instance.worker_host_id,
     case when p_state <> 'reserved' then pg_catalog.gen_random_uuid() end,
     t.id('closing_endpoint'), t.id('closing_endpoint_generation'), assignment.ingress_policy_revision,
@@ -736,9 +736,9 @@ begin
     case when p_state = 'closed' then v_now end,
     case when p_state = 'closed' then 'relay_closed' end,
     case when p_state = 'closed' then 'finished before the change' end
-  from private.learner_challenge_credentials as credential
+  from private.challenge_tickets as challenge_ticket
   cross join private.assignments as assignment
-  where credential.profile_id = v_instance.profile_id and assignment.id = v_instance.assignment_id;
+  where challenge_ticket.profile_id = v_instance.profile_id and assignment.id = v_instance.assignment_id;
 end
 $function$;
 
@@ -758,30 +758,30 @@ select t.challenge_session('live_reserved', 'reserved', '30 seconds', null);
 
 savepoint closing_path;
 select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
-  t.profile('memberCourseA'), 'learner', 'revoked', t.profile('owner'), 'session closing test')$$);
+  t.profile('memberCourseA'), 'participant', 'revoked', t.profile('owner'), 'session closing test')$$);
 select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
   'finished=closed/relay_closed live_active=closing/membership_revoked live_reserved=closing/membership_revoked',
-  'revoking a learner closes their live challenge sessions and leaves finished ones');
+  'revoking a participant closes their live challenge sessions and leaves finished ones');
 select t.row_count('private.assignment_instances',
   jsonb_build_object('instance_id', t.id('instance'), 'state', 'cleanup_pending'), 1,
-  'revoking a learner also sends their lab to cleanup');
+  'revoking a participant also sends their lab to cleanup');
 rollback to savepoint closing_path;
 
 select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
-  t.profile('memberCourseA'), 'learner', 'suspended', t.profile('owner'), 'session closing test')$$);
+  t.profile('memberCourseA'), 'participant', 'suspended', t.profile('owner'), 'session closing test')$$);
 select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
   'finished=closed/relay_closed live_active=closing/membership_revoked live_reserved=closing/membership_revoked',
-  'suspending a learner closes their live challenge sessions');
+  'suspending a participant closes their live challenge sessions');
 rollback to savepoint closing_path;
 
 select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
   t.profile('instructor'), 'instructor', 'suspended', t.profile('owner'), 'unrelated change')$$);
 select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
   'finished=closed/relay_closed live_active=active/- live_reserved=reserved/-',
-  'another person''s membership change leaves the learner''s sessions running');
+  'another person''s membership change leaves the participant''s sessions running');
 rollback to savepoint closing_path;
 
-update private.assignment_learner_states
+update private.assignment_participant_states
 set generation_locked_at = clock_timestamp()
 where profile_id = t.profile('memberCourseA') and assignment_id = t.id('assignment');
 select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
@@ -802,10 +802,10 @@ select t.row_count('private.assignment_instances',
 rollback to savepoint closing_path;
 
 select t.remember('ticket_generation', (select generation::text
-  from private.learner_challenge_credentials where profile_id = t.profile('memberCourseA')));
+  from private.challenge_tickets where profile_id = t.profile('memberCourseA')));
 select t.act('memberCourseA', $$select * from public.rotate_my_challenge_ticket(t.ref('ticket_generation')::integer)$$);
 select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
-  'finished=closed/relay_closed live_active=closing/credential_rotated live_reserved=closing/credential_rotated',
+  'finished=closed/relay_closed live_active=closing/ticket_rotated live_reserved=closing/ticket_rotated',
   'rotating the ticket closes the sessions it admitted');
 rollback to savepoint closing_path;
 
@@ -862,7 +862,7 @@ select t.is('memberCourseA',
 select t.is('memberCourseA',
   $$select bool_and(not (to_jsonb(output) ? 'object_ref'))
   from public.get_my_assignment_outputs(t.id('assignment')) as output$$,
-  true, 'learner API never exposes storage locators');
+  true, 'participant API never exposes storage locators');
 select t.is('memberCourseA',
   $$select object_ref from public.get_my_assignment_download(
   t.id('assignment'),
@@ -888,7 +888,7 @@ select t.replace('operation',
   t.value('memberCourseB', $$select 'storage.object.get_authenticated'$$));
 select t.denied('memberCourseB',
   $$select public.get_my_assignment_workspace_status(t.id('assignment'))$$, 'PT404',
-  'assignment_not_found', 'another learner cannot read this lab lifecycle');
+  'assignment_not_found', 'another participant cannot read this lab lifecycle');
 select t.denied('memberCourseB',
   $$select public.get_my_assignment_outputs(t.id('assignment'))$$, 'PT404', 'assignment_not_found',
   'nonmember cannot read these outputs');
@@ -896,7 +896,7 @@ select t.denied('memberCourseB',
   $$select * from public.get_my_assignment_download(
   t.id('assignment'),
   t.id('download_output'))$$,
-  'PT404', 'assignment_output_not_found', 'another learner cannot resolve the download');
+  'PT404', 'assignment_output_not_found', 'another participant cannot resolve the download');
 -- A stop during the claimed expiry cleanup joins it: the worker keeps its
 -- lease and finishes the lab's one cleanup.
 select t.remember('stop',
@@ -926,7 +926,7 @@ select t.is('ainigma_instance_worker',
     t.id('replacement_process'), t.id('instance'), t.id('incarnation'))::text$$,
   'false', 'a stopped lab owns no sandbox, so the worker removes a leftover one itself');
 
--- The domain intentionally permits only one live instance per learner. Test
+-- The domain intentionally permits only one live instance per participant. Test
 -- the instance-only shape after the combined instance has been stopped.
 update private.worker_hosts set database_login_role = 'delivery-instance-login'
 where worker_host_id = t.id('instance_host');

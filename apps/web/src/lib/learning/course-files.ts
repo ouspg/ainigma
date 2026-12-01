@@ -4,7 +4,7 @@ import { COURSE_ASSIGNMENT_FILES } from "./generated/course-files";
 /**
  * A repository-owned file explicitly exposed by an assignment.
  *
- * This is deliberately separate from learner-specific artifacts and instance
+ * This is deliberately separate from participant-specific artifacts and instance
  * descriptors. Those must come from an authorized runtime response and must
  * not be added to the build-time course manifest or streaming endpoint.
  */

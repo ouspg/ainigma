@@ -65,7 +65,7 @@ create type private.course_membership_status as enum (
 );
 
 -- Who ended a revoked membership. Course staff decided, so only they can
--- restore it; a lapsed external group membership is a fact the learner can
+-- restore it; a lapsed external group membership is a fact the participant can
 -- correct by requesting access again.
 create type private.course_membership_revocation_source as enum (
   'course_staff',
@@ -75,7 +75,7 @@ create type private.course_membership_revocation_source as enum (
 create type private.course_membership_role as enum (
   'owner',
   'instructor',
-  'learner'
+  'participant'
 );
 
 -- Opaque adapter keys remain extensible values rather than an enum. The domain
@@ -232,7 +232,7 @@ check (
   and value ~ '^[a-z][a-z0-9_-]{0,63}$'
 );
 
--- Learner-visible download metadata is validated independently from private
+-- Participant-visible download metadata is validated independently from private
 -- object locators. Names are one safe filename segment; media types are plain
 -- type/subtype values without parameters.
 create domain private.assignment_download_name as text
@@ -308,7 +308,7 @@ create type private.assignment_backend as enum (
 );
 
 create type private.assignment_subpart_type as enum (
-  'learner_answer',
+  'generated_answer',
   'shared_answer',
   'bookmark'
 );
@@ -318,7 +318,7 @@ create type private.assignment_verifier_kind as enum (
   'generated'
 );
 
-create type private.assignment_grading_mode as enum (
+create type private.assignment_scoring_mode as enum (
   'automatic',
   'manual'
 );
@@ -375,24 +375,24 @@ create type private.assignment_submission_verdict as enum (
   'submitted_for_review'
 );
 
-create type private.assignment_grading_event_kind as enum (
-  'award',
+create type private.assignment_score_event_kind as enum (
+  'solve',
   'revoke',
   'restore',
   'review'
 );
 
 create type private.assignment_progress_source as enum (
-  'verification',
-  'manual_review'
+  'solve',
+  'review'
 );
 
--- API projections include bookmark completion, but durable grading progress
+-- API projections include bookmark completion, but durable scoring progress
 -- deliberately cannot: bookmark state has its own table and evidence model.
 create type private.assignment_completion_source as enum (
   'bookmark',
-  'verification',
-  'manual_review'
+  'solve',
+  'review'
 );
 
 create type private.assignment_generation_operation_kind as enum (
@@ -420,7 +420,7 @@ create type private.assignment_instance_state as enum (
   'stopped'
 );
 
--- Learner-facing projection shared by generated files and optional instance
+-- Participant-facing projection shared by generated files and optional instance
 -- orchestration. This is a public contract type because browser RPCs return
 -- it; private worker states remain implementation details.
 create type public.assignment_workspace_state as enum (

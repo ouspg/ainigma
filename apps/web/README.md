@@ -258,7 +258,7 @@ and allows at most two new GET requests after that exact error. Other failures f
 test-only handling can be removed once the local stack includes the upstream fix in 16.3 or later.
 
 After a fresh build, `vp run bench:auth` benchmarks 17 real request scenarios against that same
-local stack. It requires the `multiCourseLearner` persona to have a published, authored course and
+local stack. It requires the `multiCourseParticipant` persona to have a published, authored course and
 assignment; it does not publish content or start assignment instances. The report includes local
 latency, an additional 100 ms per RPC to expose serial dependencies, four concurrent desk requests,
 and separate counters for middleware passes, client construction and claims verification. Responses

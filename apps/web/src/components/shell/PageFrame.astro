@@ -2,14 +2,14 @@
 import HeaderControls from "./HeaderControls.astro";
 import LearningNavigation from "./LearningNavigation";
 import PageFrameCore from "./PageFrameCore";
-import type { CourseInfo, LearnerActivity, StudentProfile } from "../../lib/learning/types";
+import type { CourseInfo, ParticipantActivity, StudentProfile } from "../../lib/learning/types";
 import type { Locale } from "../../lib/i18n";
 import { readRequestAppearance } from "../../lib/appearance";
 import { loadAstryxMessages } from "../../lib/i18n/astryx";
 import { routes, type AppPath } from "../../lib/routes";
 
 interface Props {
-  activities?: LearnerActivity[];
+  activities?: ParticipantActivity[];
   courses?: CourseInfo[];
   currentPath: AppPath;
   locale: Locale;

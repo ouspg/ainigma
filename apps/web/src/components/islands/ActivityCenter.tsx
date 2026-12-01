@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { getMessages, type Locale } from "../../lib/i18n";
 import {
-  buildLearnerActivity,
+  buildParticipantActivity,
   formatActivityDescription,
   formatActivityTimestamp,
 } from "../../lib/learning/activity";
@@ -30,12 +30,12 @@ import {
   loadActivityFeed,
   loadActivityRealtimeSession,
 } from "../../lib/learning/activity-client";
-import type { CourseInfo, LearnerActivity } from "../../lib/learning/types";
+import type { CourseInfo, ParticipantActivity } from "../../lib/learning/types";
 import { localizedPath, routes } from "../../lib/routes";
 import AstryxIntlProvider from "../shell/AstryxIntlProvider";
 
 interface Props {
-  activities: LearnerActivity[];
+  activities: ParticipantActivity[];
   courses: CourseInfo[];
   locale: Locale;
 }
@@ -90,7 +90,7 @@ function ActivityCenterContent({ activities, courses, locale }: Props) {
             setActivityError(copy.syncError);
             break;
           }
-          setCurrentActivities(buildLearnerActivity(feed.value, courses));
+          setCurrentActivities(buildParticipantActivity(feed.value, courses));
           setActivityError(null);
         } while (refreshQueued && !cancelled);
       } finally {

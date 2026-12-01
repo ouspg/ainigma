@@ -1,7 +1,7 @@
 import { buildCourseRouteKey } from "./identifiers";
 import type { Locale } from "../i18n";
 import type { LearningActivitySnapshot } from "./repository";
-import type { ActivityKind, CourseInfo, LearnerActivity } from "./types";
+import type { ActivityKind, CourseInfo, ParticipantActivity } from "./types";
 
 function assignmentActivityKind(
   kind: Exclude<LearningActivitySnapshot["kind"], "repository_ready" | "course_access_granted">,
@@ -16,10 +16,10 @@ function assignmentActivityKind(
   }
 }
 
-export function buildLearnerActivity(
+export function buildParticipantActivity(
   snapshots: readonly LearningActivitySnapshot[],
   courses: readonly CourseInfo[],
-): LearnerActivity[] {
+): ParticipantActivity[] {
   const courseByRouteKey = new Map(
     courses.map(
       (course) =>
@@ -27,7 +27,7 @@ export function buildLearnerActivity(
     ),
   );
 
-  return snapshots.map((snapshot): LearnerActivity => {
+  return snapshots.map((snapshot): ParticipantActivity => {
     if (snapshot.kind === "course_access_granted") {
       const course = courseByRouteKey.get(
         buildCourseRouteKey(snapshot.courseDefinitionKey, snapshot.offeringKey),
@@ -89,7 +89,7 @@ export function buildLearnerActivity(
 }
 
 export function formatActivityDescription(
-  activity: LearnerActivity,
+  activity: ParticipantActivity,
   descriptions: Readonly<Record<ActivityKind, string>>,
 ): string {
   const description = descriptions[activity.kind];

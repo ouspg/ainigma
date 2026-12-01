@@ -1,8 +1,8 @@
--- Durable learner state for generation requests and bookmark completion.
--- The learner-assignment row is the serialization point shared by generation
--- requests, future promotion, and grading transactions.
+-- Durable participant state for generation requests and bookmark completion.
+-- The participant-assignment row is the serialization point shared by generation
+-- requests, future promotion, and scoring transactions.
 
-create table private.assignment_learner_states (
+create table private.assignment_participant_states (
   profile_id uuid not null,
   assignment_id uuid not null,
   course_id uuid not null,
@@ -10,30 +10,30 @@ create table private.assignment_learner_states (
   generation_locked_at timestamptz,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
-  constraint assignment_learner_states_pkey primary key (profile_id, assignment_id),
-  constraint assignment_learner_states_assignment_unique unique (
+  constraint assignment_participant_states_pkey primary key (profile_id, assignment_id),
+  constraint assignment_participant_states_assignment_unique unique (
     profile_id,
     assignment_id,
     course_id
   ),
-  constraint assignment_learner_states_assignment_fkey foreign key (
+  constraint assignment_participant_states_assignment_fkey foreign key (
     assignment_id,
     course_id
   ) references private.assignments (id, course_id) on delete restrict,
-  constraint assignment_learner_states_membership_fkey foreign key (
+  constraint assignment_participant_states_membership_fkey foreign key (
     course_id,
     profile_id
   ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_learner_states_lock_check check (
+  constraint assignment_participant_states_lock_check check (
     generation_locked_at is null or generation_locked_at >= started_at
   )
 );
 
-create index assignment_learner_states_course_profile_idx
-  on private.assignment_learner_states (course_id, profile_id, assignment_id);
+create index assignment_participant_states_course_profile_idx
+  on private.assignment_participant_states (course_id, profile_id, assignment_id);
 
-create trigger assignment_learner_states_set_updated_at
-before update on private.assignment_learner_states
+create trigger assignment_participant_states_set_updated_at
+before update on private.assignment_participant_states
 for each row execute function private.set_updated_at();
 
 create table private.assignment_generations (
@@ -59,7 +59,7 @@ create table private.assignment_generations (
     profile_id,
     assignment_id,
     course_id
-  ) references private.assignment_learner_states (
+  ) references private.assignment_participant_states (
     profile_id,
     assignment_id,
     course_id
@@ -215,11 +215,11 @@ create trigger assignment_bookmarks_validate_subpart
 before insert or update on private.assignment_bookmarks
 for each row execute function private.validate_assignment_bookmark_subpart();
 
-comment on table private.assignment_learner_states is
-  'One serialized learner-assignment state row; generation requests, promotion, and grading lock this row.';
+comment on table private.assignment_participant_states is
+  'One serialized participant-assignment state row; generation requests, promotion, and scoring lock this row.';
 comment on table private.assignment_generations is
-  'Durable learner generation history pinned to one exact offering release and assignment version.';
+  'Durable participant generation history pinned to one exact offering release and assignment version.';
 comment on table private.assignment_bookmarks is
-  'Learner-controlled completion projection restricted to bookmark subparts; it does not affect grades or generation locks.';
+  'Participant-controlled completion projection restricted to bookmark subparts; it does not affect grades or generation locks.';
 comment on function private.validate_assignment_bookmark_subpart() is
   'Defensive trigger validation preventing answer subparts from being stored as bookmarks.';

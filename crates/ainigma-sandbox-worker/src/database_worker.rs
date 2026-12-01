@@ -800,7 +800,7 @@ async fn handle_challenge_stream(
         return Ok(());
     }
     // Renew after opening the real backend: this may extend a lab near expiry
-    // and gives the relay its current lease before any learner payload flows.
+    // and gives the relay its current lease before any participant payload flows.
     session.authorization = match database.renew_challenge_session(session_id, 0, 0).await {
         Ok(Some(authorization)) if authorization.authorized => authorization,
         result => {

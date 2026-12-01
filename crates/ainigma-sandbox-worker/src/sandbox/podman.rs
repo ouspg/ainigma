@@ -1,7 +1,7 @@
 //! Hardened rootless Podman sandbox backend.
 //!
 //! The outer Linux VM is the accepted security boundary for the temporary
-//! teaching deployment. Each learner still receives a distinct user, mount,
+//! teaching deployment. Each participant still receives a distinct user, mount,
 //! PID, IPC, UTS, cgroup, and network namespace with no capabilities, no host
 //! mounts, a read-only root filesystem, bounded tmpfs, and loopback-only
 //! publication.

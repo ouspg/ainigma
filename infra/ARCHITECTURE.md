@@ -32,7 +32,7 @@ workload artifacts for the worker. It does not provision VMs or accept traffic.
   the staging Basic Auth prompt. Normal HTTP requests are rejected rather
   than redirected, so the API never sends an HTTP redirect for a token-bearing
   request, returning a static JSON `403` response instead.
-- `challenge.staging.ainigma.ouspg.org:31337` — learner TCP connections;
+- `challenge.staging.ainigma.ouspg.org:31337` — participant TCP connections;
   Nginx applies the outer connection limits and the Rust ingress performs
   ticket admission, session limits, and worker routing.
 

@@ -1,5 +1,5 @@
 -- Stable offering identities point to the current published contract.
--- Generations and grading evidence retain their own immutable release context.
+-- Generations and scoring evidence retain their own immutable release context.
 
 create table private.assignments (
   id uuid primary key default gen_random_uuid(),

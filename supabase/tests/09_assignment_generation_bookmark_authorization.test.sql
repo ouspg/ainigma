@@ -131,7 +131,7 @@ select t.denied('memberCourseA',
   'PT409', 'generation_already_pending',
   'a second replacement cannot create a parallel pending generation');
 
--- Model a terminal initial build failure: learners still need a retry path.
+-- Model a terminal initial build failure: participants still need a retry path.
 
 update private.assignment_generations
 set status = 'failed', slot = null, failed_at = clock_timestamp(),
@@ -142,7 +142,7 @@ select t.is('memberCourseA',
     t.id('artifact_assignment_id'), t.assignment_version('artifact-one'),
     'generation-artifact-retry'
   )$$,
-  'pending', 'a failed initial artifact build can be retried by its learner');
+  'pending', 'a failed initial artifact build can be retried by its participant');
 
 select t.remember('instance_generation_id',
   t.value('memberCourseA', $$select generation_id::text
@@ -159,7 +159,7 @@ select t.denied('memberCourseA',
   )$$,
   'PT409', 'assignment_deadline_closed', 'generation requests use the effective database deadline');
 select t.act('ainigma_function_owner',
-  $$update private.assignment_learner_states as state
+  $$update private.assignment_participant_states as state
   set generation_locked_at = clock_timestamp()
   where state.profile_id = t.id('member_a_profile_id')
     and state.assignment_id = t.id('static_assignment_id')$$);
@@ -203,13 +203,13 @@ select t.is('memberCourseA',
   from public.set_my_assignment_bookmark(
     t.offering('a'), 'static-one', t.assignment_version('static-one'), 'bookmark', true
   )$$,
-  true, 'a learner can complete a bookmark subpart');
+  true, 'a participant can complete a bookmark subpart');
 select t.is('memberCourseA',
   $$select completed
   from public.set_my_assignment_bookmark(
     t.offering('a'), 'static-one', t.assignment_version('static-one'), 'bookmark', false
   )$$,
-  false, 'a learner can uncomplete a bookmark without changing grades');
+  false, 'a participant can uncomplete a bookmark without changing grades');
 select t.denied('memberCourseA',
   $$select * from public.set_my_assignment_bookmark(
     t.offering('a'), 'static-one', t.assignment_version('static-one'), 'answer', true
@@ -226,25 +226,25 @@ select t.denied('memberCourseB',
   $$select * from public.set_my_assignment_bookmark(
     t.offering('a'), 'static-one', t.assignment_version('static-one'), 'bookmark', true
   )$$,
-  'PT404', 'assignment_not_found', 'a learner in another offering cannot create this bookmark');
+  'PT404', 'assignment_not_found', 'a participant in another offering cannot create this bookmark');
 select t.denied('memberCourseB',
   $$select * from public.get_my_assignment_generation(t.id('static_assignment_id'))$$, 'PT404',
-  'assignment_not_found', 'a learner in another offering cannot read this generation');
+  'assignment_not_found', 'a participant in another offering cannot read this generation');
 select t.act('ainigma_maintenance',
   $$select private.transition_course_membership(
-    t.id('course_id'), t.id('member_a_profile_id'), 'learner', 'revoked', t.id('owner_profile_id'),
+    t.id('course_id'), t.id('member_a_profile_id'), 'participant', 'revoked', t.id('owner_profile_id'),
     'generation authorization test'
   )$$);
 select t.denied('memberCourseA',
   $$select * from public.request_assignment_generation(
     t.id('static_assignment_id'), t.assignment_version('static-one'), 'generation-static-1'
   )$$,
-  'PT404', 'assignment_not_found', 'revoked learners cannot replay or create generations');
+  'PT404', 'assignment_not_found', 'revoked participants cannot replay or create generations');
 select t.denied('memberCourseA',
   $$select * from public.set_my_assignment_bookmark(
     t.offering('a'), 'static-one', t.assignment_version('static-one'), 'bookmark', true
   )$$,
-  'PT404', 'assignment_not_found', 'revoked learners cannot change bookmarks');
+  'PT404', 'assignment_not_found', 'revoked participants cannot change bookmarks');
 
 select * from extensions.finish();
 rollback;

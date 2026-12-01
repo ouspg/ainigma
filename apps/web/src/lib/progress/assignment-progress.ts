@@ -16,11 +16,11 @@ export type AssignmentVerdict = AssignmentSubmissionRow["verdict"];
 
 const assignmentCompletionSourceSchema = exhaustiveStringEnumSchema<AssignmentCompletionSource>()([
   "bookmark",
-  "verification",
-  "manual_review",
+  "solve",
+  "review",
 ]);
 const assignmentSubpartTypeSchema = exhaustiveStringEnumSchema<AssignmentSubpartType>()([
-  "learner_answer",
+  "generated_answer",
   "shared_answer",
   "bookmark",
 ]);
@@ -152,7 +152,7 @@ export async function loadAssignmentProgress(
     completedSteps: rows.filter((row) => row.completed).map((row) => row.subpart_key),
     answerSubparts: rows
       .filter(
-        (row) => row.subpart_type === "learner_answer" || row.subpart_type === "shared_answer",
+        (row) => row.subpart_type === "generated_answer" || row.subpart_type === "shared_answer",
       )
       .map((row) => row.subpart_key),
     effectiveDeadline: first.effective_deadline,

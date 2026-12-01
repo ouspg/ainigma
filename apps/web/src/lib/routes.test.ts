@@ -14,7 +14,7 @@ import {
   localizedPath,
   parseCourseWeekContentSubpath,
   resolveAppRoute,
-  routePatternUsesLearnerShell,
+  routePatternUsesParticipantShell,
   routes,
   type AppRouteResolution,
 } from "./routes";
@@ -237,11 +237,11 @@ describe("application route contract", () => {
     });
   });
 
-  it("derives the learner shell from the selected route pattern", () => {
-    expect(routePatternUsesLearnerShell(routes.announcements.pattern)).toBe(true);
-    expect(routePatternUsesLearnerShell(routes.course.pattern)).toBe(true);
-    expect(routePatternUsesLearnerShell(routes.login.pattern)).toBe(false);
-    expect(routePatternUsesLearnerShell(routes.courseAssignmentWorkspace.pattern)).toBe(false);
+  it("derives the participant shell from the selected route pattern", () => {
+    expect(routePatternUsesParticipantShell(routes.announcements.pattern)).toBe(true);
+    expect(routePatternUsesParticipantShell(routes.course.pattern)).toBe(true);
+    expect(routePatternUsesParticipantShell(routes.login.pattern)).toBe(false);
+    expect(routePatternUsesParticipantShell(routes.courseAssignmentWorkspace.pattern)).toBe(false);
   });
 
   it("registers every source page exactly once plus the explicit development route", () => {

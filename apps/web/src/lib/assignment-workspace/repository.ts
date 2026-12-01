@@ -15,11 +15,11 @@ import {
   type ChallengeTicket,
 } from "./contract";
 
-type LearnerStatusRow = PublicRpcRow<
+type ParticipantStatusRow = PublicRpcRow<
   "get_my_challenge_connection_status",
   "connection_host" | "connection_port" | "last_outcome" | "last_outcome_at" | "retry_at"
 >;
-type LearnerWorkspaceStatusRow = PublicRpcRow<
+type ParticipantWorkspaceStatusRow = PublicRpcRow<
   "get_my_assignment_workspace_status",
   "failure_code" | "generation_id" | "instance_id" | "requested_at" | "support_reference"
 >;
@@ -29,7 +29,7 @@ type GenerationResultRow = Pick<
   GenerationRow,
   "assignment_id" | "assignment_version" | "generation_id"
 > & { backend: GenerationBackend };
-type LearnerOutputRow = Pick<
+type ParticipantOutputRow = Pick<
   PublicRpcRow<
     "get_my_assignment_outputs",
     "download_name" | "media_type" | "object_digest" | "size_bytes"
@@ -63,7 +63,7 @@ export interface AssignmentDownloadLocator extends AssignmentDownloadRecord {
   readonly objectRef: string;
 }
 
-const workspaceStatusRowsSchema: z.ZodType<LearnerWorkspaceStatusRow[]> = z.array(
+const workspaceStatusRowsSchema: z.ZodType<ParticipantWorkspaceStatusRow[]> = z.array(
   z.object({
     assignment_id: z.uuid(),
     assignment_key: z.string().min(1),
@@ -109,7 +109,7 @@ const instanceControlRowsSchema: z.ZodType<InstanceControlRow[]> = z.array(
   }),
 );
 
-const downloadRowsSchema: z.ZodType<LearnerOutputRow[]> = z.array(
+const downloadRowsSchema: z.ZodType<ParticipantOutputRow[]> = z.array(
   z.object({
     generation_id: z.uuid(),
     output_id: z.uuid(),
@@ -134,7 +134,7 @@ const downloadLocatorRowsSchema: z.ZodType<DownloadLocatorRow[]> = z.array(
   }),
 );
 
-const statusRowsSchema: z.ZodType<LearnerStatusRow[]> = z.array(
+const statusRowsSchema: z.ZodType<ParticipantStatusRow[]> = z.array(
   z.object({
     assignment_id: z.uuid(),
     assignment_key: z.string().min(1),

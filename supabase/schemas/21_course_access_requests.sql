@@ -19,7 +19,7 @@ create table private.course_access_requests (
   id uuid primary key default gen_random_uuid(),
   course_id uuid not null references public.courses (id) on delete restrict,
   requester_profile_id uuid not null references public.profiles (id) on delete restrict,
-  requested_role private.course_membership_role not null default 'learner',
+  requested_role private.course_membership_role not null default 'participant',
   reason private.reason_text,
   status public.course_access_request_status not null default 'pending',
   decision_source private.course_access_decision_source not null default 'owner',
@@ -67,7 +67,7 @@ create table private.course_roster_allowlist (
   identifier_issuer private.external_provider_issuer not null,
   identifier_scheme_version private.positive_integer not null,
   normalized_identifier_value private.normalized_identifier_value not null,
-  role private.course_membership_role not null default 'learner',
+  role private.course_membership_role not null default 'participant',
   source text not null,
   status private.course_roster_allowlist_status not null default 'active',
   imported_at timestamptz not null default clock_timestamp(),
@@ -95,7 +95,7 @@ create unique index course_roster_allowlist_active_uidx
 create index course_roster_allowlist_course_idx
   on private.course_roster_allowlist (course_id, status);
 
--- Activate a learner only from an approved request. Both first-party
+-- Activate a participant only from an approved request. Both first-party
 -- approval-only access and external-provider confirmation use this helper so
 -- the request link and audit event cannot drift between workflows.
 create function private.activate_course_membership_from_request(
@@ -140,7 +140,7 @@ begin
     raise object_not_in_prerequisite_state using message = 'course_access_not_approved';
   end if;
 
-  if v_request.requested_role <> 'learner' then
+  if v_request.requested_role <> 'participant' then
     raise invalid_parameter_value using message = 'requested_role_not_supported';
   end if;
 
@@ -150,7 +150,7 @@ begin
   insert into public.course_memberships (
     course_id, profile_id, role, status, created_from_access_request_id
   ) values (
-    v_request.course_id, v_request.requester_profile_id, 'learner', 'active', v_request.id
+    v_request.course_id, v_request.requester_profile_id, 'participant', 'active', v_request.id
   )
   on conflict (course_id, profile_id) do update
   set status = 'active', revoked_at = null, suspended_at = null, revocation_source = null,
@@ -168,7 +168,7 @@ begin
 
   perform private.record_course_membership_event(
     v_request.course_id, v_request.requester_profile_id, v_previous.role, v_previous.status,
-    coalesce(v_previous.role, 'learner'), 'active', null, p_reason
+    coalesce(v_previous.role, 'participant'), 'active', null, p_reason
   );
 end
 $function$;

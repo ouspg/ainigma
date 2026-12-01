@@ -146,7 +146,7 @@ begin
     end::private.course_access_authorization_status as status
   ) as authz
   where request_row.course_id = v_course_id
-    and request_row.requested_role = 'learner'
+    and request_row.requested_role = 'participant'
     and (p_status is null or request_row.status = p_status)
     and (
       v_authorization_filter is null
@@ -159,7 +159,7 @@ $function$;
 -- Course-staff-managed allowlist entry creation is offering-scoped and repeat-safe.
 -- The provider issuer is derived from the offering configuration so a caller
 -- cannot add an identifier from another provider namespace. When allowlist
--- auto-enrollment is enabled, matching pending learner requests are approved
+-- auto-enrollment is enabled, matching pending participant requests are approved
 -- in the same transaction and enter the normal access workflow.
 create function public.add_course_roster_allowlist_entry(
   p_course_route_key text,
@@ -275,7 +275,7 @@ begin
        and identifier.revoked_at is null
       where request_row.course_id = v_course_id
         and request_row.status = 'pending'
-        and request_row.requested_role = 'learner'
+        and request_row.requested_role = 'participant'
       order by request_row.requested_at, request_row.id
       for update of request_row
     loop
@@ -369,9 +369,9 @@ begin
     where request_row.id = any (p_request_ids)
       and request_row.course_id = v_course_id
       and request_row.status = 'pending'
-      and request_row.requested_role <> 'learner'
+      and request_row.requested_role <> 'participant'
   ) then
-    raise sqlstate 'PT403' using message = 'learner_access_requests_only';
+    raise sqlstate 'PT403' using message = 'participant_access_requests_only';
   end if;
 
   if v_membership_verification = 'external_membership'
@@ -380,7 +380,7 @@ begin
     from private.course_access_requests as request_row
     where request_row.course_id = v_course_id
       and request_row.status = 'pending'
-      and request_row.requested_role = 'learner'
+      and request_row.requested_role = 'participant'
       and (p_request_ids is null or request_row.id = any (p_request_ids))
       and not exists (
         select 1 from private.profile_identifiers as identifier
@@ -398,7 +398,7 @@ begin
     from private.course_access_requests as request_row
     where request_row.course_id = v_course_id
       and request_row.status = 'pending'
-      and request_row.requested_role = 'learner'
+      and request_row.requested_role = 'participant'
       and (p_request_ids is null or request_row.id = any (p_request_ids))
     for update
   ), changed as (
@@ -455,9 +455,9 @@ begin
     where request_row.id = any (p_request_ids)
       and request_row.course_id = v_course_id
       and request_row.status = 'pending'
-      and request_row.requested_role <> 'learner'
+      and request_row.requested_role <> 'participant'
   ) then
-    raise sqlstate 'PT403' using message = 'learner_access_requests_only';
+    raise sqlstate 'PT403' using message = 'participant_access_requests_only';
   end if;
 
   if char_length(btrim(p_decision_reason)) > 2000 then
@@ -469,7 +469,7 @@ begin
       decision_reason = nullif(btrim(p_decision_reason), '')
   where request_row.course_id = v_course_id
     and request_row.status = 'pending'
-    and request_row.requested_role = 'learner'
+    and request_row.requested_role = 'participant'
     and (p_request_ids is null or request_row.id = any (p_request_ids));
 
   get diagnostics v_count = row_count;

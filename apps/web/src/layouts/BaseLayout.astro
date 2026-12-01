@@ -5,7 +5,7 @@ import { ClientRouter } from "astro:transitions";
 import appearanceBootScript from "../scripts/appearance-boot.js?raw";
 import { APPEARANCE_COOKIE_NAME, readRequestAppearance } from "../lib/appearance";
 import type { Locale } from "../lib/i18n";
-import { routePatternUsesLearnerShell } from "../lib/routes";
+import { routePatternUsesParticipantShell } from "../lib/routes";
 import {
   APPEARANCE_VALUES,
   DEFAULT_APPEARANCE,
@@ -19,7 +19,7 @@ interface Props {
 }
 
 const { title, description, locale = "en" } = Astro.props;
-const isLearningRoute = routePatternUsesLearnerShell(Astro.routePattern);
+const isLearningRoute = routePatternUsesParticipantShell(Astro.routePattern);
 const appearance = readRequestAppearance(Astro.isPrerendered, Astro.cookies);
 const preloadAcademicFonts = appearance.appearanceTheme === "academic";
 ---

@@ -1,7 +1,7 @@
 -- Private output manifest. Download object names are immutable and
 -- content-addressed inside the assignment-downloads bucket. The listing RPC
 -- omits locators; the download RPC and Storage RLS each independently
--- re-authorize the learner and current ready generation.
+-- re-authorize the participant and current ready generation.
 create function private.assignment_download_object_name(
   p_generation_id uuid,
   p_output_key text,
@@ -39,7 +39,7 @@ create table private.assignment_generation_outputs (
         generation_id, output_key, object_digest
       )
       and object_digest is not null and size_bytes between 0 and 52428800
-      -- Existing sealed rows predate learner-visible metadata. New rows cannot
+      -- Existing sealed rows predate participant-visible metadata. New rows cannot
       -- take this compatibility branch because the registration function below
       -- requires both values. Remove it after deployed rows have been backfilled.
       and ((download_name is null and media_type is null)
@@ -199,7 +199,7 @@ declare v_profile_id uuid := private.current_profile_id();
 begin
   if not exists (
     select 1 from private.assignments as assignment
-    join private.active_learners as membership on membership.course_id = assignment.course_id
+    join private.active_participants as membership on membership.course_id = assignment.course_id
       and membership.profile_id = v_profile_id
     where assignment.id = p_assignment_id
   ) then raise sqlstate 'PT404' using message = 'assignment_not_found'; end if;
@@ -263,7 +263,7 @@ begin
   join public.courses as course
     on course.id = output.course_id
    and course.status = 'published'
-  join private.active_learners as membership
+  join private.active_participants as membership
     on membership.course_id = output.course_id
    and membership.profile_id = v_profile_id
   where output.output_id = p_output_id
@@ -280,4 +280,4 @@ end
 $function$;
 
 comment on function public.get_my_assignment_download(uuid, uuid) is
-  'Authorize one learner-owned download from the current ready generation and return its private storage locator to the delivery layer.';
+  'Authorize one participant-owned download from the current ready generation and return its private storage locator to the delivery layer.';

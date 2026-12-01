@@ -69,7 +69,7 @@ create table private.assignment_instances (
   generation_id uuid not null,
   profile_id uuid not null,
   assignment_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   operation_id uuid not null,
   operation_kind private.assignment_generation_operation_kind not null default 'provision_instance',
   worker_host_id uuid not null references private.worker_hosts (worker_host_id) on delete restrict,
@@ -92,21 +92,21 @@ create table private.assignment_instances (
   updated_at timestamptz not null default clock_timestamp(),
   constraint assignment_instances_operation_kind_check check (operation_kind = 'provision_instance'),
   constraint assignment_instances_generation_fkey foreign key (
-    generation_id, profile_id, assignment_id, course_id
+    generation_id, profile_id, assignment_id, offering_id
   ) references private.assignment_generations (
-    generation_id, profile_id, assignment_id, course_id
+    generation_id, profile_id, assignment_id, offering_id
   ) on delete restrict,
   constraint assignment_instances_operation_fkey foreign key (
-    operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind
+    operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind
   ) references private.assignment_generation_operations (
-    operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind
+    operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind
   ) on delete restrict,
   constraint assignment_instances_generation_unique unique (generation_id),
   constraint assignment_instances_identity_unique unique (
-    instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id
+    instance_id, instance_incarnation, generation_id, profile_id, assignment_id, offering_id
   ),
   constraint assignment_instances_operation_unique unique (
-    operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind
+    operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind
   ),
   constraint assignment_instances_provider_ref_check check (
     provider_instance_ref is null or (
@@ -174,7 +174,7 @@ returns boolean language sql stable security definer set search_path = '' begin 
       on artifact.generation_id = generation.generation_id
      and artifact.profile_id = generation.profile_id
      and artifact.assignment_id = generation.assignment_id
-     and artifact.course_id = generation.course_id
+     and artifact.offering_id = generation.offering_id
     join private.assignment_generation_operations as builder_operation
       on builder_operation.operation_id = artifact.operation_id
      and builder_operation.operation_kind = 'build_assignment_artifact'
@@ -200,7 +200,7 @@ returns boolean language sql stable security definer set search_path = '' begin 
                     and verifier.generation_id = generation.generation_id
                     and verifier.profile_id = generation.profile_id
                     and verifier.assignment_id = generation.assignment_id
-                    and verifier.course_id = generation.course_id))
+                    and verifier.offering_id = generation.offering_id))
           )
       )
   );
@@ -218,7 +218,7 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
-  select private.lock_participant(target.course_id, target.profile_id) into v_active
+  select private.lock_participant(target.offering_id, target.profile_id) into v_active
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -226,7 +226,7 @@ begin
   v_host := private.require_worker_host('instance_worker');
   select operation.* into v_operation from private.assignment_generation_operations as operation
   where operation.operation_id = p_operation_id for update;
-  if v_host.course_id is distinct from v_operation.course_id then
+  if v_host.offering_id is distinct from v_operation.offering_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   -- Its lab ended (schedule_assignment_instance_cleanup): not a lost lease.
@@ -272,7 +272,7 @@ declare
   v_expires_at timestamptz;
   v_lease_token uuid;
 begin
-  perform private.lock_active_participant(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -283,7 +283,7 @@ begin
   if v_operation.operation_kind <> 'provision_instance' then
     raise sqlstate 'PT403' using message = 'instance_provision_operation_required';
   end if;
-  if v_host.course_id is distinct from v_operation.course_id then
+  if v_host.offering_id is distinct from v_operation.offering_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   select instance.* into v_instance from private.assignment_instances as instance
@@ -394,7 +394,7 @@ begin
   if v_provisioning_count >= v_capacity.max_concurrent_provisioning then
     raise sqlstate 'PT409' using message = 'instance_provisioning_capacity_unavailable';
   end if;
-  v_deadline := private.effective_assignment_deadline(v_generation.assignment_id, v_generation.course_id, v_generation.profile_id);
+  v_deadline := private.effective_assignment_deadline(v_generation.assignment_id, v_generation.offering_id, v_generation.profile_id);
   -- A sandbox lifetime is bounded by the assignment deadline, so a pending
   -- generation whose deadline is missing or already closed can never be
   -- provisioned.  Fail it terminally; a rejection here would only be skipped
@@ -431,11 +431,11 @@ begin
       completed_at = null, failed_at = null, cancelled_at = null, terminal_reason = null
   where operation.operation_id = v_operation.operation_id returning operation.* into v_operation;
   insert into private.assignment_instances (
-    generation_id, profile_id, assignment_id, course_id, operation_id, operation_kind,
+    generation_id, profile_id, assignment_id, offering_id, operation_id, operation_kind,
     worker_host_id, process_generation, provision_lease_token, state, resource_units,
     authorized_at, provisioning_deadline_at, expires_at
   ) values (
-    v_generation.generation_id, v_generation.profile_id, v_generation.assignment_id, v_generation.course_id,
+    v_generation.generation_id, v_generation.profile_id, v_generation.assignment_id, v_generation.offering_id,
     v_operation.operation_id, v_operation.operation_kind, v_worker_host_id, p_process_generation,
     v_lease_token, 'provisioning', 1, v_now,
     v_now + pg_catalog.make_interval(secs => v_capacity.provisioning_timeout_seconds), v_expires_at
@@ -472,7 +472,7 @@ declare
   v_instance private.assignment_instances%rowtype;
   v_active boolean;
 begin
-  select private.lock_participant(target.course_id, target.profile_id) into v_active
+  select private.lock_participant(target.offering_id, target.profile_id) into v_active
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_provider_instance_ref is null
@@ -493,7 +493,7 @@ begin
   then raise sqlstate 'PT400' using message = 'invalid_instance_connection_descriptor'; end if;
   v_host := private.require_worker_host('instance_worker');
   v_operation := private.lock_assignment_operation(p_operation_id);
-  if v_host.course_id is distinct from v_operation.course_id then
+  if v_host.offering_id is distinct from v_operation.offering_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   if v_operation.operation_kind <> 'provision_instance'
@@ -540,7 +540,7 @@ begin
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
   end if;
   if not private.challenge_execution_eligible(
-    v_operation.profile_id, v_operation.assignment_id, v_operation.course_id, clock_timestamp()
+    v_operation.profile_id, v_operation.assignment_id, v_operation.offering_id, clock_timestamp()
   ) then
     raise sqlstate 'PT409' using message = 'instance_execution_window_closed';
   end if;
@@ -586,7 +586,7 @@ declare
   v_instance private.assignment_instances%rowtype;
   v_reason text;
 begin
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_reason is null
@@ -597,7 +597,7 @@ begin
   end if;
   v_host := private.require_worker_host('instance_worker');
   v_operation := private.lock_assignment_operation(p_operation_id);
-  if v_host.course_id is distinct from v_operation.course_id then
+  if v_host.offering_id is distinct from v_operation.offering_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   if v_operation.operation_kind <> 'provision_instance'

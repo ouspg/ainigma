@@ -126,7 +126,7 @@ describe("ainigma CLI", () => {
               `${request.assignmentKey}:${request.assignmentVersion}:${request.groupKey}:${request.expectedReleaseId ?? "none"}`,
             );
             return ok({
-              course_definition_release_id: courseDefinitionReleaseIdSchema.parse(
+              track_release_id: courseDefinitionReleaseIdSchema.parse(
                 "60000000-0000-0000-0000-000000000001",
               ),
               published_assignment_count: 1,
@@ -631,8 +631,8 @@ describe("ainigma CLI", () => {
       ),
     ).resolves.toBe(0);
     expect(seen).toEqual(["test-course-a-live:published:approval_only"]);
-    const report: { readonly course_id: string } = JSON.parse(captured.out());
-    expect(report.course_id).toBe("70000000-0000-0000-0000-000000000001");
+    const report: { readonly offering_id: string } = JSON.parse(captured.out());
+    expect(report.offering_id).toBe("70000000-0000-0000-0000-000000000001");
   });
 
   it("passes a complete GitHub configuration with offering creation", async () => {

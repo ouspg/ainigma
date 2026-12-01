@@ -78,11 +78,11 @@ select t.denied('ainigma_publisher',
 
 create role ainigma_instance_ingress_pgtap login;
 grant ainigma_instance_worker to ainigma_instance_ingress_pgtap;
-select t.remember('course_id', t.course_id('a')::text);
+select t.remember('offering_id', t.offering_id('a')::text);
 select t.is('ainigma_maintenance',
   $$select private.register_worker_host(
     t.id('ingress_worker_host'), 'ainigma_instance_ingress_pgtap', 'instance_worker',
-    'ingress-test-worker', t.id('course_id')
+    'ingress-test-worker', t.id('offering_id')
   )$$,
   t.id('ingress_worker_host'), 'new instance workers require and retain an explicit offering scope');
 select t.denied('ainigma_maintenance',

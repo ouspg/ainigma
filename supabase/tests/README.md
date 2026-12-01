@@ -54,7 +54,7 @@ select t.executable_only_by(
   'public.get_my_profile()'
 );
 select t.only(
-  $$select * from public.list_course_roster(t.offering('a'))$$,
+  $$select * from public.list_offering_roster(t.offering('a'))$$,
   array['owner', 'instructor'],
   'only course staff can read the roster'
 );
@@ -72,7 +72,7 @@ when the boundary it guards is broken.
 
 - **World.** `fixtures/world.sql` is the only place that names seeded courses,
   catalog fixtures, trusted platform roles and the SQLSTATEs that count as a
-  denial. Suites refer to `t.offering('a')`, `t.course_id('a')`,
+  denial. Suites refer to `t.offering('a')`, `t.offering_id('a')`,
   `t.profile('owner')` and `t.assignment_id('scoring-one')`. Seeded people are
   resolved by persona key from `dev-personas.json`, never copied.
 - **Scenario values.** `t.remember(name, value)` writes a name once;

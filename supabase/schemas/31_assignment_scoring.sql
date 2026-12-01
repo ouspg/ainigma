@@ -120,7 +120,7 @@ create table private.assignment_verifiers (
   generation_id uuid,
   profile_id uuid,
   assignment_id uuid,
-  course_id uuid,
+  offering_id uuid,
   pepper_key_id uuid not null,
   algorithm private.assignment_verifier_algorithm not null,
   expected_digest private.sha256_digest not null,
@@ -129,8 +129,8 @@ create table private.assignment_verifiers (
     references private.assignment_versions (id) on delete restrict,
   constraint assignment_verifiers_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
     references private.assignment_version_subparts (id, assignment_version_id, subpart_key) on delete restrict,
-  constraint assignment_verifiers_generation_fkey foreign key (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
-    references private.assignment_generations (generation_id, profile_id, assignment_id, course_id, assignment_version_id) on delete restrict,
+  constraint assignment_verifiers_generation_fkey foreign key (generation_id, profile_id, assignment_id, offering_id, assignment_version_id)
+    references private.assignment_generations (generation_id, profile_id, assignment_id, offering_id, assignment_version_id) on delete restrict,
   constraint assignment_verifiers_pepper_fkey foreign key (pepper_key_id)
     references private.assignment_verifier_peppers (pepper_key_id) on delete restrict,
   constraint assignment_verifiers_scope_check check (
@@ -139,14 +139,14 @@ create table private.assignment_verifiers (
       and generation_id is null
       and profile_id is null
       and assignment_id is null
-      and course_id is null
+      and offering_id is null
     )
     or (
       verifier_kind = 'generated'
       and generation_id is not null
       and profile_id is not null
       and assignment_id is not null
-      and course_id is not null
+      and offering_id is not null
     )
   ),
   constraint assignment_verifiers_id_tuple_unique unique (verifier_id, subpart_id)
@@ -294,7 +294,7 @@ create table private.assignment_submissions (
   submission_id uuid primary key default gen_random_uuid(),
   profile_id uuid not null,
   assignment_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   assignment_version_id uuid not null,
   generation_id uuid not null,
   subpart_id uuid not null,
@@ -315,14 +315,14 @@ create table private.assignment_submissions (
     submission_id,
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ),
   constraint assignment_submissions_membership_fkey foreign key (
-    course_id,
+    offering_id,
     profile_id
-  ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_submissions_generation_fkey foreign key (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
-    references private.assignment_generations (generation_id, profile_id, assignment_id, course_id, assignment_version_id) on delete restrict,
+  ) references public.offering_memberships (offering_id, profile_id) on delete restrict,
+  constraint assignment_submissions_generation_fkey foreign key (generation_id, profile_id, assignment_id, offering_id, assignment_version_id)
+    references private.assignment_generations (generation_id, profile_id, assignment_id, offering_id, assignment_version_id) on delete restrict,
   constraint assignment_submissions_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
     references private.assignment_version_subparts (id, assignment_version_id, subpart_key) on delete restrict,
   constraint assignment_submissions_verifier_fkey foreign key (verifier_id, subpart_id)
@@ -354,8 +354,8 @@ create table private.assignment_submissions (
   )
 );
 
-create index assignment_submissions_course_created_idx
-  on private.assignment_submissions (course_id, submitted_at desc, submission_id desc);
+create index assignment_submissions_offering_created_idx
+  on private.assignment_submissions (offering_id, submitted_at desc, submission_id desc);
 create index assignment_submissions_participant_assignment_idx
   on private.assignment_submissions (profile_id, assignment_id, subpart_key, attempt_number desc);
 create index assignment_submissions_answer_retention_idx
@@ -365,7 +365,7 @@ create table private.assignment_submission_answers (
   submission_id uuid primary key,
   profile_id uuid not null,
   assignment_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   submitted_answer text not null,
   normalized_answer text,
   created_at timestamptz not null default clock_timestamp(),
@@ -373,12 +373,12 @@ create table private.assignment_submission_answers (
     submission_id,
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ) references private.assignment_submissions (
     submission_id,
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ) on delete cascade,
   constraint assignment_submission_answers_raw_length_check check (
     octet_length(submitted_answer) <= 65536
@@ -437,7 +437,7 @@ create table private.assignment_score_events (
   event_kind private.assignment_score_event_kind not null default 'solve',
   profile_id uuid not null,
   assignment_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   assignment_version_id uuid not null,
   generation_id uuid not null,
   subpart_id uuid not null,
@@ -449,35 +449,35 @@ create table private.assignment_score_events (
   points_awarded_numerator numeric not null,
   points_awarded_denominator numeric not null,
   reviewer_profile_id uuid,
-  reviewer_role private.course_membership_role,
+  reviewer_role private.offering_membership_role,
   review_completed boolean,
   feedback text,
   idempotency_key private.assignment_idempotency_key,
   reason private.reason_text,
   created_at timestamptz not null default clock_timestamp(),
   constraint assignment_score_events_membership_fkey foreign key (
-    course_id,
+    offering_id,
     profile_id
-  ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_score_events_generation_fkey foreign key (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
-    references private.assignment_generations (generation_id, profile_id, assignment_id, course_id, assignment_version_id) on delete restrict,
+  ) references public.offering_memberships (offering_id, profile_id) on delete restrict,
+  constraint assignment_score_events_generation_fkey foreign key (generation_id, profile_id, assignment_id, offering_id, assignment_version_id)
+    references private.assignment_generations (generation_id, profile_id, assignment_id, offering_id, assignment_version_id) on delete restrict,
   constraint assignment_score_events_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
     references private.assignment_version_subparts (id, assignment_version_id, subpart_key) on delete restrict,
   constraint assignment_score_events_submission_fkey foreign key (
     source_submission_id,
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ) references private.assignment_submissions (
     submission_id,
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ) on delete restrict,
   constraint assignment_score_events_reviewer_membership_fkey foreign key (
-    course_id,
+    offering_id,
     reviewer_profile_id
-  ) references public.course_memberships (course_id, profile_id) on delete restrict,
+  ) references public.offering_memberships (offering_id, profile_id) on delete restrict,
   constraint assignment_score_events_review_shape_check check (
     (
       event_kind = 'review'
@@ -521,11 +521,11 @@ create unique index assignment_score_events_solve_uidx
   where event_kind = 'solve';
 
 create unique index assignment_score_events_review_idempotency_uidx
-  on private.assignment_score_events (reviewer_profile_id, course_id, idempotency_key)
+  on private.assignment_score_events (reviewer_profile_id, offering_id, idempotency_key)
   where event_kind = 'review';
 
-create index assignment_score_events_course_created_idx
-  on private.assignment_score_events (course_id, created_at desc, score_event_id desc);
+create index assignment_score_events_offering_created_idx
+  on private.assignment_score_events (offering_id, created_at desc, score_event_id desc);
 create index assignment_score_events_participant_assignment_idx
   on private.assignment_score_events (profile_id, assignment_id, subpart_id, score_event_id);
 create index assignment_score_events_submission_review_idx
@@ -539,7 +539,7 @@ create index assignment_score_events_subpart_review_idx
     score_event_id desc
   ) where event_kind = 'review';
 create index assignment_score_events_reviewer_membership_idx
-  on private.assignment_score_events (course_id, reviewer_profile_id)
+  on private.assignment_score_events (offering_id, reviewer_profile_id)
   where reviewer_profile_id is not null;
 
 create function private.validate_assignment_score_event()
@@ -549,9 +549,9 @@ set search_path = ''
 as $function$
 declare
   v_submission private.assignment_submissions%rowtype;
-  v_reviewer_role private.course_membership_role;
-  v_reviewer_status private.course_membership_status;
-  v_course_status private.course_offering_status;
+  v_reviewer_role private.offering_membership_role;
+  v_reviewer_status private.offering_membership_status;
+  v_offering_status private.offering_status;
   v_current_assignment_version_id uuid;
   v_current_subpart_id uuid;
   v_current_max_points private.rational_value;
@@ -569,7 +569,7 @@ begin
   if not found or row(
     new.profile_id,
     new.assignment_id,
-    new.course_id,
+    new.offering_id,
     new.assignment_version_id,
     new.generation_id,
     new.subpart_id,
@@ -578,7 +578,7 @@ begin
   ) is distinct from row(
     v_submission.profile_id,
     v_submission.assignment_id,
-    v_submission.course_id,
+    v_submission.offering_id,
     v_submission.assignment_version_id,
     v_submission.generation_id,
     v_submission.subpart_id,
@@ -590,33 +590,33 @@ begin
 
   select membership.role,
          membership.status,
-         course.status,
+         offering.status,
          assignment.assignment_version_id,
          current_subpart.id
   into v_reviewer_role,
        v_reviewer_status,
-       v_course_status,
+       v_offering_status,
        v_current_assignment_version_id,
        v_current_subpart_id
-  from public.courses as course
-  join public.course_memberships as membership
-    on membership.course_id = course.id
+  from public.offerings as offering
+  join public.offering_memberships as membership
+    on membership.offering_id = offering.id
    and membership.profile_id = new.reviewer_profile_id
   join private.assignments as assignment
     on assignment.id = new.assignment_id
-   and assignment.course_id = course.id
+   and assignment.offering_id = offering.id
   join private.assignment_version_subparts as current_subpart
     on current_subpart.assignment_version_id = assignment.assignment_version_id
    and current_subpart.assignment_definition_id = assignment.assignment_definition_id
    and current_subpart.assignment_key = assignment.assignment_key
    and current_subpart.subpart_key = new.subpart_key
-  where course.id = new.course_id;
+  where offering.id = new.offering_id;
 
   if not found
     or v_reviewer_status <> 'active'
     or v_reviewer_role not in ('owner', 'instructor')
     or new.reviewer_role <> v_reviewer_role
-    or v_course_status = 'archived'
+    or v_offering_status = 'archived'
   then
     raise check_violation using message = 'assignment_review_contract_mismatch';
   end if;
@@ -666,7 +666,7 @@ for each row execute function private.reject_mutation();
 create table private.assignment_subpart_progress (
   profile_id uuid not null,
   assignment_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   assignment_version_id uuid not null,
   subpart_id uuid not null,
   subpart_key private.assignment_subpart_key not null,
@@ -680,11 +680,11 @@ create table private.assignment_subpart_progress (
   updated_at timestamptz not null default clock_timestamp(),
   constraint assignment_subpart_progress_pkey primary key (profile_id, assignment_id, subpart_key),
   constraint assignment_subpart_progress_membership_fkey foreign key (
-    course_id,
+    offering_id,
     profile_id
-  ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_subpart_progress_generation_fkey foreign key (source_generation_id, profile_id, assignment_id, course_id, assignment_version_id)
-    references private.assignment_generations (generation_id, profile_id, assignment_id, course_id, assignment_version_id) on delete restrict,
+  ) references public.offering_memberships (offering_id, profile_id) on delete restrict,
+  constraint assignment_subpart_progress_generation_fkey foreign key (source_generation_id, profile_id, assignment_id, offering_id, assignment_version_id)
+    references private.assignment_generations (generation_id, profile_id, assignment_id, offering_id, assignment_version_id) on delete restrict,
   constraint assignment_subpart_progress_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
     references private.assignment_version_subparts (id, assignment_version_id, subpart_key) on delete restrict,
   constraint assignment_subpart_progress_score_event_fkey foreign key (source_score_event_id)
@@ -698,8 +698,8 @@ create table private.assignment_subpart_progress (
   )
 );
 
-create index assignment_subpart_progress_course_profile_idx
-  on private.assignment_subpart_progress (course_id, profile_id, assignment_id, subpart_key);
+create index assignment_subpart_progress_offering_profile_idx
+  on private.assignment_subpart_progress (offering_id, profile_id, assignment_id, subpart_key);
 
 create function private.assignment_version_subpart_points(
   p_assignment_version_id uuid,
@@ -736,7 +736,7 @@ $function$;
 -- credit ratios are reweighted through the offering's current immutable
 -- assignment version, so release advancement and rollback are deterministic.
 create function private.assignment_subpart_scores(
-  p_profile_id uuid, p_course_id uuid, p_assignment_id uuid default null
+  p_profile_id uuid, p_offering_id uuid, p_assignment_id uuid default null
 )
 returns table (
   assignment_id uuid, subpart_id uuid, subpart_key private.assignment_subpart_key,
@@ -750,7 +750,7 @@ language sql stable set search_path = ''
 as $function$
   with contracts as (
     select assignment.id as assignment_id,
-           assignment.course_id,
+           assignment.offering_id,
            assignment.assignment_definition_id,
            assignment.assignment_key,
            version.points_numerator,
@@ -770,7 +770,7 @@ as $function$
       on subpart.assignment_version_id = assignment.assignment_version_id
      and subpart.assignment_definition_id = assignment.assignment_definition_id
      and subpart.assignment_key = assignment.assignment_key
-    where assignment.course_id = p_course_id
+    where assignment.offering_id = p_offering_id
       and (p_assignment_id is null or assignment.id = p_assignment_id)
   )
   select contract.assignment_id, contract.subpart_id, contract.subpart_key,
@@ -794,7 +794,7 @@ as $function$
    and bookmark.assignment_definition_id = contract.assignment_definition_id
   left join private.assignment_participant_states as state
     on state.profile_id = p_profile_id and state.assignment_id = contract.assignment_id
-   and state.course_id = contract.course_id
+   and state.offering_id = contract.offering_id
   cross join lateral private.weighted_points(
     contract.points_numerator,
     contract.points_denominator,
@@ -823,7 +823,7 @@ as
 select submission.submission_id,
        submission.profile_id,
        submission.assignment_id,
-       submission.course_id,
+       submission.offering_id,
        assignment.assignment_key,
        version.assignment_version,
        submission.subpart_key,
@@ -859,7 +859,7 @@ join private.assignment_version_subparts as submitted_subpart
  and submitted_subpart.subpart_key = submission.subpart_key
 join private.assignments as assignment
   on assignment.id = submission.assignment_id
- and assignment.course_id = submission.course_id
+ and assignment.offering_id = submission.offering_id
 left join private.assignment_version_subparts as current_subpart
   on current_subpart.assignment_version_id = assignment.assignment_version_id
  and current_subpart.assignment_definition_id = assignment.assignment_definition_id
@@ -869,11 +869,11 @@ left join private.assignment_submission_answers as answer
   on answer.submission_id = submission.submission_id
  and answer.profile_id = submission.profile_id
  and answer.assignment_id = submission.assignment_id
- and answer.course_id = submission.course_id
+ and answer.offering_id = submission.offering_id
 left join private.assignment_subpart_progress as progress
   on progress.profile_id = submission.profile_id
  and progress.assignment_id = submission.assignment_id
- and progress.course_id = submission.course_id
+ and progress.offering_id = submission.offering_id
  and progress.subpart_key = submission.subpart_key
 left join lateral private.assignment_version_subpart_points(
   assignment.assignment_version_id,
@@ -903,7 +903,7 @@ set search_path = ''
 begin atomic
   select count(*) > 0 and bool_and(score.completed)
   from private.assignments as assignment
-  cross join lateral private.assignment_subpart_scores(p_profile_id, assignment.course_id, assignment.id) as score
+  cross join lateral private.assignment_subpart_scores(p_profile_id, assignment.offering_id, assignment.id) as score
   where assignment.id = p_assignment_id and score.is_required
     and score.subpart_type in ('generated_answer', 'shared_answer');
 end;

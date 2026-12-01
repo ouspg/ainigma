@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select private.record_external_offering_access_membership_absence($1, $2) as revoked",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "revoked",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "13433d4f41d02c54db5196711651a4244858b4f44761b914bfbba9cd0938a5fb"
+}

@@ -1,6 +1,6 @@
--- One request-sized participant projection. Course structure and presentation stay
+-- One request-sized participant projection. Offering structure and presentation stay
 -- in the compiled Git manifest; progress is calculated from durable assignment
--- state, and announcements come from the operational course feed.
+-- state, and announcements come from the operational offering feed.
 create function public.get_my_learning_workspace()
 returns jsonb
 language plpgsql
@@ -12,32 +12,32 @@ declare
   v_profile_id uuid := private.current_profile_id();
   v_result jsonb;
 begin
-  with enrolled_courses as (
+  with enrolled_offerings as (
     select
-      course.id,
-      course.offering_key,
-      course.course_definition_key,
-      course.course_definition_release_id,
-      course.starts_at,
-      course.ends_at,
-      course.status,
+      offering.id,
+      offering.offering_key,
+      offering.track_key,
+      offering.track_release_id,
+      offering.starts_at,
+      offering.ends_at,
+      offering.status,
       membership.role
-    from public.courses as course
-    join public.course_memberships as membership
-      on membership.course_id = course.id
+    from public.offerings as offering
+    join public.offering_memberships as membership
+      on membership.offering_id = offering.id
      and membership.profile_id = v_profile_id
      and membership.status = 'active'
-    where course.status in ('published', 'archived')
+    where offering.status in ('published', 'archived')
       or membership.role in ('owner', 'instructor')
   ),
   subpart_scores as (
-    select course.id as course_id, score.*
-    from enrolled_courses as course
-    cross join lateral private.assignment_subpart_scores(v_profile_id, course.id) as score
+    select offering.id as offering_id, score.*
+    from enrolled_offerings as offering
+    cross join lateral private.assignment_subpart_scores(v_profile_id, offering.id) as score
   ),
-  course_progress as (
+  offering_progress as (
     select
-      course.id as course_id,
+      offering.id as offering_id,
       count(*) filter (where score.is_required)::integer as required_total,
       count(*) filter (where score.is_required and score.completed)::integer as required_completed,
       private.rational_sum(
@@ -49,9 +49,9 @@ begin
         score.available_points_denominator
       ) as available_points,
       coalesce(bool_or(score.has_activity), false) as has_activity
-    from enrolled_courses as course
-    left join subpart_scores as score on score.course_id = course.id
-    group by course.id
+    from enrolled_offerings as offering
+    left join subpart_scores as score on score.offering_id = offering.id
+    group by offering.id
   ),
   assignment_progress as (
     select
@@ -66,11 +66,11 @@ begin
     select
       assignment.id,
       assignment.assignment_key,
-      course.offering_key,
-      course.course_definition_key,
+      offering.offering_key,
+      offering.track_key,
       private.effective_assignment_deadline(
         assignment.id,
-        course.id,
+        offering.id,
         v_profile_id
       ) as effective_deadline,
       private.assignment_progress_status(
@@ -78,11 +78,11 @@ begin
         coalesce(progress.required_completed, 0),
         coalesce(progress.has_activity, false)
       ) as progress_status
-    from enrolled_courses as course
-    join private.assignments as assignment on assignment.course_id = course.id
+    from enrolled_offerings as offering
+    join private.assignments as assignment on assignment.offering_id = offering.id
     left join assignment_progress as progress on progress.assignment_id = assignment.id
-    where course.status = 'published'
-      and course.role = 'participant'
+    where offering.status = 'published'
+      and offering.role = 'participant'
       and assignment.availability = 'enabled'
   ),
   recent_activity as materialized (
@@ -90,15 +90,15 @@ begin
   )
   select jsonb_build_object(
     'as_of', current_timestamp,
-    'courses', coalesce(
+    'offerings', coalesce(
       (
         select jsonb_agg(
           jsonb_build_object(
-            'offering_key', course.offering_key,
-            'course_definition_key', course.course_definition_key,
-            'course_definition_release_id', course.course_definition_release_id,
-            'starts_at', course.starts_at,
-            'ends_at', course.ends_at,
+            'offering_key', offering.offering_key,
+            'track_key', offering.track_key,
+            'track_release_id', offering.track_release_id,
+            'starts_at', offering.starts_at,
+            'ends_at', offering.ends_at,
             'required_activities_completed', progress.required_completed,
             'required_activities_total', progress.required_total,
             'earned_points_numerator', (progress.earned_points).numerator::text,
@@ -115,10 +115,10 @@ begin
               progress.has_activity
             )
           )
-          order by course.offering_key
+          order by offering.offering_key
         )
-        from enrolled_courses as course
-        join course_progress as progress on progress.course_id = course.id
+        from enrolled_offerings as offering
+        join offering_progress as progress on progress.offering_id = offering.id
       ),
       '[]'::jsonb
     ),
@@ -128,7 +128,7 @@ begin
           jsonb_build_object(
             'id', announcement.id,
             'offering_key', announcement.offering_key,
-            'course_definition_key', announcement.course_definition_key,
+            'track_key', announcement.track_key,
             'title', announcement.title,
             'published_at', announcement.published_at
           )
@@ -137,12 +137,12 @@ begin
         from (
           select
             announcement.id,
-            course.offering_key,
-            course.course_definition_key,
+            offering.offering_key,
+            offering.track_key,
             announcement.title,
             announcement.published_at
-          from private.course_announcements as announcement
-          join enrolled_courses as course on course.id = announcement.course_id
+          from private.offering_announcements as announcement
+          join enrolled_offerings as offering on offering.id = announcement.offering_id
           order by announcement.published_at desc, announcement.id desc
           limit 20
         ) as announcement
@@ -155,7 +155,7 @@ begin
           jsonb_build_object(
             'id', assignment.id,
             'offering_key', assignment.offering_key,
-            'course_definition_key', assignment.course_definition_key,
+            'track_key', assignment.track_key,
             'assignment_key', assignment.assignment_key,
             'effective_deadline', assignment.effective_deadline,
             'progress_status', assignment.progress_status
@@ -183,4 +183,4 @@ end
 $function$;
 
 comment on function public.get_my_learning_workspace() is
-  'Return the authenticated participant workspace projection without authored course content or verifier material.';
+  'Return the authenticated participant workspace projection without authored track content or verifier material.';

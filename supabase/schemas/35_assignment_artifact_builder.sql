@@ -30,7 +30,7 @@ declare
   v_state private.assignment_participant_states%rowtype;
   v_assignment_version private.assignment_versions%rowtype;
 begin
-  perform private.lock_active_participant(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -157,7 +157,7 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
-  perform private.lock_active_participant(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -223,7 +223,7 @@ declare
   v_previous private.assignment_verifiers%rowtype;
   v_previous_digest bytea;
 begin
-  perform private.lock_active_participant(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -363,7 +363,7 @@ begin
     generation_id,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     pepper_key_id,
     algorithm,
     expected_digest
@@ -376,7 +376,7 @@ begin
     v_generation.generation_id,
     v_generation.profile_id,
     v_generation.assignment_id,
-    v_generation.course_id,
+    v_generation.offering_id,
     p_pepper_key_id,
     'hmac-sha256-v1',
     v_expected_digest
@@ -393,7 +393,7 @@ begin
       and verifier.generation_id = v_generation.generation_id
       and verifier.profile_id = v_generation.profile_id
       and verifier.assignment_id = v_generation.assignment_id
-      and verifier.course_id = v_generation.course_id
+      and verifier.offering_id = v_generation.offering_id
       and verifier.subpart_id = v_subpart.id;
 
     if v_existing.pepper_key_id <> p_pepper_key_id
@@ -436,7 +436,7 @@ declare
   v_state private.assignment_participant_states%rowtype;
   v_artifact private.assignment_generation_artifacts%rowtype;
 begin
-  perform private.lock_active_participant(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -472,7 +472,7 @@ begin
     where artifact.generation_id = v_operation.generation_id
       and artifact.profile_id = v_operation.profile_id
       and artifact.assignment_id = v_operation.assignment_id
-      and artifact.course_id = v_operation.course_id;
+      and artifact.offering_id = v_operation.offering_id;
 
     if not found
       or v_artifact.artifact_ref <> p_artifact_ref
@@ -583,7 +583,7 @@ begin
               and verifier.generation_id = v_generation.generation_id
               and verifier.profile_id = v_generation.profile_id
               and verifier.assignment_id = v_generation.assignment_id
-              and verifier.course_id = v_generation.course_id
+              and verifier.offering_id = v_generation.offering_id
             )
           )
       )
@@ -598,7 +598,7 @@ begin
       where output.generation_id = v_generation.generation_id
         and output.profile_id = v_generation.profile_id
         and output.assignment_id = v_generation.assignment_id
-        and output.course_id = v_generation.course_id
+        and output.offering_id = v_generation.offering_id
         and output.output_kind = 'download'
     )
   then
@@ -609,7 +609,7 @@ begin
     generation_id,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     operation_id,
     operation_kind,
     artifact_ref,
@@ -619,7 +619,7 @@ begin
     v_generation.generation_id,
     v_generation.profile_id,
     v_generation.assignment_id,
-    v_generation.course_id,
+    v_generation.offering_id,
     v_operation.operation_id,
     v_operation.operation_kind,
     p_artifact_ref,
@@ -688,7 +688,7 @@ declare
   v_generation private.assignment_generations%rowtype;
   v_reason text;
 begin
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 

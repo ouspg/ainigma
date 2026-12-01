@@ -1,26 +1,26 @@
 -- Durable generation work ownership. Queue delivery is only a hint; these
 -- rows, the participant lock, and the worker lease own authority.
 
--- Lock order. Every transaction that reads or changes a course's memberships,
+-- Lock order. Every transaction that reads or changes a offering's memberships,
 -- configuration or participant work takes its locks in this order, so no two wait
 -- on each other in a cycle:
---   1. The course row. A change to the course itself, its memberships, access
+--   1. The offering row. A change to the offering itself, its memberships, access
 --      or assignment configuration locks it FOR NO KEY UPDATE. Work for one
 --      participant shares it, through lock_participant.
 --   2. The participant's membership row, through lock_participant. One participant's work
 --      runs one transaction at a time; different participants run in parallel.
 --   3. That participant's operations, states, generations, instances and sessions.
---   4. Rows every course shares: instance capacity, hosts and queues.
--- A transaction that locks several courses or participants takes them in
--- (course_id, profile_id) order, and one that shares a course never asks for
+--   4. Rows every offering shares: instance capacity, hosts and queues.
+-- A transaction that locks several offerings or participants takes them in
+-- (offering_id, profile_id) order, and one that shares a offering never asks for
 -- it exclusively. A course-wide change thus waits for the participant work in
 -- flight and keeps new participant work out until it commits, so it may change any
--- of the course's participant rows without taking their participant locks.
+-- of the offering's participant rows without taking their participant locks.
 
 -- Locks one participant's work and returns whether the profile is an active
 -- participant. Membership changes are course-wide, so the answer holds until the
 -- transaction ends. Cleanup locks a participant whose access has already ended.
-create function private.lock_participant(p_course_id uuid, p_profile_id uuid)
+create function private.lock_participant(p_offering_id uuid, p_profile_id uuid)
 returns boolean
 language plpgsql
 set search_path = ''
@@ -28,24 +28,24 @@ as $function$
 declare
   v_active boolean;
 begin
-  perform 1 from public.courses as course where course.id = p_course_id for share;
+  perform 1 from public.offerings as offering where offering.id = p_offering_id for share;
   select membership.role = 'participant' and membership.status = 'active'
   into v_active
-  from public.course_memberships as membership
-  where membership.course_id = p_course_id and membership.profile_id = p_profile_id
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id and membership.profile_id = p_profile_id
   for no key update;
   return coalesce(v_active, false);
 end
 $function$;
 
 -- Locks one participant's work that only an active participant may start or continue.
-create function private.lock_active_participant(p_course_id uuid, p_profile_id uuid)
+create function private.lock_active_participant(p_offering_id uuid, p_profile_id uuid)
 returns void
 language plpgsql
 set search_path = ''
 as $function$
 begin
-  if not private.lock_participant(p_course_id, p_profile_id) then
+  if not private.lock_participant(p_offering_id, p_profile_id) then
     raise sqlstate 'PT403' using message = 'assignment_membership_inactive';
   end if;
 end
@@ -54,18 +54,18 @@ $function$;
 -- lock_participant without waiting, for workers choosing their next delivery: false
 -- when a course-wide change or another transaction holds the participant, so the
 -- worker moves on instead of queueing behind it. The claim checks activity.
-create function private.try_lock_participant(p_course_id uuid, p_profile_id uuid)
+create function private.try_lock_participant(p_offering_id uuid, p_profile_id uuid)
 returns boolean
 language plpgsql
 set search_path = ''
 as $function$
 begin
-  perform 1 from public.courses as course where course.id = p_course_id for share skip locked;
+  perform 1 from public.offerings as offering where offering.id = p_offering_id for share skip locked;
   if not found then
     return false;
   end if;
-  perform 1 from public.course_memberships as membership
-  where membership.course_id = p_course_id and membership.profile_id = p_profile_id
+  perform 1 from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id and membership.profile_id = p_profile_id
   for no key update skip locked;
   return found;
 end
@@ -206,7 +206,7 @@ create table private.assignment_generation_operations (
   generation_id uuid not null,
   profile_id uuid not null,
   assignment_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   operation_kind private.assignment_generation_operation_kind not null,
   status private.assignment_generation_operation_status not null default 'queued',
   worker_host_id uuid references private.worker_hosts (worker_host_id) on delete restrict,
@@ -224,19 +224,19 @@ create table private.assignment_generation_operations (
     generation_id,
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ) references private.assignment_generations (
     generation_id,
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ) on delete restrict,
   constraint assignment_generation_operations_identity_unique unique (
     operation_id,
     generation_id,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     operation_kind
   ),
   constraint assignment_generation_operations_generation_kind_unique unique (
@@ -327,7 +327,7 @@ create table private.assignment_generation_artifacts (
   generation_id uuid primary key,
   profile_id uuid not null,
   assignment_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   operation_id uuid not null,
   operation_kind private.assignment_generation_operation_kind not null default 'build_assignment_artifact',
   artifact_ref text not null,
@@ -345,32 +345,32 @@ create table private.assignment_generation_artifacts (
     generation_id,
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ) references private.assignment_generations (
     generation_id,
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ) on delete restrict,
   constraint assignment_generation_artifacts_operation_fkey foreign key (
     operation_id,
     generation_id,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     operation_kind
   ) references private.assignment_generation_operations (
     operation_id,
     generation_id,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     operation_kind
   ) on delete restrict
 );
 
-create index assignment_generation_artifacts_course_idx
-  on private.assignment_generation_artifacts (course_id, assignment_id, committed_at desc);
+create index assignment_generation_artifacts_offering_idx
+  on private.assignment_generation_artifacts (offering_id, assignment_id, committed_at desc);
 
 create function private.enqueue_assignment_generation_operation(p_generation_id uuid)
 returns uuid
@@ -470,14 +470,14 @@ begin
     generation_id,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     operation_kind
   )
   values (
     v_generation.generation_id,
     v_generation.profile_id,
     v_generation.assignment_id,
-    v_generation.course_id,
+    v_generation.offering_id,
     p_operation_kind
   )
   on conflict (generation_id, operation_kind) do nothing

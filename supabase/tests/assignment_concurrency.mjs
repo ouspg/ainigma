@@ -492,8 +492,8 @@ try {
     "no connection is admitted after the deadline",
   );
   sql(`insert into private.assignment_group_participant_extensions
-    (assignment_group_id, course_id, profile_id, extended_until)
-    values ('${groupId}', '${instance.course_id}', '${instance.profile_id}', clock_timestamp()+interval '3 minutes');`);
+    (assignment_group_id, offering_id, profile_id, extended_until)
+    values ('${groupId}', '${instance.offering_id}', '${instance.profile_id}', clock_timestamp()+interval '3 minutes');`);
   const personalDeadline = Date.parse(
     JSON.parse(
       sql(`select to_json(extended_until) from private.assignment_group_participant_extensions
@@ -566,7 +566,7 @@ try {
   // Without the participant lock first, restart can take generation then wait on
   // state while submission waits on generation.
   const first = connection(`begin;
-    select private.lock_participant('${instance.course_id}', '${instance.profile_id}');
+    select private.lock_participant('${instance.offering_id}', '${instance.profile_id}');
     select 1 from private.assignment_participant_states where profile_id='${instance.profile_id}'
       and assignment_id='${instance.assignment_id}' for update;
     \\echo state-held
@@ -592,7 +592,7 @@ try {
       '${otherLogin}',
       'instance_worker',
       'other-test-host',
-      '${instance.course_id}'
+      '${instance.offering_id}'
     );`);
   sql(`select private.start_worker_process('${otherProcess}');`, database, otherLogin);
   const control = sql(
@@ -625,7 +625,7 @@ try {
   console.log("PASS: separate restricted LOGINs cannot claim another host cleanup");
 
   const maintenance = connection(`begin;
-    select private.lock_participant('${instance.course_id}', '${instance.profile_id}');
+    select private.lock_participant('${instance.offering_id}', '${instance.profile_id}');
     select 1 from private.assignment_instances where instance_id='${instance.instance_id}' for update;
     \\echo instance-held
   `);
@@ -651,7 +651,7 @@ try {
   );
   console.log("PASS: simultaneous cleanup event processing serializes without deadlock");
 
-  // Lock order (24_assignment_operations): participants in one course work in
+  // Lock order (24_assignment_operations): participants in one offering work in
   // parallel, while one participant's work, and course-wide changes, wait in turn.
   // memberCourseA replays an existing request, so holding it changes nothing.
   const personaId = (key) => {
@@ -671,7 +671,7 @@ try {
     sql(`select assignment.id || ' ' || version.assignment_version
       from private.assignments as assignment
       join private.assignment_versions as version on version.id = assignment.assignment_version_id
-      where assignment.course_id='${instance.course_id}' and assignment.assignment_key='${key}'`)
+      where assignment.offering_id='${instance.offering_id}' and assignment.assignment_key='${key}'`)
       .trim()
       .split(" ");
   const request = (key, idempotencyKey) => {
@@ -681,8 +681,8 @@ try {
   const replay = request("delivery-download", "delivery-download-only");
   const timesOut = (query, description) =>
     assert.throws(() => sql(`set lock_timeout = '300ms'; ${query}`), /lock timeout/, description);
-  const course = sql(`select route_key || ' ' || enrollment_mode from public.courses
-    where id='${instance.course_id}'`)
+  const offering = sql(`select route_key || ' ' || enrollment_mode from public.offerings
+    where id='${instance.offering_id}'`)
     .trim()
     .split(" ");
 
@@ -698,18 +698,18 @@ try {
   );
   timesOut(
     `begin; ${actingAs("instructor")}
-    select public.set_course_enrollment_mode('${course[0]}', '${course[1]}'); commit;`,
+    select public.set_offering_enrollment_mode('${offering[0]}', '${offering[1]}'); commit;`,
     "a course-wide change waits for participant work in flight",
   );
   participantWork.child.stdin.end("commit;\n");
   await participantWork.done;
   console.log(
-    "PASS: participants in one course work in parallel; their own work and course changes wait",
+    "PASS: participants in one offering work in parallel; their own work and offering changes wait",
   );
 
   // A participant's work that waits behind a membership change sees it once it runs.
   const membership = (status) =>
-    `select private.transition_course_membership('${instance.course_id}', '${otherProfile}',
+    `select private.transition_offering_membership('${instance.offering_id}', '${otherProfile}',
       'participant', '${status}', '${profileOf("instructor")}', 'concurrency test ${status}');`;
   const suspension = connection(`begin; ${membership("suspended")} \\echo suspended\n`);
   sessions.push(suspension);

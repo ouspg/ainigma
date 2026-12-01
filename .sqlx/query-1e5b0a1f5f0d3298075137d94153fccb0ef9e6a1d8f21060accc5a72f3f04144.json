@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select course_id, profile_id, offering_key, provider_kind, provider_issuer,\n                  external_group_handle,\n                  repository_template_owner, repository_template_name,\n                  repository_name, external_user_handle, external_user_id, lease_token\n           from private.claim_course_repository_provisioning($1, $2, $3, $4)",
+  "query": "select offering_id, profile_id, offering_key, provider_kind, provider_issuer,\n                  external_group_handle,\n                  repository_template_owner, repository_template_name,\n                  repository_name, external_user_handle, external_user_id, lease_token\n           from private.claim_offering_repository_provisioning($1, $2, $3, $4)",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "course_id",
+        "name": "offering_id",
         "type_info": "Uuid",
         "origin": "Expression"
       },
@@ -77,9 +77,27 @@
       }
     ],
     "parameters": {
-      "Left": ["Int4", "Uuid", "Uuid", "Text"]
+      "Left": [
+        "Int4",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
     },
-    "nullable": [null, null, null, null, null, null, null, null, null, null, null, null]
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
   },
-  "hash": "68d7d8659b5b609b932021e78c5de09d46b58f61c95949ac4af9d0cc7408f833"
+  "hash": "1e5b0a1f5f0d3298075137d94153fccb0ef9e6a1d8f21060accc5a72f3f04144"
 }

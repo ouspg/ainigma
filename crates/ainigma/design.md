@@ -20,7 +20,7 @@ As a result, this software should support many courses, and courses can have var
 ## Use case 1 (Generate Moodle exam)
 
 The user uses command-line interface (CLI) to generate Moodle exams for the course.
-The course has configuration file `course.toml` and task-specific configuration files to build and generate exams.
+The course has configuration file `track.toml` and task-specific configuration files to build and generate exams.
 
 For example, user runs following command to generate X amount (with `--number` parameter) of varying questions as Moodle exam, for a single task.
 Configuration file and task specific build file has the required information to do so.
@@ -28,7 +28,7 @@ Configuration file and task specific build file has the required information to 
 Moodle exam needs a question, and so-called "builder", based on the task-specific configuration, is responsible for providing that.
 
 ```cmd
-autograder --config course.toml generate --week 1 --task 1 moodle --number X
+autograder --config track.toml generate --week 1 --task 1 moodle --number X
 ```
 
 Overall process for task generation could look like as follows:
@@ -61,7 +61,7 @@ stateDiagram-v2
     }
 
     note right of CLI: User runs command
-    note right of ReadConfig: Parse course.toml
+    note right of ReadConfig: Parse track.toml
     note right of TaskInit: Initialize task generation
     note right of FlagCreation: Pass flag or seed to builder
     note right of BuildProcess: Based on configuration, builds the task-specific files and return file paths and metadata
@@ -282,7 +282,7 @@ src/
 
 ## Sample configuration (what it could be, it is not needed to be exactly like this, modify this if changed!)
 
-See [course.toml](course.toml) as an example.
+See [track.toml](track.toml) as an example.
 
 General, when reading the configuration file, the reader should validate the syntax that necessary fields for each components are there. Extra, unspecified fields can be noted as warnings and ignored. If the week is defined, it must have tasks with minimal requirements.
 Error messages should be clear.

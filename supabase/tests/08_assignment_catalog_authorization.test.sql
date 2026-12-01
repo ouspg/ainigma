@@ -16,7 +16,7 @@ select extensions.throws_ok(
   $$select '1.2'::private.assignment_semver$$, '23514', null,
   'assignment versions require exact three-component SemVer');
 select t.remember('definition_id',
-  t.value('ainigma_publisher', $$select private.register_assignment_definition((t.course('a')).definition_key, 'shellcode-one')::text$$));
+  t.value('ainigma_publisher', $$select private.register_assignment_definition((t.offering_row('a')).definition_key, 'shellcode-one')::text$$));
 select t.remember('version_id',
   t.value('ainigma_publisher', $$select private.register_assignment_version(
       t.id('definition_id'), '1.0.0', 'instance', 5, 1,
@@ -49,7 +49,7 @@ select t.denied('ainigma_publisher',
   '23514', null, 'bookmark subparts cannot carry answer-verification metadata');
 
 select t.is('ainigma_publisher',
-  $$select private.publish_course_release_assignments(
+  $$select private.publish_track_release_assignments(
     t.release_id('a'),
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one', 'assignment_version', '1.0.0'
@@ -57,7 +57,7 @@ select t.is('ainigma_publisher',
   )$$,
   1, 'publisher maps one exact assignment version into a release');
 select t.is('ainigma_publisher',
-  $$select private.publish_course_release_assignments(
+  $$select private.publish_track_release_assignments(
     t.release_id('a'),
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one', 'assignment_version', '1.0.0'
@@ -75,7 +75,7 @@ select t.denied('ainigma_publisher',
   'a version retry with different backend metadata is rejected');
 
 select t.is('ainigma_publisher',
-  $$select private.publish_course_offering_assignments(
+  $$select private.publish_offering_assignments(
     t.offering('a'),
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one', 'group_key', 'week-1', 'submission_deadline',
@@ -84,7 +84,7 @@ select t.is('ainigma_publisher',
   )$$,
   1, 'publisher publishes an offering-specific assignment identity');
 select t.is('ainigma_publisher',
-  $$select private.publish_course_offering_assignments(
+  $$select private.publish_offering_assignments(
     t.offering('a'),
     jsonb_build_array(jsonb_build_object(
       'assignment_key', 'shellcode-one', 'group_key', 'week-1', 'submission_deadline',
@@ -96,11 +96,11 @@ select t.remember('owner_profile_id', t.profile('owner')::text);
 select t.remember('member_a_profile_id', t.profile('memberCourseA')::text);
 select t.remember('member_b_profile_id', t.profile('memberCourseB')::text);
 select t.act('ainigma_maintenance',
-  $$select private.branch_course_offering(
+  $$select private.branch_offering(
     'test-course-a-second-local', t.release_id('a'), 'TEST-A2', t.id('owner_profile_id')
   )$$);
 select t.remember('second_offering_count',
-  t.value('ainigma_publisher', $$select private.publish_course_offering_assignments(
+  t.value('ainigma_publisher', $$select private.publish_offering_assignments(
       'test-course-a-test-course-a-second-local',
       jsonb_build_array(jsonb_build_object(
         'assignment_key', 'shellcode-one', 'group_key', 'week-1', 'submission_deadline',
@@ -150,16 +150,16 @@ select t.denied('instructor',
       t.offering('a'), 'week-1', '2099-01-05T00:00:00Z', 'wrong offering target',
       'instructor-cross-offering-1', t.id('member_b_profile_id')
   )$$,
-  'PT404', 'course_not_found', 'staff cannot extend a profile outside the offering');
+  'PT404', 'offering_not_found', 'staff cannot extend a profile outside the offering');
 select t.denied('memberCourseA',
   $$select * from public.extend_assignment_group_deadline(
     t.offering('a'), 'week-1', '2099-01-05T00:00:00Z', 'participant attempt', 'participant-extension-1'
   )$$,
-  'PT404', 'course_not_found', 'participants cannot call staff deadline extension RPCs');
-select t.remember('course_id', t.course_id('a')::text);
+  'PT404', 'offering_not_found', 'participants cannot call staff deadline extension RPCs');
+select t.remember('offering_id', t.offering_id('a')::text);
 select t.act('ainigma_maintenance',
-  $$select private.transition_course_membership(
-    t.id('course_id'), t.id('member_a_profile_id'), 'participant', 'revoked', t.id('owner_profile_id'),
+  $$select private.transition_offering_membership(
+    t.id('offering_id'), t.id('member_a_profile_id'), 'participant', 'revoked', t.id('owner_profile_id'),
     'assignment deadline security test'
   )$$);
 select t.denied('instructor',
@@ -167,7 +167,7 @@ select t.denied('instructor',
       t.offering('a'), 'week-1', '2099-01-06T00:00:00Z', 'revoked target', 'instructor-revoked-1',
       t.id('member_a_profile_id')
   )$$,
-  'PT404', 'course_not_found', 'staff cannot extend a revoked participant');
+  'PT404', 'offering_not_found', 'staff cannot extend a revoked participant');
 select extensions.throws_ok(
   $$update private.assignment_group_deadline_events set reason = 'tampered'$$, '55000', null,
   'deadline extension audit events are append-only');

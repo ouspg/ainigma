@@ -1,90 +1,90 @@
 -- Offering access requests and trusted roster allowlists.
 
-create type private.course_access_decision_source as enum (
+create type private.offering_access_decision_source as enum (
   'owner',
   'allowlist'
 );
 
-create type private.course_roster_allowlist_status as enum (
+create type private.offering_roster_allowlist_status as enum (
   'active',
   'revoked'
 );
 
 -- Roster imports may use only profile identifier kinds that prove enrolment;
 -- handles remain provider metadata rather than an allowlist identity.
-create domain private.course_roster_identifier_kind as private.profile_identifier_kind
+create domain private.offering_roster_identifier_kind as private.profile_identifier_kind
 check (value in ('email', 'external_user_id', 'student_identifier'));
 
-create table private.course_access_requests (
+create table private.offering_access_requests (
   id uuid primary key default gen_random_uuid(),
-  course_id uuid not null references public.courses (id) on delete restrict,
+  offering_id uuid not null references public.offerings (id) on delete restrict,
   requester_profile_id uuid not null references public.profiles (id) on delete restrict,
-  requested_role private.course_membership_role not null default 'participant',
+  requested_role private.offering_membership_role not null default 'participant',
   reason private.reason_text,
-  status public.course_access_request_status not null default 'pending',
-  decision_source private.course_access_decision_source not null default 'owner',
+  status public.offering_access_request_status not null default 'pending',
+  decision_source private.offering_access_decision_source not null default 'owner',
   requested_at timestamptz not null default clock_timestamp(),
   decided_at timestamptz,
   decided_by uuid references public.profiles (id) on delete restrict,
   decision_reason private.reason_text,
-  constraint course_access_requests_decision_shape_check check (
+  constraint offering_access_requests_decision_shape_check check (
     (status in ('pending', 'cancelled') and decided_at is null and decided_by is null)
     or (status = 'approved' and decided_at is not null and (decided_by is not null or decision_source = 'allowlist'))
     or (status = 'rejected' and decided_at is not null and decided_by is not null and decision_source = 'owner')
   ),
   -- Only a rejection records a reason.
-  constraint course_access_requests_decision_reason_check check (
+  constraint offering_access_requests_decision_reason_check check (
     decision_reason is null or status = 'rejected'
   ),
-  constraint course_access_requests_id_course_profile_unique
-    unique (id, course_id, requester_profile_id)
+  constraint offering_access_requests_id_offering_profile_unique
+    unique (id, offering_id, requester_profile_id)
 );
 
-create unique index course_access_requests_pending_uidx
-  on private.course_access_requests (course_id, requester_profile_id)
+create unique index offering_access_requests_pending_uidx
+  on private.offering_access_requests (offering_id, requester_profile_id)
   where status = 'pending';
 
-create index course_access_requests_course_status_idx
-  on private.course_access_requests (course_id, status, requested_at);
+create index offering_access_requests_offering_status_idx
+  on private.offering_access_requests (offering_id, status, requested_at);
 
-alter table public.course_memberships
+alter table public.offering_memberships
   add column created_from_access_request_id uuid;
 
-alter table public.course_memberships
-  add constraint course_memberships_access_request_fk
+alter table public.offering_memberships
+  add constraint offering_memberships_access_request_fk
   foreign key (created_from_access_request_id)
-  references private.course_access_requests (id)
+  references private.offering_access_requests (id)
   on delete restrict;
 
-create unique index course_memberships_access_request_uidx
-  on public.course_memberships (created_from_access_request_id)
+create unique index offering_memberships_access_request_uidx
+  on public.offering_memberships (created_from_access_request_id)
   where created_from_access_request_id is not null;
 
-create table private.course_roster_allowlist (
+create table private.offering_roster_allowlist (
   id uuid primary key default gen_random_uuid(),
-  course_id uuid not null references public.courses (id) on delete restrict,
-  identifier_kind private.course_roster_identifier_kind not null,
+  offering_id uuid not null references public.offerings (id) on delete restrict,
+  identifier_kind private.offering_roster_identifier_kind not null,
   identifier_issuer private.external_provider_issuer not null,
   identifier_scheme_version private.positive_integer not null,
   normalized_identifier_value private.normalized_identifier_value not null,
-  role private.course_membership_role not null default 'participant',
+  role private.offering_membership_role not null default 'participant',
   source text not null,
-  status private.course_roster_allowlist_status not null default 'active',
+  status private.offering_roster_allowlist_status not null default 'active',
   imported_at timestamptz not null default clock_timestamp(),
   imported_by uuid references public.profiles (id) on delete restrict,
   revoked_at timestamptz,
-  constraint course_roster_allowlist_source_check check (
+  constraint offering_roster_allowlist_source_check check (
     source = btrim(source) and char_length(source) between 1 and 255
   ),
-  constraint course_roster_allowlist_revoked_shape_check check (
+  constraint offering_roster_allowlist_revoked_shape_check check (
     (status = 'active' and revoked_at is null)
     or (status = 'revoked' and revoked_at is not null)
   )
 );
 
-create unique index course_roster_allowlist_active_uidx
-  on private.course_roster_allowlist (
-    course_id,
+create unique index offering_roster_allowlist_active_uidx
+  on private.offering_roster_allowlist (
+    offering_id,
     identifier_kind,
     identifier_issuer,
     identifier_scheme_version,
@@ -92,13 +92,13 @@ create unique index course_roster_allowlist_active_uidx
   )
   where status = 'active';
 
-create index course_roster_allowlist_course_idx
-  on private.course_roster_allowlist (course_id, status);
+create index offering_roster_allowlist_offering_idx
+  on private.offering_roster_allowlist (offering_id, status);
 
 -- Activate a participant only from an approved request. Both first-party
 -- approval-only access and external-provider confirmation use this helper so
 -- the request link and audit event cannot drift between workflows.
-create function private.activate_course_membership_from_request(
+create function private.activate_offering_membership_from_request(
   p_access_request_id uuid,
   p_reason text
 )
@@ -108,27 +108,27 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_request private.course_access_requests%rowtype;
-  v_previous public.course_memberships%rowtype;
+  v_request private.offering_access_requests%rowtype;
+  v_previous public.offering_memberships%rowtype;
 begin
   if p_access_request_id is null then
     raise null_value_not_allowed using message = 'access_request_id_required';
   end if;
 
   if p_reason is null or p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 2000 then
-    raise invalid_parameter_value using message = 'invalid_course_membership_reason';
+    raise invalid_parameter_value using message = 'invalid_offering_membership_reason';
   end if;
 
   perform 1
-  from public.courses as course
-  join private.course_access_requests as request_row
-    on request_row.course_id = course.id
+  from public.offerings as offering
+  join private.offering_access_requests as request_row
+    on request_row.offering_id = offering.id
   where request_row.id = p_access_request_id
-  for no key update of course;
+  for no key update of offering;
 
   select request_row.*
   into v_request
-  from private.course_access_requests as request_row
+  from private.offering_access_requests as request_row
   where request_row.id = p_access_request_id
   for update;
 
@@ -137,37 +137,37 @@ begin
   end if;
 
   if v_request.status <> 'approved' then
-    raise object_not_in_prerequisite_state using message = 'course_access_not_approved';
+    raise object_not_in_prerequisite_state using message = 'offering_access_not_approved';
   end if;
 
   if v_request.requested_role <> 'participant' then
     raise invalid_parameter_value using message = 'requested_role_not_supported';
   end if;
 
-  select * into v_previous from public.course_memberships
-  where course_id = v_request.course_id and profile_id = v_request.requester_profile_id for update;
+  select * into v_previous from public.offering_memberships
+  where offering_id = v_request.offering_id and profile_id = v_request.requester_profile_id for update;
 
-  insert into public.course_memberships (
-    course_id, profile_id, role, status, created_from_access_request_id
+  insert into public.offering_memberships (
+    offering_id, profile_id, role, status, created_from_access_request_id
   ) values (
-    v_request.course_id, v_request.requester_profile_id, 'participant', 'active', v_request.id
+    v_request.offering_id, v_request.requester_profile_id, 'participant', 'active', v_request.id
   )
-  on conflict (course_id, profile_id) do update
+  on conflict (offering_id, profile_id) do update
   set status = 'active', revoked_at = null, suspended_at = null, revocation_source = null,
       created_from_access_request_id = excluded.created_from_access_request_id
   -- Only a NEW approved request can restore a membership, and only one the
   -- external group ended. Replaying an old GitHub confirmation or approving a
-  -- request must never undo course staff's revocation.
-  where course_memberships.status = 'revoked'
-    and course_memberships.revocation_source = 'external_provider'
-    and course_memberships.created_from_access_request_id is distinct from excluded.created_from_access_request_id;
+  -- request must never undo offering staff's revocation.
+  where offering_memberships.status = 'revoked'
+    and offering_memberships.revocation_source = 'external_provider'
+    and offering_memberships.created_from_access_request_id is distinct from excluded.created_from_access_request_id;
 
   if not found then
     return;
   end if;
 
-  perform private.record_course_membership_event(
-    v_request.course_id, v_request.requester_profile_id, v_previous.role, v_previous.status,
+  perform private.record_offering_membership_event(
+    v_request.offering_id, v_request.requester_profile_id, v_previous.role, v_previous.status,
     coalesce(v_previous.role, 'participant'), 'active', null, p_reason
   );
 end

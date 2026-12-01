@@ -26,7 +26,7 @@ if (
   )
 ) {
   throw new Error(
-    "dev-personas.json must define the owner, local instructor, and local participant course memberships.",
+    "dev-personas.json must define the owner, local instructor, and local participant offering memberships.",
   );
 }
 

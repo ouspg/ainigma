@@ -92,7 +92,7 @@ describe("assignment progress RPC adapter", () => {
       {
         name: "get_my_assignment_progress",
         args: {
-          p_course_route_key: courseRouteKey,
+          p_offering_route_key: courseRouteKey,
           p_assignment_key: "packet-triage",
         },
       },

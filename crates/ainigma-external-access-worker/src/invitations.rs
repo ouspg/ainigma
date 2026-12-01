@@ -90,7 +90,7 @@ async fn prepare_invitation<P: ExternalPlatform>(
 pub(crate) async fn invite_pending<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
-    course_id: Option<Uuid>,
+    offering_id: Option<Uuid>,
     profile_id: Option<Uuid>,
 ) -> Result<InvitationSummary, Box<dyn Error>> {
     let mut summary = InvitationSummary::default();
@@ -99,11 +99,11 @@ pub(crate) async fn invite_pending<P: ExternalPlatform>(
             break;
         }
         let Some(job) =
-            database::claim_invitation(database, platform.kind(), course_id, profile_id).await?
+            database::claim_invitation(database, platform.kind(), offering_id, profile_id).await?
         else {
             break;
         };
-        let data = database::invitation_data(database, job.course_id, job.profile_id).await?;
+        let data = database::invitation_data(database, job.offering_id, job.profile_id).await?;
         let method = match job.invitation_method.as_str() {
             "external_user_id" => InvitationMethod::ExternalUserId,
             "email" => InvitationMethod::Email,
@@ -169,7 +169,7 @@ fn invitation_target(
 
 /// Check an email invitation target. Remove outer spaces and convert the
 /// address to lowercase. Return an error when the address is not valid or
-/// when the course does not allow its domain.
+/// when the offering does not allow its domain.
 fn validate_email(
     email: &str,
     domain_enforced: bool,
@@ -206,7 +206,7 @@ fn validate_email(
             .iter()
             .any(|allowed| domain == allowed || domain.ends_with(&format!(".{allowed}")))
     {
-        return Err("email domain is not allowed for course invitations".into());
+        return Err("email domain is not allowed for offering invitations".into());
     }
 
     Ok(normalized)

@@ -1,5 +1,5 @@
 //! A reusable assignment builder driven only by the validated TOML contract.
-//! Entrypoints are trusted course files; no per-assignment Rust dispatch exists.
+//! Entrypoints are trusted track files; no per-assignment Rust dispatch exists.
 
 use crate::contract::{
     AnswerSource, AssignmentBackend, AssignmentBuildContract, AssignmentContract, Builder,
@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use crate::MAX_INSTRUCTION_OUTPUT_BYTES;
 
-/// Assignment entrypoints are trusted course files, but a failed build is only
+/// Assignment entrypoints are trusted track files, but a failed build is only
 /// diagnosable through what the task printed. Standard error is therefore
 /// captured, bounded, and cleared of every derived flag before it can reach the
 /// worker journal or the recorded terminal reason. Successful builds log
@@ -137,13 +137,13 @@ impl ConfiguredAssignmentBuild {
     fn validate_work_input(
         &self,
         job: &Job,
-        course_definition_key: &str,
+        track_key: &str,
         key: &str,
         version: &str,
         backend: &str,
     ) -> Result<(), String> {
-        if course_definition_key != self.contract.course_definition_key() {
-            return Err("claimed course definition differs from worker contract".to_owned());
+        if track_key != self.contract.track_key() {
+            return Err("claimed track differs from worker contract".to_owned());
         }
         if key != job.assignment_key {
             return Err("claimed assignment differs from work input".to_owned());
@@ -412,10 +412,10 @@ impl ConfiguredAssignmentBuild {
 
 impl AssignmentBuild for ConfiguredAssignmentBuild {
     async fn gate(&self, pool: &PgPool, job: &Job) -> Result<(), String> {
-        let row = sqlx::query("select course_definition_key, assignment_key, assignment_version, backend from private.get_assignment_work_input($1, $2)")
+        let row = sqlx::query("select track_key, assignment_key, assignment_version, backend from private.get_assignment_work_input($1, $2)")
             .bind(job.operation_id).bind(job.lease_token).fetch_one(pool).await.map_err(|error| error.to_string())?;
-        let course_definition_key: String = row
-            .try_get("course_definition_key")
+        let track_key: String = row
+            .try_get("track_key")
             .map_err(|error| error.to_string())?;
         let key: String = row
             .try_get("assignment_key")
@@ -424,7 +424,7 @@ impl AssignmentBuild for ConfiguredAssignmentBuild {
             .try_get("assignment_version")
             .map_err(|error| error.to_string())?;
         let backend: String = row.try_get("backend").map_err(|error| error.to_string())?;
-        self.validate_work_input(job, &course_definition_key, &key, &version, &backend)
+        self.validate_work_input(job, &track_key, &key, &version, &backend)
     }
 
     fn build(
@@ -809,8 +809,8 @@ mod tests {
 
     const ARTIFACT: &str = r#"
 schema_version = 2
-course_definition_key = "test-course"
-name = "Test course"
+track_key = "test-course"
+name = "Test track"
 version = "1.0.0"
 [[categories]]
 number = 1
@@ -840,8 +840,8 @@ kind = { meta = "meta.json" }
 
     const BUILDER_ARTIFACT: &str = r#"
 schema_version = 2
-course_definition_key = "test-course"
-name = "Test course"
+track_key = "test-course"
+name = "Test track"
 version = "1.0.0"
 [[categories]]
 number = 1
@@ -863,7 +863,7 @@ kind = { resource = "starter.txt" }
 "#;
 
     #[test]
-    fn published_work_must_belong_to_the_configured_course_definition() {
+    fn published_work_must_belong_to_the_configured_track() {
         let (_root, builder, _cfg, job) = fixture(ARTIFACT, "exit 0\n");
         assert!(
             builder
@@ -874,14 +874,14 @@ kind = { resource = "starter.txt" }
             builder
                 .validate_work_input(&job, "other-course", "new-assignment", "1.0.0", "artifact")
                 .unwrap_err(),
-            "claimed course definition differs from worker contract"
+            "claimed track differs from worker contract"
         );
     }
 
     #[test]
     fn repository_contract_accepts_existing_week_three_jobs() {
         let (root, _fixture_builder, _cfg, mut job) = fixture(ARTIFACT, "exit 0\n");
-        let contract = crate::contract::tests::repository_course_contract();
+        let contract = crate::contract::tests::repository_track_contract();
         let builder = ConfiguredAssignmentBuild::new(
             contract,
             b"a persistent secret with at least thirty two bytes".to_vec(),
@@ -1098,8 +1098,8 @@ printf 'student download' > "$AINIGMA_OUTPUT_DIR/starter.txt"
     fn instance_assignment_can_have_no_downloads() {
         let source = r#"
 schema_version = 2
-course_definition_key = "test-course"
-name = "Test course"
+track_key = "test-course"
+name = "Test track"
 version = "1.0.0"
 [[categories]]
 number = 1
@@ -1128,8 +1128,8 @@ kind = { instance = "image.txt" }
     fn instance_assignment_can_publish_downloads_with_its_image() {
         let source = r#"
 schema_version = 2
-course_definition_key = "test-course"
-name = "Test course"
+track_key = "test-course"
+name = "Test track"
 version = "1.0.0"
 [[categories]]
 number = 1

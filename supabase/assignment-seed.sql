@@ -83,10 +83,10 @@ select set_config(
   (
     select assignment.id::text
     from private.assignments as assignment
-    where assignment.course_id = (
-      select course.id
-      from public.courses as course
-      where course.offering_key = 'test-course-a-local'
+    where assignment.offering_id = (
+      select offering.id
+      from public.offerings as offering
+      where offering.offering_key = 'test-course-a-local'
     )
       and assignment.assignment_key = 'investigation-flag'
   ),
@@ -97,10 +97,10 @@ select set_config(
   (
     select assignment.id::text
     from private.assignments as assignment
-    where assignment.course_id = (
-      select course.id
-      from public.courses as course
-      where course.offering_key = 'test-course-a-local'
+    where assignment.offering_id = (
+      select offering.id
+      from public.offerings as offering
+      where offering.offering_key = 'test-course-a-local'
     )
       and assignment.assignment_key = 'packet-triage'
   ),

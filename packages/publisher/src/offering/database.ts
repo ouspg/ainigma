@@ -62,7 +62,7 @@ export function offeringDatabaseUrl(
  * `satisfies` clause keeps the key tied to the statement's alias.
  */
 const bootstrapRowSchema = z.strictObject({
-  course_id: courseOfferingIdSchema,
+  offering_id: courseOfferingIdSchema,
 } satisfies Record<
   typeof bootstrapResultColumn,
   typeof courseOfferingIdSchema
@@ -98,7 +98,7 @@ export function postgresOfferingDatabase(
         });
       }
       await client.query("commit");
-      return ok({ courseId: row.data.course_id });
+      return ok({ courseId: row.data.offering_id });
     } catch (error: unknown) {
       await client.query("rollback").catch(() => undefined);
       return err(describeBootstrapFailure(postgresFailure(error)));

@@ -135,7 +135,7 @@ select t.remember('probe', '1');
 select extensions.throws_ok(
   $$select t.remember('probe', '2')$$, '23505', null, 'a reference cannot be silently replaced');
 select extensions.throws_ok(
-  $$select t.offering('missing-course')$$, 'P0002', null, 'an unknown course raises');
+  $$select t.offering('missing-course')$$, 'P0002', null, 'an unknown offering raises');
 
 -- Scenario assertions.
 select t.passes(t.is('owner', $$select 1::bigint$$, 1, 'x'), 'is compares values, not SQL types');

@@ -22,7 +22,7 @@ export const publishAssignmentsCommandParser = map(
   object({
     contractFile: option(
       "--contract",
-      zod(filePathSchema, { metavar: "PATH", placeholder: "contract/course.toml" }),
+      zod(filePathSchema, { metavar: "PATH", placeholder: "contract/track.toml" }),
       {
         description: message`Validated worker TOML containing the assignment release.`,
       },

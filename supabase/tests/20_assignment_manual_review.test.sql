@@ -63,7 +63,7 @@ select t.is('ainigma_publisher',
 
 select t.remember('manual_assignment_id', t.assignment_id('manual-review-task')::text);
 select t.remember('automatic_assignment_id', t.assignment_id('automatic-review-task')::text);
-select t.remember('course_id', t.course_id('a')::text);
+select t.remember('offering_id', t.offering_id('a')::text);
 select t.remember('owner_profile_id', t.profile('owner')::text);
 select t.remember('instructor_profile_id', t.profile('instructor')::text);
 select extensions.is(
@@ -109,18 +109,18 @@ select t.denied('memberCourseA',
     'self review is forbidden',
     'participant-review-attempt'
   ),
-  'PT404', 'course_not_found', 'participants cannot review their own offering submissions');
+  'PT404', 'offering_not_found', 'participants cannot review their own offering submissions');
 select t.is('instructor',
   $$select submitted_answer
-  from public.get_course_assignment_submission(t.offering('a'), t.id('manual_submission_id'))$$,
+  from public.get_offering_assignment_submission(t.offering('a'), t.id('manual_submission_id'))$$,
   'A participant-written explanation.', 'an instructor can read a retained answer in their own offering');
 select t.denied('instructor',
   format(
-    'select * from public.get_course_assignment_submission(%L, %L::uuid)',
-    (t.course('b')).offering_key,
+    'select * from public.get_offering_assignment_submission(%L, %L::uuid)',
+    (t.offering_row('b')).offering_key,
     t.ref('manual_submission_id')
   ),
-  'PT404', 'course_not_found', 'an instructor cannot read answers through another offering');
+  'PT404', 'offering_not_found', 'an instructor cannot read answers through another offering');
 select t.denied('instructor',
   format(
     'select * from public.review_assignment_submission(%L, %L::uuid, true, 11, 1, null, %L)',
@@ -138,7 +138,7 @@ select t.remember('instructor_event_id',
   )$$));
 select t.is('instructor',
   $$select earned_points_numerator || '/' || earned_points_denominator
-  from public.list_course_assignment_scores(t.offering('a'), 'manual-review-task', null, 10)$$,
+  from public.list_offering_assignment_scores(t.offering('a'), 'manual-review-task', null, 10)$$,
   '7/1', 'the instructor review becomes the current score projection');
 select t.is('instructor',
   $$select score_event_id::text
@@ -273,9 +273,9 @@ select extensions.throws_ok(
   ),
   '55000', 'private.assignment_score_events is append-only', 'review evidence is append-only');
 
-update public.courses
+update public.offerings
 set status = 'archived'
-where offering_key = (t.course('a')).offering_key;
+where offering_key = (t.offering_row('a')).offering_key;
 select t.denied('instructor',
   format(
     'select * from public.review_assignment_submission(%L, %L::uuid, true, 6, 1, null, %L)',
@@ -283,7 +283,7 @@ select t.denied('instructor',
     t.ref('unreviewed_submission_id'),
     'archived-review-attempt'
   ),
-  'PT409', 'course_archived_read_only', 'archived offerings reject new scoring changes');
+  'PT409', 'offering_archived_read_only', 'archived offerings reject new scoring changes');
 select t.is('instructor',
   $$select score_event_id::text
   from public.review_assignment_submission(
@@ -293,20 +293,20 @@ select t.is('instructor',
   t.ref('instructor_event_id'), 'an exact pre-archive review retry remains idempotent');
 select t.is('instructor',
   $$select submitted_answer
-  from public.get_course_assignment_submission(t.offering('a'), t.id('unreviewed_submission_id'))$$,
+  from public.get_offering_assignment_submission(t.offering('a'), t.id('unreviewed_submission_id'))$$,
   'This answer still needs a human review.',
   'archived offerings remain readable to their active staff');
 select t.act('ainigma_maintenance',
-  $$select private.transition_course_membership(
-    t.id('course_id'), t.id('instructor_profile_id'), 'instructor', 'revoked',
+  $$select private.transition_offering_membership(
+    t.id('offering_id'), t.id('instructor_profile_id'), 'instructor', 'revoked',
     t.id('owner_profile_id'), 'manual review authorization regression'
   )$$);
 select t.denied('instructor',
   format(
-    'select * from public.get_course_assignment_submission(%L, %L::uuid)',
-    (t.course('a')).offering_key,
+    'select * from public.get_offering_assignment_submission(%L, %L::uuid)',
+    (t.offering_row('a')).offering_key,
     t.ref('manual_submission_id')
   ),
-  'PT404', 'course_not_found', 'revoked instructors immediately lose review and answer access');
+  'PT404', 'offering_not_found', 'revoked instructors immediately lose review and answer access');
 select * from extensions.finish();
 rollback;

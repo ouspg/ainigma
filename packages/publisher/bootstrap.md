@@ -60,7 +60,7 @@ ainigma offering create \
 
 | Option                                              | Required | Default               | Notes                                                                |
 | --------------------------------------------------- | -------- | --------------------- | -------------------------------------------------------------------- |
-| `--offering KEY`                                    | yes      | —                     | must match `^[a-z][a-z0-9-]{2,127}$` (`private.course_offering_key`) |
+| `--offering KEY`                                    | yes      | —                     | must match `^[a-z][a-z0-9-]{2,127}$` (`private.offering_key`) |
 | `--definition PATH\|KEY`                            | yes      | —                     | a `courses/` directory, or a bare definition key                     |
 | `--owner SELECTOR`                                  | yes      | —                     | scheme-prefixed; an offering without an owner can't be administered  |
 | `--code CODE`                                       | no       | frontmatter `code`    | 1–32 chars, trimmed                                                  |
@@ -75,9 +75,9 @@ ainigma offering create \
 
 **Why `--definition` takes a directory.** `courses/<slug>/index.mdx` frontmatter already carries `courseDefinitionKey` and `code` (`courses/software-hardware-security/index.mdx` has `code: IC00AJ74`), and `apps/web/scripts/build-course-manifest.ts` already validates them at build time. Reading them keeps the definition directory as the single source, so `--code` becomes an override rather than a value the operator must retype. Accept a bare key too, for definitions admitted without a local directory (the `test-course-a`-style fixtures).
 
-**Why `--enrollment-mode` defaults to `closed`, not `approval_required`.** I checked, and `closed` is genuinely fail-closed: `request_course_access` raises `PT403 course_enrollment_closed` _before_ inserting any request. So `published` + `closed` makes the offering discoverable (and `list_available_courses` does return `enrollment_mode`, so the web app can render it accurately) while admitting nobody until an operator deliberately opens it via `ainigma-course-admin mode set`. That avoids the trap I flagged earlier: a `draft` offering is invisible to `list_available_courses` and returns `PT404 course_not_found` from `request_course_access`, which reads like a bug rather than a policy.
+**Why `--enrollment-mode` defaults to `closed`, not `approval_required`.** I checked, and `closed` is genuinely fail-closed: `request_offering_access` raises `PT403 offering_enrollment_closed` _before_ inserting any request. So `published` + `closed` makes the offering discoverable (and `list_available_offerings` does return `enrollment_mode`, so the web app can render it accurately) while admitting nobody until an operator deliberately opens it via `ainigma-course-admin mode set`. That avoids the trap I flagged earlier: a `draft` offering is invisible to `list_available_offerings` and returns `PT404 offering_not_found` from `request_offering_access`, which reads like a bug rather than a policy.
 
-**Why `--release` defaults to `latest`.** Release-backed is the intended steady state; `provision_live_course_offering`'s NULL-release mode is documented as temporary and cannot carry assignments, so it should be opt-in. Note `--release latest` selects the newest release by `created_at desc, id desc` — the same rule `staging_pub/init.sql` already hand-rolls.
+**Why `--release` defaults to `latest`.** Release-backed is the intended steady state; `provision_live_offering`'s NULL-release mode is documented as temporary and cannot carry assignments, so it should be opt-in. Note `--release latest` selects the newest release by `created_at desc, id desc` — the same rule `staging_pub/init.sql` already hand-rolls.
 
 **No prompting.** Unlike `deps update`, this must be scriptable — all inputs explicit, zero interaction.
 
@@ -103,9 +103,9 @@ ainigma-course-admin mode set --offering test-course-a-live --mode allowlist_aut
 
 `--dry-run` earns its place because the dominant failure is "owner has never signed in", and that's discoverable without writing anything.
 
-**Re-run.** Must be a no-op. `provision_live_course_offering` is already retry-safe; `branch_course_offering` is **not** — it does a bare insert and a retry hits the `(course_definition_key, offering_key)` unique constraint. So the new wrapper must implement the verify-then-return guard and report `created: true|false` so scripts can branch.
+**Re-run.** Must be a no-op. `provision_live_offering` is already retry-safe; `branch_offering` is **not** — it does a bare insert and a retry hits the `(track_key, offering_key)` unique constraint. So the new wrapper must implement the verify-then-return guard and report `created: true|false` so scripts can branch.
 
-**Re-run with a different owner.** Must refuse, with a message naming the real operation (`course_offering_owner_conflict` → "offering is already owned; use `ainigma offering owner transfer`"). Ownership is never silently reassigned.
+**Re-run with a different owner.** Must refuse, with a message naming the real operation (`offering_owner_conflict` → "offering is already owned; use `ainigma offering owner transfer`"). Ownership is never silently reassigned.
 
 ## 5. What has to change in the database first
 
@@ -115,11 +115,11 @@ This is the part that constrains the CLI, so it should be decided before writing
 
 2. **Resolution must be atomic with creation.** Don't have the CLI call resolve-then-create: a handle rename or identifier revocation between two round trips would let the CLI create an offering owned by a profile it resolved a moment earlier. One `private.bootstrap_course_offering(...)` that resolves internally avoids the TOCTOU gap entirely.
 
-3. **The wrapper should delegate, not reimplement.** `branch_course_offering` and `provision_live_course_offering` already duplicate the course + membership + `course_membership_events` insert. A third copy would be a genuine policy duplication — the new function should resolve the owner and then call one of the existing two.
+3. **The wrapper should delegate, not reimplement.** `branch_offering` and `provision_live_offering` already duplicate the course + membership + `offering_membership_events` insert. A third copy would be a genuine policy duplication — the new function should resolve the owner and then call one of the existing two.
 
 4. **A new selector-kind enum**, since `profile` and `auth_user` aren't `profile_identifier_kind` values: `private.course_owner_selector_kind as enum ('profile','auth_user','external_user_id','external_user_handle','email')`. Precise types at the boundary, matching the repo's style.
 
-5. **A latest-release helper.** `private.latest_course_definition_release(p_course_definition_key)` — currently hand-rolled in `staging_pub/init.sql`, and release selection is already documented as a compiler concern. If `register_course_definition_release` eventually calls `advance_open_course_offerings_to_release`, latest-selection belongs next to it.
+5. **A latest-release helper.** `private.latest_course_definition_release(p_track_key)` — currently hand-rolled in `staging_pub/init.sql`, and release selection is already documented as a compiler concern. If `register_track_release` eventually calls `advance_open_offerings_to_release`, latest-selection belongs next to it.
 
 6. **Return `jsonb`,** not `uuid` — the CLI needs to echo the _resolved_ owner (profile id, auth user id, matched kind and value), definition key, and release id. An operator typing `github-login:foo` must see which profile that became.
 
@@ -137,17 +137,17 @@ Worth stating explicitly, because it will look like an inconsistency later: **th
 
 ## 7. Sequencing, and two things to verify
 
-**Sequencing:** `register_course_definition_release` currently has **no caller anywhere in the repo** — `ainigma course publish` is a stub (`staticCommands.coursePublish`). So on a fresh database there are no releases, and `--release latest` fails until `course publish` is implemented. Either land `course publish` first, or ship `offering create` with `--release none` as the only working path and add `latest` when releases exist. I'd sequence `course publish` first — it's the smaller piece and it unblocks the steady state.
+**Sequencing:** `register_track_release` currently has **no caller anywhere in the repo** — `ainigma course publish` is a stub (`staticCommands.coursePublish`). So on a fresh database there are no releases, and `--release latest` fails until `course publish` is implemented. Either land `course publish` first, or ship `offering create` with `--release none` as the only working path and add `latest` when releases exist. I'd sequence `course publish` first — it's the smaller piece and it unblocks the steady state.
 
 **Verify before implementing:**
 
 - **The issuer value for GitHub.** Supabase Auth stores `https://api.github.com`
-  in the GitHub identity payload. `configure_github_course_definition` fixes the
+  in the GitHub identity payload. `configure_github_track` fixes the
   course-definition issuer to that exact value; it is internal adapter policy,
   not publisher input. Identifier lookup deliberately uses exact issuer
   equality.
 - **Whether GitHub numeric ids fit your assumptions.** `normalized_value` is text, so store and compare as text; validate `^[0-9]{1,20}$` in the CLI rather than parsing to a number.
 
-**Out of scope but adjacent:** `offering show`, `offering owner transfer`, `offering release advance` (wrapping `advance_open_course_offerings_to_release`), and instructor provisioning. Instructor provisioning is the one that actually hurts — today there's no public RPC for it at all — but it's a member-management command, not bootstrap.
+**Out of scope but adjacent:** `offering show`, `offering owner transfer`, `offering release advance` (wrapping `advance_open_offerings_to_release`), and instructor provisioning. Instructor provisioning is the one that actually hurts — today there's no public RPC for it at all — but it's a member-management command, not bootstrap.
 
 Want me to write up the DB function signatures and the CLI parser skeleton next, or start with `ainigma course publish` since `offering create --release latest` depends on it?

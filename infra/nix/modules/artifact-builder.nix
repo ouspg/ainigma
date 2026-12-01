@@ -42,12 +42,12 @@ in
     contract = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = artifactBuilderContract;
-      description = "Course contract TOML that declares every assignment the builder accepts.";
+      description = "Track contract TOML that declares every assignment the builder accepts.";
     };
     source = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = artifactBuilderSource;
-      description = "Immutable course build files: the root that the contract's task directories are relative to.";
+      description = "Immutable track build files: the root that the contract's task directories are relative to.";
     };
     sopsFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
@@ -68,7 +68,7 @@ in
       {
         assertion =
           cfg.package != null && cfg.contract != null && cfg.source != null && cfg.sopsFile != null;
-        message = "ainigma.artifactBuilder requires a package, course contract, immutable course build source, and SOPS file";
+        message = "ainigma.artifactBuilder requires a package, track contract, immutable track build source, and SOPS file";
       }
     ];
 
@@ -130,7 +130,7 @@ in
         # read that store path, while a bind mount under /var/lib would exist
         # only in this unit's namespace and look like an empty directory to it.
         AINIGMA_PROJECT_ROOT = "${cfg.source}";
-        AINIGMA_COURSE_CONTRACT = "${cfg.contract}";
+        AINIGMA_TRACK_CONTRACT = "${cfg.contract}";
         # Podman's own temporary area. Its default /var/tmp is this unit's
         # private tmpfs, which podman cannot see.
         TMPDIR = podmanTmpDirectory;

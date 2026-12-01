@@ -3,24 +3,24 @@
 These ordered files are the declarative source of truth for the application database:
 
 - `00_identity_foundation.sql` — profiles, Auth-account links, and verified external identifiers.
-- `01_course_workflow_types.sql` — stable workflow enums and the extensible provider domain.
+- `01_offering_workflow_types.sql` — stable workflow enums and the extensible provider domain.
 - `02_worker_queues.sql` — private PGMQ transport helpers; domain RPCs own authorization and outcomes.
-- `04_course_definition_external_groups.sql` — trusted external provider group per reusable course definition.
-- `05_course_definition_releases.sql` — immutable compiler-built course-definition releases.
+- `04_track_external_groups.sql` — trusted external provider group per reusable course definition.
+- `05_track_releases.sql` — immutable compiler-built course-definition releases.
 - `06_assignment_catalog.sql` — immutable assignment definitions, exact versions, subparts, release mappings, and worker support registration.
-- `10_course_offerings.sql` — operational course offerings and their lifecycle fields.
+- `10_offerings.sql` — operational course offerings and their lifecycle fields.
 - `11_assignment_groups.sql` — offering-specific assignment groups, deadlines, participant extensions, and deadline audit events.
 - `12_assignments.sql` — stable offering assignment identities and current published contract pointers.
 - `23_assignment_generation_state.sql` — participant-assignment serialization, durable generations, and bookmark state.
 - `24_assignment_operations.sql` — fenced generation operations, worker compatibility matching, artifact provenance, and PGMQ enqueueing.
-- `20_course_memberships.sql` — offering memberships, immutable audit events, and membership operations.
-- `21_course_access_requests.sql` — participant access requests and trusted roster allowlists.
-- `22_external_course_access.sql` — provider invitations, membership reconciliation, and access activation.
-- `23_course_repository_provisioning.sql` — durable, explicitly requested repository jobs.
-- `24_course_announcements.sql` — append-only, offering-scoped operational announcements.
-- `24_course_offering_operations.sql` — compiler-controlled release and offering lifecycle operations.
-- `25_course_member_api.sql` — published-course discovery plus authenticated course, roster, access, and repository self-service RPCs.
-- `26_course_staff_api.sql` — authenticated access-request administration RPCs.
+- `20_offering_memberships.sql` — offering memberships, immutable audit events, and membership operations.
+- `21_offering_access_requests.sql` — participant access requests and trusted roster allowlists.
+- `22_external_offering_access.sql` — provider invitations, membership reconciliation, and access activation.
+- `23_offering_repository_provisioning.sql` — durable, explicitly requested repository jobs.
+- `24_offering_announcements.sql` — append-only, offering-scoped operational announcements.
+- `24_offering_operations.sql` — compiler-controlled release and offering lifecycle operations.
+- `25_offering_member_api.sql` — published-course discovery plus authenticated course, roster, access, and repository self-service RPCs.
+- `26_offering_staff_api.sql` — authenticated access-request administration RPCs.
 - `27_external_platform_webhooks.sql` — durable, deduplicated provider webhook inbox.
 - `28_assignment_staff_api.sql` — audited offering-scoped assignment deadline extensions.
 - `29_assignment_participant_api.sql` — participant generation summaries, generation requests, and bookmark updates.
@@ -60,15 +60,15 @@ Course identity has four deliberately separate forms:
 
 - `courses.id` is the internal UUID used by foreign keys.
 - `courses.offering_key` identifies one term, cohort, or operational course space. It is stored
-  without the definition prefix; the web URL segment joins `course_definition_key` and
+  without the definition prefix; the web URL segment joins `track_key` and
   `offering_key` with a hyphen.
-- `courses.course_definition_key` identifies the reusable Git/MDX course definition rendered for
+- `courses.track_key` identifies the reusable Git/MDX course definition rendered for
   that offering.
-- `courses.course_definition_release_id` identifies the latest compiler output reached by that
+- `courses.track_release_id` identifies the latest compiler output reached by that
   rolling offering. It is `NULL` only while a newly registered offering awaits its first real
   release.
 
-Multiple offerings may share one `course_definition_key`; their memberships and operational state
+Multiple offerings may share one `track_key`; their memberships and operational state
 remain separate. The Ainigma compiler registers immutable definition releases and advances every
 non-archived offering, including the first transition from `NULL`. Archived offerings retain their
 final release. Edit these schema files first, then follow the declarative migration workflow in the
@@ -77,7 +77,7 @@ parent `README.md`.
 ## Assignment publication and scoring continuity
 
 The preferred publisher entry point is
-`private.publish_assignment_release(course_route_key, release_id, assignments, expected_release_id)`.
+`private.publish_assignment_release(offering_route_key, release_id, assignments, expected_release_id)`.
 It registers versions/subparts and shared verifiers, seals the complete release mapping,
 advances that one non-archived offering, and publishes its assignments in one transaction.
 The release artifact must already be registered through the maintenance API. Pass the
@@ -267,8 +267,8 @@ External provider group identity is configured for the course definition, while 
 external access record belong to one concrete offering and profile. The stable group ID is
 authoritative; the slug is retained for display and diagnostics. Confirmed external-provider access activates
 the offering membership but does not create a repository. An authenticated participant may separately
-call `request_my_course_repository(course_route_key)`; only then does
-`course_repository_provisioning` store one durable repository job for that offering/profile.
+call `request_my_offering_repository(offering_route_key)`; only then does
+`offering_repository_provisioning` store one durable repository job for that offering/profile.
 Trusted workers claim PGMQ deliveries with visibility leases, create a private repository from the configured public
 repository template, or adopt an existing private repository already maintained by the user without changing it;
 otherwise they reuse a marked repository and grant the user `maintain` permission, and
@@ -298,7 +298,7 @@ that delivery atomically. The worker has no arbitrary queue access and cannot
 enqueue repositories. New worker capabilities should use separate queues and
 role-scoped RPCs, not a shared unrestricted task dispatcher.
 
-The `public.list_available_courses()` RPC is the participant discovery endpoint. It returns metadata
+The `public.list_available_offerings()` RPC is the participant discovery endpoint. It returns metadata
 for published offerings only, including the `offering_key` needed by
-`public.request_course_access()`. It grants no membership and does not expose direct table access;
+`public.request_offering_access()`. It grants no membership and does not expose direct table access;
 the small published catalog is also safe for signed-out course discovery.

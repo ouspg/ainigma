@@ -19,8 +19,8 @@ const membership = {
 };
 const row = {
   offering_key: offeringKey,
-  course_definition_key: definitionKey,
-  course_definition_release_id: membership.courseDefinitionReleaseId,
+  track_key: definitionKey,
+  track_release_id: membership.courseDefinitionReleaseId,
 };
 
 function client(data: unknown) {
@@ -32,8 +32,8 @@ describe("course access", () => {
   it("loads only the requested membership and verifies its returned identity", async () => {
     const { rpc, supabase } = client([row]);
     await expect(loadCourseMembership(supabase, courseRouteKey)).resolves.toEqual(membership);
-    expect(rpc).toHaveBeenCalledWith("get_my_course_membership", {
-      p_course_route_key: courseRouteKey,
+    expect(rpc).toHaveBeenCalledWith("get_my_offering_membership", {
+      p_offering_route_key: courseRouteKey,
     });
     await expect(loadCourseMembership(client([]).supabase, courseRouteKey)).resolves.toBeNull();
   });
@@ -42,8 +42,8 @@ describe("course access", () => {
     for (const data of [
       "invalid",
       [row, row],
-      [{ ...row, course_definition_key: "network-security" }],
-      [{ ...row, course_definition_release_id: "invalid" }],
+      [{ ...row, track_key: "network-security" }],
+      [{ ...row, track_release_id: "invalid" }],
     ]) {
       await expect(loadCourseMembership(client(data).supabase, courseRouteKey)).rejects.toThrow();
     }
@@ -51,10 +51,7 @@ describe("course access", () => {
 
   it("accepts a rolling membership awaiting its first compiler release", async () => {
     await expect(
-      loadCourseMembership(
-        client([{ ...row, course_definition_release_id: null }]).supabase,
-        courseRouteKey,
-      ),
+      loadCourseMembership(client([{ ...row, track_release_id: null }]).supabase, courseRouteKey),
     ).resolves.toEqual({ ...membership, courseDefinitionReleaseId: null });
   });
 
@@ -70,8 +67,8 @@ describe("course access", () => {
     ] as const) {
       const { rpc, supabase } = client(state);
       await expect(loadCourseAccessState(supabase, courseRouteKey)).resolves.toBe(state);
-      expect(rpc).toHaveBeenCalledWith("get_my_course_access_state", {
-        p_course_route_key: courseRouteKey,
+      expect(rpc).toHaveBeenCalledWith("get_my_offering_access_state", {
+        p_offering_route_key: courseRouteKey,
       });
     }
   });

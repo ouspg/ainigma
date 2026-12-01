@@ -26,8 +26,8 @@ select t.publish_assignments(array[
 -- is database state, so it holds for publication, release advancement and
 -- direct SQL rather than only for the caller that remembers to pass a deadline.
 savepoint instance_deadline_invariant;
-insert into private.assignment_groups (course_id, group_key)
-values ((select id from public.courses where offering_key = (t.course('a')).offering_key), 'delivery-no-deadline');
+insert into private.assignment_groups (offering_id, group_key)
+values ((select id from public.offerings where offering_key = (t.offering_row('a')).offering_key), 'delivery-no-deadline');
 select extensions.throws_ok(
   $$update private.assignments
   set assignment_group_id = (select id from private.assignment_groups where group_key = 'delivery-no-deadline')
@@ -91,10 +91,10 @@ select t.is('ainigma_artifact_builder',
   $$select t.ref('build_op') <> ''$$, true, 'compatible builder discovers and claims queued work');
 select t.returns('ainigma_artifact_builder',
   $$select source_ref is not null and image_ref is null as value_1,
-    course_definition_key
+    track_key
   from private.get_assignment_work_input(t.id('build_op'), t.id('build_token'))$$,
-  jsonb_build_object('value_1', true, 'course_definition_key', (t.course('a')).definition_key),
-  'builder loads compiler source from the pinned release; leased builder input identifies the authored course definition');
+  jsonb_build_object('value_1', true, 'track_key', (t.offering_row('a')).definition_key),
+  'builder loads compiler source from the pinned release; leased builder input identifies the authored track');
 select t.denied('ainigma_artifact_builder',
   $$select private.register_assignment_generation_output(
   t.id('build_op'), t.id('build_token'),
@@ -309,16 +309,16 @@ select t.visible_only(
   array['service_role'], 'only the service role can place an object outside an active build lease');
 -- Each loss of standing ends the download.
 savepoint download_standing;
-select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
+select t.act('ainigma_maintenance', $$select private.transition_offering_membership(t.offering_id('a'),
   t.profile('memberCourseA'), 'participant', 'suspended', t.profile('owner'), 'download boundary')$$);
 select t.visible_only(
   $$select * from t.read_object('object.get_authenticated', 'assignment-downloads', t.ref('download_object'))$$,
   array['service_role'], 'a suspended participant can no longer download');
 rollback to savepoint download_standing;
-update public.courses set status = 'archived' where id = t.course_id('a');
+update public.offerings set status = 'archived' where id = t.offering_id('a');
 select t.visible_only(
   $$select * from t.read_object('object.get_authenticated', 'assignment-downloads', t.ref('download_object'))$$,
-  array['service_role'], 'an archived course serves no downloads');
+  array['service_role'], 'an archived offering serves no downloads');
 rollback to savepoint download_standing;
 update private.assignments set availability = 'disabled' where id = t.id('download_assignment');
 select t.visible_only(
@@ -393,12 +393,12 @@ select t.denied('memberCourseA',
   'the second download cannot be resolved before instance readiness');
 update private.worker_hosts set database_login_role = 'delivery-builder-login'
 where worker_host_id = t.id('builder_host');
-insert into private.worker_hosts (worker_host_id, database_login_role, worker_kind, course_id, host_label)
+insert into private.worker_hosts (worker_host_id, database_login_role, worker_kind, offering_id, host_label)
 values (
   t.id('instance_host'),
   'postgres',
   'instance_worker',
-  (select id from public.courses where offering_key = (t.course('a')).offering_key),
+  (select id from public.offerings where offering_key = (t.offering_row('a')).offering_key),
   'delivery-instance'
 );
 select private.register_worker_assignment_support(t.id('instance_host'), 'instance', '1.0.0');
@@ -550,11 +550,11 @@ select t.denied('ainigma_instance_worker', $$select private.complete_assignment_
     t.id('instance'), t.id('incarnation'), 'provider-delivery')$$,
   'PT409', 'instance_provision_superseded', 'completing the assignment ends the provision of its lab');
 rollback to savepoint ended_provision;
-update public.courses set status = 'archived' where id = t.course_id('a');
+update public.offerings set status = 'archived' where id = t.offering_id('a');
 select t.denied('ainigma_instance_worker', $$select private.renew_assignment_instance_provision(t.id('instance_op'), t.id('instance_token'), 300)$$,
   'PT409', 'instance_provision_superseded', 'archiving the offering ends the provision of its labs');
 rollback to savepoint ended_provision;
-select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
+select t.act('ainigma_maintenance', $$select private.transition_offering_membership(t.offering_id('a'),
   t.profile('memberCourseA'), 'participant', 'suspended', t.profile('owner'), 'provisioning revocation')$$);
 select t.denied('ainigma_instance_worker', $$select private.renew_assignment_instance_provision(t.id('instance_op'), t.id('instance_token'), 300)$$,
   'PT409', 'instance_provision_superseded', 'revoking a participant ends the provision of their lab');
@@ -718,14 +718,14 @@ begin
   select instance.* into strict v_instance
   from private.assignment_instances as instance where instance.instance_id = t.id('instance');
   insert into private.challenge_ingress_sessions (
-    session_id, profile_id, assignment_id, course_id, ticket_generation,
+    session_id, profile_id, assignment_id, offering_id, ticket_generation,
     instance_id, instance_incarnation, generation_id, ingress_host_id, ingress_process_generation,
     worker_host_id, worker_process_generation, endpoint_id, endpoint_generation, policy_revision,
     state, admitted_at, activated_at, hard_deadline_at, idle_timeout_seconds,
     max_input_bytes, max_output_bytes, ingress_lease_expires_at, worker_lease_expires_at,
     closed_at, outcome, close_reason
   )
-  select t.id(p_name), v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
+  select t.id(p_name), v_instance.profile_id, v_instance.assignment_id, v_instance.offering_id,
     challenge_ticket.generation, v_instance.instance_id, v_instance.instance_incarnation, v_instance.generation_id,
     t.id('closing_ingress'), pg_catalog.gen_random_uuid(), v_instance.worker_host_id,
     case when p_state <> 'reserved' then pg_catalog.gen_random_uuid() end,
@@ -757,7 +757,7 @@ select t.challenge_session('live_active', 'active', '30 seconds', '30 seconds');
 select t.challenge_session('live_reserved', 'reserved', '30 seconds', null);
 
 savepoint closing_path;
-select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
+select t.act('ainigma_maintenance', $$select private.transition_offering_membership(t.offering_id('a'),
   t.profile('memberCourseA'), 'participant', 'revoked', t.profile('owner'), 'session closing test')$$);
 select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
   'finished=closed/relay_closed live_active=closing/membership_revoked live_reserved=closing/membership_revoked',
@@ -767,14 +767,14 @@ select t.row_count('private.assignment_instances',
   'revoking a participant also sends their lab to cleanup');
 rollback to savepoint closing_path;
 
-select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
+select t.act('ainigma_maintenance', $$select private.transition_offering_membership(t.offering_id('a'),
   t.profile('memberCourseA'), 'participant', 'suspended', t.profile('owner'), 'session closing test')$$);
 select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
   'finished=closed/relay_closed live_active=closing/membership_revoked live_reserved=closing/membership_revoked',
   'suspending a participant closes their live challenge sessions');
 rollback to savepoint closing_path;
 
-select t.act('ainigma_maintenance', $$select private.transition_course_membership(t.course_id('a'),
+select t.act('ainigma_maintenance', $$select private.transition_offering_membership(t.offering_id('a'),
   t.profile('instructor'), 'instructor', 'suspended', t.profile('owner'), 'unrelated change')$$);
 select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
   'finished=closed/relay_closed live_active=active/- live_reserved=reserved/-',
@@ -792,7 +792,7 @@ select t.row_count('private.assignment_instances',
   1, 'completing the assignment sends its lab to cleanup');
 rollback to savepoint closing_path;
 
-update public.courses set status = 'archived' where id = t.course_id('a');
+update public.offerings set status = 'archived' where id = t.offering_id('a');
 select extensions.is(t.challenge_session_states(array['finished', 'live_active', 'live_reserved']),
   'finished=closed/relay_closed live_active=closing/offering_archived live_reserved=closing/offering_archived',
   'archiving the offering closes its live challenge sessions');

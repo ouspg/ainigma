@@ -8,7 +8,7 @@ the entrypoint and task files. The entrypoint may call a Nix flake, Podman, a
 compiler, or other task-specific tools.
 
 The worker binary is course-agnostic. At startup it reads the contract named by
-`AINIGMA_COURSE_CONTRACT` and resolves each assignment's build directory under
+`AINIGMA_TRACK_CONTRACT` and resolves each assignment's build directory under
 `AINIGMA_PROJECT_ROOT`; nothing about a course is compiled into it, so a
 contract or task change needs no Rust change. It refuses to start without a
 contract.
@@ -18,8 +18,8 @@ contract.
 A course has a public part and a private part:
 
 - `courses/<course>/` in this repository holds the instructions and the course
-  contract, `course.toml`. The
-  [Software and Hardware Security contract](../../courses/software-hardware-security/course.toml)
+  contract, `track.toml`. The
+  [Software and Hardware Security contract](../../courses/software-hardware-security/track.toml)
   covers four shellcoding instances and the week 4 binary and document
   assignments.
 - `course-builds/<course>/` holds the build files: entrypoints, generators and
@@ -39,7 +39,7 @@ New assignments name their task directory directly.
 
 ## Contract
 
-The worker contract follows `course.toml`'s category, assignment, stage and
+The worker contract follows `track.toml`'s category, assignment, stage and
 build structure. Its schema version is 2. `id` is the published DB
 `assignment_key`; the assignment's `version` defaults to the top-level version.
 Names and categories organize the contract, while PostgreSQL owns points,
@@ -47,7 +47,7 @@ submission policy, and published subparts.
 
 ```toml
 schema_version = 2
-course_definition_key = "example-course"
+track_key = "example-course"
 name = "Example course"
 version = "1.0.0"
 
@@ -83,7 +83,7 @@ resources may be declared. Output paths are relative to `AINIGMA_OUTPUT_DIR`.
 Resources need stable output keys; their download names default to the file
 basename and their media type to `application/octet-stream`.
 
-`course_definition_key` is the reusable Git-authored course identity already
+`track_key` is the reusable Git-authored course identity already
 used by PostgreSQL. It is not an offering key: the same contract can be
 published to successive offerings. The worker rejects a leased build whose
 published course definition differs from this value.
@@ -101,7 +101,7 @@ relative to `AINIGMA_PROJECT_ROOT`. The directory strings are part of each
 assignment's content digest, so changing one requires a republish.
 For `builder = { shell = {} }`, the entrypoint defaults to `entrypoint.sh`.
 Entrypoint paths and output paths must be relative and cannot traverse upward.
-The build directory may itself be a symlink, as in `course.toml`; the resolved
+The build directory may itself be a symlink, as in `track.toml`; the resolved
 entrypoint must remain inside that directory. The entrypoint receives only a
 small allowlist of host settings and these task inputs:
 
@@ -160,7 +160,7 @@ provides those packages. The ZIP is unencrypted because it is delivered through
 private Storage, not an antivirus-sensitive email gateway.
 The deployed worker reads two immutable Nix store paths: the contract and the
 course's private build repository, pinned as a `flake = false` flake input.
-The NixOS module points `AINIGMA_COURSE_CONTRACT` and `AINIGMA_PROJECT_ROOT`
+The NixOS module points `AINIGMA_TRACK_CONTRACT` and `AINIGMA_PROJECT_ROOT`
 at them; there is no per-file packaging list.
 
 For an instance assignment, the declared instance file must contain a full
@@ -196,7 +196,7 @@ must be deployed alongside the matching published assignment version.
 output checks as the worker, without a database, Storage or a registered host:
 
 ```sh
-export AINIGMA_COURSE_CONTRACT="$PWD/courses/software-hardware-security/course.toml"
+export AINIGMA_TRACK_CONTRACT="$PWD/courses/software-hardware-security/track.toml"
 export AINIGMA_PROJECT_ROOT="$PWD/course-builds/software-hardware-security"
 nix develop -c cargo run -p ainigma-artifact-builder -- \
   generate week4-malware-task-2 /tmp/ainigma-generated
@@ -250,12 +250,12 @@ export FLAG_SALT='<persistent secret of at least 32 bytes>'
 export SUPABASE_URL='https://supabase.example.invalid'
 export SUPABASE_PUBLISHABLE_KEY='<publishable key>'
 export AINIGMA_ARTIFACT_STORAGE_TOKEN='<scoped worker upload JWT>'
-export AINIGMA_COURSE_CONTRACT="$PWD/courses/software-hardware-security/course.toml"
+export AINIGMA_TRACK_CONTRACT="$PWD/courses/software-hardware-security/track.toml"
 export AINIGMA_PROJECT_ROOT="$PWD/course-builds/software-hardware-security"
 nix develop -c cargo run -p ainigma-artifact-builder
 ```
 
-`AINIGMA_COURSE_CONTRACT` is required. `AINIGMA_PROJECT_ROOT` is the course's
+`AINIGMA_TRACK_CONTRACT` is required. `AINIGMA_PROJECT_ROOT` is the course's
 build repository and defaults to the current directory.
 `WORKDIR` selects the worker scratch root. `AINIGMA_ARTIFACT_BUILDER_ONCE=1`
 claims at most one job for testing. The shellcoding script accepts

@@ -41,7 +41,7 @@ const request: BootstrapAssignmentRequest = bootstrapAssignmentRequestSchema.par
 
 const command = { kind: "course.publish-bootstrap-assignment", request } as const;
 const outcome: BootstrapAssignmentOutcome = bootstrapAssignmentResultSchema.parse({
-  course_definition_release_id: "60000000-0000-0000-0000-000000000001",
+  track_release_id: "60000000-0000-0000-0000-000000000001",
   published_assignment_count: 1,
 });
 

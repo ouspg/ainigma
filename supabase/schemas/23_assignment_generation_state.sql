@@ -5,7 +5,7 @@
 create table private.assignment_participant_states (
   profile_id uuid not null,
   assignment_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   started_at timestamptz not null default clock_timestamp(),
   generation_locked_at timestamptz,
   created_at timestamptz not null default clock_timestamp(),
@@ -14,23 +14,23 @@ create table private.assignment_participant_states (
   constraint assignment_participant_states_assignment_unique unique (
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ),
   constraint assignment_participant_states_assignment_fkey foreign key (
     assignment_id,
-    course_id
-  ) references private.assignments (id, course_id) on delete restrict,
+    offering_id
+  ) references private.assignments (id, offering_id) on delete restrict,
   constraint assignment_participant_states_membership_fkey foreign key (
-    course_id,
+    offering_id,
     profile_id
-  ) references public.course_memberships (course_id, profile_id) on delete restrict,
+  ) references public.offering_memberships (offering_id, profile_id) on delete restrict,
   constraint assignment_participant_states_lock_check check (
     generation_locked_at is null or generation_locked_at >= started_at
   )
 );
 
-create index assignment_participant_states_course_profile_idx
-  on private.assignment_participant_states (course_id, profile_id, assignment_id);
+create index assignment_participant_states_offering_profile_idx
+  on private.assignment_participant_states (offering_id, profile_id, assignment_id);
 
 create trigger assignment_participant_states_set_updated_at
 before update on private.assignment_participant_states
@@ -40,8 +40,8 @@ create table private.assignment_generations (
   generation_id uuid primary key default gen_random_uuid(),
   profile_id uuid not null,
   assignment_id uuid not null,
-  course_id uuid not null,
-  course_definition_release_id uuid not null,
+  offering_id uuid not null,
+  track_release_id uuid not null,
   assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
   backend private.assignment_backend not null,
@@ -58,30 +58,30 @@ create table private.assignment_generations (
   constraint assignment_generations_state_fkey foreign key (
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ) references private.assignment_participant_states (
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ) on delete restrict,
   constraint assignment_generations_membership_fkey foreign key (
-    course_id,
+    offering_id,
     profile_id
-  ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_generations_assignment_fkey foreign key (assignment_id, course_id, assignment_definition_id)
-    references private.assignments (id, course_id, assignment_definition_id) on delete restrict,
+  ) references public.offering_memberships (offering_id, profile_id) on delete restrict,
+  constraint assignment_generations_assignment_fkey foreign key (assignment_id, offering_id, assignment_definition_id)
+    references private.assignments (id, offering_id, assignment_definition_id) on delete restrict,
   constraint assignment_generations_version_fkey foreign key (assignment_version_id, assignment_definition_id)
     references private.assignment_versions (id, assignment_definition_id) on delete restrict,
-  constraint assignment_generations_release_mapping_fkey foreign key (course_definition_release_id, assignment_definition_id, assignment_version_id)
-    references private.course_release_assignments
-      (course_definition_release_id, assignment_definition_id, assignment_version_id) on delete restrict,
+  constraint assignment_generations_release_mapping_fkey foreign key (track_release_id, assignment_definition_id, assignment_version_id)
+    references private.track_release_assignments
+      (track_release_id, assignment_definition_id, assignment_version_id) on delete restrict,
   constraint assignment_generations_id_tuple_unique unique (
     generation_id,
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ),
-  constraint assignment_generations_context_unique unique (generation_id, profile_id, assignment_id, course_id, assignment_version_id),
+  constraint assignment_generations_context_unique unique (generation_id, profile_id, assignment_id, offering_id, assignment_version_id),
   constraint assignment_generations_request_unique unique (
     profile_id,
     assignment_id,
@@ -146,14 +146,14 @@ create unique index assignment_generations_pending_uidx
 
 create index assignment_generations_assignment_profile_idx
   on private.assignment_generations (assignment_id, profile_id, created_at desc);
-create index assignment_generations_course_profile_idx
-  on private.assignment_generations (course_id, profile_id, created_at desc);
+create index assignment_generations_offering_profile_idx
+  on private.assignment_generations (offering_id, profile_id, created_at desc);
 
 create table private.assignment_bookmarks (
   profile_id uuid not null,
   assignment_id uuid not null,
-  course_id uuid not null,
-  course_definition_release_id uuid not null,
+  offering_id uuid not null,
+  track_release_id uuid not null,
   assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
   subpart_id uuid not null,
@@ -163,26 +163,26 @@ create table private.assignment_bookmarks (
   updated_at timestamptz not null default clock_timestamp(),
   constraint assignment_bookmarks_pkey primary key (profile_id, assignment_id, subpart_key),
   constraint assignment_bookmarks_membership_fkey foreign key (
-    course_id,
+    offering_id,
     profile_id
-  ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_bookmarks_assignment_fkey foreign key (assignment_id, course_id, assignment_definition_id)
-    references private.assignments (id, course_id, assignment_definition_id) on delete restrict,
-  constraint assignment_bookmarks_release_mapping_fkey foreign key (course_definition_release_id, assignment_definition_id, assignment_version_id)
-    references private.course_release_assignments
-      (course_definition_release_id, assignment_definition_id, assignment_version_id) on delete restrict,
+  ) references public.offering_memberships (offering_id, profile_id) on delete restrict,
+  constraint assignment_bookmarks_assignment_fkey foreign key (assignment_id, offering_id, assignment_definition_id)
+    references private.assignments (id, offering_id, assignment_definition_id) on delete restrict,
+  constraint assignment_bookmarks_release_mapping_fkey foreign key (track_release_id, assignment_definition_id, assignment_version_id)
+    references private.track_release_assignments
+      (track_release_id, assignment_definition_id, assignment_version_id) on delete restrict,
   constraint assignment_bookmarks_subpart_fkey foreign key (subpart_id, assignment_version_id, subpart_key)
     references private.assignment_version_subparts (id, assignment_version_id, subpart_key) on delete restrict,
-  constraint assignment_bookmarks_id_course_unique unique (
+  constraint assignment_bookmarks_id_offering_unique unique (
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     subpart_id
   )
 );
 
-create index assignment_bookmarks_course_profile_idx
-  on private.assignment_bookmarks (course_id, profile_id, assignment_id, subpart_key);
+create index assignment_bookmarks_offering_profile_idx
+  on private.assignment_bookmarks (offering_id, profile_id, assignment_id, subpart_key);
 
 create trigger assignment_bookmarks_set_updated_at
 before update on private.assignment_bookmarks

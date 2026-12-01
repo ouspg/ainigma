@@ -49,7 +49,7 @@ describe("participant activity browser API", () => {
               courseDefinitionKey: "test-course-a",
               assignmentId: null,
               assignmentKey: null,
-              kind: "course_access_granted",
+              kind: "offering_access_granted",
               occurredAt: "2026-09-18T11:57:00+00:00",
               isCleared: false,
             },
@@ -73,7 +73,7 @@ describe("participant activity browser API", () => {
       value: [
         { eventId: 42, kind: "artifact_ready", isCleared: false },
         { eventId: 43, kind: "repository_ready", isCleared: false },
-        { eventId: 44, kind: "course_access_granted", isCleared: false },
+        { eventId: 44, kind: "offering_access_granted", isCleared: false },
         { eventId: 45, kind: "assignment_completed", isCleared: false },
       ],
     });

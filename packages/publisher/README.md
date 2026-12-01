@@ -151,7 +151,7 @@ exists and its matching source bundle is deployed to the worker:
 
 ```sh
 vp -C packages/publisher run ainigma course publish-assignments \
-  --contract courses/software-hardware-security/course.toml \
+  --contract courses/software-hardware-security/track.toml \
   --offering autumn-2026 \
   --source-commit 0123456789abcdef0123456789abcdef01234567 \
   --source-digest 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
@@ -163,7 +163,7 @@ command records provenance but does not package or upload the source. The
 running builder must load the matching TOML and assets. The TOML content digest
 does not hash task files, so change an assignment's `version` when its entrypoint
 or assets change. For later releases, pass the previous
-`course_definition_release_id` as `--expected-release`; an identical retry is
+`track_release_id` as `--expected-release`; an identical retry is
 safe. `--deadline` optionally initializes new assignment groups' deadlines.
 Existing group deadlines are staff-managed and are not overwritten by a retry.
 
@@ -208,7 +208,7 @@ vp -C packages/publisher run ainigma course publish-bootstrap-assignment \
 ```
 
 For the first assignment release, omit `--expected-release`. For every later
-release, pass the `course_definition_release_id` printed by the previous command
+release, pass the `track_release_id` printed by the previous command
 as `--expected-release`; this prevents delayed commands from rolling an offering
 back. An immediate retry remains idempotent and may reuse the original expected
 release id.

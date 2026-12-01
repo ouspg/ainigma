@@ -132,26 +132,24 @@ export async function benchmarkAuthRequests({
       throw new Error("Unreachable discovery retry state.");
     }
     const [catalog, workspace] = await Promise.all([
-      discover("list_available_courses"),
+      discover("list_available_offerings"),
       discover("get_my_learning_workspace"),
     ]);
     const course = catalog.find(
       (offering) =>
         COURSE_DEFINITIONS.some(
-          (definition) => definition.courseDefinitionKey === offering.course_definition_key,
+          (definition) => definition.courseDefinitionKey === offering.track_key,
         ) &&
         workspace.courses.some(
           (member) =>
             member.offering_key === offering.offering_key &&
-            member.course_definition_key === offering.course_definition_key,
+            member.track_key === offering.track_key,
         ),
     );
     assert(course, "The seeded multi-course participant must have an authored, published course.");
-    const courseKey = `${course.course_definition_key}-${course.offering_key}`;
+    const courseKey = `${course.track_key}-${course.offering_key}`;
     const assignment = workspace.assignments.find(
-      (item) =>
-        item.offering_key === course.offering_key &&
-        item.course_definition_key === course.course_definition_key,
+      (item) => item.offering_key === course.offering_key && item.track_key === course.track_key,
     );
     assert(
       assignment,

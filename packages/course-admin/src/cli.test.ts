@@ -51,9 +51,9 @@ describe("offering CLI", () => {
     ).resolves.toBe(0);
     expect(calls).toEqual([
       {
-        name: "set_course_enrollment_mode",
+        name: "set_offering_enrollment_mode",
         args: {
-          p_course_route_key: "security-fundamentals-security-2026",
+          p_offering_route_key: "security-fundamentals-security-2026",
           p_enrollment_mode: "allowlist_auto",
         },
       },
@@ -85,7 +85,7 @@ describe("offering CLI", () => {
     const captured = recordingIo();
     const calls: string[] = [];
     const operations = createOfferingOperationsFromRpc(async (_name, args) => {
-      calls.push(args.p_course_route_key as string);
+      calls.push(args.p_offering_route_key as string);
       return { data: [], error: null };
     });
 
@@ -157,17 +157,17 @@ describe("offering CLI", () => {
     expect(readPaths).toEqual(["members.json"]);
     expect(calls).toEqual([
       {
-        name: "add_course_roster_allowlist_entry",
+        name: "add_offering_roster_allowlist_entry",
         args: {
-          p_course_route_key: "security-fundamentals-security-2026",
+          p_offering_route_key: "security-fundamentals-security-2026",
           p_identifier_kind: "external_user_id",
           p_identifier_value: "123",
         },
       },
       {
-        name: "add_course_roster_allowlist_entry",
+        name: "add_offering_roster_allowlist_entry",
         args: {
-          p_course_route_key: "security-fundamentals-security-2026",
+          p_offering_route_key: "security-fundamentals-security-2026",
           p_identifier_kind: "external_user_id",
           p_identifier_value: "456",
         },

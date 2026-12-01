@@ -109,7 +109,7 @@ export const applyResponsePolicy = defineMiddleware(async (context, next) => {
           ? await rewriteToNotFound(context)
           : route.route.profile === "publicCourseAsset"
             ? courseAssetErrorResponse(404)
-            : jsonResponse({ error: "course_not_found" }, 404);
+            : jsonResponse({ error: "offering_not_found" }, 404);
       break;
     case "matched":
       response = await next();

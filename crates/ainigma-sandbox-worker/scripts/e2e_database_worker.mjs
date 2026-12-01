@@ -394,11 +394,11 @@ function buildWorld() {
     select t.publish_assignments(array['delivery-instance']);
     select t.new_person(participant.key),
       t.act('ainigma_maintenance', format(
-        'select private.add_course_membership(t.course_id(''a''), t.profile(%1$L), ''participant'','
+        'select private.add_offering_membership(t.offering_id(''a''), t.profile(%1$L), ''participant'','
         ' t.profile(''owner''), ''VM e2e participant'')', participant.key))
     from (select 'vm_participant_' || n as key from generate_series(1, ${participantCount}) as n) as participant;
     select 'WORLD|' || json_build_object(
-      'courseId', t.course_id('a'), 'courseRouteKey', t.offering('a'),
+      'offeringId', t.offering_id('a'), 'offeringRouteKey', t.offering('a'),
       'assignmentId', t.assignment_id('delivery-instance'),
       'version', t.assignment_version('delivery-instance'),
       'pepper', t.id('pepper'), 'ownerUserId', t.user_id('owner'),
@@ -424,7 +424,7 @@ function buildWorld() {
     "supabase_admin",
   );
   sql(`select private.register_worker_host('${workerHostId}', '${workerLogin}', 'instance_worker',
-      'vm-e2e-${run}', '${world.courseId}');
+      'vm-e2e-${run}', '${world.offeringId}');
     select private.register_worker_assignment_support('${workerHostId}', 'instance', '${world.version}');`);
   // The ingress, and the one worker endpoint it may open: this worker's socket.
   psql(
@@ -556,7 +556,7 @@ try {
 
   // 4. A participant's membership is revoked: their lab ends with it.
   const revoked = readyInstance(ready[1]);
-  sql(`select private.transition_course_membership('${world.courseId}', '${ready[1].profileId}',
+  sql(`select private.transition_offering_membership('${world.offeringId}', '${ready[1].profileId}',
     'participant', 'revoked', '${world.ownerProfileId}', 'VM e2e revocation');`);
   // The revocation ends the lab in the same transaction; a fast worker may
   // already have finished its cleanup.
@@ -789,7 +789,7 @@ try {
     50,
   );
   const bootingState = booting.state;
-  sql(`select private.transition_course_membership('${world.courseId}', '${ready[0].profileId}',
+  sql(`select private.transition_offering_membership('${world.offeringId}', '${ready[0].profileId}',
     'participant', 'revoked', '${world.ownerProfileId}', 'VM e2e revocation during provisioning');`);
   const revokedState = await until(
     () => instanceState(booting.instance_id) === "stopped" && "stopped",

@@ -24,11 +24,11 @@ const countSchema = z.number().int().nonnegative();
 
 type PublicFunctions = Database["public"]["Functions"];
 type CourseAdminRpcName =
-  | "set_course_enrollment_mode"
-  | "list_course_access_requests"
-  | "add_course_roster_allowlist_entry"
-  | "approve_course_access_requests"
-  | "reject_course_access_requests";
+  | "set_offering_enrollment_mode"
+  | "list_offering_access_requests"
+  | "add_offering_roster_allowlist_entry"
+  | "approve_offering_access_requests"
+  | "reject_offering_access_requests";
 type CourseAdminRpcArgs<Name extends CourseAdminRpcName> = PublicFunctions[Name]["Args"];
 
 export type RpcError = Readonly<{
@@ -138,15 +138,15 @@ export function createOfferingOperationsFromRpc(rpc: OfferingRpcInvoker): Offeri
       const mode = enrollmentModeSchema.parse(enrollmentMode);
       return invoke(
         rpc,
-        "set_course_enrollment_mode",
-        { p_course_route_key: key, p_enrollment_mode: mode },
+        "set_offering_enrollment_mode",
+        { p_offering_route_key: key, p_enrollment_mode: mode },
         (data) => enrollmentModeSchema.parse(data),
       );
     },
 
     async listAccessRequests(courseRouteKey, filters) {
-      const args: CourseAdminRpcArgs<"list_course_access_requests"> = {
-        p_course_route_key: validateCourseRouteKey(courseRouteKey),
+      const args: CourseAdminRpcArgs<"list_offering_access_requests"> = {
+        p_offering_route_key: validateCourseRouteKey(courseRouteKey),
       };
       if (filters?.status !== undefined) {
         args["p_status"] = accessRequestStatusSchema.parse(filters.status);
@@ -156,7 +156,7 @@ export function createOfferingOperationsFromRpc(rpc: OfferingRpcInvoker): Offeri
           filters.authorizationStatus,
         );
       }
-      return invoke(rpc, "list_course_access_requests", args, (data) =>
+      return invoke(rpc, "list_offering_access_requests", args, (data) =>
         z.array(accessRequestSchema).parse(data),
       );
     },
@@ -167,9 +167,9 @@ export function createOfferingOperationsFromRpc(rpc: OfferingRpcInvoker): Offeri
       const value = identifierValueSchema.parse(identifierValue);
       return invoke(
         rpc,
-        "add_course_roster_allowlist_entry",
+        "add_offering_roster_allowlist_entry",
         {
-          p_course_route_key: key,
+          p_offering_route_key: key,
           p_identifier_kind: kind,
           p_identifier_value: value,
         },
@@ -178,23 +178,27 @@ export function createOfferingOperationsFromRpc(rpc: OfferingRpcInvoker): Offeri
     },
 
     async approveAccessRequests(courseRouteKey, requestIds) {
-      const args: CourseAdminRpcArgs<"approve_course_access_requests"> = {
-        p_course_route_key: validateCourseRouteKey(courseRouteKey),
+      const args: CourseAdminRpcArgs<"approve_offering_access_requests"> = {
+        p_offering_route_key: validateCourseRouteKey(courseRouteKey),
       };
       const validatedIds = validateRequestIds(requestIds);
       if (validatedIds !== undefined) args["p_request_ids"] = validatedIds;
-      return invoke(rpc, "approve_course_access_requests", args, (data) => countSchema.parse(data));
+      return invoke(rpc, "approve_offering_access_requests", args, (data) =>
+        countSchema.parse(data),
+      );
     },
 
     async rejectAccessRequests(courseRouteKey, requestIds, decisionReason) {
-      const args: CourseAdminRpcArgs<"reject_course_access_requests"> = {
-        p_course_route_key: validateCourseRouteKey(courseRouteKey),
+      const args: CourseAdminRpcArgs<"reject_offering_access_requests"> = {
+        p_offering_route_key: validateCourseRouteKey(courseRouteKey),
       };
       const validatedIds = validateRequestIds(requestIds);
       if (validatedIds !== undefined) args["p_request_ids"] = validatedIds;
       if (decisionReason !== undefined)
         args["p_decision_reason"] = decisionReasonSchema.parse(decisionReason);
-      return invoke(rpc, "reject_course_access_requests", args, (data) => countSchema.parse(data));
+      return invoke(rpc, "reject_offering_access_requests", args, (data) =>
+        countSchema.parse(data),
+      );
     },
   };
 }

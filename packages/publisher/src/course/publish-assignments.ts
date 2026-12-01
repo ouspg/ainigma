@@ -28,14 +28,14 @@ export type PublishAssignmentsDatabase = (
 // One PostgreSQL statement keeps release registration, assignment publication,
 // and the offering's compare-and-swap in the same transaction.
 export const publishAssignmentsStatement = `with registered_release as materialized (
-  select private.register_course_definition_release($1::text, $2::text, $3::text, $4::text) as id
+  select private.register_track_release($1::text, $2::text, $3::text, $4::text) as id
 ), publication as materialized (
   select private.publish_assignment_release(
     ($1::text || '-' || $5::text), registered_release.id, $6::jsonb, $7::uuid
   ) as assignment_count
   from registered_release
 )
-select registered_release.id as course_definition_release_id,
+select registered_release.id as track_release_id,
        publication.assignment_count::integer as published_assignment_count
 from registered_release cross join publication`;
 
@@ -139,9 +139,9 @@ export async function runPublishAssignmentsCommand(
     context.io.out,
     JSON.stringify(
       {
-        course_definition_key: contract.value.courseDefinitionKey,
+        track_key: contract.value.courseDefinitionKey,
         offering_key: command.request.offeringKey,
-        course_definition_release_id: outcome.value.course_definition_release_id,
+        track_release_id: outcome.value.track_release_id,
         assignment_count: contract.value.assignments.length,
         newly_published_assignment_count: outcome.value.published_assignment_count,
         assignment_keys: contract.value.assignments.map((assignment) => assignment.assignment_key),

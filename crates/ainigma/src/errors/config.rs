@@ -2,14 +2,14 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
-    #[error("Invalid course UUID in configuration file")]
+    #[error("Invalid track UUID in configuration file")]
     UuidError,
     #[error("{message}")]
     TomlParseError { message: String },
-    #[error("Course name cannot be empty in configuration")]
-    CourseNameError,
-    #[error("Course version is required and cannot be empty")]
-    CourseVersionError,
+    #[error("Track name cannot be empty in configuration")]
+    TrackNameError,
+    #[error("Track version is required and cannot be empty")]
+    TrackVersionError,
     #[error("Category numbers must be unique across all categories")]
     CategoryNumberError,
     #[error("Task ID must be provided and cannot be empty")]

@@ -5,7 +5,7 @@ create type private.participant_activity_kind as enum (
   'artifact_ready',
   'instance_ready',
   'repository_ready',
-  'course_access_granted',
+  'offering_access_granted',
   'assignment_completed'
 );
 
@@ -13,55 +13,55 @@ create table private.participant_activity_events (
   event_id bigint generated always as identity,
   profile_id uuid not null,
   assignment_id uuid,
-  course_id uuid not null,
+  offering_id uuid not null,
   generation_id uuid,
   repository_profile_id uuid,
   event_kind private.participant_activity_kind not null,
   occurred_at timestamptz not null,
   created_at timestamptz not null default clock_timestamp(),
-  course_membership_event_id bigint,
+  offering_membership_event_id bigint,
   constraint participant_activity_events_pkey primary key (event_id),
   constraint participant_activity_events_generation_key unique (generation_id),
-  constraint participant_activity_events_course_membership_event_key unique (
-    course_membership_event_id
+  constraint participant_activity_events_offering_membership_event_key unique (
+    offering_membership_event_id
   ),
   constraint participant_activity_events_profile_event_key unique (profile_id, event_id),
   constraint participant_activity_events_generation_fkey foreign key (
     generation_id,
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ) references private.assignment_generations (
     generation_id,
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   ) on delete restrict,
   constraint participant_activity_events_repository_fkey foreign key (
-    course_id,
+    offering_id,
     repository_profile_id
-  ) references private.course_repository_provisioning (
-    course_id,
+  ) references private.offering_repository_provisioning (
+    offering_id,
     profile_id
   ) on delete restrict,
-  constraint participant_activity_events_course_membership_event_fkey foreign key (
-    course_membership_event_id,
+  constraint participant_activity_events_offering_membership_event_fkey foreign key (
+    offering_membership_event_id,
     profile_id,
-    course_id
-  ) references private.course_membership_events (
+    offering_id
+  ) references private.offering_membership_events (
     id,
     profile_id,
-    course_id
+    offering_id
   ) on delete restrict,
-  constraint participant_activity_events_assignment_fkey foreign key (assignment_id, course_id)
-    references private.assignments (id, course_id) on delete restrict,
+  constraint participant_activity_events_assignment_fkey foreign key (assignment_id, offering_id)
+    references private.assignments (id, offering_id) on delete restrict,
   constraint participant_activity_events_target_check check (
     (
       event_kind in ('artifact_ready', 'instance_ready')
       and assignment_id is not null
       and generation_id is not null
       and repository_profile_id is null
-      and course_membership_event_id is null
+      and offering_membership_event_id is null
     )
     or (
       event_kind = 'repository_ready'
@@ -69,28 +69,28 @@ create table private.participant_activity_events (
       and generation_id is null
       and repository_profile_id is not null
       and repository_profile_id = profile_id
-      and course_membership_event_id is null
+      and offering_membership_event_id is null
     )
     or (
-      event_kind = 'course_access_granted'
+      event_kind = 'offering_access_granted'
       and assignment_id is null
       and generation_id is null
       and repository_profile_id is null
-      and course_membership_event_id is not null
+      and offering_membership_event_id is not null
     )
     or (
       event_kind = 'assignment_completed'
       and assignment_id is not null
       and generation_id is null
       and repository_profile_id is null
-      and course_membership_event_id is null
+      and offering_membership_event_id is null
     )
   ),
   constraint participant_activity_events_time_check check (created_at >= occurred_at)
 );
 
 create unique index participant_activity_events_repository_key
-on private.participant_activity_events (course_id, repository_profile_id)
+on private.participant_activity_events (offering_id, repository_profile_id)
 where repository_profile_id is not null;
 
 create unique index participant_activity_events_assignment_completion_key
@@ -176,7 +176,7 @@ begin
   insert into private.participant_activity_events (
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     generation_id,
     event_kind,
     occurred_at
@@ -184,7 +184,7 @@ begin
   values (
     new.profile_id,
     new.assignment_id,
-    new.course_id,
+    new.offering_id,
     new.generation_id,
     v_event_kind,
     new.ready_at
@@ -226,16 +226,16 @@ begin
   select count(*) filter (where score.is_required),
          count(*) filter (where score.is_required and score.completed)
   into v_required_total, v_required_completed
-  from private.assignment_subpart_scores(new.profile_id, new.course_id, new.assignment_id) as score;
+  from private.assignment_subpart_scores(new.profile_id, new.offering_id, new.assignment_id) as score;
 
   if v_required_total = 0 or v_required_completed <> v_required_total then
     return new;
   end if;
 
   insert into private.participant_activity_events (
-    profile_id, assignment_id, course_id, event_kind, occurred_at
+    profile_id, assignment_id, offering_id, event_kind, occurred_at
   ) values (
-    new.profile_id, new.assignment_id, new.course_id,
+    new.profile_id, new.assignment_id, new.offering_id,
     'assignment_completed', clock_timestamp()
   )
   on conflict (profile_id, assignment_id)
@@ -269,19 +269,19 @@ declare
 begin
   insert into private.participant_activity_events (
     profile_id,
-    course_id,
+    offering_id,
     repository_profile_id,
     event_kind,
     occurred_at
   )
   values (
     new.profile_id,
-    new.course_id,
+    new.offering_id,
     new.profile_id,
     'repository_ready',
     new.updated_at
   )
-  on conflict (course_id, repository_profile_id)
+  on conflict (offering_id, repository_profile_id)
     where repository_profile_id is not null
     do nothing
   returning event_id into v_event_id;
@@ -294,13 +294,13 @@ begin
 end
 $function$;
 
-create trigger course_repository_provisioning_record_ready_activity
-after update of state on private.course_repository_provisioning
+create trigger offering_repository_provisioning_record_ready_activity
+after update of state on private.offering_repository_provisioning
 for each row
 when (old.state <> 'ready' and new.state = 'ready')
 execute function private.record_ready_repository_activity();
 
-create function private.record_course_access_granted_activity()
+create function private.record_offering_access_granted_activity()
 returns trigger
 language plpgsql
 security definer
@@ -311,19 +311,19 @@ declare
 begin
   insert into private.participant_activity_events (
     profile_id,
-    course_id,
+    offering_id,
     event_kind,
     occurred_at,
-    course_membership_event_id
+    offering_membership_event_id
   )
   values (
     new.profile_id,
-    new.course_id,
-    'course_access_granted',
+    new.offering_id,
+    'offering_access_granted',
     new.created_at,
     new.id
   )
-  on conflict on constraint participant_activity_events_course_membership_event_key do nothing
+  on conflict on constraint participant_activity_events_offering_membership_event_key do nothing
   returning event_id into v_event_id;
 
   if v_event_id is not null then
@@ -334,15 +334,15 @@ begin
 end
 $function$;
 
-create trigger course_membership_events_record_access_granted_activity
-after insert on private.course_membership_events
+create trigger offering_membership_events_record_access_granted_activity
+after insert on private.offering_membership_events
 for each row
 when (
   new.new_role = 'participant'
   and new.new_status = 'active'
   and (new.previous_status is null or new.previous_status <> 'active')
 )
-execute function private.record_course_access_granted_activity();
+execute function private.record_offering_access_granted_activity();
 
 create function public.list_my_activity(
   p_before_event_id bigint default null,
@@ -351,7 +351,7 @@ create function public.list_my_activity(
 returns table (
   event_id bigint,
   offering_key text,
-  course_definition_key text,
+  track_key text,
   assignment_id uuid,
   assignment_key text,
   activity_kind private.participant_activity_kind,
@@ -377,8 +377,8 @@ begin
   return query
   select
     activity.event_id,
-    course.offering_key::text,
-    course.course_definition_key::text,
+    offering.offering_key::text,
+    offering.track_key::text,
     activity.assignment_id,
     assignment.assignment_key::text,
     activity.event_kind,
@@ -389,14 +389,14 @@ begin
     on generation.generation_id = activity.generation_id
    and generation.profile_id = activity.profile_id
    and generation.assignment_id = activity.assignment_id
-   and generation.course_id = activity.course_id
+   and generation.offering_id = activity.offering_id
   left join private.assignments as assignment
     on assignment.id = activity.assignment_id
-   and assignment.course_id = activity.course_id
-  join public.courses as course
-    on course.id = activity.course_id
+   and assignment.offering_id = activity.offering_id
+  join public.offerings as offering
+    on offering.id = activity.offering_id
   join private.active_participants as membership
-    on membership.course_id = activity.course_id
+    on membership.offering_id = activity.offering_id
    and membership.profile_id = activity.profile_id
   left join private.participant_activity_inbox_states as inbox
     on inbox.profile_id = activity.profile_id
@@ -460,7 +460,7 @@ end
 $function$;
 
 comment on table private.participant_activity_events is
-  'Immutable participant-visible course and readiness history. Each event kind has a constrained relational target; Broadcast is derived delivery only.';
+  'Immutable participant-visible offering and readiness history. Each event kind has a constrained relational target; Broadcast is derived delivery only.';
 comment on table private.participant_activity_inbox_states is
   'One monotonic per-profile cursor hiding recent notifications without deleting activity history.';
 comment on function public.list_my_activity(bigint, integer) is

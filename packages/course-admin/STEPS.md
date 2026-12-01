@@ -115,7 +115,7 @@ export SOURCE_COMMIT='REPLACE_WITH_40_CHARACTER_GIT_COMMIT'
 export SOURCE_DIGEST='REPLACE_WITH_64_CHARACTER_SHA256'
 
 vp -C packages/publisher run ainigma course publish-assignments \
-  --contract courses/software-hardware-security/course.toml \
+  --contract courses/software-hardware-security/track.toml \
   --offering autumn-2026 \
   --source-commit "$SOURCE_COMMIT" \
   --source-digest "$SOURCE_DIGEST" \
@@ -125,7 +125,7 @@ unset AINIGMA_DATABASE_URL SOURCE_COMMIT SOURCE_DIGEST
 ```
 
 The first release omits `--expected-release`; for later releases, pass the
-previous `course_definition_release_id` as `--expected-release`. The publisher
+previous `track_release_id` as `--expected-release`. The publisher
 command releases every assignment in the contract, so publishing Week 3 also
 releases the included Week 4 assignment.
 

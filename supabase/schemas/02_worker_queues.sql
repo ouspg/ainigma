@@ -36,7 +36,7 @@ end
 $$;
 
 -- PGMQ 1.5 supports payload filtering. A provider/course maintenance pass must
--- not consume work belonging to another provider or course.
+-- not consume work belonging to another provider or offering.
 -- @owner postgres: PGMQ objects belong to the schema installer; the function
 -- owner holds no PGMQ privilege.
 create function private.read_work(p_queue text, p_filter jsonb default '{}')

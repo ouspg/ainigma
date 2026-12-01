@@ -18,8 +18,8 @@ begin
   insert into private.assignment_generations (
     profile_id,
     assignment_id,
-    course_id,
-    course_definition_release_id,
+    offering_id,
+    track_release_id,
     assignment_definition_id,
     assignment_version_id,
     backend,
@@ -29,8 +29,8 @@ begin
   )
   select profile_id,
     assignment_id,
-    course_id,
-    course_definition_release_id,
+    offering_id,
+    track_release_id,
     assignment_definition_id,
     assignment_version_id,
     backend,
@@ -105,13 +105,13 @@ select t.is('ainigma_publisher',
   true, 'publisher creates the instance artifact prerequisite fixture');
 
 select t.is('ainigma_publisher',
-  $$select private.publish_course_release_assignments(
+  $$select private.publish_track_release_assignments(
     t.release_id('a'),
     (t.fixture_manifests(array['builder-artifact-one', 'builder-instance-one'])).release
   )$$,
   2, 'publisher maps both builder fixtures to the immutable release');
 select t.is('ainigma_publisher',
-  $$select private.publish_course_offering_assignments(
+  $$select private.publish_offering_assignments(
     t.offering('a'),
     (t.fixture_manifests(array['builder-artifact-one', 'builder-instance-one'])).offering
   )$$,

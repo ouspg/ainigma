@@ -221,10 +221,10 @@ select t.returns('memberCourseA',
     earned_points_numerator || '/' || earned_points_denominator as earned,
     available_points_numerator || '/' || available_points_denominator as available,
     progress_percent, progress_status, locked_assignments
-  from public.get_my_course_progress(t.offering('a'))$$,
+  from public.get_my_offering_progress(t.offering('a'))$$,
   '{"earned": "7/1", "available": "7/1", "progress_percent": 100,
     "progress_status": "completed", "locked_assignments": 1}',
-  'course progress derives its totals from assignment progress and the current release');
+  'offering progress derives its totals from assignment progress and the current release');
 
 -- Reuse the scoring fixture above rather than building a second rate-limit
 -- scenario. No sleeps or limiter resets are needed.
@@ -258,7 +258,7 @@ select t.denied('multiCourseParticipant',
     t.assignment_id('scoring-one'), '  letmein  ', 'scoring-correct-1', 'required'
   )$$,
   'PT409', 'assignment_generation_required',
-  'another student in the same course cannot use the original student generation or retry');
+  'another student in the same offering cannot use the original student generation or retry');
 
 select extensions.throws_ok(
   $$update private.assignment_submissions
@@ -271,7 +271,7 @@ select extensions.throws_ok(
     and assignment_id = t.assignment_id('scoring-one')$$,
   '55000', null, 'solve evidence is append-only');
 
--- Who can read their own progress here: the active participants of course A.
+-- Who can read their own progress here: the active participants of offering A.
 -- Staff, every other persona, malformed requests and every non-browser role
 -- are denied.
 select t.only(
@@ -288,13 +288,13 @@ select t.denied('memberCourseB',
   'PT404', 'assignment_not_found', 'a participant in another offering cannot submit to the assignment');
 
 select t.act('ainigma_maintenance',
-  $$select private.transition_course_membership(
-    t.course_id('a'), t.profile('memberCourseA'), 'participant', 'revoked', t.profile('owner'),
+  $$select private.transition_offering_membership(
+    t.offering_id('a'), t.profile('memberCourseA'), 'participant', 'revoked', t.profile('owner'),
     'scoring authorization test revoke'
   )$$);
 select t.denied('memberCourseA',
-  $$select * from public.get_my_course_progress(t.offering('a'))$$, 'PT404', 'course_not_found',
-  'revoked participants cannot read course progress');
+  $$select * from public.get_my_offering_progress(t.offering('a'))$$, 'PT404', 'offering_not_found',
+  'revoked participants cannot read offering progress');
 select t.denied('memberCourseA',
   $$select * from public.submit_assignment_answer(
     t.assignment_id('scoring-one'), 'letmein', 'scoring-revoked-replay', 'required'

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select private.record_external_offering_access_status($1, $2, $3::text::private.external_offering_access_state, $4)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "record_external_offering_access_status",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d5998ee1dbeeadcedf27d01f38cc3a3f5d28846f30d39b8238f3593d1590a7cf"
+}

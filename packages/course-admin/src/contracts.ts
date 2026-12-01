@@ -2,10 +2,10 @@ import type { Database } from "@ainigma/supabase-types/public";
 import { z } from "zod";
 
 type PublicFunctions = Database["public"]["Functions"];
-type GeneratedEnrollmentMode = PublicFunctions["set_course_enrollment_mode"]["Returns"];
-type GeneratedAccessRequest = PublicFunctions["list_course_access_requests"]["Returns"][number];
+type GeneratedEnrollmentMode = PublicFunctions["set_offering_enrollment_mode"]["Returns"];
+type GeneratedAccessRequest = PublicFunctions["list_offering_access_requests"]["Returns"][number];
 type GeneratedAllowlistIdentifierKind =
-  Database["public"]["Enums"]["course_roster_identifier_kind"];
+  Database["public"]["Enums"]["offering_roster_identifier_kind"];
 
 export const courseDefinitionKeySchema = z.string().regex(/^[a-z][a-z0-9-]{2,63}$/);
 export const courseRouteKeySchema = z.string().regex(/^[a-z][a-z0-9-]{6,192}$/);

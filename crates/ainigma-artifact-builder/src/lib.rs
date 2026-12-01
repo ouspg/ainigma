@@ -13,7 +13,7 @@
 //!
 //! [`configured::ConfiguredAssignmentBuild`] executes validated TOML
 //! assignments through one shell-entrypoint protocol. The worker binary loads
-//! that TOML at startup; no course is compiled into it.
+//! that TOML at startup; no track is compiled into it.
 
 pub mod configured;
 pub mod contract;

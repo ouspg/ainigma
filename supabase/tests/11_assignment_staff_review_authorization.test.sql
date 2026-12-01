@@ -5,13 +5,13 @@ select extensions.plan(19);
 
 select extensions.ok(
   pg_get_function_result(
-    'public.list_course_assignment_scores(text, text, bigint, integer)'::regprocedure
+    'public.list_offering_assignment_scores(text, text, bigint, integer)'::regprocedure
   ) not ilike '%submitted_answer%'
     and pg_get_function_result(
-      'public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer)'::regprocedure
+      'public.list_offering_assignment_submissions(text, text, timestamptz, uuid, integer)'::regprocedure
     ) not ilike '%submitted_answer%'
     and pg_get_function_result(
-      'public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer)'::regprocedure
+      'public.list_offering_assignment_submissions(text, text, timestamptz, uuid, integer)'::regprocedure
     ) not ilike '%verifier%',
   'staff review result types contain no raw answer or verifier fields');
 
@@ -40,18 +40,18 @@ select t.is('ainigma_publisher',
   and t.ref('verifier_id') <> ''$$,
   true, 'publisher creates the staff-review fixture without exposing expected answers');
 select t.is('ainigma_publisher',
-  $$select private.publish_course_release_assignments(
+  $$select private.publish_track_release_assignments(
     t.release_id('a'), (t.fixture_manifests(array['staff-review-one'])).release
   )$$,
-  1, 'staff-review version is pinned into the course release');
+  1, 'staff-review version is pinned into the track release');
 select t.is('ainigma_publisher',
-  $$select private.publish_course_offering_assignments(
+  $$select private.publish_offering_assignments(
     t.offering('a'), (t.fixture_manifests(array['staff-review-one'])).offering
   )$$,
   1, 'staff-review assignment is published into one offering');
 
 select t.remember('assignment_id', t.assignment_id('staff-review-one')::text);
-select t.remember('course_id', t.course_id('a')::text);
+select t.remember('offering_id', t.offering_id('a')::text);
 select t.remember('participant_profile_id', t.profile('memberCourseA')::text);
 select t.remember('owner_profile_id', t.profile('owner')::text);
 select t.remember('instructor_profile_id', t.profile('instructor')::text);
@@ -81,73 +81,73 @@ select t.returns('owner',
   $$select earned_points_numerator || '/' || earned_points_denominator as points,
     profile_id,
     score_event_id
-  from public.list_course_assignment_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
+  from public.list_offering_assignment_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
   jsonb_build_object('points', '5/1', 'profile_id', t.id('participant_profile_id'), 'score_event_id', t.ref('solve_event_id')::bigint),
   'the owner reviews exactly one verified subpart, with points, participant and audited event cursor');
 select t.is('owner',
   $$select count(*)::integer
-  from public.list_course_assignment_scores(
+  from public.list_offering_assignment_scores(
     t.offering('a'), 'staff-review-one', t.ref('solve_event_id')::bigint, 10
   )$$,
   0, 'grade review cursor excludes the already returned event');
 select t.denied('owner',
-  $$select * from public.list_course_assignment_scores(t.offering('a'), null, null, 101)$$, 'PT400',
+  $$select * from public.list_offering_assignment_scores(t.offering('a'), null, null, 101)$$, 'PT400',
   'invalid_page_limit', 'staff grade review enforces a bounded page size');
 select t.is('owner',
   $$select count(*)::integer
-  from public.list_course_assignment_submissions(
+  from public.list_offering_assignment_submissions(
     t.offering('a'), 'staff-review-one', null, null, 10
   )$$,
-  2, 'course owner can review all immutable submission verdicts');
+  2, 'offering owner can review all immutable submission verdicts');
 select t.is('owner',
   $$select verdict
-  from public.list_course_assignment_submissions(t.offering('a'), 'staff-review-one', null, null, 1)$$,
+  from public.list_offering_assignment_submissions(t.offering('a'), 'staff-review-one', null, null, 1)$$,
   'correct', 'submission review orders newest attempts first');
 select t.remember('latest_submitted_at',
   t.value('owner', $$select submitted_at::text
-  from public.list_course_assignment_submissions(t.offering('a'), 'staff-review-one', null, null, 1)$$));
+  from public.list_offering_assignment_submissions(t.offering('a'), 'staff-review-one', null, null, 1)$$));
 select t.remember('latest_submission_id',
   t.value('owner', $$select submission_id::text
-  from public.list_course_assignment_submissions(t.offering('a'), 'staff-review-one', null, null, 1)$$));
+  from public.list_offering_assignment_submissions(t.offering('a'), 'staff-review-one', null, null, 1)$$));
 select t.is('owner',
   $$select count(*)::integer
-  from public.list_course_assignment_submissions(
+  from public.list_offering_assignment_submissions(
     t.offering('a'), 'staff-review-one', t.ref('latest_submitted_at')::timestamptz,
     t.id('latest_submission_id'), 10
   )$$,
   1, 'submission review cursor returns the next older verdict only');
 select t.denied('owner',
-  $$select * from public.list_course_assignment_submissions(t.offering('a'), null, null, null, 0)$$,
+  $$select * from public.list_offering_assignment_submissions(t.offering('a'), null, null, null, 0)$$,
   'PT400', 'invalid_page_limit', 'staff submission review enforces a bounded page size');
 select t.is('instructor',
   $$select count(*)::integer
-  from public.list_course_assignment_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
+  from public.list_offering_assignment_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
   1, 'an instructor can review grades in the same offering');
 select t.is('instructor',
   $$select count(*)::integer
-  from public.list_course_assignment_submissions(
+  from public.list_offering_assignment_submissions(
     t.offering('a'), 'staff-review-one', null, null, 10
   )$$,
   2, 'an instructor can review submissions in the same offering');
 select t.denied('memberCourseA',
-  $$select * from public.list_course_assignment_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
-  'PT404', 'course_not_found', 'participants cannot use the staff grade review boundary');
+  $$select * from public.list_offering_assignment_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
+  'PT404', 'offering_not_found', 'participants cannot use the staff grade review boundary');
 select t.denied('memberCourseA',
-  $$select * from public.list_course_assignment_submissions(
+  $$select * from public.list_offering_assignment_submissions(
     t.offering('a'), 'staff-review-one', null, null, 10
   )$$,
-  'PT404', 'course_not_found', 'participants cannot use the staff submission review boundary');
+  'PT404', 'offering_not_found', 'participants cannot use the staff submission review boundary');
 select t.denied('memberCourseB',
-  $$select * from public.list_course_assignment_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
-  'PT404', 'course_not_found', 'staff review cannot cross an offering boundary');
+  $$select * from public.list_offering_assignment_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
+  'PT404', 'offering_not_found', 'staff review cannot cross an offering boundary');
 select t.act('ainigma_maintenance',
-  $$select private.transition_course_membership(
-    t.id('course_id'), t.id('instructor_profile_id'), 'instructor', 'revoked',
+  $$select private.transition_offering_membership(
+    t.id('offering_id'), t.id('instructor_profile_id'), 'instructor', 'revoked',
     t.id('owner_profile_id'), 'staff review authorization test revoke'
   )$$);
 select t.denied('instructor',
-  $$select * from public.list_course_assignment_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
-  'PT404', 'course_not_found', 'revoked staff membership cannot continue reviewing grades');
+  $$select * from public.list_offering_assignment_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
+  'PT404', 'offering_not_found', 'revoked staff membership cannot continue reviewing grades');
 
 select * from extensions.finish();
 rollback;

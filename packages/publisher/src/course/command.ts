@@ -34,7 +34,7 @@ export function bootstrapAssignmentReport(
     assignment_key: command.request.assignmentKey,
     assignment_version: command.request.assignmentVersion,
     required_worker_capability: "bootstrap-instance",
-    course_definition_release_id: outcome.course_definition_release_id,
+    track_release_id: outcome.track_release_id,
     published_assignment_count: outcome.published_assignment_count,
   };
 }

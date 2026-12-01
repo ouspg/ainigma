@@ -5,17 +5,17 @@ select t.remember('pepper',
   private.register_assignment_verifier_pepper(
   vault.create_secret('publication-refactor-pepper', null, 'Publication test', null))::text);
 select t.remember('r1',
-  private.register_course_definition_release(
-  (t.course('a')).definition_key, repeat('6',40), repeat('6',64), 'artifact://publication-one')::text);
+  private.register_track_release(
+  (t.offering_row('a')).definition_key, repeat('6',40), repeat('6',64), 'artifact://publication-one')::text);
 select t.remember('r2',
-  private.register_course_definition_release(
-  (t.course('a')).definition_key, repeat('7',40), repeat('7',64), 'artifact://publication-two')::text);
+  private.register_track_release(
+  (t.offering_row('a')).definition_key, repeat('7',40), repeat('7',64), 'artifact://publication-two')::text);
 select t.remember('r3',
-  private.register_course_definition_release(
-  (t.course('a')).definition_key, repeat('8',40), repeat('8',64), 'artifact://publication-three')::text);
+  private.register_track_release(
+  (t.offering_row('a')).definition_key, repeat('8',40), repeat('8',64), 'artifact://publication-three')::text);
 select t.remember('rolling',
-  private.register_course_definition_release(
-  (t.course('a')).definition_key, repeat('5',40), repeat('5',64), 'artifact://publication-rolling')::text);
+  private.register_track_release(
+  (t.offering_row('a')).definition_key, repeat('5',40), repeat('5',64), 'artifact://publication-rolling')::text);
 
 create function pg_temp.publication_manifest(p_version text, p_points integer, p_extra boolean default false)
 returns jsonb language sql as $$
@@ -108,9 +108,9 @@ select extensions.ok(
     select 1
     from pg_catalog.pg_proc as function_row
     cross join lateral unnest(function_row.proallargtypes) with ordinality as argument(type_oid, position)
-    where function_row.oid = 'public.list_available_courses()'::regprocedure
+    where function_row.oid = 'public.list_available_offerings()'::regprocedure
       and function_row.proargnames[argument.position] = 'enrollment_mode'
-      and argument.type_oid = 'public.course_enrollment_mode'::regtype
+      and argument.type_oid = 'public.offering_enrollment_mode'::regtype
   )
   and pg_catalog.pg_get_function_result(
     'public.request_assignment_generation(uuid,text,text)'::regprocedure
@@ -129,16 +129,16 @@ select extensions.ok(
   ) like '%workspace_state assignment_workspace_state%',
   'finite public RPC states retain enum-backed contracts');
 
-insert into public.courses (
+insert into public.offerings (
   offering_key,
-  course_definition_key,
+  track_key,
   code,
   status,
   membership_verification
 )
 values (
   'test-course-a-rolling-publication',
-  (t.course('a')).definition_key,
+  (t.offering_row('a')).definition_key,
   'ROLLING-PUB',
   'published',
   'approval_only'
@@ -156,8 +156,8 @@ select t.is('ainigma_publisher',
   1, 'a rolling offering publishes assignments into its first real release');
 select extensions.is(
   (
-    select course_definition_release_id
-    from public.courses
+    select track_release_id
+    from public.offerings
     where offering_key = 'test-course-a-rolling-publication'
   ),
   t.id('rolling'), 'first assignment publication advances the offering from a null release pointer');
@@ -188,9 +188,9 @@ select t.is('ainigma_publisher',
 select t.denied('ainigma_publisher',
   $$select private.publish_assignment_release(t.offering('a'), t.id('r1'),
   pg_temp.publication_manifest('1.0.0', 5), t.release_id('a'))$$,
-  'PT409', 'course_release_changed', 'delayed publication retry cannot roll back a newer offering');
+  'PT409', 'track_release_changed', 'delayed publication retry cannot roll back a newer offering');
 select extensions.is(
-  (select course_definition_release_id from private.assignment_generations
+  (select track_release_id from private.assignment_generations
   where generation_id=t.id('generation')),
   t.id('r1'), 'publication leaves existing generation provenance pinned');
 select extensions.is(
@@ -200,14 +200,14 @@ select extensions.is(
 select t.is('memberCourseA',
   $$select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
-  from public.get_my_course_progress(t.offering('a'))$$,
-  '8/11:1/1', 'current course totals reprice completion with exact weight-based fractions');
+  from public.get_my_offering_progress(t.offering('a'))$$,
+  '8/11:1/1', 'current offering totals reprice completion with exact weight-based fractions');
 select t.returns('memberCourseA',
   $$select earned_points_total_numerator || '/' || earned_points_total_denominator as value_1,
     not generation_locked as value_2
   from public.get_my_assignment_progress(t.offering('a'),'publication-task') limit 1$$,
   jsonb_build_object('value_1', '8/11', 'value_2', true),
-  'assignment and course scoring projections agree exactly; new required part unlocks generation without discarding completion');
+  'assignment and offering scoring projections agree exactly; new required part unlocks generation without discarding completion');
 select t.is('ainigma_publisher',
   $$select private.publish_assignment_release(
     t.offering('a'), t.id('r1'), pg_temp.publication_manifest('1.0.0', 5), t.id('r2')
@@ -216,7 +216,7 @@ select t.is('ainigma_publisher',
 select t.is('memberCourseA',
   $$select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
-  from public.get_my_course_progress(t.offering('a'))$$,
+  from public.get_my_offering_progress(t.offering('a'))$$,
   '5/1:5/1', 'rollback restores the exact older scoring contract');
 select t.is('ainigma_publisher',
   $$select private.publish_assignment_release(
@@ -226,7 +226,7 @@ select t.is('ainigma_publisher',
 select t.is('memberCourseA',
   $$select earned_points_numerator || '/' || earned_points_denominator || ':'
     || available_points_numerator || '/' || available_points_denominator
-  from public.get_my_course_progress(t.offering('a'))$$,
+  from public.get_my_offering_progress(t.offering('a'))$$,
   '8/11:1/1', 're-advancement deterministically restores exact weighted scoring');
 select t.act('memberCourseA',
   $$select public.request_assignment_generation(t.id('assignment'), '1.1.0', 'publication-generation-two')$$);
@@ -240,7 +240,7 @@ select t.is('memberCourseA',
   from public.get_my_assignment_progress(t.offering('a'),'publication-task') limit 1$$,
   '1/1', 'weighted fractions sum exactly to the assignment total');
 select t.is('memberCourseA',
-  $$select progress_status from public.get_my_course_progress(t.offering('a'))$$, 'completed',
+  $$select progress_status from public.get_my_offering_progress(t.offering('a'))$$, 'completed',
   'shared progress status follows the complete required set');
 
 -- A late conflict must roll back new versions, release mappings and live pointers.
@@ -263,20 +263,20 @@ select t.denied('ainigma_publisher',
 select t.row_count('private.assignment_versions',
   jsonb_build_object('assignment_key', 'publication-task', 'assignment_version', '1.2.0'), 0,
   'failed publication leaves no partial version');
-select t.row_count('private.course_release_assignments',
-  jsonb_build_object('course_definition_release_id', t.id('r3')), 0,
+select t.row_count('private.track_release_assignments',
+  jsonb_build_object('track_release_id', t.id('r3')), 0,
   'failed publication leaves no partial release mapping');
 select extensions.is(
-  (select course_definition_release_id from public.courses where offering_key=(t.course('a')).offering_key),
+  (select track_release_id from public.offerings where offering_key=(t.offering_row('a')).offering_key),
   t.id('r2'), 'failed publication preserves the live release');
 select extensions.ok(
-  to_regclass('private.assignment_definitions_course_definition_idx') is null
+  to_regclass('private.assignment_definitions_track_idx') is null
   and to_regclass('private.assignment_versions_definition_idx') is null
   and to_regclass('private.assignment_version_subparts_version_idx') is null,
   'duplicate lookup indexes have been removed');
 select t.denied('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
-  private.register_assignment_version(private.register_assignment_definition((t.course('a')).definition_key,'invalid-contract'), '1.0.0', 'static', 5),
+  private.register_assignment_version(private.register_assignment_definition((t.offering_row('a')).definition_key,'invalid-contract'), '1.0.0', 'static', 5),
   'answer', 'generated_answer', 5, true, 'trim-v1', 'shared', null)$$,
   '23514', null, 'stored contract enforces answer bounds even through the lower-level API');
 select t.denied('ainigma_publisher',
@@ -294,8 +294,8 @@ select t.denied('ainigma_publisher',
   'PT400', 'duplicate_assignment_subpart',
   'duplicate subpart keys cannot create ambiguous contracts');
 select t.remember('reusable_release',
-  t.value('ainigma_publisher', $$select private.register_course_definition_release(
-    (t.course('a')).definition_key, repeat('9',40), repeat('9',64), 'artifact://publication-reusable')::text$$));
+  t.value('ainigma_publisher', $$select private.register_track_release(
+    (t.offering_row('a')).definition_key, repeat('9',40), repeat('9',64), 'artifact://publication-reusable')::text$$));
 select t.is('ainigma_publisher',
   $$select private.publish_assignment_release(
     t.offering('a'), t.id('reusable_release'),
@@ -321,14 +321,14 @@ select extensions.ok(
 select t.denied('ainigma_publisher',
   $$select private.register_assignment_version_subpart(
   private.register_assignment_version(
-    private.register_assignment_definition((t.course('a')).definition_key, 'publication-reusable-indicator'),
+    private.register_assignment_definition((t.offering_row('a')).definition_key, 'publication-reusable-indicator'),
     '1.1.0', 'artifact', 1),
   'indicator', 'generated_answer', 1, true, 'exact-v1', 'generated', 128)$$,
   'PT409', 'assignment_subpart_identity_conflict',
   'an existing indicator key cannot silently change its reuse policy');
 select t.remember('structured_release',
-  t.value('ainigma_publisher', $$select private.register_course_definition_release(
-    (t.course('a')).definition_key, repeat('d',40), repeat('d',64), 'artifact://publication-structured')::text$$));
+  t.value('ainigma_publisher', $$select private.register_track_release(
+    (t.offering_row('a')).definition_key, repeat('d',40), repeat('d',64), 'artifact://publication-structured')::text$$));
 select t.is('ainigma_publisher',
   $$select private.publish_assignment_release(
     t.offering('a'), t.id('structured_release'),

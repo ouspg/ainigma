@@ -1,6 +1,6 @@
 -- Stable offering states are database types so every write path shares one
 -- definition. Provider-specific values remain text for extensibility.
-create type private.course_offering_status as enum (
+create type private.offering_status as enum (
   'draft',
   'published',
   'archived'
@@ -9,7 +9,7 @@ create type private.course_offering_status as enum (
 -- Public contract types are also authoritative for private storage. Keeping
 -- one enum lets PostgREST decode typed RPC arguments without granting browser
 -- roles access to the private schema.
-create type public.course_enrollment_mode as enum (
+create type public.offering_enrollment_mode as enum (
   'approval_required',
   'allowlist_auto',
   'closed'
@@ -18,12 +18,12 @@ create type public.course_enrollment_mode as enum (
 -- Controls whether an approved request still needs a membership proof from
 -- the configured external platform. First-party SSO uses the approval-only
 -- path; the default preserves the existing external-membership gate.
-create type private.course_membership_verification as enum (
+create type private.offering_membership_verification as enum (
   'external_membership',
   'approval_only'
 );
 
-create type public.course_access_request_status as enum (
+create type public.offering_access_request_status as enum (
   'pending',
   'approved',
   'rejected',
@@ -31,9 +31,9 @@ create type public.course_access_request_status as enum (
 );
 
 -- What a person may do about one offering. The access request RPC and the
--- course page both read it from private.course_access_state, so the browser
+-- offering page both read it from private.offering_access_state, so the browser
 -- never derives it from memberships and requests itself.
-create type public.course_access_state as enum (
+create type public.offering_access_state as enum (
   'requestable',
   'enrollment_closed',
   'pending',
@@ -46,33 +46,33 @@ create type public.course_access_state as enum (
 -- The authenticated allowlist RPC accepts only identifier kinds that can
 -- establish course-roster membership. Keep this narrower than the private
 -- profile identifier enum, which also contains display-only provider handles.
-create type public.course_roster_identifier_kind as enum (
+create type public.offering_roster_identifier_kind as enum (
   'email',
   'external_user_id',
   'student_identifier'
 );
 
-create type private.course_access_authorization_status as enum (
+create type private.offering_access_authorization_status as enum (
   'preauthorized',
   'not_preauthorized',
   'unverified'
 );
 
-create type private.course_membership_status as enum (
+create type private.offering_membership_status as enum (
   'active',
   'suspended',
   'revoked'
 );
 
--- Who ended a revoked membership. Course staff decided, so only they can
+-- Who ended a revoked membership. Offering staff decided, so only they can
 -- restore it; a lapsed external group membership is a fact the participant can
 -- correct by requesting access again.
-create type private.course_membership_revocation_source as enum (
-  'course_staff',
+create type private.offering_membership_revocation_source as enum (
+  'offering_staff',
   'external_provider'
 );
 
-create type private.course_membership_role as enum (
+create type private.offering_membership_role as enum (
   'owner',
   'instructor',
   'participant'
@@ -87,12 +87,12 @@ check (
   and value ~ '^[a-z][a-z0-9_-]{0,63}$'
 );
 
-create domain private.course_definition_key as text
+create domain private.track_key as text
 check (
   value ~ '^[a-z][a-z0-9-]{2,63}$'
 );
 
-create domain private.course_offering_key as text
+create domain private.offering_key as text
 check (
   value ~ '^[a-z][a-z0-9-]{2,127}$'
 );
@@ -446,7 +446,7 @@ create type private.assignment_instance_control_status as enum (
   'cancelled'
 );
 
-create type private.external_course_access_state as enum (
+create type private.external_offering_access_state as enum (
   'not_started',
   'invitation_pending',
   'sso_required',

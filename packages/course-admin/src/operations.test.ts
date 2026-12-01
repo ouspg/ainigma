@@ -56,9 +56,9 @@ describe("offering operations", () => {
     ).resolves.toBe("allowlist_auto");
     expect(calls).toEqual([
       {
-        name: "set_course_enrollment_mode",
+        name: "set_offering_enrollment_mode",
         args: {
-          p_course_route_key: "security-fundamentals-security-2026",
+          p_offering_route_key: "security-fundamentals-security-2026",
           p_enrollment_mode: "allowlist_auto",
         },
       },
@@ -76,9 +76,9 @@ describe("offering operations", () => {
       "11111111-1111-4111-8111-111111111111",
     ]);
     expect(calls[0]).toEqual({
-      name: "approve_course_access_requests",
+      name: "approve_offering_access_requests",
       args: {
-        p_course_route_key: "security-fundamentals-security-2026",
+        p_offering_route_key: "security-fundamentals-security-2026",
         p_request_ids: ["11111111-1111-4111-8111-111111111111"],
       },
     });

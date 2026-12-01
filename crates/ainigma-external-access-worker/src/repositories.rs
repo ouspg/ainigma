@@ -27,7 +27,7 @@ enum JobError {
     CompletionFailed,
     /// An infrastructure failure. The polling loop needs the original cause.
     Database(Box<dyn Error>),
-    /// The course membership is no longer active. The job is blocked.
+    /// The offering membership is no longer active. The job is blocked.
     AccessRevoked,
     /// The external provider operation failed.
     Provider(ProviderError),
@@ -41,7 +41,7 @@ impl JobError {
             Self::MissingRepositoryName => "external_repository_name_not_generated".to_owned(),
             Self::CompletionFailed => "repository_completion_failed".to_owned(),
             Self::Database(_) => "repository_database_error".to_owned(),
-            Self::AccessRevoked => "course_membership_revoked".to_owned(),
+            Self::AccessRevoked => "offering_membership_revoked".to_owned(),
             Self::Provider(error) => error.code(),
         }
     }
@@ -67,7 +67,7 @@ impl JobError {
 pub(crate) async fn provision_repositories<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
-    course_id: Option<Uuid>,
+    offering_id: Option<Uuid>,
     profile_id: Option<Uuid>,
 ) -> Result<ProvisioningSummary, Box<dyn Error>> {
     let mut summary = ProvisioningSummary::default();
@@ -78,7 +78,7 @@ pub(crate) async fn provision_repositories<P: ExternalPlatform>(
             break;
         }
         let Some(job) =
-            database::claim_repository_job(database, platform.kind(), course_id, profile_id)
+            database::claim_repository_job(database, platform.kind(), offering_id, profile_id)
                 .await?
         else {
             break;
@@ -104,7 +104,7 @@ pub(crate) async fn provision_repository<P: ExternalPlatform>(
         let error_code = "unsupported_external_provider";
         database::fail_repository_job(database, job, error_code, false).await?;
         tracing::warn!(
-            course_id = %job.course_id,
+            offering_id = %job.offering_id,
             profile_id = %job.profile_id,
             provider_kind = %job.provider_kind,
             "repository job belongs to another external provider"
@@ -113,7 +113,7 @@ pub(crate) async fn provision_repository<P: ExternalPlatform>(
     }
     tracing::info!(
         offering = %job.offering_key,
-        course_id = %job.course_id,
+        offering_id = %job.offering_id,
         profile_id = %job.profile_id,
         "repository provisioning started"
     );
@@ -130,7 +130,7 @@ pub(crate) async fn provision_repository<P: ExternalPlatform>(
         database::fail_repository_job(database, job, &code, retryable).await?;
         tracing::warn!(
             offering = %job.offering_key,
-            course_id = %job.course_id,
+            offering_id = %job.offering_id,
             profile_id = %job.profile_id,
             %code,
             retryable,
@@ -141,7 +141,7 @@ pub(crate) async fn provision_repository<P: ExternalPlatform>(
 
     tracing::info!(
         offering = %job.offering_key,
-        course_id = %job.course_id,
+        offering_id = %job.offering_id,
         profile_id = %job.profile_id,
         "repository provisioning completed"
     );
@@ -163,7 +163,7 @@ async fn try_provision_repository<P: ExternalPlatform>(
         .repository_name
         .as_deref()
         .ok_or(JobError::MissingRepositoryName)?;
-    let marker = repository_marker(job.course_id, job.profile_id);
+    let marker = repository_marker(job.offering_id, job.profile_id);
 
     let provisioning = platform
         .find_or_create_repository(
@@ -183,7 +183,7 @@ async fn try_provision_repository<P: ExternalPlatform>(
     let user_id = sqlx::query_scalar::<_, Option<String>>(
         "select private.repository_provisioning_identity($1, $2, $3)",
     )
-    .bind(job.course_id)
+    .bind(job.offering_id)
     .bind(job.profile_id)
     .bind(job.lease_token)
     .fetch_one(database)
@@ -215,7 +215,7 @@ async fn try_provision_repository<P: ExternalPlatform>(
     .map_err(|error| {
         let database_error = DatabaseErrorKind::classify(error.as_ref());
         tracing::error!(
-            course_id = %job.course_id,
+            offering_id = %job.offering_id,
             profile_id = %job.profile_id,
             %error,
             ?database_error,
@@ -233,10 +233,10 @@ async fn try_provision_repository<P: ExternalPlatform>(
     Ok(())
 }
 
-/// Build the repository marker for one course and one profile. The marker
+/// Build the repository marker for one offering and one profile. The marker
 /// binds a generated repository to them.
-fn repository_marker(course_id: Uuid, profile_id: Uuid) -> String {
-    format!("ainigma:course_id={course_id};profile_id={profile_id}")
+fn repository_marker(offering_id: Uuid, profile_id: Uuid) -> String {
+    format!("ainigma:offering_id={offering_id};profile_id={profile_id}")
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 -- Local development seed and fake publication for the software and hardware
--- security course. Run after the base seed has created the shared dev personas.
+-- security offering. Run after the base seed has created the shared dev personas.
 -- Provider and release metadata below are development fixtures.
 
 begin;
@@ -10,8 +10,8 @@ grant ainigma_maintenance to postgres;
 select set_config('ainigma_seed.personas', :'dev_personas_json', true);
 \o
 
-insert into private.course_definition_external_groups (
-  course_definition_key,
+insert into private.track_external_groups (
+  track_key,
   provider_kind,
   provider_issuer,
   external_group_id,
@@ -28,16 +28,16 @@ values (
   'ainigma-course-templates',
   'course-submission-template'
 )
-on conflict (course_definition_key) do nothing;
+on conflict (track_key) do nothing;
 
 -- Preserve an existing provider target. The local offering uses approval_only,
 -- so it does not depend on live GitHub membership verification.
 
-insert into private.course_definition_releases (
+insert into private.track_releases (
   id,
-  course_definition_key,
+  track_key,
   source_commit_sha,
-  course_release_digest,
+  track_release_digest,
   artifact_ref
 )
 values (
@@ -53,28 +53,28 @@ values (
   'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
   'ainigma-dev:software-hardware-security:week-04'
 )
-on conflict (course_definition_key, course_release_digest) do nothing;
+on conflict (track_key, track_release_digest) do nothing;
 
 do $seed$
 begin
   if not exists (
     select 1
-    from private.course_definition_releases as release
+    from private.track_releases as release
     where release.id = '60000000-0000-0000-0000-000000000003'
-      and release.course_definition_key = 'software-hardware-security'
+      and release.track_key = 'software-hardware-security'
       and release.source_commit_sha = 'cccccccccccccccccccccccccccccccccccccccc'
-      and release.course_release_digest = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+      and release.track_release_digest = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
       and release.artifact_ref = 'ainigma-dev:software-hardware-security:bootstrap'
   ) then
     raise exception 'software_hardware_security_seed_release_metadata_mismatch';
   end if;
   if not exists (
     select 1
-    from private.course_definition_releases as release
+    from private.track_releases as release
     where release.id = '60000000-0000-0000-0000-000000000004'
-      and release.course_definition_key = 'software-hardware-security'
+      and release.track_key = 'software-hardware-security'
       and release.source_commit_sha = 'dddddddddddddddddddddddddddddddddddddddd'
-      and release.course_release_digest = 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd'
+      and release.track_release_digest = 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd'
       and release.artifact_ref = 'ainigma-dev:software-hardware-security:week-04'
   ) then
     raise exception 'software_hardware_security_week4_seed_release_metadata_mismatch';
@@ -97,8 +97,8 @@ select set_config(
 select set_config(
   'ainigma_seed.offering_exists',
   exists (
-    select 1 from public.courses
-    where course_definition_key = 'software-hardware-security'
+    select 1 from public.offerings
+    where track_key = 'software-hardware-security'
       and offering_key = 'local'
   )::text,
   true
@@ -110,7 +110,7 @@ set role ainigma_maintenance;
 do $seed$
 begin
   if current_setting('ainigma_seed.offering_exists')::boolean is false then
-    perform private.branch_course_offering(
+    perform private.branch_offering(
       'local',
       '60000000-0000-0000-0000-000000000003',
       'SHS-LOCAL',
@@ -126,29 +126,29 @@ $seed$;
 
 reset role;
 
-update public.courses
+update public.offerings
 set status = 'published'
-where course_definition_key = 'software-hardware-security'
+where track_key = 'software-hardware-security'
   and offering_key = 'local';
 
 \o /dev/null
 select set_config(
-  'ainigma_seed.course_id',
+  'ainigma_seed.offering_id',
   (
-    select course.id::text
-    from public.courses as course
-    where course.course_definition_key = 'software-hardware-security'
-      and course.offering_key = 'local'
+    select offering.id::text
+    from public.offerings as offering
+    where offering.track_key = 'software-hardware-security'
+      and offering.offering_key = 'local'
   ),
   true
 );
 select set_config(
-  'ainigma_seed.course_release_id',
+  'ainigma_seed.track_release_id',
   (
-    select course.course_definition_release_id::text
-    from public.courses as course
-    where course.course_definition_key = 'software-hardware-security'
-      and course.offering_key = 'local'
+    select offering.track_release_id::text
+    from public.offerings as offering
+    where offering.track_key = 'software-hardware-security'
+      and offering.offering_key = 'local'
   ),
   true
 );
@@ -157,8 +157,8 @@ select set_config(
   coalesce(
     (
       select membership.role::text || ':' || membership.status::text
-      from public.course_memberships as membership
-      where membership.course_id = current_setting('ainigma_seed.course_id')::uuid
+      from public.offering_memberships as membership
+      where membership.offering_id = current_setting('ainigma_seed.offering_id')::uuid
         and membership.profile_id = current_setting('ainigma_seed.owner_profile_id')::uuid
     ),
     'none'
@@ -166,7 +166,7 @@ select set_config(
   true
 );
 select set_config(
-  'ainigma_seed.course_seed_memberships',
+  'ainigma_seed.offering_seed_memberships',
   coalesce(
     (
       select jsonb_object_agg(
@@ -185,8 +185,8 @@ select set_config(
       ) as requested(requested_membership)
       join private.auth_user_links as link
         on link.auth_user_id = (persona ->> 'userId')::uuid
-      left join public.course_memberships as existing_membership
-        on existing_membership.course_id = current_setting('ainigma_seed.course_id')::uuid
+      left join public.offering_memberships as existing_membership
+        on existing_membership.offering_id = current_setting('ainigma_seed.offering_id')::uuid
         and existing_membership.profile_id = link.profile_id
       where requested_membership ->> 'offeringKey' = 'local'
     ),
@@ -200,12 +200,12 @@ set role ainigma_maintenance;
 
 do $seed$
 declare
-  v_course_id uuid := current_setting('ainigma_seed.course_id')::uuid;
+  v_offering_id uuid := current_setting('ainigma_seed.offering_id')::uuid;
   v_owner_profile_id uuid;
-  v_memberships jsonb := current_setting('ainigma_seed.course_seed_memberships')::jsonb;
+  v_memberships jsonb := current_setting('ainigma_seed.offering_seed_memberships')::jsonb;
   v_persona_key text;
   v_profile_id uuid;
-  v_requested_role private.course_membership_role;
+  v_requested_role private.offering_membership_role;
   v_membership jsonb;
 begin
   v_owner_profile_id := current_setting('ainigma_seed.owner_profile_id')::uuid;
@@ -220,24 +220,24 @@ begin
     order by entry.value ->> 'persona_key'
   loop
     v_persona_key := v_membership ->> 'persona_key';
-    v_requested_role := (v_membership ->> 'role')::private.course_membership_role;
+    v_requested_role := (v_membership ->> 'role')::private.offering_membership_role;
 
     if v_membership ->> 'existing_role' is null then
-      perform private.add_course_membership(
-        v_course_id,
+      perform private.add_offering_membership(
+        v_offering_id,
         v_profile_id,
         v_requested_role,
         v_owner_profile_id,
-        'local software and hardware security course seed'
+        'local software and hardware security offering seed'
       );
     elsif v_membership ->> 'existing_role' = v_membership ->> 'role' then
-      perform private.transition_course_membership(
-        v_course_id,
+      perform private.transition_offering_membership(
+        v_offering_id,
         v_profile_id,
         v_requested_role,
         'active',
         v_owner_profile_id,
-        'local software and hardware security course seed'
+        'local software and hardware security offering seed'
       );
     else
       raise exception 'software_hardware_security_seed_membership_role_mismatch'
@@ -253,7 +253,7 @@ reset role;
 -- versions, generations, and submission evidence untouched.
 set role ainigma_publisher;
 select case
-when current_setting('ainigma_seed.course_release_id')
+when current_setting('ainigma_seed.track_release_id')
   = '60000000-0000-0000-0000-000000000003'
 then private.publish_assignment_release(
   'software-hardware-security-local',
@@ -383,7 +383,7 @@ reset role;
 -- mapping deliberately leaves its existing offering rows on release 003.
 set role ainigma_publisher;
 select case
-when current_setting('ainigma_seed.course_release_id') in (
+when current_setting('ainigma_seed.track_release_id') in (
   '60000000-0000-0000-0000-000000000003',
   '60000000-0000-0000-0000-000000000004'
 )
@@ -444,7 +444,7 @@ then private.publish_assignment_release(
       )
     )
   ),
-  current_setting('ainigma_seed.course_release_id')::uuid
+  current_setting('ainigma_seed.track_release_id')::uuid
 )
 end;
 reset role;

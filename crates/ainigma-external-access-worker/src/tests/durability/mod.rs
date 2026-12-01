@@ -1,4 +1,4 @@
-//! Database durability tests for the course access workflow.
+//! Database durability tests for the offering access workflow.
 //!
 //! The tests call the same workflow functions as the worker binary
 //! (`invite_pending`, `poll_once`,
@@ -247,7 +247,7 @@ const MULTI_OFFERING_KEY_FIRST: &str = "fake-durability-multi-1";
 const MULTI_OFFERING_KEY_SECOND: &str = "fake-durability-multi-2";
 
 /// Create a participant with a verified stable external ID and an approved
-/// request, returning the auth user, course, and profile IDs. Only fixture
+/// request, returning the auth user, offering, and profile IDs. Only fixture
 /// identity setup is privileged; enrollment and approval run as real roles.
 async fn participant(h: &Harness) -> (Uuid, Uuid, Uuid) {
     let offering = fixture_offering(OFFERING_KEY);
@@ -274,16 +274,16 @@ async fn participant(h: &Harness) -> (Uuid, Uuid, Uuid) {
     .execute(&h.admin)
     .await
     .unwrap();
-    let course_id = sqlx::query_scalar("select id from public.courses where offering_key = $1")
+    let offering_id = sqlx::query_scalar("select id from public.offerings where offering_key = $1")
         .bind(OFFERING_KEY)
         .fetch_one(&h.admin)
         .await
         .unwrap();
-    (auth_id, course_id, profile_id)
+    (auth_id, offering_id, profile_id)
 }
 
-/// The fixture offering's course route key.
-fn course_route_key() -> String {
+/// The fixture offering's offering route key.
+fn offering_route_key() -> String {
     format!("{OFFERING_KEY}-definition-{OFFERING_KEY}")
 }
 
@@ -305,8 +305,8 @@ async fn request_and_approve(h: &Harness, auth_id: Uuid) {
     let mut tx = h.admin.begin().await.unwrap();
     become_participant(&mut tx, auth_id).await;
     let request: Value =
-        sqlx::query_scalar("select public.request_course_access($1, 'durability test')")
-            .bind(course_route_key())
+        sqlx::query_scalar("select public.request_offering_access($1, 'durability test')")
+            .bind(offering_route_key())
             .fetch_one(&mut *tx)
             .await
             .unwrap();
@@ -316,8 +316,8 @@ async fn request_and_approve(h: &Harness, auth_id: Uuid) {
         .execute(&mut *tx)
         .await
         .unwrap();
-    sqlx::query("select public.approve_course_access_requests($1, array[$2::uuid])")
-        .bind(course_route_key())
+    sqlx::query("select public.approve_offering_access_requests($1, array[$2::uuid])")
+        .bind(offering_route_key())
         .bind(request["request_id"].as_str().unwrap())
         .execute(&mut *tx)
         .await
@@ -329,8 +329,8 @@ async fn request_and_approve(h: &Harness, auth_id: Uuid) {
 async fn request_refusal(h: &Harness, auth_id: Uuid) -> String {
     let mut tx = h.admin.begin().await.unwrap();
     become_participant(&mut tx, auth_id).await;
-    let error = sqlx::query("select public.request_course_access($1, 'durability test')")
-        .bind(course_route_key())
+    let error = sqlx::query("select public.request_offering_access($1, 'durability test')")
+        .bind(offering_route_key())
         .execute(&mut *tx)
         .await
         .expect_err("the access request must be refused");
@@ -341,13 +341,18 @@ async fn request_refusal(h: &Harness, auth_id: Uuid) -> String {
         .to_owned()
 }
 
-/// Move a localized participant membership to `status` as the course owner,
+/// Move a localized participant membership to `status` as the offering owner,
 /// through the real transition RPC.
-async fn transition_membership(database: &PgPool, course_id: Uuid, profile_id: Uuid, status: &str) {
+async fn transition_membership(
+    database: &PgPool,
+    offering_id: Uuid,
+    profile_id: Uuid,
+    status: &str,
+) {
     sqlx::query(
-        "select private.transition_course_membership($1, $2, 'participant', $4::private.course_membership_status, (select profile_id from private.auth_user_links where auth_user_id = $3), 'durability test transition')",
+        "select private.transition_offering_membership($1, $2, 'participant', $4::private.offering_membership_status, (select profile_id from private.auth_user_links where auth_user_id = $3), 'durability test transition')",
     )
-    .bind(course_id)
+    .bind(offering_id)
     .bind(profile_id)
     .bind(fixture_owner_auth_id())
     .bind(status)
@@ -357,26 +362,26 @@ async fn transition_membership(database: &PgPool, course_id: Uuid, profile_id: U
 }
 
 /// Simulate a crashed worker's invitation lease expiring.
-async fn expire_invitation(h: &Harness, course_id: Uuid, profile_id: Uuid) {
-    sqlx::query("update pgmq.q_course_invitations set vt = clock_timestamp() - interval '1 second' where msg_id = (select work_message_id from private.external_course_access where course_id = $1 and profile_id = $2)")
-        .bind(course_id).bind(profile_id).execute(&h.admin).await.unwrap();
+async fn expire_invitation(h: &Harness, offering_id: Uuid, profile_id: Uuid) {
+    sqlx::query("update pgmq.q_offering_invitations set vt = clock_timestamp() - interval '1 second' where msg_id = (select work_message_id from private.external_offering_access where offering_id = $1 and profile_id = $2)")
+        .bind(offering_id).bind(profile_id).execute(&h.admin).await.unwrap();
 }
 
 /// Seconds until the invitation message becomes claimable again, or `None`
 /// when the delivery was acknowledged and removed.
 async fn invitation_backoff_seconds(
     database: &PgPool,
-    course_id: Uuid,
+    offering_id: Uuid,
     profile_id: Uuid,
 ) -> Option<i64> {
     sqlx::query_scalar(
         "select extract(epoch from (message.vt - clock_timestamp()))::bigint
-         from pgmq.q_course_invitations as message
+         from pgmq.q_offering_invitations as message
          where message.msg_id = (
-           select work_message_id from private.external_course_access
-           where course_id = $1 and profile_id = $2)",
+           select work_message_id from private.external_offering_access
+           where offering_id = $1 and profile_id = $2)",
     )
-    .bind(course_id)
+    .bind(offering_id)
     .bind(profile_id)
     .fetch_optional(database)
     .await
@@ -387,7 +392,7 @@ async fn invitation_backoff_seconds(
 /// The worker role cannot request a repository for a participant.
 async fn enqueue_repository_job(
     database: &PgPool,
-    course_id: Uuid,
+    offering_id: Uuid,
     profile_id: Uuid,
 ) -> Result<(), Box<dyn Error>> {
     // Authenticate as the fixture participant through the real public RPC. The
@@ -395,14 +400,15 @@ async fn enqueue_repository_job(
     let mut tx = database.begin().await?;
     sqlx::query("select set_config('request.jwt.claim.sub', auth_user_id::text, true) from private.auth_user_links where profile_id = $1")
         .bind(profile_id).execute(&mut *tx).await?;
-    let offering: String = sqlx::query_scalar("select route_key from public.courses where id = $1")
-        .bind(course_id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let offering: String =
+        sqlx::query_scalar("select route_key from public.offerings where id = $1")
+            .bind(offering_id)
+            .fetch_one(&mut *tx)
+            .await?;
     sqlx::query("set local role authenticated")
         .execute(&mut *tx)
         .await?;
-    sqlx::query("select public.request_my_course_repository($1)")
+    sqlx::query("select public.request_my_offering_repository($1)")
         .bind(offering)
         .execute(&mut *tx)
         .await?;
@@ -451,10 +457,10 @@ async fn harness() -> Harness {
 async fn profile(database: &PgPool, offering_key: &str, scenario: u8) -> (Uuid, Uuid) {
     let target = fixture_invitation_target(offering_key, scenario);
     let row = sqlx::query(
-        "select access.course_id, access.profile_id
-         from private.external_course_access as access
-         join public.courses as course on course.id = access.course_id
-         where course.offering_key = $1
+        "select access.offering_id, access.profile_id
+         from private.external_offering_access as access
+         join public.offerings as offering on offering.id = access.offering_id
+         where offering.offering_key = $1
            and access.invitation_target = $2",
     )
     .bind(offering_key)
@@ -462,9 +468,9 @@ async fn profile(database: &PgPool, offering_key: &str, scenario: u8) -> (Uuid, 
     .fetch_one(database)
     .await
     .expect("the fixture profile is present");
-    let course_id = row.try_get::<Uuid, _>("course_id").expect("course id");
+    let offering_id = row.try_get::<Uuid, _>("offering_id").expect("offering id");
     let profile_id = row.try_get::<Uuid, _>("profile_id").expect("profile id");
-    (course_id, profile_id)
+    (offering_id, profile_id)
 }
 
 /// The access record fields that the tests assert.
@@ -476,14 +482,14 @@ struct AccessState {
 }
 
 /// Read the access record fields that the tests assert.
-async fn access_state(database: &PgPool, course_id: Uuid, profile_id: Uuid) -> AccessState {
+async fn access_state(database: &PgPool, offering_id: Uuid, profile_id: Uuid) -> AccessState {
     let row = sqlx::query(
         "select state::text as state, failure_code, external_invitation_id,
                 consecutive_membership_absences
-         from private.external_course_access
-         where course_id = $1 and profile_id = $2",
+         from private.external_offering_access
+         where offering_id = $1 and profile_id = $2",
     )
-    .bind(course_id)
+    .bind(offering_id)
     .bind(profile_id)
     .fetch_one(database)
     .await
@@ -511,15 +517,15 @@ struct JobState {
 }
 
 /// Read the repository job fields that the tests assert.
-async fn job_state(database: &PgPool, course_id: Uuid, profile_id: Uuid) -> JobState {
+async fn job_state(database: &PgPool, offering_id: Uuid, profile_id: Uuid) -> JobState {
     let row = sqlx::query(
         "select state::text as state, last_error, attempt_count,
-                extract(epoch from ((select vt from pgmq.q_course_repositories where msg_id = work_message_id) - clock_timestamp()))::bigint as next_attempt_in,
+                extract(epoch from ((select vt from pgmq.q_offering_repositories where msg_id = work_message_id) - clock_timestamp()))::bigint as next_attempt_in,
                 external_repository_id
-         from private.course_repository_provisioning
-         where course_id = $1 and profile_id = $2",
+         from private.offering_repository_provisioning
+         where offering_id = $1 and profile_id = $2",
     )
-    .bind(course_id)
+    .bind(offering_id)
     .bind(profile_id)
     .fetch_one(database)
     .await
@@ -535,15 +541,19 @@ async fn job_state(database: &PgPool, course_id: Uuid, profile_id: Uuid) -> JobS
     }
 }
 
-/// Read the local course membership status. Return `None` if no membership
+/// Read the local offering membership status. Return `None` if no membership
 /// exists.
-async fn membership_status(database: &PgPool, course_id: Uuid, profile_id: Uuid) -> Option<String> {
+async fn membership_status(
+    database: &PgPool,
+    offering_id: Uuid,
+    profile_id: Uuid,
+) -> Option<String> {
     sqlx::query(
         "select status::text as status
-         from public.course_memberships
-         where course_id = $1 and profile_id = $2",
+         from public.offering_memberships
+         where offering_id = $1 and profile_id = $2",
     )
-    .bind(course_id)
+    .bind(offering_id)
     .bind(profile_id)
     .fetch_optional(database)
     .await
@@ -554,13 +564,13 @@ async fn membership_status(database: &PgPool, course_id: Uuid, profile_id: Uuid)
 /// Repository jobs are only claimable while the access record was checked
 /// within the last five minutes; the fixture timestamp may be stale when
 /// the suite runs long after the fixture was applied.
-async fn refresh_check(database: &PgPool, course_id: Uuid, profile_id: Uuid) {
+async fn refresh_check(database: &PgPool, offering_id: Uuid, profile_id: Uuid) {
     sqlx::query(
-        "update private.external_course_access
+        "update private.external_offering_access
          set last_checked_at = clock_timestamp()
-         where course_id = $1 and profile_id = $2",
+         where offering_id = $1 and profile_id = $2",
     )
-    .bind(course_id)
+    .bind(offering_id)
     .bind(profile_id)
     .execute(database)
     .await
@@ -569,12 +579,12 @@ async fn refresh_check(database: &PgPool, course_id: Uuid, profile_id: Uuid) {
 
 /// Simulate a crashed worker's lease expiring (the lease is five minutes;
 /// the test does not sleep).
-async fn expire_repository_lease(database: &PgPool, course_id: Uuid, profile_id: Uuid) {
+async fn expire_repository_lease(database: &PgPool, offering_id: Uuid, profile_id: Uuid) {
     sqlx::query(
-        "update pgmq.q_course_repositories set vt = clock_timestamp() - interval '1 minute'
-         where msg_id = (select work_message_id from private.course_repository_provisioning where course_id = $1 and profile_id = $2)",
+        "update pgmq.q_offering_repositories set vt = clock_timestamp() - interval '1 minute'
+         where msg_id = (select work_message_id from private.offering_repository_provisioning where offering_id = $1 and profile_id = $2)",
     )
-    .bind(course_id)
+    .bind(offering_id)
     .bind(profile_id)
     .execute(database)
     .await

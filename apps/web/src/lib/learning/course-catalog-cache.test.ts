@@ -8,8 +8,8 @@ import {
 const courseResponse = [
   {
     offering_key: "security-fundamentals-2026-spring",
-    course_definition_key: "security-fundamentals",
-    course_definition_release_id: "60000000-0000-0000-0000-000000000001",
+    track_key: "security-fundamentals",
+    track_release_id: "60000000-0000-0000-0000-000000000001",
     code: "SEC101",
     enrollment_mode: "approval_required",
     starts_at: null,
@@ -130,9 +130,7 @@ describe("public course catalog cache", () => {
 
     const second = await loadPublicCourseCatalog(supabase as never);
 
-    expect(second[0]?.courseDefinitionReleaseId).toBe(
-      courseResponse[0]?.course_definition_release_id,
-    );
+    expect(second[0]?.courseDefinitionReleaseId).toBe(courseResponse[0]?.track_release_id);
   });
 
   it("is used only for requests without user or Supabase auth cookies", () => {

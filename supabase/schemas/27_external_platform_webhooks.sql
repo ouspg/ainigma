@@ -1,11 +1,11 @@
 -- Durable provider webhook inbox.
 --
 -- Webhook requests are hints, not authority: the Rust worker still fetches a
--- provider snapshot before changing course access. Keeping the verified payload
+-- provider snapshot before changing offering access. Keeping the verified payload
 -- here makes delivery durable and deduplicated without putting provider API
 -- calls, leases, or retry policy into a short-lived Edge Function.
 -- These identifiers and states belong only to this inbox; the provider kind
--- domain remains shared because course configuration also routes by provider.
+-- domain remains shared because offering configuration also routes by provider.
 create domain private.external_webhook_delivery_id as text
 check (
   value = btrim(value)

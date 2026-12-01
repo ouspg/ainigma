@@ -17,14 +17,14 @@ CREATE EXTENSION "pg_cron";
 CREATE EXTENSION "pgmq";
 
 CREATE TABLE "private"."assignment_bookmarks" (
-  "profile_id"                   uuid NOT NULL,
-  "assignment_id"                uuid NOT NULL,
-  "course_id"                    uuid NOT NULL,
-  "course_definition_release_id" uuid NOT NULL,
-  "assignment_definition_id"     uuid NOT NULL,
-  "assignment_version_id"        uuid NOT NULL,
-  "subpart_id"                   uuid NOT NULL,
-  CONSTRAINT "assignment_bookmarks_id_course_unique" UNIQUE (profile_id, assignment_id, course_id, subpart_id)
+  "profile_id"               uuid NOT NULL,
+  "assignment_id"            uuid NOT NULL,
+  "offering_id"              uuid NOT NULL,
+  "track_release_id"         uuid NOT NULL,
+  "assignment_definition_id" uuid NOT NULL,
+  "assignment_version_id"    uuid NOT NULL,
+  "subpart_id"               uuid NOT NULL,
+  CONSTRAINT "assignment_bookmarks_id_offering_unique" UNIQUE (profile_id, assignment_id, offering_id, subpart_id)
 );
 
 ALTER TABLE "private"."assignment_bookmarks"
@@ -48,7 +48,7 @@ CREATE TABLE "private"."assignment_generation_artifacts" (
   "generation_id" uuid NOT NULL,
   "profile_id"    uuid NOT NULL,
   "assignment_id" uuid NOT NULL,
-  "course_id"     uuid NOT NULL,
+  "offering_id"   uuid NOT NULL,
   "operation_id"  uuid NOT NULL,
   CONSTRAINT "assignment_generation_artifacts_pkey" PRIMARY KEY (generation_id)
 );
@@ -64,7 +64,7 @@ CREATE TABLE "private"."assignment_generation_operations" (
   "generation_id" uuid NOT NULL,
   "profile_id"    uuid NOT NULL,
   "assignment_id" uuid NOT NULL,
-  "course_id"     uuid NOT NULL,
+  "offering_id"   uuid NOT NULL,
   CONSTRAINT "assignment_generation_operations_pkey" PRIMARY KEY (operation_id)
 );
 
@@ -79,7 +79,7 @@ CREATE TABLE "private"."assignment_generation_outputs" (
   "generation_id" uuid NOT NULL,
   "profile_id"    uuid NOT NULL,
   "assignment_id" uuid NOT NULL,
-  "course_id"     uuid NOT NULL,
+  "offering_id"   uuid NOT NULL,
   "operation_id"  uuid NOT NULL,
   CONSTRAINT "assignment_generation_outputs_pkey" PRIMARY KEY (output_id)
 );
@@ -91,15 +91,15 @@ ALTER TABLE "private"."assignment_generation_outputs"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."assignment_generations" (
-  "generation_id"                uuid NOT NULL DEFAULT gen_random_uuid(),
-  "profile_id"                   uuid NOT NULL,
-  "assignment_id"                uuid NOT NULL,
-  "course_id"                    uuid NOT NULL,
-  "course_definition_release_id" uuid NOT NULL,
-  "assignment_definition_id"     uuid NOT NULL,
-  "assignment_version_id"        uuid NOT NULL,
-  CONSTRAINT "assignment_generations_context_unique" UNIQUE (generation_id, profile_id, assignment_id, course_id, assignment_version_id),
-  CONSTRAINT "assignment_generations_id_tuple_unique" UNIQUE (generation_id, profile_id, assignment_id, course_id),
+  "generation_id"            uuid NOT NULL DEFAULT gen_random_uuid(),
+  "profile_id"               uuid NOT NULL,
+  "assignment_id"            uuid NOT NULL,
+  "offering_id"              uuid NOT NULL,
+  "track_release_id"         uuid NOT NULL,
+  "assignment_definition_id" uuid NOT NULL,
+  "assignment_version_id"    uuid NOT NULL,
+  CONSTRAINT "assignment_generations_context_unique" UNIQUE (generation_id, profile_id, assignment_id, offering_id, assignment_version_id),
+  CONSTRAINT "assignment_generations_id_tuple_unique" UNIQUE (generation_id, profile_id, assignment_id, offering_id),
   CONSTRAINT "assignment_generations_pkey" PRIMARY KEY (generation_id)
 );
 
@@ -112,7 +112,7 @@ ALTER TABLE "private"."assignment_generations"
 CREATE TABLE "private"."assignment_group_deadline_events" (
   "id"                  bigint                   GENERATED ALWAYS AS IDENTITY NOT NULL,
   "assignment_group_id" uuid                     NOT NULL,
-  "course_id"           uuid                     NOT NULL,
+  "offering_id"         uuid                     NOT NULL,
   "target_profile_id"   uuid,
   "previous_deadline"   timestamp with time zone,
   "new_deadline"        timestamp with time zone NOT NULL,
@@ -130,12 +130,12 @@ ALTER TABLE "private"."assignment_group_deadline_events"
 
 CREATE TABLE "private"."assignment_group_participant_extensions" (
   "assignment_group_id" uuid                     NOT NULL,
-  "course_id"           uuid                     NOT NULL,
+  "offering_id"         uuid                     NOT NULL,
   "profile_id"          uuid                     NOT NULL,
   "extended_until"      timestamp with time zone NOT NULL,
   "created_at"          timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   "updated_at"          timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "assignment_group_participant_extensions_id_course_profile_key" UNIQUE (assignment_group_id, course_id, profile_id),
+  CONSTRAINT "assignment_group_participant_extensions_id_offering_profile_key" UNIQUE (assignment_group_id, offering_id, profile_id),
   CONSTRAINT "assignment_group_participant_extensions_pkey" PRIMARY KEY (assignment_group_id, profile_id)
 );
 
@@ -146,9 +146,9 @@ ALTER TABLE "private"."assignment_group_participant_extensions"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."assignment_groups" (
-  "id"        uuid NOT NULL DEFAULT gen_random_uuid(),
-  "course_id" uuid NOT NULL,
-  CONSTRAINT "assignment_groups_id_course_unique" UNIQUE (id, course_id),
+  "id"          uuid NOT NULL DEFAULT gen_random_uuid(),
+  "offering_id" uuid NOT NULL,
+  CONSTRAINT "assignment_groups_id_offering_unique" UNIQUE (id, offering_id),
   CONSTRAINT "assignment_groups_pkey" PRIMARY KEY (id)
 );
 
@@ -197,7 +197,7 @@ CREATE TABLE "private"."assignment_instance_control_operations" (
   "generation_id"        uuid NOT NULL,
   "profile_id"           uuid NOT NULL,
   "assignment_id"        uuid NOT NULL,
-  "course_id"            uuid NOT NULL,
+  "offering_id"          uuid NOT NULL,
   "instance_id"          uuid NOT NULL,
   "instance_incarnation" uuid NOT NULL,
   CONSTRAINT "assignment_instance_control_operations_pkey" PRIMARY KEY (control_operation_id)
@@ -214,7 +214,7 @@ CREATE TABLE "private"."assignment_instances" (
   "generation_id" uuid NOT NULL,
   "profile_id"    uuid NOT NULL,
   "assignment_id" uuid NOT NULL,
-  "course_id"     uuid NOT NULL,
+  "offering_id"   uuid NOT NULL,
   "operation_id"  uuid NOT NULL,
   CONSTRAINT "assignment_instances_generation_unique" UNIQUE (generation_id),
   CONSTRAINT "assignment_instances_pkey" PRIMARY KEY (instance_id)
@@ -229,12 +229,12 @@ ALTER TABLE "private"."assignment_instances"
 CREATE TABLE "private"."assignment_participant_states" (
   "profile_id"           uuid                     NOT NULL,
   "assignment_id"        uuid                     NOT NULL,
-  "course_id"            uuid                     NOT NULL,
+  "offering_id"          uuid                     NOT NULL,
   "started_at"           timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   "generation_locked_at" timestamp with time zone,
   "created_at"           timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   "updated_at"           timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "assignment_participant_states_assignment_unique" UNIQUE (profile_id, assignment_id, course_id),
+  CONSTRAINT "assignment_participant_states_assignment_unique" UNIQUE (profile_id, assignment_id, offering_id),
   CONSTRAINT "assignment_participant_states_lock_check" CHECK (((generation_locked_at IS NULL) OR (generation_locked_at >= started_at))),
   CONSTRAINT "assignment_participant_states_pkey" PRIMARY KEY (profile_id, assignment_id)
 );
@@ -275,7 +275,7 @@ CREATE TABLE "private"."assignment_submission_answers" (
   "submission_id"     uuid                     NOT NULL,
   "profile_id"        uuid                     NOT NULL,
   "assignment_id"     uuid                     NOT NULL,
-  "course_id"         uuid                     NOT NULL,
+  "offering_id"       uuid                     NOT NULL,
   "submitted_answer"  text                     NOT NULL,
   "normalized_answer" text,
   "created_at"        timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
@@ -294,11 +294,11 @@ CREATE TABLE "private"."assignment_submissions" (
   "submission_id"         uuid NOT NULL DEFAULT gen_random_uuid(),
   "profile_id"            uuid NOT NULL,
   "assignment_id"         uuid NOT NULL,
-  "course_id"             uuid NOT NULL,
+  "offering_id"           uuid NOT NULL,
   "assignment_version_id" uuid NOT NULL,
   "generation_id"         uuid NOT NULL,
   "subpart_id"            uuid NOT NULL,
-  CONSTRAINT "assignment_submissions_id_tuple_unique" UNIQUE (submission_id, profile_id, assignment_id, course_id),
+  CONSTRAINT "assignment_submissions_id_tuple_unique" UNIQUE (submission_id, profile_id, assignment_id, offering_id),
   CONSTRAINT "assignment_submissions_pkey" PRIMARY KEY (submission_id)
 );
 
@@ -311,7 +311,7 @@ ALTER TABLE "private"."assignment_submissions"
 CREATE TABLE "private"."assignment_subpart_progress" (
   "profile_id"            uuid NOT NULL,
   "assignment_id"         uuid NOT NULL,
-  "course_id"             uuid NOT NULL,
+  "offering_id"           uuid NOT NULL,
   "assignment_version_id" uuid NOT NULL,
   "subpart_id"            uuid NOT NULL
 );
@@ -373,9 +373,9 @@ ALTER TABLE "private"."assignment_versions"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."assignments" (
-  "id"        uuid NOT NULL DEFAULT gen_random_uuid(),
-  "course_id" uuid NOT NULL,
-  CONSTRAINT "assignments_id_course_unique" UNIQUE (id, course_id),
+  "id"          uuid NOT NULL DEFAULT gen_random_uuid(),
+  "offering_id" uuid NOT NULL,
+  CONSTRAINT "assignments_id_offering_unique" UNIQUE (id, offering_id),
   CONSTRAINT "assignments_pkey" PRIMARY KEY (id)
 );
 
@@ -402,7 +402,7 @@ CREATE TABLE "private"."challenge_ingress_sessions" (
   "session_id"    uuid NOT NULL,
   "profile_id"    uuid NOT NULL,
   "assignment_id" uuid NOT NULL,
-  "course_id"     uuid NOT NULL,
+  "offering_id"   uuid NOT NULL,
   CONSTRAINT "challenge_ingress_sessions_pkey" PRIMARY KEY (session_id)
 );
 
@@ -425,125 +425,17 @@ ALTER TABLE "private"."challenge_tickets"
 ALTER TABLE "private"."challenge_tickets"
   FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE "private"."course_access_requests" (
-  "id"                   uuid NOT NULL DEFAULT gen_random_uuid(),
-  "course_id"            uuid NOT NULL,
-  "requester_profile_id" uuid NOT NULL,
-  CONSTRAINT "course_access_requests_id_course_profile_unique" UNIQUE (id, course_id, requester_profile_id),
-  CONSTRAINT "course_access_requests_pkey" PRIMARY KEY (id)
-);
-
-ALTER TABLE "private"."course_access_requests"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."course_access_requests"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."course_announcements" (
-  "id"               uuid                     NOT NULL DEFAULT gen_random_uuid(),
-  "course_id"        uuid                     NOT NULL,
-  "announcement_key" text                     NOT NULL,
-  "title"            text                     NOT NULL,
-  "published_at"     timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  "created_at"       timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "course_announcements_course_key_unique" UNIQUE (course_id, announcement_key),
-  CONSTRAINT "course_announcements_key_check" CHECK ((announcement_key ~ '^[a-z][a-z0-9-]{2,127}$'::text)),
-  CONSTRAINT "course_announcements_pkey" PRIMARY KEY (id),
-  CONSTRAINT "course_announcements_title_check" CHECK (((title = btrim(title)) AND ((char_length(title) >= 1) AND (char_length(title) <= 240)) AND (title !~ '[[:cntrl:]]'::text)))
-);
-
-ALTER TABLE "private"."course_announcements"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."course_announcements"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."course_definition_external_email_domains" ();
-
-ALTER TABLE "private"."course_definition_external_email_domains"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."course_definition_external_email_domains"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."course_definition_external_groups" ();
-
-ALTER TABLE "private"."course_definition_external_groups"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."course_definition_external_groups"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."course_definition_releases" (
-  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
-  CONSTRAINT "course_definition_releases_pkey" PRIMARY KEY (id)
-);
-
-ALTER TABLE "private"."course_definition_releases"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."course_definition_releases"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."course_membership_events" (
-  "id"         bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
-  "course_id"  uuid   NOT NULL,
-  "profile_id" uuid   NOT NULL,
-  CONSTRAINT "course_membership_events_activity_target_key" UNIQUE (id, profile_id, course_id),
-  CONSTRAINT "course_membership_events_pkey" PRIMARY KEY (id)
-);
-
-ALTER TABLE "private"."course_membership_events"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."course_membership_events"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."course_release_assignments" (
-  "course_definition_release_id" uuid NOT NULL
-);
-
-ALTER TABLE "private"."course_release_assignments"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."course_release_assignments"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."course_repository_provisioning" (
-  "course_id"  uuid NOT NULL,
-  "profile_id" uuid NOT NULL,
-  CONSTRAINT "course_repository_provisioning_pkey" PRIMARY KEY (course_id, profile_id)
-);
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."course_repository_provisioning"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."course_roster_allowlist" (
-  "id"        uuid NOT NULL DEFAULT gen_random_uuid(),
-  "course_id" uuid NOT NULL,
-  CONSTRAINT "course_roster_allowlist_pkey" PRIMARY KEY (id)
-);
-
-ALTER TABLE "private"."course_roster_allowlist"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."course_roster_allowlist"
-  FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE "private"."external_course_access" (
-  "course_id"         uuid NOT NULL,
+CREATE TABLE "private"."external_offering_access" (
+  "offering_id"       uuid NOT NULL,
   "profile_id"        uuid NOT NULL,
   "access_request_id" uuid NOT NULL,
-  CONSTRAINT "external_course_access_pkey" PRIMARY KEY (course_id, profile_id)
+  CONSTRAINT "external_offering_access_pkey" PRIMARY KEY (offering_id, profile_id)
 );
 
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   ENABLE ROW LEVEL SECURITY;
 
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."external_platform_webhook_events" ();
@@ -578,11 +470,83 @@ ALTER TABLE "private"."ingress_hosts"
 ALTER TABLE "private"."ingress_hosts"
   FORCE ROW LEVEL SECURITY;
 
+CREATE TABLE "private"."offering_access_requests" (
+  "id"                   uuid NOT NULL DEFAULT gen_random_uuid(),
+  "offering_id"          uuid NOT NULL,
+  "requester_profile_id" uuid NOT NULL,
+  CONSTRAINT "offering_access_requests_id_offering_profile_unique" UNIQUE (id, offering_id, requester_profile_id),
+  CONSTRAINT "offering_access_requests_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."offering_access_requests"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."offering_access_requests"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."offering_announcements" (
+  "id"               uuid                     NOT NULL DEFAULT gen_random_uuid(),
+  "offering_id"      uuid                     NOT NULL,
+  "announcement_key" text                     NOT NULL,
+  "title"            text                     NOT NULL,
+  "published_at"     timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "created_at"       timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "offering_announcements_key_check" CHECK ((announcement_key ~ '^[a-z][a-z0-9-]{2,127}$'::text)),
+  CONSTRAINT "offering_announcements_offering_key_unique" UNIQUE (offering_id, announcement_key),
+  CONSTRAINT "offering_announcements_pkey" PRIMARY KEY (id),
+  CONSTRAINT "offering_announcements_title_check"
+    CHECK (((title = btrim(title)) AND ((char_length(title) >= 1) AND (char_length(title) <= 240)) AND (title !~ '[[:cntrl:]]'::text)))
+);
+
+ALTER TABLE "private"."offering_announcements"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."offering_announcements"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."offering_membership_events" (
+  "id"          bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+  "offering_id" uuid   NOT NULL,
+  "profile_id"  uuid   NOT NULL,
+  CONSTRAINT "offering_membership_events_activity_target_key" UNIQUE (id, profile_id, offering_id),
+  CONSTRAINT "offering_membership_events_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."offering_membership_events"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."offering_membership_events"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."offering_repository_provisioning" (
+  "offering_id" uuid NOT NULL,
+  "profile_id"  uuid NOT NULL,
+  CONSTRAINT "offering_repository_provisioning_pkey" PRIMARY KEY (offering_id, profile_id)
+);
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."offering_roster_allowlist" (
+  "id"          uuid NOT NULL DEFAULT gen_random_uuid(),
+  "offering_id" uuid NOT NULL,
+  CONSTRAINT "offering_roster_allowlist_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE "private"."participant_activity_events" (
   "event_id"              bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
   "profile_id"            uuid   NOT NULL,
   "assignment_id"         uuid,
-  "course_id"             uuid   NOT NULL,
+  "offering_id"           uuid   NOT NULL,
   "generation_id"         uuid,
   "repository_profile_id" uuid,
   CONSTRAINT "participant_activity_events_generation_key" UNIQUE (generation_id),
@@ -622,6 +586,43 @@ ALTER TABLE "private"."profile_identifiers"
 ALTER TABLE "private"."profile_identifiers"
   FORCE ROW LEVEL SECURITY;
 
+CREATE TABLE "private"."track_external_email_domains" ();
+
+ALTER TABLE "private"."track_external_email_domains"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."track_external_email_domains"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."track_external_groups" ();
+
+ALTER TABLE "private"."track_external_groups"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."track_external_groups"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."track_release_assignments" (
+  "track_release_id" uuid NOT NULL
+);
+
+ALTER TABLE "private"."track_release_assignments"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."track_release_assignments"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."track_releases" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  CONSTRAINT "track_releases_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."track_releases"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."track_releases"
+  FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE "private"."worker_assignment_support" (
   "worker_host_id" uuid NOT NULL
 );
@@ -657,32 +658,32 @@ ALTER TABLE "private"."worker_ingress_endpoints"
 ALTER TABLE "private"."worker_ingress_endpoints"
   FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE "public"."course_memberships" (
-  "course_id"  uuid NOT NULL,
-  "profile_id" uuid NOT NULL,
-  CONSTRAINT "course_memberships_pkey" PRIMARY KEY (course_id, profile_id)
+CREATE TABLE "public"."offering_memberships" (
+  "offering_id" uuid NOT NULL,
+  "profile_id"  uuid NOT NULL,
+  CONSTRAINT "offering_memberships_pkey" PRIMARY KEY (offering_id, profile_id)
 );
 
-ALTER TABLE "public"."course_memberships"
+ALTER TABLE "public"."offering_memberships"
   ENABLE ROW LEVEL SECURITY;
 
-ALTER TABLE "public"."course_memberships"
+ALTER TABLE "public"."offering_memberships"
   FORCE ROW LEVEL SECURITY;
 
-REVOKE ALL ON TABLE "public"."course_memberships" FROM "anon", "authenticated", "service_role";
+REVOKE ALL ON TABLE "public"."offering_memberships" FROM "anon", "authenticated", "service_role";
 
-CREATE TABLE "public"."courses" (
+CREATE TABLE "public"."offerings" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid(),
-  CONSTRAINT "courses_pkey" PRIMARY KEY (id)
+  CONSTRAINT "offerings_pkey" PRIMARY KEY (id)
 );
 
-ALTER TABLE "public"."courses"
+ALTER TABLE "public"."offerings"
   ENABLE ROW LEVEL SECURITY;
 
-ALTER TABLE "public"."courses"
+ALTER TABLE "public"."offerings"
   FORCE ROW LEVEL SECURITY;
 
-REVOKE ALL ON TABLE "public"."courses" FROM "anon", "authenticated", "service_role";
+REVOKE ALL ON TABLE "public"."offerings" FROM "anon", "authenticated", "service_role";
 
 CREATE TABLE "public"."profiles" (
   "id"           uuid                     NOT NULL DEFAULT gen_random_uuid(),
@@ -781,99 +782,6 @@ ALTER TABLE "private"."assignment_version_subparts"
 CREATE DOMAIN "private"."assignment_weight" AS integer CONSTRAINT "assignment_weight_check"
   CHECK (((VALUE >= 0) AND (VALUE <= 1000000)));
 
-CREATE DOMAIN "private"."course_definition_key" AS text CONSTRAINT "course_definition_key_check"
-  CHECK ((VALUE ~ '^[a-z][a-z0-9-]{2,63}$'::text));
-
-ALTER TABLE "private"."assignment_definitions"
-  ADD COLUMN "course_definition_key" private.course_definition_key NOT NULL;
-
-ALTER TABLE "private"."assignment_definitions"
-  ADD COLUMN "assignment_key" private.assignment_key NOT NULL;
-
-ALTER TABLE "private"."assignment_definitions"
-  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
-
-ALTER TABLE "private"."assignment_versions"
-  ADD COLUMN "course_definition_key" private.course_definition_key NOT NULL;
-
-ALTER TABLE "private"."assignment_versions"
-  ADD COLUMN "assignment_key" private.assignment_key NOT NULL;
-
-ALTER TABLE "private"."assignments"
-  ADD COLUMN "course_definition_key" private.course_definition_key NOT NULL;
-
-ALTER TABLE "private"."assignments"
-  ADD COLUMN "course_definition_release_id" uuid NOT NULL;
-
-ALTER TABLE "private"."assignments"
-  ADD COLUMN "assignment_definition_id" uuid NOT NULL;
-
-ALTER TABLE "private"."assignments"
-  ADD COLUMN "assignment_version_id" uuid NOT NULL;
-
-ALTER TABLE "private"."assignments"
-  ADD COLUMN "assignment_key" private.assignment_key NOT NULL;
-
-ALTER TABLE "private"."assignments"
-  ADD COLUMN "assignment_group_id" uuid NOT NULL;
-
-ALTER TABLE "private"."course_definition_external_email_domains"
-  ADD COLUMN "course_definition_key" private.course_definition_key NOT NULL;
-
-ALTER TABLE "private"."course_definition_external_email_domains"
-  ADD COLUMN "domain_suffix" text NOT NULL;
-
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD COLUMN "course_definition_key" private.course_definition_key NOT NULL;
-
-ALTER TABLE "private"."course_definition_releases"
-  ADD COLUMN "course_definition_key" private.course_definition_key NOT NULL;
-
-ALTER TABLE "private"."course_definition_releases"
-  ADD COLUMN "source_commit_sha" text NOT NULL;
-
-ALTER TABLE "private"."course_definition_releases"
-  ADD COLUMN "artifact_ref" text NOT NULL;
-
-ALTER TABLE "private"."course_definition_releases"
-  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
-
-ALTER TABLE "private"."course_release_assignments"
-  ADD COLUMN "course_definition_key" private.course_definition_key NOT NULL;
-
-ALTER TABLE "private"."course_release_assignments"
-  ADD COLUMN "assignment_definition_id" uuid NOT NULL;
-
-ALTER TABLE "private"."course_release_assignments"
-  ADD COLUMN "assignment_version_id" uuid NOT NULL;
-
-ALTER TABLE "private"."course_release_assignments"
-  ADD COLUMN "assignment_key" private.assignment_key NOT NULL;
-
-ALTER TABLE "private"."course_release_assignments"
-  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD COLUMN "course_definition_key" private.course_definition_key NOT NULL;
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD COLUMN "access_request_id" uuid NOT NULL;
-
-CREATE DOMAIN "private"."course_offering_key" AS text CONSTRAINT "course_offering_key_check"
-  CHECK ((VALUE ~ '^[a-z][a-z0-9-]{2,127}$'::text));
-
-ALTER TABLE "public"."courses"
-  ADD COLUMN "offering_key" private.course_offering_key NOT NULL;
-
-ALTER TABLE "public"."courses"
-  ADD COLUMN "course_definition_key" private.course_definition_key NOT NULL;
-
-ALTER TABLE "public"."courses"
-  ADD COLUMN "course_definition_release_id" uuid;
-
-ALTER TABLE "public"."courses"
-  ADD COLUMN "code" text NOT NULL;
-
 CREATE DOMAIN "private"."database_login_role" AS name CONSTRAINT "database_login_role_check"
   CHECK ((((VALUE)::text = btrim((VALUE)::text)) AND ((VALUE)::text !~ '[[:space:]]'::text) AND ((char_length((VALUE)::text) >= 1) AND (char_length((VALUE)::text) <= 63))));
 
@@ -898,43 +806,25 @@ CREATE DOMAIN "private"."external_provider_issuer" AS text CONSTRAINT "external_
 CREATE DOMAIN "private"."external_provider_kind" AS text CONSTRAINT "external_provider_kind_check"
   CHECK (((VALUE = btrim(VALUE)) AND (VALUE ~ '^[a-z][a-z0-9_-]{0,63}$'::text)));
 
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD COLUMN "provider_kind" private.external_provider_kind NOT NULL;
-
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD COLUMN "provider_issuer" private.external_provider_issuer NOT NULL;
-
 ALTER TABLE "private"."external_platform_webhook_events"
   ADD COLUMN "provider_kind" private.external_provider_kind NOT NULL;
 
 CREATE DOMAIN "private"."external_provider_opaque_id" AS text CONSTRAINT "external_provider_opaque_id_check"
   CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255))));
 
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD COLUMN "external_group_id" private.external_provider_opaque_id NOT NULL;
-
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD COLUMN "external_group_handle" private.external_provider_group_handle NOT NULL;
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD COLUMN "external_group_id" private.external_provider_opaque_id NOT NULL;
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD COLUMN "external_group_handle" private.external_provider_group_handle NOT NULL;
-
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   ADD COLUMN "external_group_id" private.external_provider_opaque_id;
 
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   ADD COLUMN "external_group_handle" private.external_provider_group_handle;
 
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   ADD COLUMN "external_user_id" private.external_provider_opaque_id;
 
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   ADD COLUMN "external_user_handle" text;
 
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   ADD COLUMN "external_invitation_id" private.external_provider_opaque_id;
 
 CREATE DOMAIN "private"."external_webhook_action" AS text CONSTRAINT "external_webhook_action_check"
@@ -972,6 +862,12 @@ CREATE DOMAIN "private"."nonnegative_integer" AS integer CONSTRAINT "nonnegative
 
 CREATE DOMAIN "private"."normalized_identifier_value" AS text CONSTRAINT "normalized_identifier_value_check"
   CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 512))));
+
+CREATE DOMAIN "private"."offering_key" AS text CONSTRAINT "offering_key_check"
+  CHECK ((VALUE ~ '^[a-z][a-z0-9-]{2,127}$'::text));
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "offering_key" private.offering_key NOT NULL;
 
 CREATE DOMAIN "private"."positive_integer" AS integer CONSTRAINT "positive_integer_check"
   CHECK ((VALUE > 0));
@@ -1120,36 +1016,6 @@ CREATE DOMAIN "private"."repository_template_name" AS text CONSTRAINT "repositor
 CREATE DOMAIN "private"."repository_template_owner" AS text CONSTRAINT "repository_template_owner_check"
   CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255)) AND (VALUE !~ '[[:space:]]'::text)));
 
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD COLUMN "repository_template_owner" private.repository_template_owner NOT NULL;
-
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD COLUMN "repository_template_name" private.repository_template_name NOT NULL;
-
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD COLUMN "email_domain_enforced" boolean NOT NULL DEFAULT true;
-
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD COLUMN "invitation_retention_days" integer NOT NULL DEFAULT 7;
-
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD COLUMN "repository_template_owner" private.repository_template_owner NOT NULL;
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD COLUMN "repository_template_name" private.repository_template_name NOT NULL;
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD COLUMN "repository_name" text;
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD COLUMN "external_repository_id" private.external_provider_opaque_id;
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD COLUMN "external_repository_url" text;
-
 CREATE DOMAIN "private"."sha256_digest" AS bytea CONSTRAINT "sha256_digest_check"
   CHECK ((octet_length(VALUE) = 32));
 
@@ -1173,6 +1039,141 @@ ALTER TABLE "private"."challenge_tickets"
 
 ALTER TABLE "private"."challenge_tickets"
   ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE DOMAIN "private"."track_key" AS text CONSTRAINT "track_key_check"
+  CHECK ((VALUE ~ '^[a-z][a-z0-9-]{2,63}$'::text));
+
+ALTER TABLE "private"."assignment_definitions"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."assignment_definitions"
+  ADD COLUMN "assignment_key" private.assignment_key NOT NULL;
+
+ALTER TABLE "private"."assignment_definitions"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."assignment_versions"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."assignment_versions"
+  ADD COLUMN "assignment_key" private.assignment_key NOT NULL;
+
+ALTER TABLE "private"."assignments"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."assignments"
+  ADD COLUMN "track_release_id" uuid NOT NULL;
+
+ALTER TABLE "private"."assignments"
+  ADD COLUMN "assignment_definition_id" uuid NOT NULL;
+
+ALTER TABLE "private"."assignments"
+  ADD COLUMN "assignment_version_id" uuid NOT NULL;
+
+ALTER TABLE "private"."assignments"
+  ADD COLUMN "assignment_key" private.assignment_key NOT NULL;
+
+ALTER TABLE "private"."assignments"
+  ADD COLUMN "assignment_group_id" uuid NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "access_request_id" uuid NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "external_group_id" private.external_provider_opaque_id NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "external_group_handle" private.external_provider_group_handle NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "repository_template_owner" private.repository_template_owner NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "repository_template_name" private.repository_template_name NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "repository_name" text;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "external_repository_id" private.external_provider_opaque_id;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "external_repository_url" text;
+
+ALTER TABLE "private"."track_external_email_domains"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."track_external_email_domains"
+  ADD COLUMN "domain_suffix" text NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "provider_kind" private.external_provider_kind NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "provider_issuer" private.external_provider_issuer NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "external_group_id" private.external_provider_opaque_id NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "external_group_handle" private.external_provider_group_handle NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "repository_template_owner" private.repository_template_owner NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "repository_template_name" private.repository_template_name NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "email_domain_enforced" boolean NOT NULL DEFAULT true;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "invitation_retention_days" integer NOT NULL DEFAULT 7;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."track_release_assignments"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."track_release_assignments"
+  ADD COLUMN "assignment_definition_id" uuid NOT NULL;
+
+ALTER TABLE "private"."track_release_assignments"
+  ADD COLUMN "assignment_version_id" uuid NOT NULL;
+
+ALTER TABLE "private"."track_release_assignments"
+  ADD COLUMN "assignment_key" private.assignment_key NOT NULL;
+
+ALTER TABLE "private"."track_release_assignments"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."track_releases"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."track_releases"
+  ADD COLUMN "source_commit_sha" text NOT NULL;
+
+ALTER TABLE "private"."track_releases"
+  ADD COLUMN "artifact_ref" text NOT NULL;
+
+ALTER TABLE "private"."track_releases"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "track_release_id" uuid;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "code" text NOT NULL;
 
 CREATE DOMAIN "private"."unix_uid" AS bigint CONSTRAINT "unix_uid_check"
   CHECK (((VALUE >= 0) AND (VALUE <= '4294967295'::bigint)));
@@ -1548,7 +1549,7 @@ ALTER TABLE "private"."assignment_score_events"
   ADD COLUMN "assignment_id" uuid NOT NULL;
 
 ALTER TABLE "private"."assignment_score_events"
-  ADD COLUMN "course_id" uuid NOT NULL;
+  ADD COLUMN "offering_id" uuid NOT NULL;
 
 ALTER TABLE "private"."assignment_score_events"
   ADD COLUMN "assignment_version_id" uuid NOT NULL;
@@ -1678,7 +1679,7 @@ ALTER TABLE "private"."assignment_verifiers"
   ADD COLUMN "assignment_id" uuid;
 
 ALTER TABLE "private"."assignment_verifiers"
-  ADD COLUMN "course_id" uuid;
+  ADD COLUMN "offering_id" uuid;
 
 ALTER TABLE "private"."assignment_verifiers"
   ADD COLUMN "pepper_key_id" uuid NOT NULL;
@@ -1796,158 +1797,23 @@ ALTER TABLE "private"."challenge_ingress_sessions"
 ALTER TABLE "private"."challenge_ingress_sessions"
   ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
-CREATE TYPE "private"."course_access_authorization_status" AS ENUM (
-  'preauthorized',
-  'not_preauthorized',
-  'unverified'
-);
-
-CREATE TYPE "private"."course_access_decision_source" AS ENUM (
-  'owner',
-  'allowlist'
-);
-
-CREATE TYPE "private"."course_membership_event_kind" AS ENUM (
-  'created',
-  'transitioned'
-);
-
-CREATE TYPE "private"."course_membership_revocation_source" AS ENUM (
-  'course_staff',
-  'external_provider'
-);
-
-CREATE TYPE "private"."course_membership_role" AS ENUM (
-  'owner',
-  'instructor',
-  'participant'
-);
-
-ALTER TABLE "private"."assignment_score_events"
-  ADD COLUMN "reviewer_role" private.course_membership_role;
-
-ALTER TABLE "private"."assignment_score_events"
-  ADD COLUMN "review_completed" boolean;
-
-ALTER TABLE "private"."assignment_score_events"
-  ADD COLUMN "feedback" text;
-
-ALTER TABLE "private"."assignment_score_events"
-  ADD COLUMN "idempotency_key" private.assignment_idempotency_key;
-
-ALTER TABLE "private"."assignment_score_events"
-  ADD COLUMN "reason" private.reason_text;
-
-ALTER TABLE "private"."assignment_score_events"
-  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
-
-ALTER TABLE "private"."course_access_requests"
-  ADD COLUMN "requested_role" private.course_membership_role NOT NULL DEFAULT 'participant'::private.course_membership_role;
-
-ALTER TABLE "private"."course_access_requests"
-  ADD COLUMN "reason" private.reason_text;
-
-ALTER TABLE "private"."course_membership_events"
-  ADD COLUMN "previous_role" private.course_membership_role;
-
-ALTER TABLE "private"."course_membership_events"
-  ADD COLUMN "event_kind" private.course_membership_event_kind GENERATED ALWAYS AS (
-CASE
-    WHEN (previous_role IS NULL) THEN 'created'::private.course_membership_event_kind
-    ELSE 'transitioned'::private.course_membership_event_kind
-END) STORED;
-
-ALTER TABLE "public"."course_memberships"
-  ADD COLUMN "role" private.course_membership_role NOT NULL;
-
-CREATE TYPE "private"."course_membership_status" AS ENUM (
-  'active',
-  'suspended',
-  'revoked'
-);
-
-ALTER TABLE "private"."course_membership_events"
-  ADD COLUMN "previous_status" private.course_membership_status;
-
-ALTER TABLE "private"."course_membership_events"
-  ADD COLUMN "new_role" private.course_membership_role NOT NULL;
-
-ALTER TABLE "private"."course_membership_events"
-  ADD COLUMN "new_status" private.course_membership_status NOT NULL;
-
-ALTER TABLE "private"."course_membership_events"
-  ADD COLUMN "actor_profile_id" uuid;
-
-ALTER TABLE "private"."course_membership_events"
-  ADD COLUMN "reason" private.reason_text NOT NULL;
-
-ALTER TABLE "private"."course_membership_events"
-  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
-
-ALTER TABLE "public"."course_memberships"
-  ADD COLUMN "status" private.course_membership_status NOT NULL DEFAULT 'active'::private.course_membership_status;
-
-ALTER TABLE "public"."course_memberships"
-  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
-
-ALTER TABLE "public"."course_memberships"
-  ADD COLUMN "suspended_at" timestamp WITH time zone;
-
-ALTER TABLE "public"."course_memberships"
-  ADD COLUMN "revoked_at" timestamp WITH time zone;
-
-ALTER TABLE "public"."course_memberships"
-  ADD COLUMN "revocation_source" private.course_membership_revocation_source;
-
-ALTER TABLE "public"."course_memberships"
-  ADD COLUMN "created_from_access_request_id" uuid;
-
-CREATE TYPE "private"."course_membership_verification" AS ENUM (
-  'external_membership',
-  'approval_only'
-);
-
-CREATE TYPE "private"."course_offering_status" AS ENUM (
-  'draft',
-  'published',
-  'archived'
-);
-
-ALTER TABLE "public"."courses"
-  ADD COLUMN "status" private.course_offering_status NOT NULL DEFAULT 'draft'::private.course_offering_status;
-
-ALTER TABLE "public"."courses"
-  ADD COLUMN "starts_at" timestamp WITH time zone;
-
-ALTER TABLE "public"."courses"
-  ADD COLUMN "ends_at" timestamp WITH time zone;
-
-ALTER TABLE "public"."courses"
-  ADD COLUMN "external_url" text;
-
-ALTER TABLE "public"."courses"
-  ADD COLUMN "membership_verification" private.course_membership_verification NOT NULL DEFAULT 'external_membership'::private.course_membership_verification;
-
-ALTER TABLE "public"."courses"
-  ADD COLUMN "route_key" text GENERATED ALWAYS AS ((((course_definition_key)::text || '-'::text) || (offering_key)::text)) STORED NOT NULL;
-
-ALTER TABLE "public"."courses"
-  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
-
-ALTER TABLE "public"."courses"
-  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
-
-CREATE TYPE "private"."course_roster_allowlist_status" AS ENUM (
-  'active',
-  'revoked'
-);
-
 CREATE TYPE "private"."exact_fraction_input" AS (
   "numerator"   private.exact_fraction_numerator,
   "denominator" private.exact_fraction_denominator
 );
 
-CREATE TYPE "private"."external_course_access_state" AS ENUM (
+CREATE TYPE "private"."external_invitation_method" AS ENUM (
+  'email',
+  'external_user_id'
+);
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "invitation_method" private.external_invitation_method NOT NULL DEFAULT 'external_user_id'::private.external_invitation_method;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "invitation_target" private.normalized_identifier_value;
+
+CREATE TYPE "private"."external_offering_access_state" AS ENUM (
   'not_started',
   'invitation_pending',
   'sso_required',
@@ -1956,36 +1822,25 @@ CREATE TYPE "private"."external_course_access_state" AS ENUM (
   'revoked'
 );
 
-CREATE TYPE "private"."external_invitation_method" AS ENUM (
-  'email',
-  'external_user_id'
-);
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "state" private.external_offering_access_state NOT NULL DEFAULT 'not_started'::private.external_offering_access_state;
 
-ALTER TABLE "private"."external_course_access"
-  ADD COLUMN "invitation_method" private.external_invitation_method NOT NULL DEFAULT 'external_user_id'::private.external_invitation_method;
-
-ALTER TABLE "private"."external_course_access"
-  ADD COLUMN "invitation_target" private.normalized_identifier_value;
-
-ALTER TABLE "private"."external_course_access"
-  ADD COLUMN "state" private.external_course_access_state NOT NULL DEFAULT 'not_started'::private.external_course_access_state;
-
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   ADD COLUMN "invited_at" timestamp WITH time zone;
 
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   ADD COLUMN "accepted_at" timestamp WITH time zone;
 
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   ADD COLUMN "last_checked_at" timestamp WITH time zone;
 
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   ADD COLUMN "failure_code" text;
 
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   ADD COLUMN "consecutive_membership_absences" private.nonnegative_integer NOT NULL DEFAULT 0;
 
-ALTER TABLE "private"."external_course_access"
+ALTER TABLE "private"."external_offering_access"
   ADD COLUMN "work_message_id" private.queue_message_id;
 
 CREATE TYPE "private"."external_platform_webhook_state" AS ENUM (
@@ -2075,11 +1930,157 @@ ALTER TABLE "private"."worker_ingress_endpoints"
 ALTER TABLE "private"."worker_ingress_endpoints"
   ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
+CREATE TYPE "private"."offering_access_authorization_status" AS ENUM (
+  'preauthorized',
+  'not_preauthorized',
+  'unverified'
+);
+
+CREATE TYPE "private"."offering_access_decision_source" AS ENUM (
+  'owner',
+  'allowlist'
+);
+
+CREATE TYPE "private"."offering_membership_event_kind" AS ENUM (
+  'created',
+  'transitioned'
+);
+
+CREATE TYPE "private"."offering_membership_revocation_source" AS ENUM (
+  'offering_staff',
+  'external_provider'
+);
+
+CREATE TYPE "private"."offering_membership_role" AS ENUM (
+  'owner',
+  'instructor',
+  'participant'
+);
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "reviewer_role" private.offering_membership_role;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "review_completed" boolean;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "feedback" text;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "idempotency_key" private.assignment_idempotency_key;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "reason" private.reason_text;
+
+ALTER TABLE "private"."assignment_score_events"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD COLUMN "requested_role" private.offering_membership_role NOT NULL DEFAULT 'participant'::private.offering_membership_role;
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD COLUMN "reason" private.reason_text;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "previous_role" private.offering_membership_role;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "event_kind" private.offering_membership_event_kind GENERATED ALWAYS AS (
+CASE
+    WHEN (previous_role IS NULL) THEN 'created'::private.offering_membership_event_kind
+    ELSE 'transitioned'::private.offering_membership_event_kind
+END) STORED;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "role" private.offering_membership_role NOT NULL;
+
+CREATE TYPE "private"."offering_membership_status" AS ENUM (
+  'active',
+  'suspended',
+  'revoked'
+);
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "previous_status" private.offering_membership_status;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "new_role" private.offering_membership_role NOT NULL;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "new_status" private.offering_membership_status NOT NULL;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "actor_profile_id" uuid;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "reason" private.reason_text NOT NULL;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "status" private.offering_membership_status NOT NULL DEFAULT 'active'::private.offering_membership_status;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "suspended_at" timestamp WITH time zone;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "revoked_at" timestamp WITH time zone;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "revocation_source" private.offering_membership_revocation_source;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "created_from_access_request_id" uuid;
+
+CREATE TYPE "private"."offering_membership_verification" AS ENUM (
+  'external_membership',
+  'approval_only'
+);
+
+CREATE TYPE "private"."offering_roster_allowlist_status" AS ENUM (
+  'active',
+  'revoked'
+);
+
+CREATE TYPE "private"."offering_status" AS ENUM (
+  'draft',
+  'published',
+  'archived'
+);
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "status" private.offering_status NOT NULL DEFAULT 'draft'::private.offering_status;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "starts_at" timestamp WITH time zone;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "ends_at" timestamp WITH time zone;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "external_url" text;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "membership_verification" private.offering_membership_verification NOT NULL DEFAULT 'external_membership'::private.offering_membership_verification;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "route_key" text GENERATED ALWAYS AS ((((track_key)::text || '-'::text) || (offering_key)::text)) STORED NOT NULL;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
 CREATE TYPE "private"."participant_activity_kind" AS ENUM (
   'artifact_ready',
   'instance_ready',
   'repository_ready',
-  'course_access_granted',
+  'offering_access_granted',
   'assignment_completed'
 );
 
@@ -2093,7 +2094,7 @@ ALTER TABLE "private"."participant_activity_events"
   ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
 ALTER TABLE "private"."participant_activity_events"
-  ADD COLUMN "course_membership_event_id" bigint;
+  ADD COLUMN "offering_membership_event_id" bigint;
 
 CREATE TYPE "private"."profile_identifier_kind" AS ENUM (
   'email',
@@ -2135,38 +2136,38 @@ ALTER TABLE "private"."profile_identifiers"
 ALTER TABLE "private"."profile_identifiers"
   ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
-CREATE DOMAIN "private"."course_roster_identifier_kind" AS private.profile_identifier_kind CONSTRAINT "course_roster_identifier_kind_check"
+CREATE DOMAIN "private"."offering_roster_identifier_kind" AS private.profile_identifier_kind CONSTRAINT "offering_roster_identifier_kind_check"
   CHECK
     ((VALUE = ANY (ARRAY['email'::private.profile_identifier_kind, 'external_user_id'::private.profile_identifier_kind, 'student_identifier'::private.profile_identifier_kind])));
 
-ALTER TABLE "private"."course_roster_allowlist"
-  ADD COLUMN "identifier_kind" private.course_roster_identifier_kind NOT NULL;
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "identifier_kind" private.offering_roster_identifier_kind NOT NULL;
 
-ALTER TABLE "private"."course_roster_allowlist"
+ALTER TABLE "private"."offering_roster_allowlist"
   ADD COLUMN "identifier_issuer" private.external_provider_issuer NOT NULL;
 
-ALTER TABLE "private"."course_roster_allowlist"
+ALTER TABLE "private"."offering_roster_allowlist"
   ADD COLUMN "identifier_scheme_version" private.positive_integer NOT NULL;
 
-ALTER TABLE "private"."course_roster_allowlist"
+ALTER TABLE "private"."offering_roster_allowlist"
   ADD COLUMN "normalized_identifier_value" private.normalized_identifier_value NOT NULL;
 
-ALTER TABLE "private"."course_roster_allowlist"
-  ADD COLUMN "role" private.course_membership_role NOT NULL DEFAULT 'participant'::private.course_membership_role;
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "role" private.offering_membership_role NOT NULL DEFAULT 'participant'::private.offering_membership_role;
 
-ALTER TABLE "private"."course_roster_allowlist"
+ALTER TABLE "private"."offering_roster_allowlist"
   ADD COLUMN "source" text NOT NULL;
 
-ALTER TABLE "private"."course_roster_allowlist"
-  ADD COLUMN "status" private.course_roster_allowlist_status NOT NULL DEFAULT 'active'::private.course_roster_allowlist_status;
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "status" private.offering_roster_allowlist_status NOT NULL DEFAULT 'active'::private.offering_roster_allowlist_status;
 
-ALTER TABLE "private"."course_roster_allowlist"
+ALTER TABLE "private"."offering_roster_allowlist"
   ADD COLUMN "imported_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
-ALTER TABLE "private"."course_roster_allowlist"
+ALTER TABLE "private"."offering_roster_allowlist"
   ADD COLUMN "imported_by" uuid;
 
-ALTER TABLE "private"."course_roster_allowlist"
+ALTER TABLE "private"."offering_roster_allowlist"
   ADD COLUMN "revoked_at" timestamp WITH time zone;
 
 CREATE TYPE "private"."rational_value" AS (
@@ -2182,28 +2183,28 @@ CREATE TYPE "private"."repository_provisioning_state" AS ENUM (
   'blocked'
 );
 
-ALTER TABLE "private"."course_repository_provisioning"
+ALTER TABLE "private"."offering_repository_provisioning"
   ADD COLUMN "state" private.repository_provisioning_state NOT NULL DEFAULT 'queued'::private.repository_provisioning_state;
 
-ALTER TABLE "private"."course_repository_provisioning"
+ALTER TABLE "private"."offering_repository_provisioning"
   ADD COLUMN "attempt_count" private.nonnegative_integer NOT NULL DEFAULT 0;
 
-ALTER TABLE "private"."course_repository_provisioning"
+ALTER TABLE "private"."offering_repository_provisioning"
   ADD COLUMN "lease_token" uuid;
 
-ALTER TABLE "private"."course_repository_provisioning"
+ALTER TABLE "private"."offering_repository_provisioning"
   ADD COLUMN "work_message_id" private.queue_message_id;
 
-ALTER TABLE "private"."course_repository_provisioning"
+ALTER TABLE "private"."offering_repository_provisioning"
   ADD COLUMN "work_receipt" private.positive_integer;
 
-ALTER TABLE "private"."course_repository_provisioning"
+ALTER TABLE "private"."offering_repository_provisioning"
   ADD COLUMN "last_error" text;
 
-ALTER TABLE "private"."course_repository_provisioning"
+ALTER TABLE "private"."offering_repository_provisioning"
   ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
-ALTER TABLE "private"."course_repository_provisioning"
+ALTER TABLE "private"."offering_repository_provisioning"
   ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
 CREATE TYPE "private"."worker_host_status" AS ENUM (
@@ -2221,7 +2222,7 @@ ALTER TABLE "private"."worker_hosts"
   ADD COLUMN "worker_kind" private.worker_kind NOT NULL;
 
 ALTER TABLE "private"."worker_hosts"
-  ADD COLUMN "course_id" uuid;
+  ADD COLUMN "offering_id" uuid;
 
 ALTER TABLE "private"."worker_hosts"
   ADD COLUMN "host_label" private.host_label NOT NULL;
@@ -2252,32 +2253,32 @@ CREATE TYPE "public"."assignment_workspace_state" AS ENUM (
   'failed'
 );
 
-CREATE TYPE "public"."course_access_request_status" AS ENUM (
+CREATE TYPE "public"."offering_access_request_status" AS ENUM (
   'pending',
   'approved',
   'rejected',
   'cancelled'
 );
 
-ALTER TABLE "private"."course_access_requests"
-  ADD COLUMN "status" public.course_access_request_status NOT NULL DEFAULT 'pending'::public.course_access_request_status;
+ALTER TABLE "private"."offering_access_requests"
+  ADD COLUMN "status" public.offering_access_request_status NOT NULL DEFAULT 'pending'::public.offering_access_request_status;
 
-ALTER TABLE "private"."course_access_requests"
-  ADD COLUMN "decision_source" private.course_access_decision_source NOT NULL DEFAULT 'owner'::private.course_access_decision_source;
+ALTER TABLE "private"."offering_access_requests"
+  ADD COLUMN "decision_source" private.offering_access_decision_source NOT NULL DEFAULT 'owner'::private.offering_access_decision_source;
 
-ALTER TABLE "private"."course_access_requests"
+ALTER TABLE "private"."offering_access_requests"
   ADD COLUMN "requested_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
-ALTER TABLE "private"."course_access_requests"
+ALTER TABLE "private"."offering_access_requests"
   ADD COLUMN "decided_at" timestamp WITH time zone;
 
-ALTER TABLE "private"."course_access_requests"
+ALTER TABLE "private"."offering_access_requests"
   ADD COLUMN "decided_by" uuid;
 
-ALTER TABLE "private"."course_access_requests"
+ALTER TABLE "private"."offering_access_requests"
   ADD COLUMN "decision_reason" private.reason_text;
 
-CREATE TYPE "public"."course_access_state" AS ENUM (
+CREATE TYPE "public"."offering_access_state" AS ENUM (
   'requestable',
   'enrollment_closed',
   'pending',
@@ -2287,22 +2288,22 @@ CREATE TYPE "public"."course_access_state" AS ENUM (
   'revoked'
 );
 
-CREATE TYPE "public"."course_enrollment_mode" AS ENUM (
+CREATE TYPE "public"."offering_enrollment_mode" AS ENUM (
   'approval_required',
   'allowlist_auto',
   'closed'
 );
 
-ALTER TABLE "public"."courses"
-  ADD COLUMN "enrollment_mode" public.course_enrollment_mode NOT NULL DEFAULT 'approval_required'::public.course_enrollment_mode;
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "enrollment_mode" public.offering_enrollment_mode NOT NULL DEFAULT 'approval_required'::public.offering_enrollment_mode;
 
-CREATE TYPE "public"."course_roster_identifier_kind" AS ENUM (
+CREATE TYPE "public"."offering_roster_identifier_kind" AS ENUM (
   'email',
   'external_user_id',
   'student_identifier'
 );
 
-CREATE OR REPLACE FUNCTION private.activate_course_membership_from_request (
+CREATE OR REPLACE FUNCTION private.activate_offering_membership_from_request (
   p_access_request_id uuid,
   p_reason            text
 )
@@ -2312,27 +2313,27 @@ CREATE OR REPLACE FUNCTION private.activate_course_membership_from_request (
   SET search_path TO ''
   AS $function$
 declare
-  v_request private.course_access_requests%rowtype;
-  v_previous public.course_memberships%rowtype;
+  v_request private.offering_access_requests%rowtype;
+  v_previous public.offering_memberships%rowtype;
 begin
   if p_access_request_id is null then
     raise null_value_not_allowed using message = 'access_request_id_required';
   end if;
 
   if p_reason is null or p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 2000 then
-    raise invalid_parameter_value using message = 'invalid_course_membership_reason';
+    raise invalid_parameter_value using message = 'invalid_offering_membership_reason';
   end if;
 
   perform 1
-  from public.courses as course
-  join private.course_access_requests as request_row
-    on request_row.course_id = course.id
+  from public.offerings as offering
+  join private.offering_access_requests as request_row
+    on request_row.offering_id = offering.id
   where request_row.id = p_access_request_id
-  for no key update of course;
+  for no key update of offering;
 
   select request_row.*
   into v_request
-  from private.course_access_requests as request_row
+  from private.offering_access_requests as request_row
   where request_row.id = p_access_request_id
   for update;
 
@@ -2341,48 +2342,48 @@ begin
   end if;
 
   if v_request.status <> 'approved' then
-    raise object_not_in_prerequisite_state using message = 'course_access_not_approved';
+    raise object_not_in_prerequisite_state using message = 'offering_access_not_approved';
   end if;
 
   if v_request.requested_role <> 'participant' then
     raise invalid_parameter_value using message = 'requested_role_not_supported';
   end if;
 
-  select * into v_previous from public.course_memberships
-  where course_id = v_request.course_id and profile_id = v_request.requester_profile_id for update;
+  select * into v_previous from public.offering_memberships
+  where offering_id = v_request.offering_id and profile_id = v_request.requester_profile_id for update;
 
-  insert into public.course_memberships (
-    course_id, profile_id, role, status, created_from_access_request_id
+  insert into public.offering_memberships (
+    offering_id, profile_id, role, status, created_from_access_request_id
   ) values (
-    v_request.course_id, v_request.requester_profile_id, 'participant', 'active', v_request.id
+    v_request.offering_id, v_request.requester_profile_id, 'participant', 'active', v_request.id
   )
-  on conflict (course_id, profile_id) do update
+  on conflict (offering_id, profile_id) do update
   set status = 'active', revoked_at = null, suspended_at = null, revocation_source = null,
       created_from_access_request_id = excluded.created_from_access_request_id
   -- Only a NEW approved request can restore a membership, and only one the
   -- external group ended. Replaying an old GitHub confirmation or approving a
-  -- request must never undo course staff's revocation.
-  where course_memberships.status = 'revoked'
-    and course_memberships.revocation_source = 'external_provider'
-    and course_memberships.created_from_access_request_id is distinct from excluded.created_from_access_request_id;
+  -- request must never undo offering staff's revocation.
+  where offering_memberships.status = 'revoked'
+    and offering_memberships.revocation_source = 'external_provider'
+    and offering_memberships.created_from_access_request_id is distinct from excluded.created_from_access_request_id;
 
   if not found then
     return;
   end if;
 
-  perform private.record_course_membership_event(
-    v_request.course_id, v_request.requester_profile_id, v_previous.role, v_previous.status,
+  perform private.record_offering_membership_event(
+    v_request.offering_id, v_request.requester_profile_id, v_previous.role, v_previous.status,
     coalesce(v_previous.role, 'participant'), 'active', null, p_reason
   );
 end
 $function$;
 
-ALTER FUNCTION "private"."activate_course_membership_from_request"(uuid, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."activate_offering_membership_from_request"(uuid, text) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.add_course_membership (
-  p_course_id        uuid,
+CREATE OR REPLACE FUNCTION private.add_offering_membership (
+  p_offering_id      uuid,
   p_profile_id       uuid,
-  p_role             private.course_membership_role,
+  p_role             private.offering_membership_role,
   p_actor_profile_id uuid,
   p_reason           text
 )
@@ -2392,24 +2393,24 @@ CREATE OR REPLACE FUNCTION private.add_course_membership (
   SET search_path TO ''
   AS $function$
 declare
-  v_actor_role private.course_membership_role;
+  v_actor_role private.offering_membership_role;
 begin
   if p_role is null or p_role not in ('instructor', 'participant') then
     if p_role = 'owner' then
-      raise object_not_in_prerequisite_state using message = 'course_owner_transfer_required';
+      raise object_not_in_prerequisite_state using message = 'offering_owner_transfer_required';
     end if;
-    raise invalid_parameter_value using message = 'invalid_course_membership_role';
+    raise invalid_parameter_value using message = 'invalid_offering_membership_role';
   end if;
 
-  perform 1 from public.courses as course where course.id = p_course_id for no key update;
+  perform 1 from public.offerings as offering where offering.id = p_offering_id for no key update;
   if not found then
-    raise no_data_found using message = 'course_not_found';
+    raise no_data_found using message = 'offering_not_found';
   end if;
 
   select membership.role
   into v_actor_role
-  from public.course_memberships as membership
-  where membership.course_id = p_course_id
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id
     and membership.profile_id = p_actor_profile_id
     and membership.status = 'active'
   for share;
@@ -2418,19 +2419,19 @@ begin
     or (p_role in ('owner', 'instructor') and v_actor_role <> 'owner')
     or (p_role = 'participant' and v_actor_role not in ('owner', 'instructor'))
   then
-    raise insufficient_privilege using message = 'course_membership_admin_required';
+    raise insufficient_privilege using message = 'offering_membership_admin_required';
   end if;
 
-  insert into public.course_memberships (course_id, profile_id, role, status)
-  values (p_course_id, p_profile_id, p_role, 'active');
+  insert into public.offering_memberships (offering_id, profile_id, role, status)
+  values (p_offering_id, p_profile_id, p_role, 'active');
 
-  perform private.record_course_membership_event(
-    p_course_id, p_profile_id, null, null, p_role, 'active', p_actor_profile_id, p_reason
+  perform private.record_offering_membership_event(
+    p_offering_id, p_profile_id, null, null, p_role, 'active', p_actor_profile_id, p_reason
   );
 end
 $function$;
 
-ALTER FUNCTION "private"."add_course_membership"(uuid, uuid, private.course_membership_role, uuid, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."add_offering_membership"(uuid, uuid, private.offering_membership_role, uuid, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.add_rational (
   p_state       private.rational_value,
@@ -2530,7 +2531,7 @@ begin
     admitted := false; result_code := 'backend_unavailable'; return next; return;
   end if;
 
-  perform private.lock_participant(v_instance.course_id, v_challenge_ticket.profile_id);
+  perform private.lock_participant(v_instance.offering_id, v_challenge_ticket.profile_id);
   v_now := clock_timestamp();
   select challenge_ticket.* into v_challenge_ticket
   from private.challenge_tickets as challenge_ticket
@@ -2544,7 +2545,7 @@ begin
   select instance.* into v_instance
   from private.assignment_instances as instance
   where instance.profile_id = v_challenge_ticket.profile_id
-    and instance.course_id = v_instance.course_id
+    and instance.offering_id = v_instance.offering_id
     and instance.state = 'ready'
   for update;
   if not found or v_instance.expires_at <= v_now then
@@ -2554,9 +2555,9 @@ begin
   select assignment.* into strict v_assignment
   from private.assignments as assignment
   where assignment.id = v_instance.assignment_id
-    and assignment.course_id = v_instance.course_id;
+    and assignment.offering_id = v_instance.offering_id;
   if not private.challenge_execution_eligible(
-    v_challenge_ticket.profile_id, v_assignment.id, v_assignment.course_id, v_now
+    v_challenge_ticket.profile_id, v_assignment.id, v_assignment.offering_id, v_now
   ) then
     admitted := false; result_code := 'access_closed'; return next; return;
   end if;
@@ -2581,7 +2582,7 @@ begin
     and endpoint.transport = 'local_unix'
     and worker.worker_kind = 'instance_worker'
     and worker.status = 'active'
-    and worker.course_id = v_instance.course_id;
+    and worker.offering_id = v_instance.offering_id;
   if not found then
     admitted := false; result_code := 'route_unavailable'; return next; return;
   end if;
@@ -2748,13 +2749,13 @@ begin
   -- a deadline moved earlier ends them at their next renewal, within one lease.
   v_hard_deadline := v_now + pg_catalog.make_interval(secs => v_policy.session_duration_seconds);
   insert into private.challenge_ingress_sessions (
-    session_id, profile_id, assignment_id, course_id, ticket_generation,
+    session_id, profile_id, assignment_id, offering_id, ticket_generation,
     instance_id, instance_incarnation, generation_id, ingress_host_id, ingress_process_generation,
     worker_host_id, endpoint_id, endpoint_generation, policy_revision,
     admitted_at, hard_deadline_at, idle_timeout_seconds,
     max_input_bytes, max_output_bytes, ingress_lease_expires_at
   ) values (
-    p_session_id, v_challenge_ticket.profile_id, v_assignment.id, v_assignment.course_id,
+    p_session_id, v_challenge_ticket.profile_id, v_assignment.id, v_assignment.offering_id,
     v_challenge_ticket.generation, v_instance.instance_id, v_instance.instance_incarnation,
     v_instance.generation_id,
     v_ingress.ingress_host_id, p_process_generation, v_instance.worker_host_id,
@@ -2782,14 +2783,14 @@ CREATE OR REPLACE FUNCTION private.advance_offering_assignment_contracts()
   AS $function$
 begin
   update private.assignments as assignment
-  set course_definition_release_id = mapping.course_definition_release_id,
+  set track_release_id = mapping.track_release_id,
       assignment_version_id = mapping.assignment_version_id
-  from private.course_release_assignments as mapping
-  where assignment.course_id = new.id
-    and mapping.course_definition_release_id = new.course_definition_release_id
+  from private.track_release_assignments as mapping
+  where assignment.offering_id = new.id
+    and mapping.track_release_id = new.track_release_id
     and mapping.assignment_definition_id = assignment.assignment_definition_id
     and mapping.assignment_key = assignment.assignment_key
-    and (assignment.course_definition_release_id <> mapping.course_definition_release_id
+    and (assignment.track_release_id <> mapping.track_release_id
       or assignment.assignment_version_id <> mapping.assignment_version_id);
   return new;
 end
@@ -2797,8 +2798,8 @@ $function$;
 
 ALTER FUNCTION "private"."advance_offering_assignment_contracts"() OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.advance_open_course_offerings_to_release (
-  p_course_definition_release_id uuid
+CREATE OR REPLACE FUNCTION private.advance_open_offerings_to_release (
+  p_track_release_id uuid
 )
   RETURNS integer
   LANGUAGE plpgsql
@@ -2806,40 +2807,40 @@ CREATE OR REPLACE FUNCTION private.advance_open_course_offerings_to_release (
   SET search_path TO ''
   AS $function$
 declare
-  v_course_definition_key text;
+  v_track_key text;
   v_updated_count integer;
 begin
-  select release.course_definition_key
-  into v_course_definition_key
-  from private.course_definition_releases as release
-  where release.id = p_course_definition_release_id;
+  select release.track_key
+  into v_track_key
+  from private.track_releases as release
+  where release.id = p_track_release_id;
 
-  if v_course_definition_key is null then
-    raise no_data_found using message = 'course_definition_release_not_found';
+  if v_track_key is null then
+    raise no_data_found using message = 'track_release_not_found';
   end if;
 
   -- One statement updates several offerings. Lock them first, in lock order
   -- (24_assignment_operations), as the update itself takes rows in any order.
   perform 1
-  from public.courses as course
-  where course.course_definition_key = v_course_definition_key
-    and course.status <> 'archived'
-    and course.course_definition_release_id is distinct from p_course_definition_release_id
-  order by course.id
+  from public.offerings as offering
+  where offering.track_key = v_track_key
+    and offering.status <> 'archived'
+    and offering.track_release_id is distinct from p_track_release_id
+  order by offering.id
   for no key update;
 
-  update public.courses as course
-  set course_definition_release_id = p_course_definition_release_id
-  where course.course_definition_key = v_course_definition_key
-    and course.status <> 'archived'
-    and course.course_definition_release_id is distinct from p_course_definition_release_id;
+  update public.offerings as offering
+  set track_release_id = p_track_release_id
+  where offering.track_key = v_track_key
+    and offering.status <> 'archived'
+    and offering.track_release_id is distinct from p_track_release_id;
 
   get diagnostics v_updated_count = row_count;
   return v_updated_count;
 end
 $function$;
 
-ALTER FUNCTION "private"."advance_open_course_offerings_to_release"(uuid) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."advance_open_offerings_to_release"(uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.assert_instance_assignment_deadline()
   RETURNS TRIGGER
@@ -2904,7 +2905,7 @@ BEGIN ATOMIC
               JOIN private.assignment_generation_artifacts artifact
                 ON
                 (((artifact.generation_id = generation.generation_id) AND (artifact.profile_id = generation.profile_id) AND (artifact.assignment_id = generation.assignment_id) AND
-                (artifact.course_id = generation.course_id))))
+                (artifact.offering_id = generation.offering_id))))
               JOIN private.assignment_generation_operations builder_operation
                 ON
                 (((builder_operation.operation_id = artifact.operation_id) AND (builder_operation.operation_kind =
@@ -2927,7 +2928,7 @@ BEGIN ATOMIC
                              (verifier.generation_id IS NULL)) OR
                              ((subpart.verifier_kind = 'generated'::private.assignment_verifier_kind) AND (verifier.verifier_kind = 'generated'::private.assignment_verifier_kind)
                              AND (verifier.generation_id = generation.generation_id) AND (verifier.profile_id = generation.profile_id) AND
-                             (verifier.assignment_id = generation.assignment_id) AND (verifier.course_id = generation.course_id))))))))))))))
+                             (verifier.assignment_id = generation.assignment_id) AND (verifier.offering_id = generation.offering_id))))))))))))))
   AS "exists";
 END;
 
@@ -3084,7 +3085,7 @@ ALTER FUNCTION "private"."assignment_submission_fingerprint"(uuid, text, text) O
 
 CREATE OR REPLACE FUNCTION private.assignment_subpart_scores (
   p_profile_id    uuid,
-  p_course_id     uuid,
+  p_offering_id   uuid,
   p_assignment_id uuid DEFAULT NULL::uuid
 )
   RETURNS TABLE (
@@ -3110,7 +3111,7 @@ CREATE OR REPLACE FUNCTION private.assignment_subpart_scores (
   AS $function$
   with contracts as (
     select assignment.id as assignment_id,
-           assignment.course_id,
+           assignment.offering_id,
            assignment.assignment_definition_id,
            assignment.assignment_key,
            version.points_numerator,
@@ -3130,7 +3131,7 @@ CREATE OR REPLACE FUNCTION private.assignment_subpart_scores (
       on subpart.assignment_version_id = assignment.assignment_version_id
      and subpart.assignment_definition_id = assignment.assignment_definition_id
      and subpart.assignment_key = assignment.assignment_key
-    where assignment.course_id = p_course_id
+    where assignment.offering_id = p_offering_id
       and (p_assignment_id is null or assignment.id = p_assignment_id)
   )
   select contract.assignment_id, contract.subpart_id, contract.subpart_key,
@@ -3154,7 +3155,7 @@ CREATE OR REPLACE FUNCTION private.assignment_subpart_scores (
    and bookmark.assignment_definition_id = contract.assignment_definition_id
   left join private.assignment_participant_states as state
     on state.profile_id = p_profile_id and state.assignment_id = contract.assignment_id
-   and state.course_id = contract.course_id
+   and state.offering_id = contract.offering_id
   cross join lateral private.weighted_points(
     contract.points_numerator,
     contract.points_denominator,
@@ -3184,7 +3185,7 @@ CREATE OR REPLACE FUNCTION private.assignment_required_answers_complete (
 BEGIN ATOMIC
  SELECT ((count(*) > 0) AND bool_and(score.completed))
     FROM (private.assignments assignment
-      CROSS JOIN LATERAL private.assignment_subpart_scores(assignment_required_answers_complete.p_profile_id, assignment.course_id, assignment.id)
+      CROSS JOIN LATERAL private.assignment_subpart_scores(assignment_required_answers_complete.p_profile_id, assignment.offering_id, assignment.id)
         score(assignment_id, subpart_id, subpart_key, subpart_type, is_required, weight, available_points_numerator, available_points_denominator, earned_points_numerator,
         earned_points_denominator, completed, completion_source, bookmarked, generation_locked, has_activity))
    WHERE
@@ -3252,15 +3253,15 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_backfill_limit';
   end if;
   -- The page is the next assignments by ID. Publishing locks each one's
-  -- course, so the page is processed in lock order (24_assignment_operations).
+  -- offering, so the page is processed in lock order (24_assignment_operations).
   for v_assignment_id in
     select page.id from (
-      select assignment.id, assignment.course_id from private.assignments as assignment
+      select assignment.id, assignment.offering_id from private.assignments as assignment
       where assignment.ingress_policy_revision is null
         and (p_after_assignment_id is null or assignment.id > p_after_assignment_id)
       order by assignment.id limit p_limit
     ) as page
-    order by page.course_id, page.id
+    order by page.offering_id, page.id
   loop
     perform private.publish_assignment_ingress_policy(v_assignment_id, '{}'::jsonb);
     v_processed := v_processed + 1;
@@ -3327,7 +3328,7 @@ ALTER FUNCTION "private"."bind_ingress_worker_endpoint"(uuid, uuid) OWNER TO "ai
 
 CREATE OR REPLACE FUNCTION private.bind_instance_worker_offering (
   p_worker_host_id uuid,
-  p_course_id      uuid
+  p_offering_id    uuid
 )
   RETURNS uuid
   LANGUAGE plpgsql
@@ -3337,11 +3338,11 @@ CREATE OR REPLACE FUNCTION private.bind_instance_worker_offering (
 declare
   v_worker private.worker_hosts%rowtype;
 begin
-  if p_worker_host_id is null or p_course_id is null then
+  if p_worker_host_id is null or p_offering_id is null then
     raise sqlstate 'PT400' using message = 'invalid_worker_offering_scope';
   end if;
 
-  if not exists (select 1 from public.courses as course where course.id = p_course_id) then
+  if not exists (select 1 from public.offerings as offering where offering.id = p_offering_id) then
     raise sqlstate 'PT404' using message = 'worker_offering_not_found';
   end if;
 
@@ -3355,11 +3356,11 @@ begin
     raise sqlstate 'PT404' using message = 'instance_worker_not_found';
   end if;
 
-  if v_worker.course_id = p_course_id then
+  if v_worker.offering_id = p_offering_id then
     return v_worker.worker_host_id;
   end if;
 
-  if v_worker.course_id is not null then
+  if v_worker.offering_id is not null then
     raise sqlstate 'PT409' using message = 'worker_offering_binding_conflict';
   end if;
 
@@ -3367,13 +3368,13 @@ begin
     select 1
     from private.assignment_instances as instance
     where instance.worker_host_id = p_worker_host_id
-      and instance.course_id <> p_course_id
+      and instance.offering_id <> p_offering_id
   ) then
     raise sqlstate 'PT409' using message = 'worker_owned_instance_scope_conflict';
   end if;
 
   update private.worker_hosts as host
-  set course_id = p_course_id
+  set offering_id = p_offering_id
   where host.worker_host_id = p_worker_host_id;
 
   return p_worker_host_id;
@@ -3382,15 +3383,15 @@ $function$;
 
 ALTER FUNCTION "private"."bind_instance_worker_offering"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.branch_course_offering (
-  p_offering_key                 text,
-  p_course_definition_release_id uuid,
-  p_code                         text,
-  p_owner_profile_id             uuid,
-  p_starts_at                    timestamp with time zone               DEFAULT NULL::timestamp WITH time zone,
-  p_ends_at                      timestamp with time zone               DEFAULT NULL::timestamp WITH time zone,
-  p_external_url                 text                                   DEFAULT NULL::text,
-  p_membership_verification      private.course_membership_verification DEFAULT 'external_membership'::private.course_membership_verification
+CREATE OR REPLACE FUNCTION private.branch_offering (
+  p_offering_key            text,
+  p_track_release_id        uuid,
+  p_code                    text,
+  p_owner_profile_id        uuid,
+  p_starts_at               timestamp with time zone                 DEFAULT NULL::timestamp WITH time zone,
+  p_ends_at                 timestamp with time zone                 DEFAULT NULL::timestamp WITH time zone,
+  p_external_url            text                                     DEFAULT NULL::text,
+  p_membership_verification private.offering_membership_verification DEFAULT 'external_membership'::private.offering_membership_verification
 )
   RETURNS uuid
   LANGUAGE plpgsql
@@ -3398,16 +3399,16 @@ CREATE OR REPLACE FUNCTION private.branch_course_offering (
   SET search_path TO ''
   AS $function$
 declare
-  v_course_id uuid;
-  v_course_definition_key text;
+  v_offering_id uuid;
+  v_track_key text;
 begin
-  select release.course_definition_key
-  into v_course_definition_key
-  from private.course_definition_releases as release
-  where release.id = p_course_definition_release_id;
+  select release.track_key
+  into v_track_key
+  from private.track_releases as release
+  where release.id = p_track_release_id;
 
-  if v_course_definition_key is null then
-    raise no_data_found using message = 'course_definition_release_not_found';
+  if v_track_key is null then
+    raise no_data_found using message = 'track_release_not_found';
   end if;
 
   if not exists (
@@ -3416,10 +3417,10 @@ begin
     raise no_data_found using message = 'owner_profile_not_found';
   end if;
 
-  insert into public.courses (
+  insert into public.offerings (
     offering_key,
-    course_definition_key,
-    course_definition_release_id,
+    track_key,
+    track_release_id,
     code,
     membership_verification,
     starts_at,
@@ -3428,32 +3429,32 @@ begin
   )
   values (
     p_offering_key,
-    v_course_definition_key,
-    p_course_definition_release_id,
+    v_track_key,
+    p_track_release_id,
     p_code,
     p_membership_verification,
     p_starts_at,
     p_ends_at,
     p_external_url
   )
-  returning id into v_course_id;
+  returning id into v_offering_id;
 
-  insert into public.course_memberships (course_id, profile_id, role, status)
-  values (v_course_id, p_owner_profile_id, 'owner', 'active');
+  insert into public.offering_memberships (offering_id, profile_id, role, status)
+  values (v_offering_id, p_owner_profile_id, 'owner', 'active');
 
-  perform private.record_course_membership_event(
-    v_course_id, p_owner_profile_id, null, null, 'owner', 'active', p_owner_profile_id,
-    'initial course owner'
+  perform private.record_offering_membership_event(
+    v_offering_id, p_owner_profile_id, null, null, 'owner', 'active', p_owner_profile_id,
+    'initial offering owner'
   );
 
-  return v_course_id;
+  return v_offering_id;
 end
 $function$;
 
-ALTER FUNCTION "private"."branch_course_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp
-  WITH time zone, text, private.course_membership_verification) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."branch_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp
+  WITH time zone, text, private.offering_membership_verification) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.build_course_repository_name (
+CREATE OR REPLACE FUNCTION private.build_offering_repository_name (
   p_offering_key text,
   p_user_handle  text
 )
@@ -3472,7 +3473,7 @@ CREATE OR REPLACE FUNCTION private.build_course_repository_name (
   end
 $function$;
 
-ALTER FUNCTION "private"."build_course_repository_name"(text, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."build_offering_repository_name"(text, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.can_upload_assignment_download_object (
   p_bucket_id   text,
@@ -3491,7 +3492,7 @@ BEGIN ATOMIC
               JOIN private.assignment_generations generation
                 ON
                 (((generation.generation_id = operation.generation_id) AND (generation.profile_id = operation.profile_id) AND (generation.assignment_id = operation.assignment_id)
-                AND (generation.course_id = operation.course_id))))
+                AND (generation.offering_id = operation.offering_id))))
               JOIN private.worker_hosts host ON ((host.worker_host_id = operation.worker_host_id)))
            WHERE
              ((operation.operation_kind = 'build_assignment_artifact'::private.assignment_generation_operation_kind) AND (operation.status =
@@ -3542,7 +3543,7 @@ ALTER FUNCTION "private"."cancel_assignment_instance_generation"(uuid, text) OWN
 CREATE OR REPLACE FUNCTION private.challenge_execution_eligible (
   p_profile_id    uuid,
   p_assignment_id uuid,
-  p_course_id     uuid,
+  p_offering_id   uuid,
   p_now           timestamp with time zone DEFAULT clock_timestamp()
 )
   RETURNS boolean
@@ -3554,17 +3555,17 @@ CREATE OR REPLACE FUNCTION private.challenge_execution_eligible (
   select exists (
     select 1
     from private.assignments as assignment
-    join public.courses as course
-      on course.id = assignment.course_id
+    join public.offerings as offering
+      on offering.id = assignment.offering_id
     join private.active_participants as membership
-      on membership.course_id = assignment.course_id
+      on membership.offering_id = assignment.offering_id
      and membership.profile_id = p_profile_id
     where assignment.id = p_assignment_id
-      and assignment.course_id = p_course_id
+      and assignment.offering_id = p_offering_id
       and assignment.availability = 'enabled'
-      and course.status = 'published'
+      and offering.status = 'published'
       and private.effective_assignment_deadline(
-        assignment.id, assignment.course_id, p_profile_id
+        assignment.id, assignment.offering_id, p_profile_id
       ) > p_now
       and not private.assignment_required_answers_complete(
         assignment.id, p_profile_id
@@ -3601,7 +3602,7 @@ declare
   v_state private.assignment_participant_states%rowtype;
   v_assignment_version private.assignment_versions%rowtype;
 begin
-  perform private.lock_active_participant(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -3740,7 +3741,7 @@ declare
   v_control private.assignment_instance_control_operations%rowtype;
   v_instance private.assignment_instances%rowtype;
 begin
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -3770,7 +3771,7 @@ begin
   if v_instance.state = 'ready'
     and v_instance.expires_at > clock_timestamp()
     and private.challenge_execution_eligible(
-      v_instance.profile_id, v_instance.assignment_id, v_instance.course_id, clock_timestamp()
+      v_instance.profile_id, v_instance.assignment_id, v_instance.offering_id, clock_timestamp()
     )
   then
     perform private.assignment_queue_delivery(
@@ -3779,7 +3780,7 @@ begin
         least(
           v_instance.expires_at,
           private.effective_assignment_deadline(
-            v_instance.assignment_id, v_instance.course_id, v_instance.profile_id
+            v_instance.assignment_id, v_instance.offering_id, v_instance.profile_id
           )
         ) - clock_timestamp()
       ))::integer))
@@ -3847,7 +3848,7 @@ declare
   v_expires_at timestamptz;
   v_lease_token uuid;
 begin
-  perform private.lock_active_participant(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -3858,7 +3859,7 @@ begin
   if v_operation.operation_kind <> 'provision_instance' then
     raise sqlstate 'PT403' using message = 'instance_provision_operation_required';
   end if;
-  if v_host.course_id is distinct from v_operation.course_id then
+  if v_host.offering_id is distinct from v_operation.offering_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   select instance.* into v_instance from private.assignment_instances as instance
@@ -3969,7 +3970,7 @@ begin
   if v_provisioning_count >= v_capacity.max_concurrent_provisioning then
     raise sqlstate 'PT409' using message = 'instance_provisioning_capacity_unavailable';
   end if;
-  v_deadline := private.effective_assignment_deadline(v_generation.assignment_id, v_generation.course_id, v_generation.profile_id);
+  v_deadline := private.effective_assignment_deadline(v_generation.assignment_id, v_generation.offering_id, v_generation.profile_id);
   -- A sandbox lifetime is bounded by the assignment deadline, so a pending
   -- generation whose deadline is missing or already closed can never be
   -- provisioned.  Fail it terminally; a rejection here would only be skipped
@@ -4006,11 +4007,11 @@ begin
       completed_at = null, failed_at = null, cancelled_at = null, terminal_reason = null
   where operation.operation_id = v_operation.operation_id returning operation.* into v_operation;
   insert into private.assignment_instances (
-    generation_id, profile_id, assignment_id, course_id, operation_id, operation_kind,
+    generation_id, profile_id, assignment_id, offering_id, operation_id, operation_kind,
     worker_host_id, process_generation, provision_lease_token, state, resource_units,
     authorized_at, provisioning_deadline_at, expires_at
   ) values (
-    v_generation.generation_id, v_generation.profile_id, v_generation.assignment_id, v_generation.course_id,
+    v_generation.generation_id, v_generation.profile_id, v_generation.assignment_id, v_generation.offering_id,
     v_operation.operation_id, v_operation.operation_kind, v_worker_host_id, p_process_generation,
     v_lease_token, 'provisioning', 1, v_now,
     v_now + pg_catalog.make_interval(secs => v_capacity.provisioning_timeout_seconds), v_expires_at
@@ -4024,130 +4025,13 @@ $function$;
 
 ALTER FUNCTION "private"."claim_assignment_instance_provision"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.claim_course_repository_provisioning (
-  p_limit         integer DEFAULT 25,
-  p_course_id     uuid    DEFAULT NULL::uuid,
-  p_profile_id    uuid    DEFAULT NULL::uuid,
-  p_provider_kind text    DEFAULT NULL::text
-)
-  RETURNS TABLE (
-    course_id                 uuid,
-    profile_id                uuid,
-    access_request_id         uuid,
-    offering_key              private.course_offering_key,
-    provider_kind             text,
-    provider_issuer           private.external_provider_issuer,
-    external_group_id         private.external_provider_opaque_id,
-    external_group_handle     private.external_provider_group_handle,
-    repository_template_owner private.repository_template_owner,
-    repository_template_name  private.repository_template_name,
-    repository_name           text,
-    external_repository_id    private.external_provider_opaque_id,
-    external_repository_url   text,
-    external_user_handle      text,
-    external_user_id          private.external_provider_opaque_id,
-    lease_token               uuid,
-    attempt_count             private.nonnegative_integer
-  )
-  LANGUAGE plpgsql
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_work record;
-  v_job private.course_repository_provisioning%rowtype;
-  v_context record;
-  v_filter jsonb := jsonb_strip_nulls(jsonb_build_object(
-    'course_id', p_course_id, 'profile_id', p_profile_id, 'provider_kind', p_provider_kind));
-begin
-  if p_limit is null or p_limit < 1 or p_limit > 100 then
-    raise invalid_parameter_value using message = 'invalid_repository_claim_limit';
-  end if;
-
-  for i in 1..p_limit loop
-    select * into v_work from private.read_work('course_repositories', v_filter);
-    if not found then return; end if;
-    select r.* into v_job from private.course_repository_provisioning r
-    where r.work_message_id = v_work.message_id for update;
-    if not found then
-      perform private.finish_work('course_repositories', v_work.message_id, v_work.receipt);
-      continue;
-    end if;
-
-    select c.offering_key, c.status as course_status, c.membership_verification,
-      g.provider_kind, g.provider_issuer,
-      m.status as membership_status, a.state as access_state,
-      a.failure_code, a.last_checked_at,
-      case when c.membership_verification = 'external_membership' then a.external_user_id
-        else private.unique_active_profile_identifier(v_job.profile_id, 'external_user_id', g.provider_issuer)
-      end as user_id,
-      case when c.membership_verification = 'external_membership' then a.external_user_handle
-        else private.unique_active_profile_identifier(v_job.profile_id, 'external_user_handle', g.provider_issuer)
-      end as user_handle
-    into v_context
-    from public.courses c
-    join private.course_definition_external_groups g on g.course_definition_key = c.course_definition_key
-    join private.course_access_requests r on r.id = v_job.access_request_id and r.status = 'approved'
-    join public.course_memberships m on m.course_id = c.id and m.profile_id = v_job.profile_id
-      and m.created_from_access_request_id = r.id
-    left join private.external_course_access a on a.course_id = c.id and a.profile_id = v_job.profile_id
-      and a.access_request_id = r.id
-      and a.external_group_id = v_job.external_group_id
-      and a.external_group_handle = v_job.external_group_handle
-    where c.id = v_job.course_id;
-
-    if not found or v_context.membership_status <> 'active' or v_context.course_status <> 'published'
-      or (v_context.membership_verification = 'external_membership' and v_context.access_state = 'revoked')
-      or v_job.attempt_count >= 8
-      or v_job.state in ('ready', 'blocked') then
-      if v_job.state not in ('ready', 'blocked') then
-        update private.course_repository_provisioning r
-        set state = 'blocked', last_error = 'repository_access_or_attempts_exhausted', lease_token = null
-        where r.course_id = v_job.course_id and r.profile_id = v_job.profile_id;
-      end if;
-      perform private.finish_work('course_repositories', v_work.message_id, v_work.receipt);
-      continue;
-    end if;
-    if v_context.user_id is null or v_context.user_handle is null
-      or (v_context.membership_verification = 'external_membership' and
-        (v_context.access_state is distinct from 'active' or v_context.failure_code is not null
-         or v_context.last_checked_at is null
-         or v_context.last_checked_at < clock_timestamp() - interval '5 minutes')) then
-      -- Waiting for identity/reconciliation is not a provisioning attempt.
-      perform private.finish_work('course_repositories', v_work.message_id, v_work.receipt, 30);
-      continue;
-    end if;
-
-    update private.course_repository_provisioning r
-    set state = 'provisioning', lease_token = gen_random_uuid(), work_receipt = v_work.receipt,
-      attempt_count = r.attempt_count + 1, last_error = null,
-      repository_name = coalesce(
-        r.repository_name,
-        private.build_course_repository_name(v_context.offering_key, v_context.user_handle)
-      )
-    where r.course_id = v_job.course_id and r.profile_id = v_job.profile_id
-    returning r.* into v_job;
-
-    return query select v_job.course_id, v_job.profile_id, v_job.access_request_id,
-      v_context.offering_key, v_context.provider_kind::text, v_context.provider_issuer,
-      v_job.external_group_id, v_job.external_group_handle,
-      v_job.repository_template_owner, v_job.repository_template_name,
-      v_job.repository_name, v_job.external_repository_id, v_job.external_repository_url,
-      v_context.user_handle, v_context.user_id::private.external_provider_opaque_id,
-      v_job.lease_token, v_job.attempt_count;
-  end loop;
-end
-$function$;
-
-ALTER FUNCTION "private"."claim_course_repository_provisioning"(integer, uuid, uuid, text) OWNER TO "ainigma_function_owner";
-
 CREATE OR REPLACE FUNCTION private.claim_external_invitation (
   p_provider_kind text,
-  p_course_id     uuid DEFAULT NULL::uuid,
+  p_offering_id   uuid DEFAULT NULL::uuid,
   p_profile_id    uuid DEFAULT NULL::uuid
 )
   RETURNS TABLE (
-    course_id         uuid,
+    offering_id       uuid,
     profile_id        uuid,
     invitation_method text,
     message_id        bigint,
@@ -4157,33 +4041,33 @@ CREATE OR REPLACE FUNCTION private.claim_external_invitation (
   SECURITY DEFINER
   SET search_path TO ''
   AS $function$
-declare v_work record; v_access private.external_course_access%rowtype;
+declare v_work record; v_access private.external_offering_access%rowtype;
 begin
   for i in 1..25 loop
-    select * into v_work from private.read_work('course_invitations', jsonb_strip_nulls(jsonb_build_object(
-      'provider_kind', p_provider_kind, 'course_id', p_course_id, 'profile_id', p_profile_id)));
+    select * into v_work from private.read_work('offering_invitations', jsonb_strip_nulls(jsonb_build_object(
+      'provider_kind', p_provider_kind, 'offering_id', p_offering_id, 'profile_id', p_profile_id)));
     if not found then return; end if;
-    -- Match the outcome RPC's queue -> course -> access lock order.
-    perform 1 from public.courses where id = (v_work.payload->>'course_id')::uuid for no key update;
-    select a.* into v_access from private.external_course_access a
-      join private.course_access_requests r on r.id = a.access_request_id and r.status = 'approved'
-      join public.courses c on c.id = a.course_id and c.status = 'published' and c.membership_verification = 'external_membership'
+    -- Match the outcome RPC's queue -> offering -> access lock order.
+    perform 1 from public.offerings where id = (v_work.payload->>'offering_id')::uuid for no key update;
+    select a.* into v_access from private.external_offering_access a
+      join private.offering_access_requests r on r.id = a.access_request_id and r.status = 'approved'
+      join public.offerings c on c.id = a.offering_id and c.status = 'published' and c.membership_verification = 'external_membership'
       where a.work_message_id = v_work.message_id
         and a.state in ('not_started', 'failed') and a.external_invitation_id is null
-        and not exists (select 1 from public.course_memberships m where m.course_id = a.course_id
+        and not exists (select 1 from public.offering_memberships m where m.offering_id = a.offering_id
           and m.profile_id = a.profile_id and m.status <> 'active'
           and m.created_from_access_request_id = a.access_request_id)
       for update of a;
     if not found then
-      perform private.finish_work('course_invitations', v_work.message_id, v_work.receipt);
+      perform private.finish_work('offering_invitations', v_work.message_id, v_work.receipt);
       continue;
     end if;
     if v_work.receipt > 8 then
-      perform private.record_external_course_access_status(v_access.course_id, v_access.profile_id, 'failed', 'invitation_attempts_exhausted');
-      perform private.finish_work('course_invitations', v_work.message_id, v_work.receipt);
+      perform private.record_external_offering_access_status(v_access.offering_id, v_access.profile_id, 'failed', 'invitation_attempts_exhausted');
+      perform private.finish_work('offering_invitations', v_work.message_id, v_work.receipt);
       continue;
     end if;
-    return query select v_access.course_id, v_access.profile_id, v_access.invitation_method::text, v_work.message_id, v_work.receipt;
+    return query select v_access.offering_id, v_access.profile_id, v_access.invitation_method::text, v_work.message_id, v_work.receipt;
     return;
   end loop;
 end
@@ -4273,7 +4157,7 @@ begin
   end if;
 
   for v_candidate in
-    select operation.operation_id as id, operation.course_id, operation.profile_id,
+    select operation.operation_id as id, operation.offering_id, operation.profile_id,
       operation.requested_at
     from private.assignment_generation_operations as operation
     join private.assignment_generations as generation using (generation_id)
@@ -4291,11 +4175,11 @@ begin
       and generation.slot = 'pending' and generation.status = 'pending'
       and (
         p_operation_kind <> 'provision_instance'
-        or generation.course_id = v_host.course_id
+        or generation.offering_id = v_host.offering_id
       )
       and private.worker_supports_assignment_version(v_host.worker_host_id, generation.assignment_version_id)
     union all
-    select control.control_operation_id, control.course_id, control.profile_id,
+    select control.control_operation_id, control.offering_id, control.profile_id,
       control.requested_at
     from private.assignment_instance_control_operations as control
     join private.assignment_instances as instance
@@ -4315,7 +4199,7 @@ begin
       -- A busy participant is skipped, not waited for: the loop takes participants in
       -- delivery order, not lock order, so it never waits for one while it
       -- may hold another.
-      if not private.try_lock_participant(v_candidate.course_id, v_candidate.profile_id) then
+      if not private.try_lock_participant(v_candidate.offering_id, v_candidate.profile_id) then
         continue;
       end if;
       -- A new process generation has already fenced its predecessor in the
@@ -4373,6 +4257,123 @@ $function$;
 
 ALTER FUNCTION "private"."claim_next_assignment_work"(uuid, text, integer) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.claim_offering_repository_provisioning (
+  p_limit         integer DEFAULT 25,
+  p_offering_id   uuid    DEFAULT NULL::uuid,
+  p_profile_id    uuid    DEFAULT NULL::uuid,
+  p_provider_kind text    DEFAULT NULL::text
+)
+  RETURNS TABLE (
+    offering_id               uuid,
+    profile_id                uuid,
+    access_request_id         uuid,
+    offering_key              private.offering_key,
+    provider_kind             text,
+    provider_issuer           private.external_provider_issuer,
+    external_group_id         private.external_provider_opaque_id,
+    external_group_handle     private.external_provider_group_handle,
+    repository_template_owner private.repository_template_owner,
+    repository_template_name  private.repository_template_name,
+    repository_name           text,
+    external_repository_id    private.external_provider_opaque_id,
+    external_repository_url   text,
+    external_user_handle      text,
+    external_user_id          private.external_provider_opaque_id,
+    lease_token               uuid,
+    attempt_count             private.nonnegative_integer
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_work record;
+  v_job private.offering_repository_provisioning%rowtype;
+  v_context record;
+  v_filter jsonb := jsonb_strip_nulls(jsonb_build_object(
+    'offering_id', p_offering_id, 'profile_id', p_profile_id, 'provider_kind', p_provider_kind));
+begin
+  if p_limit is null or p_limit < 1 or p_limit > 100 then
+    raise invalid_parameter_value using message = 'invalid_repository_claim_limit';
+  end if;
+
+  for i in 1..p_limit loop
+    select * into v_work from private.read_work('offering_repositories', v_filter);
+    if not found then return; end if;
+    select r.* into v_job from private.offering_repository_provisioning r
+    where r.work_message_id = v_work.message_id for update;
+    if not found then
+      perform private.finish_work('offering_repositories', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+
+    select c.offering_key, c.status as offering_status, c.membership_verification,
+      g.provider_kind, g.provider_issuer,
+      m.status as membership_status, a.state as access_state,
+      a.failure_code, a.last_checked_at,
+      case when c.membership_verification = 'external_membership' then a.external_user_id
+        else private.unique_active_profile_identifier(v_job.profile_id, 'external_user_id', g.provider_issuer)
+      end as user_id,
+      case when c.membership_verification = 'external_membership' then a.external_user_handle
+        else private.unique_active_profile_identifier(v_job.profile_id, 'external_user_handle', g.provider_issuer)
+      end as user_handle
+    into v_context
+    from public.offerings c
+    join private.track_external_groups g on g.track_key = c.track_key
+    join private.offering_access_requests r on r.id = v_job.access_request_id and r.status = 'approved'
+    join public.offering_memberships m on m.offering_id = c.id and m.profile_id = v_job.profile_id
+      and m.created_from_access_request_id = r.id
+    left join private.external_offering_access a on a.offering_id = c.id and a.profile_id = v_job.profile_id
+      and a.access_request_id = r.id
+      and a.external_group_id = v_job.external_group_id
+      and a.external_group_handle = v_job.external_group_handle
+    where c.id = v_job.offering_id;
+
+    if not found or v_context.membership_status <> 'active' or v_context.offering_status <> 'published'
+      or (v_context.membership_verification = 'external_membership' and v_context.access_state = 'revoked')
+      or v_job.attempt_count >= 8
+      or v_job.state in ('ready', 'blocked') then
+      if v_job.state not in ('ready', 'blocked') then
+        update private.offering_repository_provisioning r
+        set state = 'blocked', last_error = 'repository_access_or_attempts_exhausted', lease_token = null
+        where r.offering_id = v_job.offering_id and r.profile_id = v_job.profile_id;
+      end if;
+      perform private.finish_work('offering_repositories', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+    if v_context.user_id is null or v_context.user_handle is null
+      or (v_context.membership_verification = 'external_membership' and
+        (v_context.access_state is distinct from 'active' or v_context.failure_code is not null
+         or v_context.last_checked_at is null
+         or v_context.last_checked_at < clock_timestamp() - interval '5 minutes')) then
+      -- Waiting for identity/reconciliation is not a provisioning attempt.
+      perform private.finish_work('offering_repositories', v_work.message_id, v_work.receipt, 30);
+      continue;
+    end if;
+
+    update private.offering_repository_provisioning r
+    set state = 'provisioning', lease_token = gen_random_uuid(), work_receipt = v_work.receipt,
+      attempt_count = r.attempt_count + 1, last_error = null,
+      repository_name = coalesce(
+        r.repository_name,
+        private.build_offering_repository_name(v_context.offering_key, v_context.user_handle)
+      )
+    where r.offering_id = v_job.offering_id and r.profile_id = v_job.profile_id
+    returning r.* into v_job;
+
+    return query select v_job.offering_id, v_job.profile_id, v_job.access_request_id,
+      v_context.offering_key, v_context.provider_kind::text, v_context.provider_issuer,
+      v_job.external_group_id, v_job.external_group_handle,
+      v_job.repository_template_owner, v_job.repository_template_name,
+      v_job.repository_name, v_job.external_repository_id, v_job.external_repository_url,
+      v_context.user_handle, v_context.user_id::private.external_provider_opaque_id,
+      v_job.lease_token, v_job.attempt_count;
+  end loop;
+end
+$function$;
+
+ALTER FUNCTION "private"."claim_offering_repository_provisioning"(integer, uuid, uuid, text) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.claim_worker_challenge_session (
   p_session_id         uuid,
   p_process_generation uuid
@@ -4418,7 +4419,7 @@ begin
   if not found then
     raise sqlstate 'PT404' using message = 'challenge_session_not_found';
   end if;
-  perform private.lock_participant(v_session.course_id, v_session.profile_id);
+  perform private.lock_participant(v_session.offering_id, v_session.profile_id);
   select instance.* into v_instance
   from private.assignment_instances as instance
   where instance.instance_id = v_session.instance_id
@@ -4431,7 +4432,7 @@ begin
   where session.session_id = p_session_id for update;
 
   if v_session.worker_host_id <> v_worker.worker_host_id
-    or v_session.course_id <> v_worker.course_id
+    or v_session.offering_id <> v_worker.offering_id
   then
     raise sqlstate 'PT403' using message = 'challenge_session_worker_mismatch';
   end if;
@@ -4443,7 +4444,7 @@ begin
   end if;
   if v_session.ingress_lease_expires_at <= v_now or v_session.hard_deadline_at <= v_now
     or not private.challenge_execution_eligible(
-      v_session.profile_id, v_session.assignment_id, v_session.course_id, v_now
+      v_session.profile_id, v_session.assignment_id, v_session.offering_id, v_now
     )
     or not exists (
       select 1 from private.challenge_tickets as challenge_ticket
@@ -4496,12 +4497,12 @@ begin
   if old.status <> 'archived' and new.status = 'archived' then
     update private.challenge_ingress_sessions as session
     set state = 'closing', outcome = coalesce(session.outcome, 'offering_archived'),
-        close_reason = coalesce(session.close_reason, 'course offering archived')
-    where session.course_id = new.id
+        close_reason = coalesce(session.close_reason, 'offering archived')
+    where session.offering_id = new.id
       and session.state in ('reserved', 'active');
     update private.assignment_instances as instance
-    set state = 'cleanup_pending', failure_reason = 'course offering archived'
-    where instance.course_id = new.id
+    set state = 'cleanup_pending', failure_reason = 'offering archived'
+    where instance.offering_id = new.id
       and instance.state in ('provisioning', 'ready');
   end if;
   return new;
@@ -4528,7 +4529,7 @@ declare
   v_worker_id uuid;
   v_current_generation uuid;
   v_session_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_profile_id uuid;
   v_input_bytes bigint;
   v_output_bytes bigint;
@@ -4574,19 +4575,19 @@ begin
   end if;
 
   -- Participants are locked in lock order, as in renew_challenge_sessions.
-  for v_session_id, v_course_id, v_profile_id, v_input_bytes, v_output_bytes, v_outcome, v_reason in
-    select report.session_id, session.course_id, session.profile_id,
+  for v_session_id, v_offering_id, v_profile_id, v_input_bytes, v_output_bytes, v_outcome, v_reason in
+    select report.session_id, session.offering_id, session.profile_id,
       report.input_bytes, report.output_bytes, report.outcome, report.reason
     from pg_catalog.jsonb_to_recordset(p_reports)
       as report(session_id uuid, input_bytes bigint, output_bytes bigint, outcome text, reason text)
     left join private.challenge_ingress_sessions as session
       on session.session_id = report.session_id
-    order by session.course_id, session.profile_id, report.session_id
+    order by session.offering_id, session.profile_id, report.session_id
   loop
-    if v_course_id is null then
+    if v_offering_id is null then
       continue;
     end if;
-    perform private.lock_participant(v_course_id, v_profile_id);
+    perform private.lock_participant(v_offering_id, v_profile_id);
     select session.* into v_session
     from private.challenge_ingress_sessions as session
     where session.session_id = v_session_id for update;
@@ -4693,7 +4694,7 @@ begin
     set state = 'closing', outcome = coalesce(session.outcome, 'membership_revoked'),
         close_reason = coalesce(session.close_reason, 'active participant membership ended')
     where session.profile_id = new.profile_id
-      and session.course_id = new.course_id
+      and session.offering_id = new.offering_id
       and session.state in ('reserved', 'active');
   end if;
   return new;
@@ -4728,7 +4729,7 @@ declare
   v_state private.assignment_participant_states%rowtype;
   v_artifact private.assignment_generation_artifacts%rowtype;
 begin
-  perform private.lock_active_participant(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -4764,7 +4765,7 @@ begin
     where artifact.generation_id = v_operation.generation_id
       and artifact.profile_id = v_operation.profile_id
       and artifact.assignment_id = v_operation.assignment_id
-      and artifact.course_id = v_operation.course_id;
+      and artifact.offering_id = v_operation.offering_id;
 
     if not found
       or v_artifact.artifact_ref <> p_artifact_ref
@@ -4875,7 +4876,7 @@ begin
               and verifier.generation_id = v_generation.generation_id
               and verifier.profile_id = v_generation.profile_id
               and verifier.assignment_id = v_generation.assignment_id
-              and verifier.course_id = v_generation.course_id
+              and verifier.offering_id = v_generation.offering_id
             )
           )
       )
@@ -4890,7 +4891,7 @@ begin
       where output.generation_id = v_generation.generation_id
         and output.profile_id = v_generation.profile_id
         and output.assignment_id = v_generation.assignment_id
-        and output.course_id = v_generation.course_id
+        and output.offering_id = v_generation.offering_id
         and output.output_kind = 'download'
     )
   then
@@ -4901,7 +4902,7 @@ begin
     generation_id,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     operation_id,
     operation_kind,
     artifact_ref,
@@ -4911,7 +4912,7 @@ begin
     v_generation.generation_id,
     v_generation.profile_id,
     v_generation.assignment_id,
-    v_generation.course_id,
+    v_generation.offering_id,
     v_operation.operation_id,
     v_operation.operation_kind,
     p_artifact_ref,
@@ -4985,7 +4986,7 @@ declare
   v_control private.assignment_instance_control_operations%rowtype;
   v_instance private.assignment_instances%rowtype;
 begin
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null or p_instance_id is null or p_instance_incarnation is null
   then raise sqlstate 'PT400' using message = 'instance_cleanup_completion_required'; end if;
@@ -5061,7 +5062,7 @@ declare
   v_instance private.assignment_instances%rowtype;
   v_active boolean;
 begin
-  select private.lock_participant(target.course_id, target.profile_id) into v_active
+  select private.lock_participant(target.offering_id, target.profile_id) into v_active
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_provider_instance_ref is null
@@ -5082,7 +5083,7 @@ begin
   then raise sqlstate 'PT400' using message = 'invalid_instance_connection_descriptor'; end if;
   v_host := private.require_worker_host('instance_worker');
   v_operation := private.lock_assignment_operation(p_operation_id);
-  if v_host.course_id is distinct from v_operation.course_id then
+  if v_host.offering_id is distinct from v_operation.offering_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   if v_operation.operation_kind <> 'provision_instance'
@@ -5129,7 +5130,7 @@ begin
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
   end if;
   if not private.challenge_execution_eligible(
-    v_operation.profile_id, v_operation.assignment_id, v_operation.course_id, clock_timestamp()
+    v_operation.profile_id, v_operation.assignment_id, v_operation.offering_id, clock_timestamp()
   ) then
     raise sqlstate 'PT409' using message = 'instance_execution_window_closed';
   end if;
@@ -5158,92 +5159,8 @@ $function$;
 
 ALTER FUNCTION "private"."complete_assignment_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.complete_course_repository_provisioning (
-  p_course_id               uuid,
-  p_profile_id              uuid,
-  p_lease_token             uuid,
-  p_external_repository_id  text,
-  p_repository_name         text,
-  p_external_repository_url text
-)
-  RETURNS void
-  LANGUAGE plpgsql
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_repository private.course_repository_provisioning%rowtype;
-begin
-  if p_external_repository_id is null
-    or p_external_repository_id <> btrim(p_external_repository_id)
-    or char_length(p_external_repository_id) not between 1 and 255
-    or p_repository_name is null
-    or p_repository_name <> btrim(p_repository_name)
-    or char_length(p_repository_name) not between 1 and 100
-    or p_external_repository_url is null
-    or p_external_repository_url <> btrim(p_external_repository_url)
-    or char_length(p_external_repository_url) not between 1 and 2048
-  then
-    raise invalid_parameter_value using message = 'invalid_external_repository';
-  end if;
-
-  -- Use the same queue-before-domain lock order as claim.
-  perform private.lock_work('course_repositories', r.work_message_id, r.work_receipt)
-  from private.course_repository_provisioning r
-  where r.course_id = p_course_id and r.profile_id = p_profile_id;
-
-  select repository.*
-  into v_repository
-  from private.course_repository_provisioning as repository
-  where repository.course_id = p_course_id
-    and repository.profile_id = p_profile_id
-  for update;
-
-  if not found then
-    raise no_data_found using message = 'repository_provisioning_not_started';
-  end if;
-
-  if v_repository.state = 'ready' then
-    if v_repository.external_repository_id = p_external_repository_id
-      and v_repository.repository_name = p_repository_name
-      and v_repository.external_repository_url = p_external_repository_url
-    then
-      return;
-    end if;
-    raise object_not_in_prerequisite_state using message = 'repository_already_bound';
-  end if;
-
-  if v_repository.state <> 'provisioning'
-    or v_repository.lease_token is distinct from p_lease_token
-    or not private.lock_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt)
-  then
-    raise object_not_in_prerequisite_state using message = 'repository_lease_invalid';
-  end if;
-
-  if v_repository.repository_name is distinct from p_repository_name then
-    raise object_not_in_prerequisite_state using message = 'repository_name_mismatch';
-  end if;
-
-  -- A local revocation after claim must not publish a successful result.
-  if private.repository_provisioning_identity(p_course_id, p_profile_id, p_lease_token) is null then
-    raise object_not_in_prerequisite_state using message = 'course_membership_revoked';
-  end if;
-  perform private.finish_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt);
-  update private.course_repository_provisioning
-  set state = 'ready',
-      external_repository_id = p_external_repository_id,
-      external_repository_url = p_external_repository_url,
-      lease_token = null,
-      last_error = null,
-      updated_at = clock_timestamp()
-  where course_id = p_course_id and profile_id = p_profile_id;
-end
-$function$;
-
-ALTER FUNCTION "private"."complete_course_repository_provisioning"(uuid, uuid, uuid, text, text, text) OWNER TO "ainigma_function_owner";
-
 CREATE OR REPLACE FUNCTION private.complete_external_invitation (
-  p_course_id     uuid,
+  p_offering_id   uuid,
   p_profile_id    uuid,
   p_message_id    bigint,
   p_receipt       integer,
@@ -5257,34 +5174,34 @@ CREATE OR REPLACE FUNCTION private.complete_external_invitation (
   SECURITY DEFINER
   SET search_path TO ''
   AS $function$
-declare v_access private.external_course_access%rowtype; v_group record;
+declare v_access private.external_offering_access%rowtype; v_group record;
 begin
-  if not private.lock_work('course_invitations', p_message_id, p_receipt) then return; end if;
-  perform 1 from public.courses where id = p_course_id for no key update;
-  select * into v_access from private.external_course_access
-    where course_id = p_course_id and profile_id = p_profile_id for update;
+  if not private.lock_work('offering_invitations', p_message_id, p_receipt) then return; end if;
+  perform 1 from public.offerings where id = p_offering_id for no key update;
+  select * into v_access from private.external_offering_access
+    where offering_id = p_offering_id and profile_id = p_profile_id for update;
   if not found or v_access.work_message_id is distinct from p_message_id
-    or not private.lock_work('course_invitations', p_message_id, p_receipt) then return; end if;
+    or not private.lock_work('offering_invitations', p_message_id, p_receipt) then return; end if;
   if v_access.state in ('active', 'revoked') or exists (
-    select 1 from public.course_memberships where course_id = p_course_id and profile_id = p_profile_id and status <> 'active'
+    select 1 from public.offering_memberships where offering_id = p_offering_id and profile_id = p_profile_id and status <> 'active'
       and created_from_access_request_id = v_access.access_request_id
   ) then
-    perform private.finish_work('course_invitations', p_message_id, p_receipt);
+    perform private.finish_work('offering_invitations', p_message_id, p_receipt);
     return;
   end if;
-  select g.* into strict v_group from public.courses c
-    join private.course_definition_external_groups g on g.course_definition_key = c.course_definition_key where c.id = p_course_id;
+  select g.* into strict v_group from public.offerings c
+    join private.track_external_groups g on g.track_key = c.track_key where c.id = p_offering_id;
   if p_error is not null then
-    perform private.record_external_course_access_status(p_course_id, p_profile_id, 'failed', p_error);
+    perform private.record_external_offering_access_status(p_offering_id, p_profile_id, 'failed', p_error);
   elsif p_member_login is not null then
-    perform private.confirm_external_course_access(p_course_id, p_profile_id, v_group.external_group_id,
+    perform private.confirm_external_offering_access(p_offering_id, p_profile_id, v_group.external_group_id,
       v_group.external_group_handle, v_access.external_invitation_id, v_access.external_user_id, p_member_login);
   else
-    perform private.record_external_course_access_invitation(p_course_id, p_profile_id, v_access.invitation_method,
+    perform private.record_external_offering_access_invitation(p_offering_id, p_profile_id, v_access.invitation_method,
       case when v_access.invitation_method = 'external_user_id' then v_access.external_user_id else v_access.invitation_target end,
       p_invitation_id);
   end if;
-  perform private.finish_work('course_invitations', p_message_id, p_receipt,
+  perform private.finish_work('offering_invitations', p_message_id, p_receipt,
     case when p_error is not null and p_retryable and p_receipt < 8 then least(3600, 30 * (2 ^ (p_receipt - 1))::integer) else null end);
 end
 $function$;
@@ -5318,6 +5235,90 @@ end
 $function$;
 
 ALTER FUNCTION "private"."complete_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.complete_offering_repository_provisioning (
+  p_offering_id             uuid,
+  p_profile_id              uuid,
+  p_lease_token             uuid,
+  p_external_repository_id  text,
+  p_repository_name         text,
+  p_external_repository_url text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_repository private.offering_repository_provisioning%rowtype;
+begin
+  if p_external_repository_id is null
+    or p_external_repository_id <> btrim(p_external_repository_id)
+    or char_length(p_external_repository_id) not between 1 and 255
+    or p_repository_name is null
+    or p_repository_name <> btrim(p_repository_name)
+    or char_length(p_repository_name) not between 1 and 100
+    or p_external_repository_url is null
+    or p_external_repository_url <> btrim(p_external_repository_url)
+    or char_length(p_external_repository_url) not between 1 and 2048
+  then
+    raise invalid_parameter_value using message = 'invalid_external_repository';
+  end if;
+
+  -- Use the same queue-before-domain lock order as claim.
+  perform private.lock_work('offering_repositories', r.work_message_id, r.work_receipt)
+  from private.offering_repository_provisioning r
+  where r.offering_id = p_offering_id and r.profile_id = p_profile_id;
+
+  select repository.*
+  into v_repository
+  from private.offering_repository_provisioning as repository
+  where repository.offering_id = p_offering_id
+    and repository.profile_id = p_profile_id
+  for update;
+
+  if not found then
+    raise no_data_found using message = 'repository_provisioning_not_started';
+  end if;
+
+  if v_repository.state = 'ready' then
+    if v_repository.external_repository_id = p_external_repository_id
+      and v_repository.repository_name = p_repository_name
+      and v_repository.external_repository_url = p_external_repository_url
+    then
+      return;
+    end if;
+    raise object_not_in_prerequisite_state using message = 'repository_already_bound';
+  end if;
+
+  if v_repository.state <> 'provisioning'
+    or v_repository.lease_token is distinct from p_lease_token
+    or not private.lock_work('offering_repositories', v_repository.work_message_id, v_repository.work_receipt)
+  then
+    raise object_not_in_prerequisite_state using message = 'repository_lease_invalid';
+  end if;
+
+  if v_repository.repository_name is distinct from p_repository_name then
+    raise object_not_in_prerequisite_state using message = 'repository_name_mismatch';
+  end if;
+
+  -- A local revocation after claim must not publish a successful result.
+  if private.repository_provisioning_identity(p_offering_id, p_profile_id, p_lease_token) is null then
+    raise object_not_in_prerequisite_state using message = 'offering_membership_revoked';
+  end if;
+  perform private.finish_work('offering_repositories', v_repository.work_message_id, v_repository.work_receipt);
+  update private.offering_repository_provisioning
+  set state = 'ready',
+      external_repository_id = p_external_repository_id,
+      external_repository_url = p_external_repository_url,
+      lease_token = null,
+      last_error = null,
+      updated_at = clock_timestamp()
+  where offering_id = p_offering_id and profile_id = p_profile_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."complete_offering_repository_provisioning"(uuid, uuid, uuid, text, text, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.configure_assignment_instance_capacity (
   p_global_resource_limit         integer,
@@ -5361,8 +5362,8 @@ $function$;
 
 ALTER FUNCTION "private"."configure_assignment_instance_capacity"(integer, integer, integer, integer, integer) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.configure_github_course_definition (
-  p_course_definition_key     text,
+CREATE OR REPLACE FUNCTION private.configure_github_track (
+  p_track_key                 text,
   p_external_group_id         text,
   p_external_group_handle     text,
   p_repository_template_owner text,
@@ -5375,10 +5376,10 @@ CREATE OR REPLACE FUNCTION private.configure_github_course_definition (
   SET search_path TO ''
   AS $function$
 declare
-  v_definition private.course_definition_external_groups%rowtype;
+  v_definition private.track_external_groups%rowtype;
 begin
-  if p_course_definition_key is null or p_course_definition_key = '' then
-    raise sqlstate 'PT400' using message = 'course_definition_key_required';
+  if p_track_key is null or p_track_key = '' then
+    raise sqlstate 'PT400' using message = 'track_key_required';
   end if;
 
   if num_nulls(
@@ -5394,8 +5395,8 @@ begin
     raise sqlstate 'PT400' using message = 'github_external_group_id_invalid';
   end if;
 
-  insert into private.course_definition_external_groups (
-    course_definition_key,
+  insert into private.track_external_groups (
+    track_key,
     provider_kind,
     provider_issuer,
     external_group_id,
@@ -5404,7 +5405,7 @@ begin
     repository_template_name
   )
   values (
-    p_course_definition_key,
+    p_track_key,
     'github',
     'https://api.github.com',
     p_external_group_id,
@@ -5412,12 +5413,12 @@ begin
     p_repository_template_owner,
     p_repository_template_name
   )
-  on conflict (course_definition_key) do nothing;
+  on conflict (track_key) do nothing;
 
   select definition.*
   into strict v_definition
-  from private.course_definition_external_groups as definition
-  where definition.course_definition_key = p_course_definition_key;
+  from private.track_external_groups as definition
+  where definition.track_key = p_track_key;
 
   if v_definition.provider_kind <> 'github'
     or v_definition.provider_issuer <> 'https://api.github.com'
@@ -5426,27 +5427,27 @@ begin
     or v_definition.repository_template_owner <> p_repository_template_owner
     or v_definition.repository_template_name <> p_repository_template_name
   then
-    raise sqlstate 'PT409' using message = 'course_definition_external_configuration_conflict';
+    raise sqlstate 'PT409' using message = 'track_external_configuration_conflict';
   end if;
 
   if p_invitation_email_domain is not null then
-    insert into private.course_definition_external_email_domains (
-      course_definition_key,
+    insert into private.track_external_email_domains (
+      track_key,
       domain_suffix
     )
     values (
-      p_course_definition_key,
+      p_track_key,
       lower(btrim(p_invitation_email_domain))
     )
-    on conflict (course_definition_key, domain_suffix) do nothing;
+    on conflict (track_key, domain_suffix) do nothing;
   end if;
 end
 $function$;
 
-ALTER FUNCTION "private"."configure_github_course_definition"(text, text, text, text, text, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."configure_github_track"(text, text, text, text, text, text) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.confirm_external_course_access (
-  p_course_id              uuid,
+CREATE OR REPLACE FUNCTION private.confirm_external_offering_access (
+  p_offering_id            uuid,
   p_profile_id             uuid,
   p_external_group_id      text,
   p_external_group_handle  text,
@@ -5460,12 +5461,12 @@ CREATE OR REPLACE FUNCTION private.confirm_external_course_access (
   SET search_path TO ''
   AS $function$
 declare
-  v_access private.external_course_access%rowtype;
-  v_request private.course_access_requests%rowtype;
+  v_access private.external_offering_access%rowtype;
+  v_request private.offering_access_requests%rowtype;
   v_expected_external_group_id text;
   v_expected_external_group_handle text;
   v_provider_issuer text;
-  v_membership_verification private.course_membership_verification;
+  v_membership_verification private.offering_membership_verification;
 begin
   if p_external_group_id is null
     or p_external_group_id <> btrim(p_external_group_id)
@@ -5491,20 +5492,20 @@ begin
   select organization.external_group_id,
          organization.external_group_handle,
          organization.provider_issuer,
-         course.membership_verification
+         offering.membership_verification
   into v_expected_external_group_id,
        v_expected_external_group_handle,
        v_provider_issuer,
        v_membership_verification
-  from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.id = p_course_id
-    and course.status = 'published'
-  for no key update of course;
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.id = p_offering_id
+    and offering.status = 'published'
+  for no key update of offering;
 
   if not found then
-    raise object_not_in_prerequisite_state using message = 'course_offering_not_reconcilable';
+    raise object_not_in_prerequisite_state using message = 'offering_not_reconcilable';
   end if;
 
   if v_membership_verification <> 'external_membership' then
@@ -5512,8 +5513,8 @@ begin
   end if;
 
   select access_row.* into v_access
-  from private.external_course_access as access_row
-  where access_row.course_id = p_course_id and access_row.profile_id = p_profile_id
+  from private.external_offering_access as access_row
+  where access_row.offering_id = p_offering_id and access_row.profile_id = p_profile_id
   for update;
 
   if not found then raise no_data_found using message = 'external_access_not_started'; end if;
@@ -5521,9 +5522,9 @@ begin
   if v_access.state = 'revoked' then return; end if;
 
   select request_row.* into v_request
-  from private.course_access_requests as request_row
+  from private.offering_access_requests as request_row
   where request_row.id = v_access.access_request_id and request_row.status = 'approved';
-  if not found then raise object_not_in_prerequisite_state using message = 'course_access_not_approved'; end if;
+  if not found then raise object_not_in_prerequisite_state using message = 'offering_access_not_approved'; end if;
 
   if p_external_group_id is distinct from v_expected_external_group_id
     or p_external_group_handle is distinct from v_expected_external_group_handle
@@ -5570,11 +5571,11 @@ begin
         and identifier.normalized_value <> p_external_user_id
         and identifier.revoked_at is null
     ) then
-      update private.external_course_access
+      update private.external_offering_access
       set state = 'failed',
           last_checked_at = clock_timestamp(),
           failure_code = 'external_identity_conflict'
-      where course_id = p_course_id and profile_id = p_profile_id;
+      where offering_id = p_offering_id and profile_id = p_profile_id;
       return;
     end if;
 
@@ -5614,7 +5615,7 @@ begin
     null
   );
 
-  update private.external_course_access
+  update private.external_offering_access
   set external_group_id = p_external_group_id,
       external_group_handle = v_expected_external_group_handle,
       external_user_id = p_external_user_id,
@@ -5624,9 +5625,9 @@ begin
       last_checked_at = clock_timestamp(),
       failure_code = null,
       consecutive_membership_absences = 0
-  where course_id = p_course_id and profile_id = p_profile_id;
+  where offering_id = p_offering_id and profile_id = p_profile_id;
 
-  perform private.activate_course_membership_from_request(
+  perform private.activate_offering_membership_from_request(
     v_request.id,
     case when p_external_invitation_id is null
       then 'Existing platform organization membership confirmed'
@@ -5637,7 +5638,7 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."confirm_external_course_access"(uuid, uuid, text, text, text, text, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."confirm_external_offering_access"(uuid, uuid, text, text, text, text, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.consume_assignment_request_limit (
   p_profile_id    uuid,
@@ -5676,68 +5677,6 @@ end
 $function$;
 
 ALTER FUNCTION "private"."consume_assignment_request_limit"(uuid, uuid, boolean) OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION private.course_access_state (
-  p_course_id  uuid,
-  p_profile_id uuid
-)
-  RETURNS public.course_access_state
-  LANGUAGE plpgsql
-  STABLE
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_course public.courses%rowtype;
-  v_membership public.course_memberships%rowtype;
-  v_request private.course_access_requests%rowtype;
-begin
-  select course.* into strict v_course from public.courses as course where course.id = p_course_id;
-
-  select membership.* into v_membership
-  from public.course_memberships as membership
-  where membership.course_id = p_course_id and membership.profile_id = p_profile_id;
-
-  if v_membership.status = 'active' then
-    return 'active'::public.course_access_state;
-  elsif v_membership.status = 'suspended' then
-    return 'suspended'::public.course_access_state;
-  elsif v_membership.revocation_source = 'course_staff' then
-    return 'revoked'::public.course_access_state;
-  end if;
-
-  select request_row.* into v_request
-  from private.course_access_requests as request_row
-  where request_row.course_id = p_course_id and request_row.requester_profile_id = p_profile_id
-  order by request_row.requested_at desc
-  limit 1;
-
-  if v_request.status = 'pending' then
-    return 'pending'::public.course_access_state;
-  end if;
-
-  -- An approved request waits for the external group until that membership
-  -- lapses or the invitation expires; then the participant may ask again.
-  if v_request.status = 'approved'
-    and v_course.membership_verification = 'external_membership'
-    and v_membership.status is distinct from 'revoked'
-    and not exists (
-      select 1 from private.external_course_access as access_row
-      where access_row.course_id = p_course_id and access_row.profile_id = p_profile_id
-        and (access_row.state = 'revoked' or access_row.failure_code = 'invitation_expired')
-    )
-  then
-    return 'awaiting_external_access'::public.course_access_state;
-  end if;
-
-  if v_course.status <> 'published' or v_course.enrollment_mode = 'closed' then
-    return 'enrollment_closed'::public.course_access_state;
-  end if;
-  return 'requestable'::public.course_access_state;
-end
-$function$;
-
-ALTER FUNCTION "private"."course_access_state"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.current_challenge_relay_side()
   RETURNS text
@@ -5820,7 +5759,7 @@ ALTER FUNCTION "private"."current_worker_host_id"() OWNER TO "ainigma_function_o
 
 CREATE OR REPLACE FUNCTION private.effective_assignment_group_deadline (
   p_assignment_group_id uuid,
-  p_course_id           uuid,
+  p_offering_id         uuid,
   p_profile_id          uuid
 )
   RETURNS timestamp WITH time zone
@@ -5841,10 +5780,10 @@ begin
   from private.assignment_groups as group_row
   left join private.assignment_group_participant_extensions as extension_row
     on extension_row.assignment_group_id = group_row.id
-   and extension_row.course_id = group_row.course_id
+   and extension_row.offering_id = group_row.offering_id
    and extension_row.profile_id = p_profile_id
   where group_row.id = p_assignment_group_id
-    and group_row.course_id = p_course_id;
+    and group_row.offering_id = p_offering_id;
 
   return v_effective_deadline;
 end
@@ -5852,7 +5791,7 @@ $function$;
 
 CREATE OR REPLACE FUNCTION private.effective_assignment_deadline (
   p_assignment_id uuid,
-  p_course_id     uuid,
+  p_offering_id   uuid,
   p_profile_id    uuid
 )
   RETURNS timestamp WITH time zone
@@ -5861,10 +5800,10 @@ CREATE OR REPLACE FUNCTION private.effective_assignment_deadline (
   SECURITY DEFINER
   SET search_path TO ''
 BEGIN ATOMIC
- SELECT private.effective_assignment_group_deadline(assignment.assignment_group_id, assignment.course_id, effective_assignment_deadline.p_profile_id)
+ SELECT private.effective_assignment_group_deadline(assignment.assignment_group_id, assignment.offering_id, effective_assignment_deadline.p_profile_id)
   AS effective_assignment_group_deadline
     FROM private.assignments assignment
-   WHERE ((assignment.id = effective_assignment_deadline.p_assignment_id) AND (assignment.course_id = effective_assignment_deadline.p_course_id));
+   WHERE ((assignment.id = effective_assignment_deadline.p_assignment_id) AND (assignment.offering_id = effective_assignment_deadline.p_offering_id));
 END;
 
 ALTER FUNCTION "private"."effective_assignment_deadline"(uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
@@ -6009,14 +5948,14 @@ begin
     generation_id,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     operation_kind
   )
   values (
     v_generation.generation_id,
     v_generation.profile_id,
     v_generation.assignment_id,
-    v_generation.course_id,
+    v_generation.offering_id,
     p_operation_kind
   )
   on conflict (generation_id, operation_kind) do nothing
@@ -6053,9 +5992,9 @@ $function$;
 
 ALTER FUNCTION "private"."enqueue_assignment_operation"(uuid, private.assignment_generation_operation_kind) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.enqueue_course_repository_provisioning (
-  p_course_id  uuid,
-  p_profile_id uuid
+CREATE OR REPLACE FUNCTION private.enqueue_offering_repository_provisioning (
+  p_offering_id uuid,
+  p_profile_id  uuid
 )
   RETURNS boolean
   LANGUAGE plpgsql
@@ -6063,7 +6002,7 @@ CREATE OR REPLACE FUNCTION private.enqueue_course_repository_provisioning (
   SET search_path TO ''
   AS $function$
 declare
-  v_course_definition_key text;
+  v_track_key text;
   v_access_request_id uuid;
   v_external_group_id text;
   v_external_group_handle text;
@@ -6071,87 +6010,87 @@ declare
   v_repository_template_name text;
 begin
   select
-    course.course_definition_key,
+    offering.track_key,
     request_row.id,
     organization.external_group_id,
     organization.external_group_handle,
     organization.repository_template_owner,
     organization.repository_template_name
   into
-    v_course_definition_key,
+    v_track_key,
     v_access_request_id,
     v_external_group_id,
     v_external_group_handle,
     v_repository_template_owner,
     v_repository_template_name
-  from public.courses as course
+  from public.offerings as offering
   join private.active_participants as membership
-    on membership.course_id = course.id
+    on membership.offering_id = offering.id
    and membership.profile_id = p_profile_id
-  join private.course_access_requests as request_row
-    on request_row.course_id = course.id
+  join private.offering_access_requests as request_row
+    on request_row.offering_id = offering.id
    and request_row.requester_profile_id = p_profile_id
    and request_row.id = membership.created_from_access_request_id
    and request_row.status = 'approved'
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.id = p_course_id
-    and course.status = 'published'
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.id = p_offering_id
+    and offering.status = 'published'
     and (
-      course.membership_verification = 'approval_only'
+      offering.membership_verification = 'approval_only'
       or exists (
         select 1
-        from private.external_course_access as access_row
-        where access_row.course_id = course.id
+        from private.external_offering_access as access_row
+        where access_row.offering_id = offering.id
           and access_row.profile_id = p_profile_id
           and access_row.state = 'active'
           and access_row.external_group_id = organization.external_group_id
           and access_row.external_group_handle = organization.external_group_handle
       )
     )
-  for no key update of course;
+  for no key update of offering;
 
   if v_access_request_id is null then
     return false;
   end if;
 
-  insert into private.course_repository_provisioning (
-    course_id,
+  insert into private.offering_repository_provisioning (
+    offering_id,
     profile_id,
-    course_definition_key,
+    track_key,
     access_request_id,
     external_group_id,
     external_group_handle,
     repository_template_owner,
     repository_template_name
   ) values (
-    p_course_id,
+    p_offering_id,
     p_profile_id,
-    v_course_definition_key,
+    v_track_key,
     v_access_request_id,
     v_external_group_id,
     v_external_group_handle,
     v_repository_template_owner,
     v_repository_template_name
   )
-  on conflict (course_id, profile_id) do update
+  on conflict (offering_id, profile_id) do update
   set access_request_id = excluded.access_request_id,
       state = (
-        case when course_repository_provisioning.state = 'ready' then 'ready' else 'queued' end
+        case when offering_repository_provisioning.state = 'ready' then 'ready' else 'queued' end
       )::private.repository_provisioning_state,
       lease_token = null, attempt_count = 0, last_error = null
   -- A new approved request starts over, and so does a job a revocation
   -- blocked once staff restore the membership: the lookup above admits only
   -- active, approved access. Other blocked jobs, such as exhausted ones, stay.
-  where course_repository_provisioning.access_request_id <> excluded.access_request_id
-    or (course_repository_provisioning.state = 'blocked'
-      and course_repository_provisioning.last_error = 'course_membership_revoked');
+  where offering_repository_provisioning.access_request_id <> excluded.access_request_id
+    or (offering_repository_provisioning.state = 'blocked'
+      and offering_repository_provisioning.last_error = 'offering_membership_revoked');
 
   return true;
 end
 $function$;
 
-ALTER FUNCTION "private"."enqueue_course_repository_provisioning"(uuid, uuid) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."enqueue_offering_repository_provisioning"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.ensure_assignment_instance_cleanup (
   p_instance_id   uuid,
@@ -6186,10 +6125,10 @@ begin
     v_instance.instance_id::text || ':' || v_instance.instance_incarnation::text
   ))::private.assignment_idempotency_key;
   insert into private.assignment_instance_control_operations (
-    generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
+    generation_id, profile_id, assignment_id, offering_id, instance_id, instance_incarnation,
     control_kind, status, request_idempotency_key
   ) values (
-    v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
+    v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.offering_id,
     v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'queued', v_key
   ) returning * into v_control;
   perform private.emit_assignment_instance_cleanup(v_control.control_operation_id, p_delay_seconds);
@@ -6330,7 +6269,7 @@ declare
   v_generation private.assignment_generations%rowtype;
   v_reason text;
 begin
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -6450,7 +6389,7 @@ declare
   v_instance private.assignment_instances%rowtype;
   v_reason text;
 begin
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
     or p_instance_incarnation is null or p_reason is null
@@ -6461,7 +6400,7 @@ begin
   end if;
   v_host := private.require_worker_host('instance_worker');
   v_operation := private.lock_assignment_operation(p_operation_id);
-  if v_host.course_id is distinct from v_operation.course_id then
+  if v_host.offering_id is distinct from v_operation.offering_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   if v_operation.operation_kind <> 'provision_instance'
@@ -6528,16 +6467,16 @@ CREATE OR REPLACE FUNCTION private.get_assignment_work_input (
   p_lease_token  uuid
 )
   RETURNS TABLE (
-    input_schema_version  integer,
-    generation_id         uuid,
-    assignment_key        text,
-    assignment_version    text,
-    backend               text,
-    source_ref            text,
-    source_digest         text,
-    image_ref             text,
-    image_digest          text,
-    course_definition_key text
+    input_schema_version integer,
+    generation_id        uuid,
+    assignment_key       text,
+    assignment_version   text,
+    backend              text,
+    source_ref           text,
+    source_digest        text,
+    image_ref            text,
+    image_digest         text,
+    track_key            text
   )
   LANGUAGE plpgsql
   SECURITY DEFINER
@@ -6547,7 +6486,7 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_host private.worker_hosts%rowtype;
 begin
-  perform private.lock_active_participant(operation.course_id, operation.profile_id)
+  perform private.lock_active_participant(operation.offering_id, operation.profile_id)
   from private.assignment_generation_operations as operation where operation.operation_id = p_operation_id;
   select * into v_host from private.worker_hosts
   where worker_host_id = private.current_worker_host_id();
@@ -6562,20 +6501,20 @@ begin
   select 1, generation.generation_id, assignment.assignment_key::text,
     version.assignment_version::text, generation.backend::text,
     case when v_host.worker_kind = 'artifact_builder' then release.artifact_ref end,
-    case when v_host.worker_kind = 'artifact_builder' then release.course_release_digest end,
+    case when v_host.worker_kind = 'artifact_builder' then release.track_release_digest end,
     case when v_host.worker_kind = 'instance_worker' then artifact.artifact_ref end,
     case when v_host.worker_kind = 'instance_worker' then artifact.artifact_digest end,
-    assignment.course_definition_key::text
+    assignment.track_key::text
   from private.assignment_generations as generation
   join private.assignments as assignment on assignment.id = generation.assignment_id
   join private.assignment_versions as version on version.id = generation.assignment_version_id
-  join private.course_definition_releases as release on release.id = generation.course_definition_release_id
+  join private.track_releases as release on release.id = generation.track_release_id
   left join private.assignment_generation_artifacts as artifact on artifact.generation_id = generation.generation_id
   where generation.generation_id = v_operation.generation_id
     and generation.slot = 'pending' and generation.status = 'pending'
     and (
       v_host.worker_kind <> 'instance_worker'
-      or generation.course_id = v_host.course_id
+      or generation.offering_id = v_host.offering_id
     )
     and private.worker_supports_assignment_version(v_host.worker_host_id, version.id);
   if not found then raise sqlstate 'PT404' using message = 'assignment_work_not_found'; end if;
@@ -6612,9 +6551,9 @@ $function$;
 
 ALTER FUNCTION "private"."handle_auth_user_created"() OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.has_course_role (
-  p_course_id uuid,
-  p_roles     private.course_membership_role[]
+CREATE OR REPLACE FUNCTION private.has_offering_role (
+  p_offering_id uuid,
+  p_roles       private.offering_membership_role[]
 )
   RETURNS boolean
   LANGUAGE plpgsql
@@ -6625,7 +6564,7 @@ CREATE OR REPLACE FUNCTION private.has_course_role (
 declare
   v_profile_id uuid;
 begin
-  if p_course_id is null or coalesce(cardinality(p_roles), 0) = 0 then
+  if p_offering_id is null or coalesce(cardinality(p_roles), 0) = 0 then
     return false;
   end if;
 
@@ -6633,8 +6572,8 @@ begin
 
   return exists (
     select 1
-    from public.course_memberships as membership
-    where membership.course_id = p_course_id
+    from public.offering_memberships as membership
+    where membership.offering_id = p_offering_id
       and membership.profile_id = v_profile_id
       and membership.status = 'active'
       and membership.role = any (p_roles)
@@ -6642,7 +6581,7 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."has_course_role"(uuid, private.course_membership_role[]) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."has_offering_role"(uuid, private.offering_membership_role[]) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.holds_worker_lease (
   p_host        private.worker_hosts,
@@ -6726,15 +6665,15 @@ $function$;
 ALTER FUNCTION "private"."jsonb_matches_object_shape"(jsonb, jsonb, jsonb) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.lock_active_participant (
-  p_course_id  uuid,
-  p_profile_id uuid
+  p_offering_id uuid,
+  p_profile_id  uuid
 )
   RETURNS void
   LANGUAGE plpgsql
   SET search_path TO ''
   AS $function$
 begin
-  if not private.lock_participant(p_course_id, p_profile_id) then
+  if not private.lock_participant(p_offering_id, p_profile_id) then
     raise sqlstate 'PT403' using message = 'assignment_membership_inactive';
   end if;
 end
@@ -6768,8 +6707,8 @@ $function$;
 ALTER FUNCTION "private"."lock_assignment_operation"(uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.lock_participant (
-  p_course_id  uuid,
-  p_profile_id uuid
+  p_offering_id uuid,
+  p_profile_id  uuid
 )
   RETURNS boolean
   LANGUAGE plpgsql
@@ -6778,11 +6717,11 @@ CREATE OR REPLACE FUNCTION private.lock_participant (
 declare
   v_active boolean;
 begin
-  perform 1 from public.courses as course where course.id = p_course_id for share;
+  perform 1 from public.offerings as offering where offering.id = p_offering_id for share;
   select membership.role = 'participant' and membership.status = 'active'
   into v_active
-  from public.course_memberships as membership
-  where membership.course_id = p_course_id and membership.profile_id = p_profile_id
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id and membership.profile_id = p_profile_id
   for no key update;
   return coalesce(v_active, false);
 end
@@ -6850,6 +6789,68 @@ end
 $function$;
 
 ALTER FUNCTION "private"."normalize_assignment_answer"(private.assignment_normalizer, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.offering_access_state (
+  p_offering_id uuid,
+  p_profile_id  uuid
+)
+  RETURNS public.offering_access_state
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering public.offerings%rowtype;
+  v_membership public.offering_memberships%rowtype;
+  v_request private.offering_access_requests%rowtype;
+begin
+  select offering.* into strict v_offering from public.offerings as offering where offering.id = p_offering_id;
+
+  select membership.* into v_membership
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id and membership.profile_id = p_profile_id;
+
+  if v_membership.status = 'active' then
+    return 'active'::public.offering_access_state;
+  elsif v_membership.status = 'suspended' then
+    return 'suspended'::public.offering_access_state;
+  elsif v_membership.revocation_source = 'offering_staff' then
+    return 'revoked'::public.offering_access_state;
+  end if;
+
+  select request_row.* into v_request
+  from private.offering_access_requests as request_row
+  where request_row.offering_id = p_offering_id and request_row.requester_profile_id = p_profile_id
+  order by request_row.requested_at desc
+  limit 1;
+
+  if v_request.status = 'pending' then
+    return 'pending'::public.offering_access_state;
+  end if;
+
+  -- An approved request waits for the external group until that membership
+  -- lapses or the invitation expires; then the participant may ask again.
+  if v_request.status = 'approved'
+    and v_offering.membership_verification = 'external_membership'
+    and v_membership.status is distinct from 'revoked'
+    and not exists (
+      select 1 from private.external_offering_access as access_row
+      where access_row.offering_id = p_offering_id and access_row.profile_id = p_profile_id
+        and (access_row.state = 'revoked' or access_row.failure_code = 'invitation_expired')
+    )
+  then
+    return 'awaiting_external_access'::public.offering_access_state;
+  end if;
+
+  if v_offering.status <> 'published' or v_offering.enrollment_mode = 'closed' then
+    return 'enrollment_closed'::public.offering_access_state;
+  end if;
+  return 'requestable'::public.offering_access_state;
+end
+$function$;
+
+ALTER FUNCTION "private"."offering_access_state"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.parse_assignment_subpart_input (
   p_value jsonb
@@ -6938,16 +6939,16 @@ $function$;
 
 ALTER FUNCTION "private"."parse_exact_fraction_input"(jsonb) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.provision_live_course_offering (
+CREATE OR REPLACE FUNCTION private.provision_live_offering (
   p_offering_key            text,
-  p_course_definition_key   text,
+  p_track_key               text,
   p_code                    text,
   p_owner_auth_user_id      uuid,
-  p_starts_at               timestamp with time zone               DEFAULT NULL::timestamp WITH time zone,
-  p_ends_at                 timestamp with time zone               DEFAULT NULL::timestamp WITH time zone,
-  p_external_url            text                                   DEFAULT NULL::text,
-  p_membership_verification private.course_membership_verification DEFAULT 'approval_only'::private.course_membership_verification,
-  p_status                  private.course_offering_status         DEFAULT 'published'::private.course_offering_status
+  p_starts_at               timestamp with time zone                 DEFAULT NULL::timestamp WITH time zone,
+  p_ends_at                 timestamp with time zone                 DEFAULT NULL::timestamp WITH time zone,
+  p_external_url            text                                     DEFAULT NULL::text,
+  p_membership_verification private.offering_membership_verification DEFAULT 'approval_only'::private.offering_membership_verification,
+  p_status                  private.offering_status                  DEFAULT 'published'::private.offering_status
 )
   RETURNS uuid
   LANGUAGE plpgsql
@@ -6955,8 +6956,8 @@ CREATE OR REPLACE FUNCTION private.provision_live_course_offering (
   SET search_path TO ''
   AS $function$
 declare
-  v_course public.courses%rowtype;
-  v_course_id uuid;
+  v_offering public.offerings%rowtype;
+  v_offering_id uuid;
   v_owner_profile_id uuid;
   v_existing_owner_profile_id uuid;
 begin
@@ -6964,8 +6965,8 @@ begin
     raise sqlstate 'PT400' using message = 'offering_key_required';
   end if;
 
-  if p_course_definition_key is null or p_course_definition_key = '' then
-    raise sqlstate 'PT400' using message = 'course_definition_key_required';
+  if p_track_key is null or p_track_key = '' then
+    raise sqlstate 'PT400' using message = 'track_key_required';
   end if;
 
   if p_owner_auth_user_id is null then
@@ -6974,49 +6975,49 @@ begin
 
   -- Serialize retries for one definition and offering pair before checking and inserting the row.
   perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended('course-offering:' || p_course_definition_key || ':' || p_offering_key, 0)
+    pg_catalog.hashtextextended('course-offering:' || p_track_key || ':' || p_offering_key, 0)
   );
 
   if not exists (
     select 1
-    from private.course_definition_external_groups as definition
-    where definition.course_definition_key = p_course_definition_key
+    from private.track_external_groups as definition
+    where definition.track_key = p_track_key
   ) then
-    raise sqlstate 'PT404' using message = 'course_definition_not_found';
+    raise sqlstate 'PT404' using message = 'track_not_found';
   end if;
 
   v_owner_profile_id := private.ensure_auth_user_profile(p_owner_auth_user_id);
 
-  select course.*
-  into v_course
-  from public.courses as course
-  where course.offering_key = p_offering_key
-    and course.course_definition_key = p_course_definition_key
+  select offering.*
+  into v_offering
+  from public.offerings as offering
+  where offering.offering_key = p_offering_key
+    and offering.track_key = p_track_key
   for no key update;
 
   if found then
     select membership.profile_id
     into v_existing_owner_profile_id
-    from public.course_memberships as membership
-    where membership.course_id = v_course.id
+    from public.offering_memberships as membership
+    where membership.offering_id = v_offering.id
       and membership.role = 'owner'
       and membership.status = 'active';
 
     if v_existing_owner_profile_id is null then
-      raise sqlstate 'PT409' using message = 'course_offering_owner_missing';
+      raise sqlstate 'PT409' using message = 'offering_owner_missing';
     end if;
 
     if v_existing_owner_profile_id <> v_owner_profile_id then
-      raise sqlstate 'PT409' using message = 'course_offering_owner_conflict';
+      raise sqlstate 'PT409' using message = 'offering_owner_conflict';
     end if;
 
-    return v_course.id;
+    return v_offering.id;
   end if;
 
-  insert into public.courses (
+  insert into public.offerings (
     offering_key,
-    course_definition_key,
-    course_definition_release_id,
+    track_key,
+    track_release_id,
     code,
     status,
     starts_at,
@@ -7026,7 +7027,7 @@ begin
   )
   values (
     p_offering_key,
-    p_course_definition_key,
+    p_track_key,
     null,
     p_code,
     p_status,
@@ -7035,22 +7036,22 @@ begin
     p_external_url,
     p_membership_verification
   )
-  returning id into v_course_id;
+  returning id into v_offering_id;
 
-  insert into public.course_memberships (course_id, profile_id, role, status)
-  values (v_course_id, v_owner_profile_id, 'owner', 'active');
+  insert into public.offering_memberships (offering_id, profile_id, role, status)
+  values (v_offering_id, v_owner_profile_id, 'owner', 'active');
 
-  perform private.record_course_membership_event(
-    v_course_id, v_owner_profile_id, null, null, 'owner', 'active', v_owner_profile_id,
-    'initial rolling course owner'
+  perform private.record_offering_membership_event(
+    v_offering_id, v_owner_profile_id, null, null, 'owner', 'active', v_owner_profile_id,
+    'initial rolling offering owner'
   );
 
-  return v_course_id;
+  return v_offering_id;
 end
 $function$;
 
-ALTER FUNCTION "private"."provision_live_course_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp
-  WITH time zone, text, private.course_membership_verification, private.course_offering_status) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp
+  WITH time zone, text, private.offering_membership_verification, private.offering_status) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.publish_assignment_ingress_policy (
   p_assignment_id uuid,
@@ -7131,13 +7132,13 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_ingress_policy';
   end if;
 
-  -- A policy is course configuration: publishing it waits for, and then
-  -- excludes, the course's admissions and renewals.
+  -- A policy is offering configuration: publishing it waits for, and then
+  -- excludes, the offering's admissions and renewals.
   perform 1
-  from public.courses as course
-  join private.assignments as assignment on assignment.course_id = course.id
+  from public.offerings as offering
+  join private.assignments as assignment on assignment.offering_id = offering.id
   where assignment.id = p_assignment_id
-  for no key update of course;
+  for no key update of offering;
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
   end if;
@@ -7191,7 +7192,7 @@ $function$;
 ALTER FUNCTION "private"."publish_assignment_ingress_policy"(uuid, jsonb) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.publish_assignment_release (
-  p_course_route_key    text,
+  p_offering_route_key  text,
   p_release_id          uuid,
   p_assignments         jsonb,
   p_expected_release_id uuid
@@ -7202,7 +7203,7 @@ CREATE OR REPLACE FUNCTION private.publish_assignment_release (
   SET search_path TO ''
   AS $function$
 declare
-  v_course public.courses%rowtype;
+  v_offering public.offerings%rowtype;
   v_item jsonb;
   v_part_json jsonb;
   v_part private.assignment_subpart_input;
@@ -7211,7 +7212,7 @@ declare
   v_version_id uuid;
   v_capabilities private.assignment_capability[];
   v_mapping jsonb := '[]'::jsonb;
-  v_offering jsonb := '[]'::jsonb;
+  v_offering_assignments jsonb := '[]'::jsonb;
   v_count integer;
 begin
   if p_assignments is null or jsonb_typeof(p_assignments) <> 'array'
@@ -7228,25 +7229,25 @@ begin
     or (select count(*) <> count(distinct value->>'assignment_key') from jsonb_array_elements(p_assignments)) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_publication';
   end if;
-  select * into v_course from public.courses where route_key = p_course_route_key for no key update;
-  if not found then raise sqlstate 'PT404' using message = 'course_not_found'; end if;
-  if v_course.status = 'archived' then
-    raise sqlstate 'PT409' using message = 'course_offering_archived';
+  select * into v_offering from public.offerings where route_key = p_offering_route_key for no key update;
+  if not found then raise sqlstate 'PT404' using message = 'offering_not_found'; end if;
+  if v_offering.status = 'archived' then
+    raise sqlstate 'PT409' using message = 'offering_archived';
   end if;
-  if v_course.course_definition_release_id is distinct from p_expected_release_id
-    and v_course.course_definition_release_id is distinct from p_release_id then
-    raise sqlstate 'PT409' using message = 'course_release_changed';
+  if v_offering.track_release_id is distinct from p_expected_release_id
+    and v_offering.track_release_id is distinct from p_release_id then
+    raise sqlstate 'PT409' using message = 'track_release_changed';
   end if;
-  if not exists (select 1 from private.course_definition_releases
-    where id = p_release_id and course_definition_key = v_course.course_definition_key) then
-    raise sqlstate 'PT404' using message = 'course_definition_release_not_found';
+  if not exists (select 1 from private.track_releases
+    where id = p_release_id and track_key = v_offering.track_key) then
+    raise sqlstate 'PT404' using message = 'track_release_not_found';
   end if;
   -- Match the lower-level release publisher's lock order before registering
   -- subparts. Sort natural keys so multi-assignment publications also agree.
   perform pg_advisory_xact_lock(hashtextextended('assignment-release:' || p_release_id::text, 0));
   for v_item in select value from jsonb_array_elements(p_assignments) order by value->>'assignment_key'
   loop
-    v_definition_id := private.register_assignment_definition(v_course.course_definition_key, v_item->>'assignment_key');
+    v_definition_id := private.register_assignment_definition(v_offering.track_key, v_item->>'assignment_key');
     v_points := private.parse_exact_fraction_input(v_item->'points');
     if exists (select 1 from jsonb_array_elements(coalesce(nullif(v_item->'required_capabilities', 'null'), '[]')) as capability(value)
       where jsonb_typeof(value) <> 'string') then
@@ -7287,27 +7288,27 @@ begin
     end if;
     v_mapping := v_mapping || jsonb_build_object('assignment_key', v_item->>'assignment_key',
       'assignment_version', v_item->>'assignment_version');
-    v_offering := v_offering || jsonb_build_object('assignment_key', v_item->>'assignment_key',
+    v_offering_assignments := v_offering_assignments || jsonb_build_object('assignment_key', v_item->>'assignment_key',
       'group_key', v_item->>'group_key', 'submission_deadline', v_item->>'submission_deadline',
       'ingress_policy', coalesce(nullif(v_item->'ingress_policy', 'null'::jsonb), '{}'::jsonb));
   end loop;
-  perform private.publish_course_release_assignments(p_release_id, v_mapping);
-  if (select count(*) from private.course_release_assignments where course_definition_release_id = p_release_id)
+  perform private.publish_track_release_assignments(p_release_id, v_mapping);
+  if (select count(*) from private.track_release_assignments where track_release_id = p_release_id)
     <> jsonb_array_length(p_assignments) then
     raise sqlstate 'PT409' using message = 'release_assignment_set_mismatch';
   end if;
-  update public.courses set course_definition_release_id = p_release_id
-  where id = v_course.id and course_definition_release_id is distinct from p_release_id;
-  v_count := private.publish_course_offering_assignments(p_course_route_key, v_offering);
+  update public.offerings set track_release_id = p_release_id
+  where id = v_offering.id and track_release_id is distinct from p_release_id;
+  v_count := private.publish_offering_assignments(p_offering_route_key, v_offering_assignments);
   return v_count;
 end
 $function$;
 
 ALTER FUNCTION "private"."publish_assignment_release"(text, uuid, jsonb, uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.publish_course_offering_assignments (
-  p_course_route_key text,
-  p_assignments      jsonb
+CREATE OR REPLACE FUNCTION private.publish_offering_assignments (
+  p_offering_route_key text,
+  p_assignments        jsonb
 )
   RETURNS integer
   LANGUAGE plpgsql
@@ -7315,8 +7316,8 @@ CREATE OR REPLACE FUNCTION private.publish_course_offering_assignments (
   SET search_path TO ''
   AS $function$
 declare
-  v_course_id uuid;
-  v_course_definition_key text;
+  v_offering_id uuid;
+  v_track_key text;
   v_release_id uuid;
   v_item jsonb;
   v_assignment_key private.assignment_key;
@@ -7329,28 +7330,28 @@ declare
   v_ingress_policy jsonb;
   v_inserted integer := 0;
 begin
-  if p_course_route_key is null or p_assignments is null
+  if p_offering_route_key is null or p_assignments is null
     or pg_catalog.jsonb_typeof(p_assignments) <> 'array'
   then
     raise sqlstate 'PT400' using message = 'invalid_assignment_publication';
   end if;
 
-  select course.id,
-         course.course_definition_key,
-         course.course_definition_release_id
-  into v_course_id,
-       v_course_definition_key,
+  select offering.id,
+         offering.track_key,
+         offering.track_release_id
+  into v_offering_id,
+       v_track_key,
        v_release_id
-  from public.courses as course
-  where course.route_key = p_course_route_key
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key
   for no key update;
 
-  if v_course_id is null then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+  if v_offering_id is null then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
   if v_release_id is null then
-    raise sqlstate 'PT409' using message = 'course_offering_release_required_for_assignments';
+    raise sqlstate 'PT409' using message = 'offering_release_required_for_assignments';
   end if;
 
   for v_item in
@@ -7377,17 +7378,17 @@ begin
     select group_row.id
     into v_group_id
     from private.assignment_groups as group_row
-    where group_row.course_id = v_course_id
+    where group_row.offering_id = v_offering_id
       and group_row.group_key = v_group_key
     for update;
 
     if v_group_id is null then
       insert into private.assignment_groups (
-        course_id,
+        offering_id,
         group_key,
         submission_deadline
       )
-      values (v_course_id, v_group_key, v_deadline)
+      values (v_offering_id, v_group_key, v_deadline)
       returning id into v_group_id;
     end if;
     -- Publication initializes new groups only. Existing deadlines belong to
@@ -7397,9 +7398,9 @@ begin
            release_assignment.assignment_version_id
     into v_definition_id,
          v_version_id
-    from private.course_release_assignments as release_assignment
-    where release_assignment.course_definition_release_id = v_release_id
-      and release_assignment.course_definition_key = v_course_definition_key
+    from private.track_release_assignments as release_assignment
+    where release_assignment.track_release_id = v_release_id
+      and release_assignment.track_key = v_track_key
       and release_assignment.assignment_key = v_assignment_key;
 
     if v_definition_id is null or v_version_id is null then
@@ -7407,31 +7408,31 @@ begin
     end if;
 
     insert into private.assignments (
-      course_id,
-      course_definition_key,
-      course_definition_release_id,
+      offering_id,
+      track_key,
+      track_release_id,
       assignment_definition_id,
       assignment_version_id,
       assignment_key,
       assignment_group_id
     )
     values (
-      v_course_id,
-      v_course_definition_key,
+      v_offering_id,
+      v_track_key,
       v_release_id,
       v_definition_id,
       v_version_id,
       v_assignment_key,
       v_group_id
     )
-    on conflict (course_id, assignment_key) do nothing
+    on conflict (offering_id, assignment_key) do nothing
     returning * into v_existing;
 
     if v_existing.id is null then
       select assignment.*
       into strict v_existing
       from private.assignments as assignment
-      where assignment.course_id = v_course_id
+      where assignment.offering_id = v_offering_id
         and assignment.assignment_key = v_assignment_key
       for update;
 
@@ -7442,10 +7443,10 @@ begin
       end if;
 
       update private.assignments
-      set course_definition_release_id = v_release_id,
+      set track_release_id = v_release_id,
           assignment_version_id = v_version_id
       where id = v_existing.id
-        and (course_definition_release_id <> v_release_id
+        and (track_release_id <> v_release_id
           or assignment_version_id <> v_version_id);
     else
       v_inserted := v_inserted + 1;
@@ -7461,11 +7462,11 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."publish_course_offering_assignments"(text, jsonb) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."publish_offering_assignments"(text, jsonb) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.publish_course_release_assignments (
-  p_course_definition_release_id uuid,
-  p_assignments                  jsonb
+CREATE OR REPLACE FUNCTION private.publish_track_release_assignments (
+  p_track_release_id uuid,
+  p_assignments      jsonb
 )
   RETURNS integer
   LANGUAGE plpgsql
@@ -7473,7 +7474,7 @@ CREATE OR REPLACE FUNCTION private.publish_course_release_assignments (
   SET search_path TO ''
   AS $function$
 declare
-  v_course_definition_key text;
+  v_track_key text;
   v_item jsonb;
   v_assignment_key private.assignment_key;
   v_assignment_version private.assignment_semver;
@@ -7485,7 +7486,7 @@ declare
   v_inserted integer := 0;
   v_already_published boolean;
 begin
-  if p_course_definition_release_id is null or p_assignments is null
+  if p_track_release_id is null or p_assignments is null
     or pg_catalog.jsonb_typeof(p_assignments) <> 'array'
   then
     raise sqlstate 'PT400' using message = 'invalid_release_assignment_publication';
@@ -7493,20 +7494,20 @@ begin
 
   -- One atomic mapping set per release; identical/subset retries are safe.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
-    'assignment-release:' || p_course_definition_release_id::text, 0
+    'assignment-release:' || p_track_release_id::text, 0
   ));
   select exists (
-    select 1 from private.course_release_assignments
-    where course_definition_release_id = p_course_definition_release_id
+    select 1 from private.track_release_assignments
+    where track_release_id = p_track_release_id
   ) into v_already_published;
 
-  select release.course_definition_key
-  into v_course_definition_key
-  from private.course_definition_releases as release
-  where release.id = p_course_definition_release_id;
+  select release.track_key
+  into v_track_key
+  from private.track_releases as release
+  where release.id = p_track_release_id;
 
-  if v_course_definition_key is null then
-    raise sqlstate 'PT404' using message = 'course_definition_release_not_found';
+  if v_track_key is null then
+    raise sqlstate 'PT404' using message = 'track_release_not_found';
   end if;
 
   for v_item in
@@ -7524,7 +7525,7 @@ begin
     select definition.id
     into v_definition_id
     from private.assignment_definitions as definition
-    where definition.course_definition_key = v_course_definition_key
+    where definition.track_key = v_track_key
       and definition.assignment_key = v_assignment_key;
 
     select version.id, version.points_numerator
@@ -7547,35 +7548,35 @@ begin
     end if;
 
     if v_already_published and not exists (
-      select 1 from private.course_release_assignments
-      where course_definition_release_id = p_course_definition_release_id
+      select 1 from private.track_release_assignments
+      where track_release_id = p_track_release_id
         and assignment_key = v_assignment_key
     ) then
       raise sqlstate 'PT409' using message = 'release_assignment_set_published';
     end if;
 
-    insert into private.course_release_assignments (
-      course_definition_release_id,
-      course_definition_key,
+    insert into private.track_release_assignments (
+      track_release_id,
+      track_key,
       assignment_definition_id,
       assignment_version_id,
       assignment_key
     )
     values (
-      p_course_definition_release_id,
-      v_course_definition_key,
+      p_track_release_id,
+      v_track_key,
       v_definition_id,
       v_version_id,
       v_assignment_key
     )
-    on conflict (course_definition_release_id, assignment_key) do nothing
+    on conflict (track_release_id, assignment_key) do nothing
     returning assignment_version_id into v_existing_version_id;
 
     if v_existing_version_id is null then
       select release_assignment.assignment_version_id
       into strict v_existing_version_id
-      from private.course_release_assignments as release_assignment
-      where release_assignment.course_definition_release_id = p_course_definition_release_id
+      from private.track_release_assignments as release_assignment
+      where release_assignment.track_release_id = p_track_release_id
         and release_assignment.assignment_key = v_assignment_key;
 
       if v_existing_version_id <> v_version_id then
@@ -7590,7 +7591,7 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."publish_course_release_assignments"(uuid, jsonb) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."publish_track_release_assignments"(uuid, jsonb) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.purge_assignment_submission_answers (
   p_limit integer DEFAULT 1000
@@ -7840,16 +7841,16 @@ begin
   select count(*) filter (where score.is_required),
          count(*) filter (where score.is_required and score.completed)
   into v_required_total, v_required_completed
-  from private.assignment_subpart_scores(new.profile_id, new.course_id, new.assignment_id) as score;
+  from private.assignment_subpart_scores(new.profile_id, new.offering_id, new.assignment_id) as score;
 
   if v_required_total = 0 or v_required_completed <> v_required_total then
     return new;
   end if;
 
   insert into private.participant_activity_events (
-    profile_id, assignment_id, course_id, event_kind, occurred_at
+    profile_id, assignment_id, offering_id, event_kind, occurred_at
   ) values (
-    new.profile_id, new.assignment_id, new.course_id,
+    new.profile_id, new.assignment_id, new.offering_id,
     'assignment_completed', clock_timestamp()
   )
   on conflict (profile_id, assignment_id)
@@ -7866,147 +7867,8 @@ $function$;
 
 ALTER FUNCTION "private"."record_completed_assignment_activity"() OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.record_course_access_granted_activity()
-  RETURNS TRIGGER
-  LANGUAGE plpgsql
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_event_id bigint;
-begin
-  insert into private.participant_activity_events (
-    profile_id,
-    course_id,
-    event_kind,
-    occurred_at,
-    course_membership_event_id
-  )
-  values (
-    new.profile_id,
-    new.course_id,
-    'course_access_granted',
-    new.created_at,
-    new.id
-  )
-  on conflict on constraint participant_activity_events_course_membership_event_key do nothing
-  returning event_id into v_event_id;
-
-  if v_event_id is not null then
-    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
-  end if;
-
-  return new;
-end
-$function$;
-
-ALTER FUNCTION "private"."record_course_access_granted_activity"() OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION private.record_course_membership_event (
-  p_course_id        uuid,
-  p_profile_id       uuid,
-  p_previous_role    private.course_membership_role,
-  p_previous_status  private.course_membership_status,
-  p_new_role         private.course_membership_role,
-  p_new_status       private.course_membership_status,
-  p_actor_profile_id uuid,
-  p_reason           text
-)
-  RETURNS void
-  LANGUAGE sql
-  SET search_path TO ''
-  AS $function$
-  insert into private.course_membership_events (
-    course_id, profile_id, previous_role, previous_status,
-    new_role, new_status, actor_profile_id, reason
-  ) values (
-    p_course_id, p_profile_id, p_previous_role, p_previous_status,
-    p_new_role, p_new_status, p_actor_profile_id, p_reason
-  );
-$function$;
-
-ALTER FUNCTION
-  "private"."record_course_membership_event"(uuid, uuid, private.course_membership_role, private.course_membership_status, private.course_membership_role,
-  private.course_membership_status, uuid, text) OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION private.record_course_repository_provisioning_failure (
-  p_course_id   uuid,
-  p_profile_id  uuid,
-  p_lease_token uuid,
-  p_error_code  text,
-  p_retryable   boolean
-)
-  RETURNS void
-  LANGUAGE plpgsql
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_repository private.course_repository_provisioning%rowtype;
-  v_retry_after_seconds integer;
-begin
-  if p_error_code is null
-    or p_error_code <> btrim(p_error_code)
-    or char_length(p_error_code) not between 1 and 255
-    or p_retryable is null
-  then
-    raise invalid_parameter_value using message = 'invalid_repository_failure';
-  end if;
-
-  -- Use the same queue-before-domain lock order as claim.
-  perform private.lock_work('course_repositories', r.work_message_id, r.work_receipt)
-  from private.course_repository_provisioning r
-  where r.course_id = p_course_id and r.profile_id = p_profile_id;
-
-  select repository.*
-  into v_repository
-  from private.course_repository_provisioning as repository
-  where repository.course_id = p_course_id
-    and repository.profile_id = p_profile_id
-  for update;
-
-  if not found then
-    raise no_data_found using message = 'repository_provisioning_not_started';
-  end if;
-
-  if v_repository.state in ('retry_wait', 'blocked')
-    and v_repository.last_error = p_error_code
-  then
-    return;
-  end if;
-
-  if v_repository.state <> 'provisioning'
-    or v_repository.lease_token is distinct from p_lease_token
-    or not private.lock_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt)
-  then
-    raise object_not_in_prerequisite_state using message = 'repository_lease_invalid';
-  end if;
-
-  v_retry_after_seconds := least(
-    3600,
-    30 * (2 ^ least(greatest(v_repository.attempt_count - 1, 0), 7))::integer
-  );
-
-  perform private.finish_work('course_repositories', v_repository.work_message_id, v_repository.work_receipt,
-    case when p_retryable and v_repository.attempt_count < 8 then v_retry_after_seconds else null end);
-  update private.course_repository_provisioning
-  set state = (
-        case
-          when p_retryable and v_repository.attempt_count < 8 then 'retry_wait'
-          else 'blocked'
-        end
-      )::private.repository_provisioning_state,
-      lease_token = null,
-      last_error = p_error_code,
-      updated_at = clock_timestamp()
-  where course_id = p_course_id and profile_id = p_profile_id;
-end
-$function$;
-
-ALTER FUNCTION "private"."record_course_repository_provisioning_failure"(uuid, uuid, uuid, text, boolean) OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION private.record_external_course_access_check_failure (
-  p_course_id    uuid,
+CREATE OR REPLACE FUNCTION private.record_external_offering_access_check_failure (
+  p_offering_id  uuid,
   p_profile_id   uuid,
   p_failure_code text
 )
@@ -8022,19 +7884,19 @@ begin
     raise invalid_parameter_value using message = 'invalid_external_access_failure_code';
   end if;
 
-  update private.external_course_access as access_row
+  update private.external_offering_access as access_row
   set last_checked_at = clock_timestamp(),
       failure_code = v_failure_code
-  from private.course_access_requests as request_row,
-       public.courses as course
-  where access_row.course_id = p_course_id
+  from private.offering_access_requests as request_row,
+       public.offerings as offering
+  where access_row.offering_id = p_offering_id
     and access_row.profile_id = p_profile_id
     and request_row.id = access_row.access_request_id
-    and request_row.course_id = access_row.course_id
+    and request_row.offering_id = access_row.offering_id
     and request_row.requester_profile_id = access_row.profile_id
     and request_row.status = 'approved'
-    and course.id = access_row.course_id
-    and course.status = 'published'
+    and offering.id = access_row.offering_id
+    and offering.status = 'published'
     and access_row.state <> 'revoked';
 
   if not found then
@@ -8043,10 +7905,10 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."record_external_course_access_check_failure"(uuid, uuid, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."record_external_offering_access_check_failure"(uuid, uuid, text) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.record_external_course_access_invitation (
-  p_course_id              uuid,
+CREATE OR REPLACE FUNCTION private.record_external_offering_access_invitation (
+  p_offering_id            uuid,
   p_profile_id             uuid,
   p_invitation_method      private.external_invitation_method,
   p_invitation_target      text,
@@ -8058,14 +7920,14 @@ CREATE OR REPLACE FUNCTION private.record_external_course_access_invitation (
   SET search_path TO ''
   AS $function$
 declare
-  v_access private.external_course_access%rowtype;
+  v_access private.external_offering_access%rowtype;
   v_expected_target text;
   v_expected_external_group_id text;
   v_expected_external_group_handle text;
   v_email_domain text;
   v_email_domain_enforced boolean;
   v_email_domain_allowed boolean;
-  v_membership_verification private.course_membership_verification;
+  v_membership_verification private.offering_membership_verification;
 begin
   if p_invitation_method not in ('email', 'external_user_id')
     or p_invitation_target is null
@@ -8089,16 +7951,16 @@ begin
     select organization.email_domain_enforced,
            exists (
              select 1
-             from private.course_definition_external_email_domains as domain
-             where domain.course_definition_key = organization.course_definition_key
+             from private.track_external_email_domains as domain
+             where domain.track_key = organization.track_key
                and (v_email_domain = domain.domain_suffix
                  or v_email_domain like '%.' || domain.domain_suffix)
            )
     into v_email_domain_enforced, v_email_domain_allowed
-    from public.courses as course
-    join private.course_definition_external_groups as organization
-      on organization.course_definition_key = course.course_definition_key
-    where course.id = p_course_id;
+    from public.offerings as offering
+    join private.track_external_groups as organization
+      on organization.track_key = offering.track_key
+    where offering.id = p_offering_id;
 
     if coalesce(v_email_domain_enforced, true)
       and not coalesce(v_email_domain_allowed, false) then
@@ -8106,14 +7968,14 @@ begin
     end if;
   end if;
 
-  select course.membership_verification
+  select offering.membership_verification
   into v_membership_verification
-  from public.courses as course
-  where course.id = p_course_id
+  from public.offerings as offering
+  where offering.id = p_offering_id
   for no key update;
 
   if not found then
-    raise no_data_found using message = 'course_not_found';
+    raise no_data_found using message = 'offering_not_found';
   end if;
 
   if v_membership_verification <> 'external_membership' then
@@ -8122,8 +7984,8 @@ begin
 
   select access_row.*
   into v_access
-  from private.external_course_access as access_row
-  where access_row.course_id = p_course_id
+  from private.external_offering_access as access_row
+  where access_row.offering_id = p_offering_id
     and access_row.profile_id = p_profile_id
   for update;
 
@@ -8132,14 +7994,14 @@ begin
   end if;
 
   perform 1
-  from private.course_access_requests as request_row
+  from private.offering_access_requests as request_row
   where request_row.id = v_access.access_request_id
-    and request_row.course_id = p_course_id
+    and request_row.offering_id = p_offering_id
     and request_row.requester_profile_id = p_profile_id
     and request_row.status = 'approved';
 
   if not found then
-    raise object_not_in_prerequisite_state using message = 'course_access_not_approved';
+    raise object_not_in_prerequisite_state using message = 'offering_access_not_approved';
   end if;
 
   if p_invitation_method <> 'email' then
@@ -8151,10 +8013,10 @@ begin
 
   select organization.external_group_id, organization.external_group_handle
   into v_expected_external_group_id, v_expected_external_group_handle
-  from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.id = p_course_id;
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.id = p_offering_id;
 
   if not found then
     raise no_data_found using message = 'external_group_not_configured';
@@ -8172,7 +8034,7 @@ begin
     return;
   end if;
 
-  update private.external_course_access
+  update private.external_offering_access
   set external_group_id = v_expected_external_group_id,
       external_group_handle = v_expected_external_group_handle,
       external_invitation_id = p_external_invitation_id,
@@ -8188,15 +8050,15 @@ begin
       last_checked_at = clock_timestamp(),
       failure_code = null,
       consecutive_membership_absences = 0
-  where course_id = p_course_id and profile_id = p_profile_id;
+  where offering_id = p_offering_id and profile_id = p_profile_id;
 end
 $function$;
 
-ALTER FUNCTION "private"."record_external_course_access_invitation"(uuid, uuid, private.external_invitation_method, text, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."record_external_offering_access_invitation"(uuid, uuid, private.external_invitation_method, text, text) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.record_external_course_access_membership_absence (
-  p_course_id  uuid,
-  p_profile_id uuid
+CREATE OR REPLACE FUNCTION private.record_external_offering_access_membership_absence (
+  p_offering_id uuid,
+  p_profile_id  uuid
 )
   RETURNS boolean
   LANGUAGE plpgsql
@@ -8207,25 +8069,25 @@ declare
   v_absence_count integer;
 begin
   perform 1
-  from public.courses as course
-  where course.id = p_course_id
-    and course.status = 'published'
+  from public.offerings as offering
+  where offering.id = p_offering_id
+    and offering.status = 'published'
   for no key update;
 
   if not found then
-    raise no_data_found using message = 'published_course_not_found';
+    raise no_data_found using message = 'published_offering_not_found';
   end if;
 
-  update private.external_course_access as access_row
+  update private.external_offering_access as access_row
   set consecutive_membership_absences = access_row.consecutive_membership_absences + 1,
       last_checked_at = clock_timestamp(),
       failure_code = 'external_membership_temporarily_missing'
-  from private.course_access_requests as request_row
-  where access_row.course_id = p_course_id
+  from private.offering_access_requests as request_row
+  where access_row.offering_id = p_offering_id
     and access_row.profile_id = p_profile_id
     and access_row.state = 'active'
     and request_row.id = access_row.access_request_id
-    and request_row.course_id = access_row.course_id
+    and request_row.offering_id = access_row.offering_id
     and request_row.requester_profile_id = access_row.profile_id
     and request_row.status = 'approved'
   returning access_row.consecutive_membership_absences into v_absence_count;
@@ -8238,8 +8100,8 @@ begin
     return false;
   end if;
 
-  perform private.record_external_course_access_status(
-    p_course_id,
+  perform private.record_external_offering_access_status(
+    p_offering_id,
     p_profile_id,
     'revoked',
     null
@@ -8248,13 +8110,13 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."record_external_course_access_membership_absence"(uuid, uuid) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."record_external_offering_access_membership_absence"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.record_external_course_access_status (
-  p_course_id    uuid,
+CREATE OR REPLACE FUNCTION private.record_external_offering_access_status (
+  p_offering_id  uuid,
   p_profile_id   uuid,
-  p_state        private.external_course_access_state,
-  p_failure_code text                                 DEFAULT NULL::text
+  p_state        private.external_offering_access_state,
+  p_failure_code text                                   DEFAULT NULL::text
 )
   RETURNS void
   LANGUAGE plpgsql
@@ -8262,15 +8124,15 @@ CREATE OR REPLACE FUNCTION private.record_external_course_access_status (
   SET search_path TO ''
   AS $function$
 declare
-  v_access private.external_course_access%rowtype;
-  v_request private.course_access_requests%rowtype;
+  v_access private.external_offering_access%rowtype;
+  v_request private.offering_access_requests%rowtype;
   v_expected_external_group_id text;
   v_expected_external_group_handle text;
   v_failure_code text := nullif(btrim(p_failure_code), '');
-  v_revoked_role private.course_membership_role;
+  v_revoked_role private.offering_membership_role;
 begin
   if p_state not in ('invitation_pending', 'sso_required', 'failed', 'revoked') then
-    raise invalid_parameter_value using message = 'invalid_external_course_access_state';
+    raise invalid_parameter_value using message = 'invalid_external_offering_access_state';
   end if;
 
   if p_state = 'failed' and v_failure_code is null then
@@ -8278,18 +8140,18 @@ begin
   end if;
 
   perform 1
-  from public.courses as course
-  where course.id = p_course_id
+  from public.offerings as offering
+  where offering.id = p_offering_id
   for no key update;
 
   if not found then
-    raise no_data_found using message = 'course_not_found';
+    raise no_data_found using message = 'offering_not_found';
   end if;
 
   select access_row.*
   into v_access
-  from private.external_course_access as access_row
-  where access_row.course_id = p_course_id
+  from private.external_offering_access as access_row
+  where access_row.offering_id = p_offering_id
     and access_row.profile_id = p_profile_id
   for update;
 
@@ -8299,22 +8161,22 @@ begin
 
   select request_row.*
   into v_request
-  from private.course_access_requests as request_row
+  from private.offering_access_requests as request_row
   where request_row.id = v_access.access_request_id
-    and request_row.course_id = p_course_id
+    and request_row.offering_id = p_offering_id
     and request_row.requester_profile_id = p_profile_id
     and request_row.status = 'approved';
 
   if not found then
-    raise object_not_in_prerequisite_state using message = 'course_access_not_approved';
+    raise object_not_in_prerequisite_state using message = 'offering_access_not_approved';
   end if;
 
   select organization.external_group_id, organization.external_group_handle
   into v_expected_external_group_id, v_expected_external_group_handle
-  from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.id = p_course_id;
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.id = p_offering_id;
 
   if not found then
     raise no_data_found using message = 'external_group_not_configured';
@@ -8325,13 +8187,13 @@ begin
   end if;
 
   if v_access.state = p_state and v_access.failure_code is not distinct from v_failure_code then
-    update private.external_course_access
+    update private.external_offering_access
     set last_checked_at = clock_timestamp()
-    where course_id = p_course_id and profile_id = p_profile_id;
+    where offering_id = p_offering_id and profile_id = p_profile_id;
     return;
   end if;
 
-  update private.external_course_access
+  update private.external_offering_access
   set external_group_id = v_expected_external_group_id,
       external_group_handle = v_expected_external_group_handle,
       state = p_state,
@@ -8341,25 +8203,25 @@ begin
       end,
       last_checked_at = clock_timestamp(),
       failure_code = v_failure_code
-  where course_id = p_course_id and profile_id = p_profile_id;
+  where offering_id = p_offering_id and profile_id = p_profile_id;
 
   -- Each revocation is recorded exactly when it happens, so a participant who
   -- returns and lapses again gets a second event.
   if p_state = 'revoked' then
-    update public.course_memberships
+    update public.offering_memberships
     set status = 'revoked',
         revoked_at = clock_timestamp(),
         suspended_at = null,
         revocation_source = 'external_provider'
-    where course_id = p_course_id
+    where offering_id = p_offering_id
       and profile_id = p_profile_id
       and created_from_access_request_id = v_request.id
       and status = 'active'
     returning role into v_revoked_role;
 
     if found then
-      perform private.record_course_membership_event(
-        p_course_id, p_profile_id, v_revoked_role, 'active', v_revoked_role, 'revoked', null,
+      perform private.record_offering_membership_event(
+        p_offering_id, p_profile_id, v_revoked_role, 'active', v_revoked_role, 'revoked', null,
         'External provider group membership no longer active'
       );
     end if;
@@ -8367,7 +8229,146 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."record_external_course_access_status"(uuid, uuid, private.external_course_access_state, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."record_external_offering_access_status"(uuid, uuid, private.external_offering_access_state, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_offering_access_granted_activity()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_event_id bigint;
+begin
+  insert into private.participant_activity_events (
+    profile_id,
+    offering_id,
+    event_kind,
+    occurred_at,
+    offering_membership_event_id
+  )
+  values (
+    new.profile_id,
+    new.offering_id,
+    'offering_access_granted',
+    new.created_at,
+    new.id
+  )
+  on conflict on constraint participant_activity_events_offering_membership_event_key do nothing
+  returning event_id into v_event_id;
+
+  if v_event_id is not null then
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
+  end if;
+
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_offering_access_granted_activity"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_offering_membership_event (
+  p_offering_id      uuid,
+  p_profile_id       uuid,
+  p_previous_role    private.offering_membership_role,
+  p_previous_status  private.offering_membership_status,
+  p_new_role         private.offering_membership_role,
+  p_new_status       private.offering_membership_status,
+  p_actor_profile_id uuid,
+  p_reason           text
+)
+  RETURNS void
+  LANGUAGE sql
+  SET search_path TO ''
+  AS $function$
+  insert into private.offering_membership_events (
+    offering_id, profile_id, previous_role, previous_status,
+    new_role, new_status, actor_profile_id, reason
+  ) values (
+    p_offering_id, p_profile_id, p_previous_role, p_previous_status,
+    p_new_role, p_new_status, p_actor_profile_id, p_reason
+  );
+$function$;
+
+ALTER FUNCTION
+  "private"."record_offering_membership_event"(uuid, uuid, private.offering_membership_role, private.offering_membership_status, private.offering_membership_role,
+  private.offering_membership_status, uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_offering_repository_provisioning_failure (
+  p_offering_id uuid,
+  p_profile_id  uuid,
+  p_lease_token uuid,
+  p_error_code  text,
+  p_retryable   boolean
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_repository private.offering_repository_provisioning%rowtype;
+  v_retry_after_seconds integer;
+begin
+  if p_error_code is null
+    or p_error_code <> btrim(p_error_code)
+    or char_length(p_error_code) not between 1 and 255
+    or p_retryable is null
+  then
+    raise invalid_parameter_value using message = 'invalid_repository_failure';
+  end if;
+
+  -- Use the same queue-before-domain lock order as claim.
+  perform private.lock_work('offering_repositories', r.work_message_id, r.work_receipt)
+  from private.offering_repository_provisioning r
+  where r.offering_id = p_offering_id and r.profile_id = p_profile_id;
+
+  select repository.*
+  into v_repository
+  from private.offering_repository_provisioning as repository
+  where repository.offering_id = p_offering_id
+    and repository.profile_id = p_profile_id
+  for update;
+
+  if not found then
+    raise no_data_found using message = 'repository_provisioning_not_started';
+  end if;
+
+  if v_repository.state in ('retry_wait', 'blocked')
+    and v_repository.last_error = p_error_code
+  then
+    return;
+  end if;
+
+  if v_repository.state <> 'provisioning'
+    or v_repository.lease_token is distinct from p_lease_token
+    or not private.lock_work('offering_repositories', v_repository.work_message_id, v_repository.work_receipt)
+  then
+    raise object_not_in_prerequisite_state using message = 'repository_lease_invalid';
+  end if;
+
+  v_retry_after_seconds := least(
+    3600,
+    30 * (2 ^ least(greatest(v_repository.attempt_count - 1, 0), 7))::integer
+  );
+
+  perform private.finish_work('offering_repositories', v_repository.work_message_id, v_repository.work_receipt,
+    case when p_retryable and v_repository.attempt_count < 8 then v_retry_after_seconds else null end);
+  update private.offering_repository_provisioning
+  set state = (
+        case
+          when p_retryable and v_repository.attempt_count < 8 then 'retry_wait'
+          else 'blocked'
+        end
+      )::private.repository_provisioning_state,
+      lease_token = null,
+      last_error = p_error_code,
+      updated_at = clock_timestamp()
+  where offering_id = p_offering_id and profile_id = p_profile_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_offering_repository_provisioning_failure"(uuid, uuid, uuid, text, boolean) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.record_ready_assignment_activity()
   RETURNS TRIGGER
@@ -8387,7 +8388,7 @@ begin
   insert into private.participant_activity_events (
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     generation_id,
     event_kind,
     occurred_at
@@ -8395,7 +8396,7 @@ begin
   values (
     new.profile_id,
     new.assignment_id,
-    new.course_id,
+    new.offering_id,
     new.generation_id,
     v_event_kind,
     new.ready_at
@@ -8424,19 +8425,19 @@ declare
 begin
   insert into private.participant_activity_events (
     profile_id,
-    course_id,
+    offering_id,
     repository_profile_id,
     event_kind,
     occurred_at
   )
   values (
     new.profile_id,
-    new.course_id,
+    new.offering_id,
     new.profile_id,
     'repository_ready',
     new.updated_at
   )
-  on conflict (course_id, repository_profile_id)
+  on conflict (offering_id, repository_profile_id)
     where repository_profile_id is not null
     do nothing
   returning event_id into v_event_id;
@@ -8503,8 +8504,8 @@ $function$;
 ALTER FUNCTION "private"."refresh_assignment_generation_locks"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.register_assignment_definition (
-  p_course_definition_key text,
-  p_assignment_key        text
+  p_track_key      text,
+  p_assignment_key text
 )
   RETURNS uuid
   LANGUAGE plpgsql
@@ -8518,21 +8519,21 @@ begin
   v_key := p_assignment_key::private.assignment_key;
 
   insert into private.assignment_definitions (
-    course_definition_key,
+    track_key,
     assignment_key
   )
   values (
-    p_course_definition_key,
+    p_track_key,
     v_key
   )
-  on conflict (course_definition_key, assignment_key) do nothing
+  on conflict (track_key, assignment_key) do nothing
   returning id into v_definition_id;
 
   if v_definition_id is null then
     select definition.id
     into strict v_definition_id
     from private.assignment_definitions as definition
-    where definition.course_definition_key = p_course_definition_key
+    where definition.track_key = p_track_key
       and definition.assignment_key = v_key;
   end if;
 
@@ -8658,11 +8659,11 @@ begin
   end if;
 
   insert into private.assignment_generation_outputs (
-    generation_id, profile_id, assignment_id, course_id, operation_id,
+    generation_id, profile_id, assignment_id, offering_id, operation_id,
     output_key, output_kind, download_name, media_type, object_ref, object_digest,
     size_bytes, instruction_data
   ) values (v_operation.generation_id, v_operation.profile_id, v_operation.assignment_id,
-    v_operation.course_id, v_operation.operation_id, p_output_key, v_output_kind,
+    v_operation.offering_id, v_operation.operation_id, p_output_key, v_output_kind,
     v_download_name, v_media_type, p_object_ref, p_object_digest, p_size_bytes,
     p_instruction_data)
   returning * into v_output;
@@ -8757,7 +8758,7 @@ begin
 
   insert into private.assignment_versions (
     assignment_definition_id,
-    course_definition_key,
+    track_key,
     assignment_key,
     assignment_version,
     backend,
@@ -8769,7 +8770,7 @@ begin
   )
   values (
     v_definition.id,
-    v_definition.course_definition_key,
+    v_definition.track_key,
     v_definition.assignment_key,
     v_version,
     p_backend,
@@ -8904,55 +8905,6 @@ ALTER FUNCTION
   "private"."register_assignment_version_subpart"(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind,
   integer, private.assignment_scoring_mode, boolean) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.register_course_definition_release (
-  p_course_definition_key text,
-  p_source_commit_sha     text,
-  p_course_release_digest text,
-  p_artifact_ref          text
-)
-  RETURNS uuid
-  LANGUAGE plpgsql
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_release private.course_definition_releases%rowtype;
-begin
-  insert into private.course_definition_releases (
-    course_definition_key,
-    source_commit_sha,
-    course_release_digest,
-    artifact_ref
-  )
-  values (
-    p_course_definition_key,
-    p_source_commit_sha,
-    p_course_release_digest,
-    p_artifact_ref
-  )
-  on conflict (course_definition_key, course_release_digest) do nothing
-  returning * into v_release;
-
-  if v_release.id is null then
-    select release.*
-    into strict v_release
-    from private.course_definition_releases as release
-    where release.course_definition_key = p_course_definition_key
-      and release.course_release_digest = p_course_release_digest;
-
-    if v_release.source_commit_sha <> p_source_commit_sha
-      or v_release.artifact_ref <> p_artifact_ref
-    then
-      raise exception 'course_definition_release_metadata_mismatch';
-    end if;
-  end if;
-
-  return v_release.id;
-end
-$function$;
-
-ALTER FUNCTION "private"."register_course_definition_release"(text, text, text, text) OWNER TO "ainigma_function_owner";
-
 CREATE OR REPLACE FUNCTION private.register_generated_assignment_verifier (
   p_operation_id    uuid,
   p_lease_token     uuid,
@@ -8978,7 +8930,7 @@ declare
   v_previous private.assignment_verifiers%rowtype;
   v_previous_digest bytea;
 begin
-  perform private.lock_active_participant(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -9118,7 +9070,7 @@ begin
     generation_id,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     pepper_key_id,
     algorithm,
     expected_digest
@@ -9131,7 +9083,7 @@ begin
     v_generation.generation_id,
     v_generation.profile_id,
     v_generation.assignment_id,
-    v_generation.course_id,
+    v_generation.offering_id,
     p_pepper_key_id,
     'hmac-sha256-v1',
     v_expected_digest
@@ -9148,7 +9100,7 @@ begin
       and verifier.generation_id = v_generation.generation_id
       and verifier.profile_id = v_generation.profile_id
       and verifier.assignment_id = v_generation.assignment_id
-      and verifier.course_id = v_generation.course_id
+      and verifier.offering_id = v_generation.offering_id
       and verifier.subpart_id = v_subpart.id;
 
     if v_existing.pepper_key_id <> p_pepper_key_id
@@ -9347,6 +9299,55 @@ $function$;
 
 ALTER FUNCTION "private"."register_shared_assignment_verifier"(uuid, text, text, uuid) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.register_track_release (
+  p_track_key            text,
+  p_source_commit_sha    text,
+  p_track_release_digest text,
+  p_artifact_ref         text
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_release private.track_releases%rowtype;
+begin
+  insert into private.track_releases (
+    track_key,
+    source_commit_sha,
+    track_release_digest,
+    artifact_ref
+  )
+  values (
+    p_track_key,
+    p_source_commit_sha,
+    p_track_release_digest,
+    p_artifact_ref
+  )
+  on conflict (track_key, track_release_digest) do nothing
+  returning * into v_release;
+
+  if v_release.id is null then
+    select release.*
+    into strict v_release
+    from private.track_releases as release
+    where release.track_key = p_track_key
+      and release.track_release_digest = p_track_release_digest;
+
+    if v_release.source_commit_sha <> p_source_commit_sha
+      or v_release.artifact_ref <> p_artifact_ref
+    then
+      raise exception 'track_release_metadata_mismatch';
+    end if;
+  end if;
+
+  return v_release.id;
+end
+$function$;
+
+ALTER FUNCTION "private"."register_track_release"(text, text, text, text) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.register_worker_assignment_support (
   p_worker_host_id           uuid,
   p_assignment_backend       private.assignment_backend,
@@ -9405,7 +9406,7 @@ CREATE OR REPLACE FUNCTION private.register_worker_host (
   p_database_login_role name,
   p_worker_kind         private.worker_kind,
   p_host_label          text,
-  p_course_id           uuid                DEFAULT NULL::uuid
+  p_offering_id         uuid                DEFAULT NULL::uuid
 )
   RETURNS uuid
   LANGUAGE plpgsql
@@ -9421,14 +9422,14 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_worker_registration';
   end if;
 
-  if (p_worker_kind = 'instance_worker' and p_course_id is null)
-    or (p_worker_kind = 'artifact_builder' and p_course_id is not null)
+  if (p_worker_kind = 'instance_worker' and p_offering_id is null)
+    or (p_worker_kind = 'artifact_builder' and p_offering_id is not null)
   then
     raise sqlstate 'PT400' using message = 'invalid_worker_offering_scope';
   end if;
 
-  if p_course_id is not null
-    and not exists (select 1 from public.courses as course where course.id = p_course_id)
+  if p_offering_id is not null
+    and not exists (select 1 from public.offerings as offering where offering.id = p_offering_id)
   then
     raise sqlstate 'PT404' using message = 'worker_offering_not_found';
   end if;
@@ -9468,14 +9469,14 @@ begin
     worker_host_id,
     database_login_role,
     worker_kind,
-    course_id,
+    offering_id,
     host_label
   )
   values (
     p_worker_host_id,
     p_database_login_role,
     p_worker_kind,
-    p_course_id,
+    p_offering_id,
     p_host_label
   )
   on conflict (worker_host_id) do nothing
@@ -9494,7 +9495,7 @@ begin
         and (
           host.database_login_role <> p_database_login_role
           or host.worker_kind <> p_worker_kind
-          or host.course_id is distinct from p_course_id
+          or host.offering_id is distinct from p_offering_id
           or host.host_label <> p_host_label
         )
     ) then
@@ -9536,7 +9537,7 @@ begin
     select 1 from private.worker_hosts as host
     where host.worker_host_id = p_worker_host_id
       and host.worker_kind = 'instance_worker'
-      and host.course_id is not null
+      and host.offering_id is not null
       and host.status <> 'disabled'
   ) then
     raise sqlstate 'PT404' using message = 'instance_worker_not_found';
@@ -9602,7 +9603,7 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
-  perform private.lock_active_participant(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.assignment_generation_operations as target
   where target.operation_id = p_operation_id;
 
@@ -9657,7 +9658,7 @@ CREATE OR REPLACE FUNCTION private.renew_assignment_instance_cleanup (
   AS $function$
 declare v_host private.worker_hosts%rowtype; v_expires_at timestamptz;
 begin
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -9691,7 +9692,7 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
 begin
-  select private.lock_participant(target.course_id, target.profile_id) into v_active
+  select private.lock_participant(target.offering_id, target.profile_id) into v_active
   from private.assignment_generation_operations as target where target.operation_id = p_operation_id;
   if p_operation_id is null or p_provision_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -9699,7 +9700,7 @@ begin
   v_host := private.require_worker_host('instance_worker');
   select operation.* into v_operation from private.assignment_generation_operations as operation
   where operation.operation_id = p_operation_id for update;
-  if v_host.course_id is distinct from v_operation.course_id then
+  if v_host.offering_id is distinct from v_operation.offering_id then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   -- Its lab ended (schedule_assignment_instance_cleanup): not a lost lease.
@@ -9743,7 +9744,7 @@ declare
   v_worker_id uuid;
   v_current_generation uuid;
   v_session_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_profile_id uuid;
   v_input_bytes bigint;
   v_output_bytes bigint;
@@ -9785,21 +9786,21 @@ begin
   -- Participants are locked in lock order (24_assignment_operations), whatever
   -- order the relay sent, so concurrent batches never wait on each other in a
   -- cycle. Each result row names its session and comes back in that order.
-  for v_session_id, v_course_id, v_profile_id, v_input_bytes, v_output_bytes in
-    select report.session_id, session.course_id, session.profile_id,
+  for v_session_id, v_offering_id, v_profile_id, v_input_bytes, v_output_bytes in
+    select report.session_id, session.offering_id, session.profile_id,
       report.input_bytes, report.output_bytes
     from pg_catalog.jsonb_to_recordset(p_reports)
       as report(session_id uuid, input_bytes bigint, output_bytes bigint)
     left join private.challenge_ingress_sessions as session
       on session.session_id = report.session_id
-    order by session.course_id, session.profile_id, report.session_id
+    order by session.offering_id, session.profile_id, report.session_id
   loop
-    if v_course_id is null then
+    if v_offering_id is null then
       return query select v_session_id, false, 'session_not_found'::text,
         null::timestamptz, null::timestamptz, null::integer, null::bigint, null::bigint;
       continue;
     end if;
-    perform private.lock_participant(v_course_id, v_profile_id);
+    perform private.lock_participant(v_offering_id, v_profile_id);
     select session.* into strict v_session
     from private.challenge_ingress_sessions as session
     where session.session_id = v_session_id for update;
@@ -9842,7 +9843,7 @@ begin
       or not found
       or not v_policy.enabled
       or not private.challenge_execution_eligible(
-        v_session.profile_id, v_session.assignment_id, v_session.course_id, v_now
+        v_session.profile_id, v_session.assignment_id, v_session.offering_id, v_now
       )
       or not exists (
         select 1 from private.challenge_tickets as challenge_ticket
@@ -9919,7 +9920,7 @@ begin
         v_instance.expires_at + interval '15 minutes',
         v_instance.authorized_at + pg_catalog.make_interval(secs => capacity.max_absolute_lifetime_seconds),
         private.effective_assignment_deadline(
-          v_instance.assignment_id, v_instance.course_id, v_instance.profile_id
+          v_instance.assignment_id, v_instance.offering_id, v_instance.profile_id
         )
       ) into v_extended_expiry
       from private.assignment_instance_capacity as capacity
@@ -9984,7 +9985,7 @@ declare
 begin
   if p_process_generation is null or p_instance_id is null or p_instance_incarnation is null
   then raise sqlstate 'PT400' using message = 'instance_loss_report_required'; end if;
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   v_host := private.require_worker_host('instance_worker', p_process_generation);
   select instance.* into v_instance from private.assignment_instances as instance
@@ -10014,9 +10015,9 @@ END;
 
 ALTER FUNCTION "private"."request_auth_user_id"() OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.require_course (
-  p_course_route_key text,
-  p_roles            private.course_membership_role[]
+CREATE OR REPLACE FUNCTION private.require_offering (
+  p_offering_route_key text,
+  p_roles              private.offering_membership_role[]
 )
   RETURNS uuid
   LANGUAGE plpgsql
@@ -10025,20 +10026,20 @@ CREATE OR REPLACE FUNCTION private.require_course (
   SET search_path TO ''
   AS $function$
 declare
-  v_course_id uuid;
+  v_offering_id uuid;
 begin
-  select course.id into v_course_id
-  from public.courses as course
-  where course.route_key = p_course_route_key;
+  select offering.id into v_offering_id
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key;
 
-  if not private.has_course_role(v_course_id, p_roles) then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+  if not private.has_offering_role(v_offering_id, p_roles) then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
-  return v_course_id;
+  return v_offering_id;
 end
 $function$;
 
-ALTER FUNCTION "private"."require_course"(text, private.course_membership_role[]) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."require_offering"(text, private.offering_membership_role[]) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.require_worker_host (
   p_worker_kind        private.worker_kind,
@@ -10084,7 +10085,7 @@ begin
       update private.assignment_generations as generation
       set slot = null, status = 'cancelled', cancelled_at = clock_timestamp(),
           terminal_reason = 'assignment membership revoked'
-      where generation.course_id = new.course_id and generation.profile_id = new.profile_id
+      where generation.offering_id = new.offering_id and generation.profile_id = new.profile_id
         and generation.slot = 'pending'
       returning generation.generation_id
     )
@@ -10094,7 +10095,7 @@ begin
       and operation.status in ('queued', 'claimed');
     update private.assignment_instances as instance
     set state = 'cleanup_pending', failure_reason = 'assignment membership revoked'
-    where instance.course_id = new.course_id and instance.profile_id = new.profile_id
+    where instance.offering_id = new.offering_id and instance.profile_id = new.profile_id
       and instance.state in ('provisioning', 'ready', 'cleanup_pending');
   end if;
   return new;
@@ -10115,7 +10116,7 @@ declare
 begin
   if new.state = 'ready' and old.state is distinct from 'ready' then
     v_effective_deadline := private.effective_assignment_deadline(
-      new.assignment_id, new.course_id, new.profile_id
+      new.assignment_id, new.offering_id, new.profile_id
     );
     v_delay_seconds := greatest(1, ceil(extract(epoch from
       least(new.expires_at, coalesce(v_effective_deadline, new.expires_at))
@@ -10139,25 +10140,6 @@ $function$;
 
 ALTER FUNCTION "private"."schedule_assignment_instance_cleanup"() OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.schedule_course_repository()
-  RETURNS TRIGGER
-  LANGUAGE plpgsql
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-begin
-  if new.state = 'ready' then return new; end if;
-  update private.course_repository_provisioning set work_message_id = private.send_work('course_repositories', jsonb_build_object(
-    'course_id', new.course_id, 'profile_id', new.profile_id,
-    'provider_kind', (select provider_kind from private.course_definition_external_groups
-                      where course_definition_key = new.course_definition_key)))
-    where course_id = new.course_id and profile_id = new.profile_id;
-  return new;
-end
-$function$;
-
-ALTER FUNCTION "private"."schedule_course_repository"() OWNER TO "ainigma_function_owner";
-
 CREATE OR REPLACE FUNCTION private.schedule_external_invitation()
   RETURNS TRIGGER
   LANGUAGE plpgsql
@@ -10166,18 +10148,37 @@ CREATE OR REPLACE FUNCTION private.schedule_external_invitation()
   AS $function$
 begin
   if new.state = 'not_started' then
-    update private.external_course_access set work_message_id = private.send_work('course_invitations', jsonb_build_object(
-      'course_id', new.course_id, 'profile_id', new.profile_id,
-      'provider_kind', (select g.provider_kind from public.courses c
-        join private.course_definition_external_groups g on g.course_definition_key = c.course_definition_key
-        where c.id = new.course_id)))
-      where course_id = new.course_id and profile_id = new.profile_id;
+    update private.external_offering_access set work_message_id = private.send_work('offering_invitations', jsonb_build_object(
+      'offering_id', new.offering_id, 'profile_id', new.profile_id,
+      'provider_kind', (select g.provider_kind from public.offerings c
+        join private.track_external_groups g on g.track_key = c.track_key
+        where c.id = new.offering_id)))
+      where offering_id = new.offering_id and profile_id = new.profile_id;
   end if;
   return new;
 end
 $function$;
 
 ALTER FUNCTION "private"."schedule_external_invitation"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.schedule_offering_repository()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if new.state = 'ready' then return new; end if;
+  update private.offering_repository_provisioning set work_message_id = private.send_work('offering_repositories', jsonb_build_object(
+    'offering_id', new.offering_id, 'profile_id', new.profile_id,
+    'provider_kind', (select provider_kind from private.track_external_groups
+                      where track_key = new.track_key)))
+    where offering_id = new.offering_id and profile_id = new.profile_id;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."schedule_offering_repository"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.send_participant_activity_broadcast (
   p_profile_id uuid,
@@ -10303,7 +10304,7 @@ $function$;
 
 ALTER FUNCTION "private"."set_worker_ingress_endpoint_enabled"(uuid, uuid, boolean) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.start_external_course_access (
+CREATE OR REPLACE FUNCTION private.start_external_offering_access (
   p_request_id uuid
 )
   RETURNS void
@@ -10311,29 +10312,29 @@ CREATE OR REPLACE FUNCTION private.start_external_course_access (
   SECURITY DEFINER
   SET search_path TO ''
   AS $function$
-declare v_request private.course_access_requests%rowtype; v_user_id text;
+declare v_request private.offering_access_requests%rowtype; v_user_id text;
 begin
-  select * into strict v_request from private.course_access_requests where id = p_request_id and status = 'approved';
+  select * into strict v_request from private.offering_access_requests where id = p_request_id and status = 'approved';
   if v_request.requested_role <> 'participant' then
     raise invalid_parameter_value using message = 'requested_role_not_supported';
   end if;
   select private.unique_active_profile_identifier(v_request.requester_profile_id, 'external_user_id', g.provider_issuer)
-    into v_user_id from public.courses c join private.course_definition_external_groups g
-    on g.course_definition_key = c.course_definition_key where c.id = v_request.course_id;
+    into v_user_id from public.offerings c join private.track_external_groups g
+    on g.track_key = c.track_key where c.id = v_request.offering_id;
   if v_user_id is null then raise sqlstate 'PT403' using message = 'external_identity_not_provisioned'; end if;
-  insert into private.external_course_access(course_id, profile_id, access_request_id, external_user_id)
-  values(v_request.course_id, v_request.requester_profile_id, v_request.id, v_user_id)
-  on conflict(course_id, profile_id) do update set access_request_id = excluded.access_request_id,
+  insert into private.external_offering_access(offering_id, profile_id, access_request_id, external_user_id)
+  values(v_request.offering_id, v_request.requester_profile_id, v_request.id, v_user_id)
+  on conflict(offering_id, profile_id) do update set access_request_id = excluded.access_request_id,
     external_user_id = excluded.external_user_id, external_user_handle = null,
     invitation_method = 'external_user_id', invitation_target = null, external_invitation_id = null,
     external_group_id = null, external_group_handle = null, state = 'not_started',
     invited_at = null, accepted_at = null, last_checked_at = null, failure_code = null,
     consecutive_membership_absences = 0
-  where external_course_access.access_request_id <> excluded.access_request_id;
+  where external_offering_access.access_request_id <> excluded.access_request_id;
 end
 $function$;
 
-ALTER FUNCTION "private"."start_external_course_access"(uuid) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."start_external_offering_access"(uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.start_ingress_process (
   p_process_generation uuid
@@ -10579,8 +10580,8 @@ $function$;
 
 ALTER FUNCTION "private"."sync_auth_identity"(uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.transfer_course_ownership (
-  p_course_id            uuid,
+CREATE OR REPLACE FUNCTION private.transfer_offering_ownership (
+  p_offering_id          uuid,
   p_new_owner_profile_id uuid,
   p_actor_profile_id     uuid,
   p_reason               text
@@ -10592,41 +10593,41 @@ CREATE OR REPLACE FUNCTION private.transfer_course_ownership (
   AS $function$
 declare
   v_current_owner_profile_id uuid;
-  v_target_membership public.course_memberships%rowtype;
+  v_target_membership public.offering_memberships%rowtype;
 begin
-  if p_course_id is null or p_new_owner_profile_id is null or p_actor_profile_id is null then
-    raise null_value_not_allowed using message = 'course_ownership_transfer_arguments_required';
+  if p_offering_id is null or p_new_owner_profile_id is null or p_actor_profile_id is null then
+    raise null_value_not_allowed using message = 'offering_ownership_transfer_arguments_required';
   end if;
 
   if p_reason is null or p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 2000 then
-    raise invalid_parameter_value using message = 'invalid_course_membership_reason';
+    raise invalid_parameter_value using message = 'invalid_offering_membership_reason';
   end if;
 
-  -- All membership mutations lock the course row, so ownership changes are
+  -- All membership mutations lock the offering row, so ownership changes are
   -- serialized with staff and participant membership changes.
   perform 1
-  from public.courses as course
-  where course.id = p_course_id
+  from public.offerings as offering
+  where offering.id = p_offering_id
   for no key update;
 
   if not found then
-    raise no_data_found using message = 'course_not_found';
+    raise no_data_found using message = 'offering_not_found';
   end if;
 
   select membership.profile_id
   into v_current_owner_profile_id
-  from public.course_memberships as membership
-  where membership.course_id = p_course_id
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id
     and membership.role = 'owner'
     and membership.status = 'active'
   for update;
 
   if not found then
-    raise object_not_in_prerequisite_state using message = 'course_requires_active_owner';
+    raise object_not_in_prerequisite_state using message = 'offering_requires_active_owner';
   end if;
 
   if p_actor_profile_id <> v_current_owner_profile_id then
-    raise insufficient_privilege using message = 'course_owner_required';
+    raise insufficient_privilege using message = 'offering_owner_required';
   end if;
 
   if p_new_owner_profile_id = v_current_owner_profile_id then
@@ -10635,51 +10636,51 @@ begin
 
   select membership.*
   into v_target_membership
-  from public.course_memberships as membership
-  where membership.course_id = p_course_id
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id
     and membership.profile_id = p_new_owner_profile_id
     and membership.status = 'active'
   for update;
 
   if not found then
-    raise no_data_found using message = 'course_owner_target_membership_not_found';
+    raise no_data_found using message = 'offering_owner_target_membership_not_found';
   end if;
 
   if v_target_membership.role <> 'instructor' then
-    raise object_not_in_prerequisite_state using message = 'course_owner_target_must_be_instructor';
+    raise object_not_in_prerequisite_state using message = 'offering_owner_target_must_be_instructor';
   end if;
 
   -- Demote first so the partial unique index can enforce one active owner
   -- throughout the transaction, then promote the selected instructor.
-  update public.course_memberships
+  update public.offering_memberships
   set role = 'instructor'
-  where course_id = p_course_id
+  where offering_id = p_offering_id
     and profile_id = v_current_owner_profile_id;
 
-  perform private.record_course_membership_event(
-    p_course_id, v_current_owner_profile_id, 'owner', 'active', 'instructor', 'active',
+  perform private.record_offering_membership_event(
+    p_offering_id, v_current_owner_profile_id, 'owner', 'active', 'instructor', 'active',
     p_actor_profile_id, p_reason
   );
 
-  update public.course_memberships
+  update public.offering_memberships
   set role = 'owner'
-  where course_id = p_course_id
+  where offering_id = p_offering_id
     and profile_id = p_new_owner_profile_id;
 
-  perform private.record_course_membership_event(
-    p_course_id, v_target_membership.profile_id, v_target_membership.role,
+  perform private.record_offering_membership_event(
+    p_offering_id, v_target_membership.profile_id, v_target_membership.role,
     v_target_membership.status, 'owner', 'active', p_actor_profile_id, p_reason
   );
 end
 $function$;
 
-ALTER FUNCTION "private"."transfer_course_ownership"(uuid, uuid, uuid, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."transfer_offering_ownership"(uuid, uuid, uuid, text) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.transition_course_membership (
-  p_course_id        uuid,
+CREATE OR REPLACE FUNCTION private.transition_offering_membership (
+  p_offering_id      uuid,
   p_profile_id       uuid,
-  p_new_role         private.course_membership_role,
-  p_new_status       private.course_membership_status,
+  p_new_role         private.offering_membership_role,
+  p_new_status       private.offering_membership_status,
   p_actor_profile_id uuid,
   p_reason           text
 )
@@ -10689,27 +10690,27 @@ CREATE OR REPLACE FUNCTION private.transition_course_membership (
   SET search_path TO ''
   AS $function$
 declare
-  v_membership public.course_memberships%rowtype;
-  v_actor_role private.course_membership_role;
+  v_membership public.offering_memberships%rowtype;
+  v_actor_role private.offering_membership_role;
   v_active_owner_count integer;
 begin
   if p_new_role is null or p_new_role not in ('owner', 'instructor', 'participant') then
-    raise invalid_parameter_value using message = 'invalid_course_membership_role';
+    raise invalid_parameter_value using message = 'invalid_offering_membership_role';
   end if;
 
   if p_new_role = 'owner' then
-    raise object_not_in_prerequisite_state using message = 'course_owner_transfer_required';
+    raise object_not_in_prerequisite_state using message = 'offering_owner_transfer_required';
   end if;
 
-  perform 1 from public.courses as course where course.id = p_course_id for no key update;
+  perform 1 from public.offerings as offering where offering.id = p_offering_id for no key update;
   if not found then
-    raise no_data_found using message = 'course_not_found';
+    raise no_data_found using message = 'offering_not_found';
   end if;
 
   select membership.role
   into v_actor_role
-  from public.course_memberships as membership
-  where membership.course_id = p_course_id
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id
     and membership.profile_id = p_actor_profile_id
     and membership.status = 'active'
   for share;
@@ -10724,28 +10725,28 @@ begin
       and v_actor_role not in ('owner', 'instructor')
     )
   then
-    raise insufficient_privilege using message = 'course_membership_admin_required';
+    raise insufficient_privilege using message = 'offering_membership_admin_required';
   end if;
 
   select membership.*
   into v_membership
-  from public.course_memberships as membership
-  where membership.course_id = p_course_id
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id
     and membership.profile_id = p_profile_id
   for update;
 
   if not found then
-    raise no_data_found using message = 'course_membership_not_found';
+    raise no_data_found using message = 'offering_membership_not_found';
   end if;
 
   if v_actor_role = 'instructor' and v_membership.role <> 'participant' then
-    raise insufficient_privilege using message = 'course_staff_admin_required';
+    raise insufficient_privilege using message = 'offering_staff_admin_required';
   end if;
 
   -- Revoking a membership the external group already ended still changes it:
   -- the revocation becomes the staff's decision, which a request cannot undo.
   if v_membership.role = p_new_role and v_membership.status = p_new_status
-    and (p_new_status <> 'revoked' or v_membership.revocation_source = 'course_staff')
+    and (p_new_status <> 'revoked' or v_membership.revocation_source = 'offering_staff')
   then
     return;
   end if;
@@ -10756,62 +10757,63 @@ begin
   then
     select count(*)
     into v_active_owner_count
-    from public.course_memberships as membership
-    where membership.course_id = p_course_id
+    from public.offering_memberships as membership
+    where membership.offering_id = p_offering_id
       and membership.role = 'owner'
       and membership.status = 'active';
 
     if v_active_owner_count <= 1 then
-      raise object_not_in_prerequisite_state using message = 'course_requires_active_owner';
+      raise object_not_in_prerequisite_state using message = 'offering_requires_active_owner';
     end if;
   end if;
 
-  update public.course_memberships
+  update public.offering_memberships
   set role = p_new_role,
       status = p_new_status,
       suspended_at = case when p_new_status = 'suspended' then clock_timestamp() else null end,
       revoked_at = case when p_new_status = 'revoked' then clock_timestamp() else null end,
-      -- Every caller acts for an active owner or instructor of the course.
-      revocation_source = case when p_new_status = 'revoked' then 'course_staff'::private.course_membership_revocation_source end
-  where course_id = p_course_id
+      -- Every caller acts for an active owner or instructor of the offering.
+      revocation_source = case when p_new_status = 'revoked' then 'offering_staff'::private.offering_membership_revocation_source end
+  where offering_id = p_offering_id
     and profile_id = p_profile_id;
 
-  perform private.record_course_membership_event(
-    p_course_id, p_profile_id, v_membership.role, v_membership.status,
+  perform private.record_offering_membership_event(
+    p_offering_id, p_profile_id, v_membership.role, v_membership.status,
     p_new_role, p_new_status, p_actor_profile_id, p_reason
   );
 
   -- Staff closed this person's access, so their open requests get the same
   -- answer; approving every pending request cannot reopen it.
   if p_new_status <> 'active' then
-    update private.course_access_requests as request_row
+    update private.offering_access_requests as request_row
     set status = 'rejected', decision_source = 'owner', decided_at = clock_timestamp(),
         decided_by = p_actor_profile_id,
-        decision_reason = 'Course membership ' || p_new_status::text || ' by course staff'
-    where request_row.course_id = p_course_id
+        decision_reason = 'Offering membership ' || p_new_status::text || ' by offering staff'
+    where request_row.offering_id = p_offering_id
       and request_row.requester_profile_id = p_profile_id
       and request_row.status = 'pending';
   end if;
 end
 $function$;
 
-ALTER FUNCTION "private"."transition_course_membership"(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."transition_offering_membership"(uuid, uuid, private.offering_membership_role, private.offering_membership_status, uuid, text) OWNER TO
+  "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.try_lock_participant (
-  p_course_id  uuid,
-  p_profile_id uuid
+  p_offering_id uuid,
+  p_profile_id  uuid
 )
   RETURNS boolean
   LANGUAGE plpgsql
   SET search_path TO ''
   AS $function$
 begin
-  perform 1 from public.courses as course where course.id = p_course_id for share skip locked;
+  perform 1 from public.offerings as offering where offering.id = p_offering_id for share skip locked;
   if not found then
     return false;
   end if;
-  perform 1 from public.course_memberships as membership
-  where membership.course_id = p_course_id and membership.profile_id = p_profile_id
+  perform 1 from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id and membership.profile_id = p_profile_id
   for no key update skip locked;
   return found;
 end
@@ -10839,9 +10841,9 @@ CREATE OR REPLACE FUNCTION private.unique_active_profile_identifier (
   having count(*) = 1
 $function$;
 
-CREATE OR REPLACE FUNCTION private.list_external_course_access_to_reconcile()
+CREATE OR REPLACE FUNCTION private.list_external_offering_access_to_reconcile()
   RETURNS TABLE (
-    course_id                      uuid,
+    offering_id                    uuid,
     profile_id                     uuid,
     access_request_id              uuid,
     offering_key                   text,
@@ -10855,7 +10857,7 @@ CREATE OR REPLACE FUNCTION private.list_external_course_access_to_reconcile()
     external_email                 private.normalized_identifier_value,
     invitation_method              private.external_invitation_method,
     invitation_target              private.normalized_identifier_value,
-    state                          private.external_course_access_state,
+    state                          private.external_offering_access_state,
     invitation_expired             boolean
   )
   LANGUAGE sql
@@ -10863,10 +10865,10 @@ CREATE OR REPLACE FUNCTION private.list_external_course_access_to_reconcile()
   SECURITY DEFINER
   SET search_path TO ''
 BEGIN ATOMIC
- SELECT access_row.course_id,
+ SELECT access_row.offering_id,
      access_row.profile_id,
      access_row.access_request_id,
-     course.offering_key,
+     offering.offering_key,
      organization.provider_kind,
      organization.provider_issuer,
      organization.external_group_id,
@@ -10880,20 +10882,20 @@ BEGIN ATOMIC
      access_row.state,
      COALESCE(((access_row.invited_at + make_interval(days => organization.invitation_retention_days)) <= clock_timestamp()), false)
   AS "coalesce"
-    FROM ((((private.external_course_access access_row
-      JOIN private.course_access_requests request_row ON (((request_row.id = access_row.access_request_id) AND (request_row.course_id = access_row.course_id) AND (request_row.requester_profile_id = access_row.profile_id))))
-      JOIN public.courses course ON ((course.id = access_row.course_id)))
-      JOIN private.course_definition_external_groups organization ON (((organization.course_definition_key)::text = (course.course_definition_key)::text)))
+    FROM ((((private.external_offering_access access_row
+      JOIN private.offering_access_requests request_row ON (((request_row.id = access_row.access_request_id) AND (request_row.offering_id = access_row.offering_id) AND (request_row.requester_profile_id = access_row.profile_id))))
+      JOIN public.offerings offering ON ((offering.id = access_row.offering_id)))
+      JOIN private.track_external_groups organization ON (((organization.track_key)::text = (offering.track_key)::text)))
       LEFT JOIN LATERAL ( SELECT private.unique_active_profile_identifier(access_row.profile_id, 'email'::private.profile_identifier_kind, (organization.provider_issuer)::text) AS normalized_value) email ON (true))
-   WHERE ((request_row.status = 'approved'::public.course_access_request_status) AND (course.status = 'published'::private.course_offering_status) AND (course.membership_verification = 'external_membership'::private.course_membership_verification) AND (access_row.state <> 'revoked'::private.external_course_access_state) AND (access_row.failure_code IS DISTINCT FROM 'invitation_expired'::text) AND (NOT (EXISTS ( SELECT 1
-            FROM public.course_memberships m
-           WHERE ((m.course_id = access_row.course_id) AND (m.profile_id = access_row.profile_id) AND (m.status <> 'active'::private.course_membership_status) AND (m.created_from_access_request_id = access_row.access_request_id))))));
+   WHERE ((request_row.status = 'approved'::public.offering_access_request_status) AND (offering.status = 'published'::private.offering_status) AND (offering.membership_verification = 'external_membership'::private.offering_membership_verification) AND (access_row.state <> 'revoked'::private.external_offering_access_state) AND (access_row.failure_code IS DISTINCT FROM 'invitation_expired'::text) AND (NOT (EXISTS ( SELECT 1
+            FROM public.offering_memberships m
+           WHERE ((m.offering_id = access_row.offering_id) AND (m.profile_id = access_row.profile_id) AND (m.status <> 'active'::private.offering_membership_status) AND (m.created_from_access_request_id = access_row.access_request_id))))));
 END;
 
-ALTER FUNCTION "private"."list_external_course_access_to_reconcile"() OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."list_external_offering_access_to_reconcile"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.repository_provisioning_identity (
-  p_course_id   uuid,
+  p_offering_id uuid,
   p_profile_id  uuid,
   p_lease_token uuid
 )
@@ -10904,14 +10906,14 @@ CREATE OR REPLACE FUNCTION private.repository_provisioning_identity (
 BEGIN ATOMIC
  SELECT private.unique_active_profile_identifier(repository_provisioning_identity.p_profile_id, 'external_user_id'::private.profile_identifier_kind, (g.provider_issuer)::text)
   AS unique_active_profile_identifier
-    FROM ((((private.course_repository_provisioning j
-      JOIN public.courses c ON (((c.id = j.course_id) AND (c.status = 'published'::private.course_offering_status))))
-      JOIN private.course_definition_external_groups g ON (((g.course_definition_key)::text = (c.course_definition_key)::text)))
-      JOIN public.course_memberships m ON (((m.course_id = j.course_id) AND (m.profile_id = j.profile_id) AND (m.status = 'active'::private.course_membership_status) AND (m.created_from_access_request_id = j.access_request_id))))
-      JOIN private.course_access_requests r ON (((r.id = j.access_request_id) AND (r.status = 'approved'::public.course_access_request_status))))
-   WHERE ((j.course_id = repository_provisioning_identity.p_course_id) AND (j.profile_id = repository_provisioning_identity.p_profile_id) AND (j.state = 'provisioning'::private.repository_provisioning_state) AND (j.lease_token = repository_provisioning_identity.p_lease_token) AND private.lock_work('course_repositories'::text, (j.work_message_id)::bigint, (j.work_receipt)::integer) AND ((c.membership_verification = 'approval_only'::private.course_membership_verification) OR (EXISTS ( SELECT 1
-            FROM private.external_course_access a
-           WHERE ((a.course_id = j.course_id) AND (a.profile_id = j.profile_id) AND (a.access_request_id = j.access_request_id) AND (a.state = 'active'::private.external_course_access_state) AND (a.failure_code IS NULL))))));
+    FROM ((((private.offering_repository_provisioning j
+      JOIN public.offerings c ON (((c.id = j.offering_id) AND (c.status = 'published'::private.offering_status))))
+      JOIN private.track_external_groups g ON (((g.track_key)::text = (c.track_key)::text)))
+      JOIN public.offering_memberships m ON (((m.offering_id = j.offering_id) AND (m.profile_id = j.profile_id) AND (m.status = 'active'::private.offering_membership_status) AND (m.created_from_access_request_id = j.access_request_id))))
+      JOIN private.offering_access_requests r ON (((r.id = j.access_request_id) AND (r.status = 'approved'::public.offering_access_request_status))))
+   WHERE ((j.offering_id = repository_provisioning_identity.p_offering_id) AND (j.profile_id = repository_provisioning_identity.p_profile_id) AND (j.state = 'provisioning'::private.repository_provisioning_state) AND (j.lease_token = repository_provisioning_identity.p_lease_token) AND private.lock_work('offering_repositories'::text, (j.work_message_id)::bigint, (j.work_receipt)::integer) AND ((c.membership_verification = 'approval_only'::private.offering_membership_verification) OR (EXISTS ( SELECT 1
+            FROM private.external_offering_access a
+           WHERE ((a.offering_id = j.offering_id) AND (a.profile_id = j.profile_id) AND (a.access_request_id = j.access_request_id) AND (a.state = 'active'::private.external_offering_access_state) AND (a.failure_code IS NULL))))));
 END;
 
 ALTER FUNCTION "private"."repository_provisioning_identity"(uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
@@ -11259,9 +11261,9 @@ CREATE OR REPLACE FUNCTION private.validate_assignment_score_event()
   AS $function$
 declare
   v_submission private.assignment_submissions%rowtype;
-  v_reviewer_role private.course_membership_role;
-  v_reviewer_status private.course_membership_status;
-  v_course_status private.course_offering_status;
+  v_reviewer_role private.offering_membership_role;
+  v_reviewer_status private.offering_membership_status;
+  v_offering_status private.offering_status;
   v_current_assignment_version_id uuid;
   v_current_subpart_id uuid;
   v_current_max_points private.rational_value;
@@ -11279,7 +11281,7 @@ begin
   if not found or row(
     new.profile_id,
     new.assignment_id,
-    new.course_id,
+    new.offering_id,
     new.assignment_version_id,
     new.generation_id,
     new.subpart_id,
@@ -11288,7 +11290,7 @@ begin
   ) is distinct from row(
     v_submission.profile_id,
     v_submission.assignment_id,
-    v_submission.course_id,
+    v_submission.offering_id,
     v_submission.assignment_version_id,
     v_submission.generation_id,
     v_submission.subpart_id,
@@ -11300,33 +11302,33 @@ begin
 
   select membership.role,
          membership.status,
-         course.status,
+         offering.status,
          assignment.assignment_version_id,
          current_subpart.id
   into v_reviewer_role,
        v_reviewer_status,
-       v_course_status,
+       v_offering_status,
        v_current_assignment_version_id,
        v_current_subpart_id
-  from public.courses as course
-  join public.course_memberships as membership
-    on membership.course_id = course.id
+  from public.offerings as offering
+  join public.offering_memberships as membership
+    on membership.offering_id = offering.id
    and membership.profile_id = new.reviewer_profile_id
   join private.assignments as assignment
     on assignment.id = new.assignment_id
-   and assignment.course_id = course.id
+   and assignment.offering_id = offering.id
   join private.assignment_version_subparts as current_subpart
     on current_subpart.assignment_version_id = assignment.assignment_version_id
    and current_subpart.assignment_definition_id = assignment.assignment_definition_id
    and current_subpart.assignment_key = assignment.assignment_key
    and current_subpart.subpart_key = new.subpart_key
-  where course.id = new.course_id;
+  where offering.id = new.offering_id;
 
   if not found
     or v_reviewer_status <> 'active'
     or v_reviewer_role not in ('owner', 'instructor')
     or new.reviewer_role <> v_reviewer_role
-    or v_course_status = 'archived'
+    or v_offering_status = 'archived'
   then
     raise check_violation using message = 'assignment_review_contract_mismatch';
   end if;
@@ -11419,7 +11421,7 @@ begin
     return new; -- Registration retries still validate all metadata in the RPC.
   end if;
   if exists (
-    select 1 from private.course_release_assignments
+    select 1 from private.track_release_assignments
     where assignment_version_id = new.assignment_version_id
   ) then
     raise sqlstate 'PT409' using message = 'assignment_version_published';
@@ -11468,10 +11470,10 @@ $function$;
 
 ALTER FUNCTION "private"."weighted_points"(numeric, numeric, numeric, numeric, numeric, numeric) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION public.add_course_roster_allowlist_entry (
-  p_course_route_key text,
-  p_identifier_kind  public.course_roster_identifier_kind,
-  p_identifier_value text
+CREATE OR REPLACE FUNCTION public.add_offering_roster_allowlist_entry (
+  p_offering_route_key text,
+  p_identifier_kind    public.offering_roster_identifier_kind,
+  p_identifier_value   text
 )
   RETURNS jsonb
   LANGUAGE plpgsql
@@ -11480,11 +11482,11 @@ CREATE OR REPLACE FUNCTION public.add_course_roster_allowlist_entry (
   AS $function$
 declare
   v_actor_profile_id uuid := private.current_profile_id();
-  v_course_id uuid;
+  v_offering_id uuid;
   v_provider_issuer private.external_provider_issuer;
-  v_enrollment_mode public.course_enrollment_mode;
-  v_membership_verification private.course_membership_verification;
-  v_identifier_kind private.course_roster_identifier_kind;
+  v_enrollment_mode public.offering_enrollment_mode;
+  v_membership_verification private.offering_membership_verification;
+  v_identifier_kind private.offering_roster_identifier_kind;
   v_identifier_value private.normalized_identifier_value;
   v_allowlist_id uuid;
   v_auto_approved_request_ids uuid[] := '{}'::uuid[];
@@ -11499,7 +11501,7 @@ begin
     raise sqlstate 'PT400' using message = 'allowlist_identifier_required';
   end if;
 
-  v_identifier_kind := p_identifier_kind::text::private.course_roster_identifier_kind;
+  v_identifier_kind := p_identifier_kind::text::private.offering_roster_identifier_kind;
   v_identifier_value := (
     case when v_identifier_kind::text = 'email'
       then lower(btrim(p_identifier_value))
@@ -11507,31 +11509,31 @@ begin
     end
   )::private.normalized_identifier_value;
 
-  select course.id,
+  select offering.id,
          organization.provider_issuer,
-         course.enrollment_mode,
-         course.membership_verification
-  into v_course_id,
+         offering.enrollment_mode,
+         offering.membership_verification
+  into v_offering_id,
        v_provider_issuer,
        v_enrollment_mode,
        v_membership_verification
-  from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.route_key = p_course_route_key
-  for no key update of course;
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.route_key = p_offering_route_key
+  for no key update of offering;
 
-  if v_course_id is null
-    or not private.has_course_role(
-      v_course_id,
-      array['owner', 'instructor']::private.course_membership_role[]
+  if v_offering_id is null
+    or not private.has_offering_role(
+      v_offering_id,
+      array['owner', 'instructor']::private.offering_membership_role[]
     )
   then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
-  insert into private.course_roster_allowlist (
-    course_id,
+  insert into private.offering_roster_allowlist (
+    offering_id,
     identifier_kind,
     identifier_issuer,
     identifier_scheme_version,
@@ -11540,7 +11542,7 @@ begin
     imported_by
   )
   values (
-    v_course_id,
+    v_offering_id,
     v_identifier_kind,
     v_provider_issuer,
     1,
@@ -11549,7 +11551,7 @@ begin
     v_actor_profile_id
   )
   on conflict (
-    course_id,
+    offering_id,
     identifier_kind,
     identifier_issuer,
     identifier_scheme_version,
@@ -11560,8 +11562,8 @@ begin
   if v_allowlist_id is null then
     select allowlist.id
     into v_allowlist_id
-    from private.course_roster_allowlist as allowlist
-    where allowlist.course_id = v_course_id
+    from private.offering_roster_allowlist as allowlist
+    where allowlist.offering_id = v_offering_id
       and allowlist.identifier_kind::private.profile_identifier_kind = v_identifier_kind::private.profile_identifier_kind
       and allowlist.identifier_issuer = v_provider_issuer
       and allowlist.identifier_scheme_version = 1
@@ -11572,7 +11574,7 @@ begin
   if v_enrollment_mode = 'allowlist_auto' then
     for v_pending in
       select request_row.id, request_row.requester_profile_id
-      from private.course_access_requests as request_row
+      from private.offering_access_requests as request_row
       join private.profile_identifiers as identifier
         on identifier.profile_id = request_row.requester_profile_id
        and identifier.kind = v_identifier_kind::private.profile_identifier_kind
@@ -11580,7 +11582,7 @@ begin
        and identifier.scheme_version = 1
        and identifier.normalized_value = v_identifier_value
        and identifier.revoked_at is null
-      where request_row.course_id = v_course_id
+      where request_row.offering_id = v_offering_id
         and request_row.status = 'pending'
         and request_row.requested_role = 'participant'
       order by request_row.requested_at, request_row.id
@@ -11601,7 +11603,7 @@ begin
         continue;
       end if;
 
-      update private.course_access_requests as request_row
+      update private.offering_access_requests as request_row
       set status = 'approved',
           decision_source = 'allowlist',
           decided_at = clock_timestamp(),
@@ -11610,12 +11612,12 @@ begin
         and request_row.status = 'pending';
 
       if v_membership_verification = 'approval_only' then
-        perform private.activate_course_membership_from_request(
+        perform private.activate_offering_membership_from_request(
           v_pending.id,
-          'Course access request approved from staff-managed allowlist'
+          'Offering access request approved from staff-managed allowlist'
         );
       else
-        perform private.start_external_course_access(v_pending.id);
+        perform private.start_external_offering_access(v_pending.id);
       end if;
 
       v_auto_approved_request_ids := array_append(
@@ -11627,7 +11629,7 @@ begin
 
   return jsonb_build_object(
     'allowlist_entry_id', v_allowlist_id,
-    'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
+    'offering_key', (select offering.offering_key from public.offerings as offering where offering.id = v_offering_id),
     'identifier_kind', v_identifier_kind::text,
     'identifier_issuer', v_provider_issuer::text,
     'identifier_scheme_version', 1,
@@ -11638,13 +11640,13 @@ begin
 end
 $function$;
 
-REVOKE ALL ON FUNCTION "public"."add_course_roster_allowlist_entry"(text, public.course_roster_identifier_kind, text) FROM PUBLIC, "anon", "service_role";
+REVOKE ALL ON FUNCTION "public"."add_offering_roster_allowlist_entry"(text, public.offering_roster_identifier_kind, text) FROM PUBLIC, "anon", "service_role";
 
-ALTER FUNCTION "public"."add_course_roster_allowlist_entry"(text, public.course_roster_identifier_kind, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "public"."add_offering_roster_allowlist_entry"(text, public.offering_roster_identifier_kind, text) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION public.approve_course_access_requests (
-  p_course_route_key text,
-  p_request_ids      uuid[] DEFAULT NULL::uuid[]
+CREATE OR REPLACE FUNCTION public.approve_offering_access_requests (
+  p_offering_route_key text,
+  p_request_ids        uuid[] DEFAULT NULL::uuid[]
 )
   RETURNS integer
   LANGUAGE plpgsql
@@ -11652,30 +11654,30 @@ CREATE OR REPLACE FUNCTION public.approve_course_access_requests (
   SET search_path TO ''
   AS $function$
 declare
-  v_course_id uuid;
+  v_offering_id uuid;
   v_actor_profile_id uuid := private.current_profile_id();
   v_count integer;
   v_provider_issuer text;
-  v_membership_verification private.course_membership_verification;
+  v_membership_verification private.offering_membership_verification;
   v_changed_request_ids uuid[];
   v_request_id uuid;
 begin
-  select course.id, organization.provider_issuer, course.membership_verification
-  into v_course_id, v_provider_issuer, v_membership_verification
-  from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.route_key = p_course_route_key
-  for no key update of course;
-  if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+  select offering.id, organization.provider_issuer, offering.membership_verification
+  into v_offering_id, v_provider_issuer, v_membership_verification
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.route_key = p_offering_route_key
+  for no key update of offering;
+  if v_offering_id is null or not private.has_offering_role(v_offering_id, array['owner', 'instructor']::private.offering_membership_role[]) then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
   if p_request_ids is not null and exists (
     select 1
-    from private.course_access_requests as request_row
+    from private.offering_access_requests as request_row
     where request_row.id = any (p_request_ids)
-      and request_row.course_id = v_course_id
+      and request_row.offering_id = v_offering_id
       and request_row.status = 'pending'
       and request_row.requested_role <> 'participant'
   ) then
@@ -11685,8 +11687,8 @@ begin
   if v_membership_verification = 'external_membership'
     and exists (
     select 1
-    from private.course_access_requests as request_row
-    where request_row.course_id = v_course_id
+    from private.offering_access_requests as request_row
+    where request_row.offering_id = v_offering_id
       and request_row.status = 'pending'
       and request_row.requested_role = 'participant'
       and (p_request_ids is null or request_row.id = any (p_request_ids))
@@ -11703,14 +11705,14 @@ begin
 
   with selected as (
     select request_row.id
-    from private.course_access_requests as request_row
-    where request_row.course_id = v_course_id
+    from private.offering_access_requests as request_row
+    where request_row.offering_id = v_offering_id
       and request_row.status = 'pending'
       and request_row.requested_role = 'participant'
       and (p_request_ids is null or request_row.id = any (p_request_ids))
     for update
   ), changed as (
-    update private.course_access_requests as request_row
+    update private.offering_access_requests as request_row
     set status = 'approved', decided_at = clock_timestamp(), decided_by = v_actor_profile_id
     from selected
     where request_row.id = selected.id
@@ -11724,14 +11726,14 @@ begin
 
   if v_membership_verification = 'approval_only' then
     foreach v_request_id in array v_changed_request_ids loop
-      perform private.activate_course_membership_from_request(
+      perform private.activate_offering_membership_from_request(
         v_request_id,
-        'Course access request approved by course staff'
+        'Offering access request approved by offering staff'
       );
     end loop;
   else
     foreach v_request_id in array v_changed_request_ids loop
-      perform private.start_external_course_access(v_request_id);
+      perform private.start_external_offering_access(v_request_id);
     end loop;
   end if;
 
@@ -11739,9 +11741,9 @@ begin
 end
 $function$;
 
-REVOKE ALL ON FUNCTION "public"."approve_course_access_requests"(text, uuid[]) FROM PUBLIC, "anon", "service_role";
+REVOKE ALL ON FUNCTION "public"."approve_offering_access_requests"(text, uuid[]) FROM PUBLIC, "anon", "service_role";
 
-ALTER FUNCTION "public"."approve_course_access_requests"(text, uuid[]) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "public"."approve_offering_access_requests"(text, uuid[]) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.clear_my_activity (
   p_through_event_id bigint
@@ -11802,12 +11804,12 @@ REVOKE ALL ON FUNCTION "public"."clear_my_activity"(bigint) FROM PUBLIC, "anon",
 ALTER FUNCTION "public"."clear_my_activity"(bigint) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.extend_assignment_group_deadline (
-  p_course_route_key  text,
-  p_group_key         text,
-  p_new_deadline      timestamp with time zone,
-  p_reason            text,
-  p_idempotency_key   text,
-  p_target_profile_id uuid                     DEFAULT NULL::uuid
+  p_offering_route_key text,
+  p_group_key          text,
+  p_new_deadline       timestamp with time zone,
+  p_reason             text,
+  p_idempotency_key    text,
+  p_target_profile_id  uuid                     DEFAULT NULL::uuid
 )
   RETURNS TABLE (
     offering_key       text,
@@ -11825,15 +11827,15 @@ declare
   v_actor_profile_id uuid := private.current_profile_id();
   v_group_key private.assignment_group_key;
   v_idempotency_key private.assignment_idempotency_key;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_group_id uuid;
   v_group_deadline timestamptz;
   v_old_extension timestamptz;
   v_previous_deadline timestamptz;
   v_effective_deadline timestamptz;
   v_event private.assignment_group_deadline_events%rowtype;
-  v_membership_role private.course_membership_role;
-  v_membership_status private.course_membership_status;
+  v_membership_role private.offering_membership_role;
+  v_membership_status private.offering_membership_status;
   v_instance record;
   v_cleanup_delay integer;
 begin
@@ -11851,48 +11853,48 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_deadline_extension_reason';
   end if;
 
-  -- Lock in course -> group order, matching membership and publication paths.
-  select course.id,
+  -- Lock in offering -> group order, matching membership and publication paths.
+  select offering.id,
          group_row.id,
          group_row.submission_deadline
-  into v_course_id,
+  into v_offering_id,
        v_group_id,
        v_group_deadline
-  from public.courses as course
+  from public.offerings as offering
   join private.assignment_groups as group_row
-    on group_row.course_id = course.id
+    on group_row.offering_id = offering.id
    and group_row.group_key = v_group_key
-  where course.route_key = p_course_route_key
-  for no key update of course, group_row;
+  where offering.route_key = p_offering_route_key
+  for no key update of offering, group_row;
 
-  if v_course_id is null
-    or not private.has_course_role(
-      v_course_id,
-      array['owner', 'instructor']::private.course_membership_role[]
+  if v_offering_id is null
+    or not private.has_offering_role(
+      v_offering_id,
+      array['owner', 'instructor']::private.offering_membership_role[]
     )
   then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
   if p_target_profile_id is not null then
     select membership.role, membership.status
     into v_membership_role, v_membership_status
-    from public.course_memberships as membership
-    where membership.course_id = v_course_id
+    from public.offering_memberships as membership
+    where membership.offering_id = v_offering_id
       and membership.profile_id = p_target_profile_id
     for share;
 
     if v_membership_role is distinct from 'participant'
       or v_membership_status is distinct from 'active'
     then
-      raise sqlstate 'PT404' using message = 'course_not_found';
+      raise sqlstate 'PT404' using message = 'offering_not_found';
     end if;
 
     select extension_row.extended_until
     into v_old_extension
     from private.assignment_group_participant_extensions as extension_row
     where extension_row.assignment_group_id = v_group_id
-      and extension_row.course_id = v_course_id
+      and extension_row.offering_id = v_offering_id
       and extension_row.profile_id = p_target_profile_id
     for update;
   end if;
@@ -11901,7 +11903,7 @@ begin
   into v_event
   from private.assignment_group_deadline_events as event_row
   where event_row.assignment_group_id = v_group_id
-    and event_row.course_id = v_course_id
+    and event_row.offering_id = v_offering_id
     and event_row.actor_profile_id = v_actor_profile_id
     and event_row.idempotency_key = v_idempotency_key;
 
@@ -11914,7 +11916,7 @@ begin
     end if;
 
     return query
-    select (select course.offering_key::text from public.courses as course where course.id = v_course_id),
+    select (select offering.offering_key::text from public.offerings as offering where offering.id = v_offering_id),
            v_group_key::text,
            v_event.target_profile_id,
            v_event.effective_deadline,
@@ -11932,7 +11934,7 @@ begin
     update private.assignment_groups as group_row
     set submission_deadline = p_new_deadline
     where group_row.id = v_group_id
-      and group_row.course_id = v_course_id;
+      and group_row.offering_id = v_offering_id;
   else
     v_previous_deadline := case
       when v_group_deadline is null then v_old_extension
@@ -11946,13 +11948,13 @@ begin
 
     insert into private.assignment_group_participant_extensions (
       assignment_group_id,
-      course_id,
+      offering_id,
       profile_id,
       extended_until
     )
     values (
       v_group_id,
-      v_course_id,
+      v_offering_id,
       p_target_profile_id,
       p_new_deadline
     )
@@ -11962,13 +11964,13 @@ begin
 
   v_effective_deadline := private.effective_assignment_group_deadline(
     v_group_id,
-    v_course_id,
+    v_offering_id,
     p_target_profile_id
   );
 
   insert into private.assignment_group_deadline_events (
     assignment_group_id,
-    course_id,
+    offering_id,
     target_profile_id,
     previous_deadline,
     new_deadline,
@@ -11979,7 +11981,7 @@ begin
   )
   values (
     v_group_id,
-    v_course_id,
+    v_offering_id,
     p_target_profile_id,
     v_previous_deadline,
     p_new_deadline,
@@ -11998,9 +12000,9 @@ begin
     from private.assignment_instances as instance
     join private.assignments as assignment
       on assignment.id = instance.assignment_id
-     and assignment.course_id = instance.course_id
+     and assignment.offering_id = instance.offering_id
     where assignment.assignment_group_id = v_group_id
-      and instance.course_id = v_course_id
+      and instance.offering_id = v_offering_id
       and instance.state = 'ready'
       and (p_target_profile_id is null or instance.profile_id = p_target_profile_id)
   loop
@@ -12008,7 +12010,7 @@ begin
       least(
         v_instance.expires_at,
         private.effective_assignment_deadline(
-          v_instance.assignment_id, v_course_id, v_instance.profile_id
+          v_instance.assignment_id, v_offering_id, v_instance.profile_id
         )
       ) - clock_timestamp()
     ))::integer);
@@ -12016,7 +12018,7 @@ begin
   end loop;
 
   return query
-  select (select course.offering_key::text from public.courses as course where course.id = v_course_id),
+  select (select offering.offering_key::text from public.offerings as offering where offering.id = v_offering_id),
          v_group_key::text,
          v_event.target_profile_id,
          v_event.effective_deadline,
@@ -12028,101 +12030,6 @@ $function$;
 REVOKE ALL ON FUNCTION "public"."extend_assignment_group_deadline"(text, text, timestamp WITH time zone, text, text, uuid) FROM PUBLIC, "anon", "service_role";
 
 ALTER FUNCTION "public"."extend_assignment_group_deadline"(text, text, timestamp WITH time zone, text, text, uuid) OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION public.get_course_assignment_submission (
-  p_course_route_key text,
-  p_submission_id    uuid
-)
-  RETURNS TABLE (
-    submission_id                        uuid,
-    profile_id                           uuid,
-    participant_display_name             text,
-    assignment_id                        uuid,
-    assignment_key                       text,
-    assignment_version                   text,
-    subpart_key                          text,
-    scoring_mode                         private.assignment_scoring_mode,
-    verdict                              private.assignment_submission_verdict,
-    automatic_points_awarded_numerator   text,
-    automatic_points_awarded_denominator text,
-    attempt_number                       integer,
-    generation_id                        uuid,
-    submitted_answer                     text,
-    answer_available                     boolean,
-    submitted_at                         timestamp with time zone,
-    current_completed                    boolean,
-    current_points_awarded_numerator     text,
-    current_points_awarded_denominator   text,
-    completion_source                    private.assignment_completion_source,
-    review_event_id                      bigint,
-    review_completed                     boolean,
-    review_credit_numerator              text,
-    review_credit_denominator            text,
-    review_points_awarded_numerator      text,
-    review_points_awarded_denominator    text,
-    review_feedback                      text,
-    reviewer_profile_id                  uuid,
-    reviewer_display_name                text,
-    reviewer_role                        private.course_membership_role,
-    reviewed_at                          timestamp with time zone
-  )
-  LANGUAGE plpgsql
-  STABLE
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_course_id uuid;
-begin
-  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
-
-  return query
-  select detail.submission_id,
-         detail.profile_id,
-         participant.display_name,
-         detail.assignment_id,
-         detail.assignment_key::text,
-         detail.assignment_version::text,
-         detail.subpart_key::text,
-         detail.scoring_mode,
-         detail.verdict,
-         detail.automatic_points_awarded_numerator::text,
-         detail.automatic_points_awarded_denominator::text,
-         detail.attempt_number,
-         detail.generation_id,
-         detail.submitted_answer,
-         detail.answer_available,
-         detail.submitted_at,
-         detail.current_completed,
-         detail.current_points_awarded_numerator::text,
-         detail.current_points_awarded_denominator::text,
-         detail.completion_source,
-         detail.review_event_id,
-         detail.review_completed,
-         detail.review_credit_numerator::text,
-         detail.review_credit_denominator::text,
-         detail.review_points_awarded_numerator::text,
-         detail.review_points_awarded_denominator::text,
-         detail.review_feedback,
-         detail.reviewer_profile_id,
-         reviewer.display_name,
-         detail.reviewer_role,
-         detail.reviewed_at
-  from private.assignment_submission_details as detail
-  join public.profiles as participant on participant.id = detail.profile_id
-  left join public.profiles as reviewer on reviewer.id = detail.reviewer_profile_id
-  where detail.submission_id = p_submission_id
-    and detail.course_id = v_course_id;
-
-  if not found then
-    raise sqlstate 'PT404' using message = 'assignment_submission_not_found';
-  end if;
-end
-$function$;
-
-REVOKE ALL ON FUNCTION "public"."get_course_assignment_submission"(text, uuid) FROM PUBLIC, "anon", "service_role";
-
-ALTER FUNCTION "public"."get_course_assignment_submission"(text, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.get_my_assignment_download (
   p_assignment_id uuid,
@@ -12162,11 +12069,11 @@ begin
     on assignment.id = output.assignment_id
    and assignment.assignment_version_id = generation.assignment_version_id
    and assignment.availability = 'enabled'
-  join public.courses as course
-    on course.id = output.course_id
-   and course.status = 'published'
+  join public.offerings as offering
+    on offering.id = output.offering_id
+   and offering.status = 'published'
   join private.active_participants as membership
-    on membership.course_id = output.course_id
+    on membership.offering_id = output.offering_id
    and membership.profile_id = v_profile_id
   where output.output_id = p_output_id
     and output.assignment_id = p_assignment_id
@@ -12208,18 +12115,18 @@ CREATE OR REPLACE FUNCTION public.get_my_assignment_generation (
   AS $function$
 declare
   v_actor_profile_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_assignment_key private.assignment_key;
 begin
   v_actor_profile_id := private.current_profile_id();
 
-  select assignment.course_id, assignment.assignment_key
-  into v_course_id, v_assignment_key
-  from public.courses as course
+  select assignment.offering_id, assignment.assignment_key
+  into v_offering_id, v_assignment_key
+  from public.offerings as offering
   join private.assignments as assignment
-    on assignment.course_id = course.id
+    on assignment.offering_id = offering.id
   join private.active_participants as membership
-    on membership.course_id = course.id
+    on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id;
 
@@ -12244,7 +12151,7 @@ begin
   left join private.assignment_participant_states as state
     on state.profile_id = v_actor_profile_id
    and state.assignment_id = p_assignment_id
-   and state.course_id = v_course_id
+   and state.offering_id = v_offering_id
   left join private.assignment_generations as current_generation
     on current_generation.profile_id = v_actor_profile_id
    and current_generation.assignment_id = p_assignment_id
@@ -12298,9 +12205,9 @@ begin
     instance.provisioning_deadline_at, instance.expires_at, instance.ready_at, instance.stopped_at,
     instance.connection_protocol, instance.connection_host::text, instance.connection_port::integer
   from private.assignment_instances as instance
-  join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.course_id = instance.course_id
+  join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.offering_id = instance.offering_id
   join private.assignment_versions as version on version.id = assignment.assignment_version_id
-  join private.active_participants as membership on membership.course_id = instance.course_id
+  join private.active_participants as membership on membership.offering_id = instance.offering_id
     and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
@@ -12334,7 +12241,7 @@ declare v_profile_id uuid := private.current_profile_id();
 begin
   if not exists (
     select 1 from private.assignments as assignment
-    join private.active_participants as membership on membership.course_id = assignment.course_id
+    join private.active_participants as membership on membership.offering_id = assignment.offering_id
       and membership.profile_id = v_profile_id
     where assignment.id = p_assignment_id
   ) then raise sqlstate 'PT404' using message = 'assignment_not_found'; end if;
@@ -12354,9 +12261,9 @@ begin
     on assignment.id = output.assignment_id
    and assignment.assignment_version_id = generation.assignment_version_id
    and assignment.availability = 'enabled'
-  join public.courses as course
-    on course.id = output.course_id
-   and course.status = 'published'
+  join public.offerings as offering
+    on offering.id = output.offering_id
+   and offering.status = 'published'
   where output.profile_id = v_profile_id and output.assignment_id = p_assignment_id
     and generation.slot = 'current' and generation.status = 'ready'
   order by output.output_key;
@@ -12368,8 +12275,8 @@ REVOKE ALL ON FUNCTION "public"."get_my_assignment_outputs"(uuid) FROM PUBLIC, "
 ALTER FUNCTION "public"."get_my_assignment_outputs"(uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.get_my_assignment_progress (
-  p_course_route_key text,
-  p_assignment_key   text
+  p_offering_route_key text,
+  p_assignment_key     text
 )
   RETURNS TABLE (
     assignment_id                      uuid,
@@ -12403,7 +12310,7 @@ CREATE OR REPLACE FUNCTION public.get_my_assignment_progress (
   AS $function$
 declare
   v_actor_profile_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_assignment_id uuid;
   v_assignment_key private.assignment_key;
   v_assignment_version private.assignment_semver;
@@ -12411,26 +12318,26 @@ declare
 begin
   v_actor_profile_id := private.current_profile_id();
 
-  select course.id,
+  select offering.id,
          assignment.id,
          assignment.assignment_key,
          version.assignment_version
-  into v_course_id,
+  into v_offering_id,
        v_assignment_id,
        v_assignment_key,
        v_assignment_version
-  from public.courses as course
+  from public.offerings as offering
   join private.assignments as assignment
-    on assignment.course_id = course.id
+    on assignment.offering_id = offering.id
    and assignment.assignment_key = p_assignment_key
   join private.assignment_versions as version
     on version.id = assignment.assignment_version_id
    and version.assignment_definition_id = assignment.assignment_definition_id
    and version.assignment_key = assignment.assignment_key
   join private.active_participants as membership
-    on membership.course_id = course.id
+    on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
-  where course.route_key = p_course_route_key;
+  where offering.route_key = p_offering_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
@@ -12438,13 +12345,13 @@ begin
 
   v_effective_deadline := private.effective_assignment_deadline(
     v_assignment_id,
-    v_course_id,
+    v_offering_id,
     v_actor_profile_id
   );
 
   return query
   with subpart_rows as (
-    select * from private.assignment_subpart_scores(v_actor_profile_id, v_course_id, v_assignment_id)
+    select * from private.assignment_subpart_scores(v_actor_profile_id, v_offering_id, v_assignment_id)
   ),
   activity as (
     select coalesce(state.started_at is not null, false)
@@ -12463,7 +12370,7 @@ begin
     from private.assignment_participant_states as state
     where state.profile_id = v_actor_profile_id
       and state.assignment_id = v_assignment_id
-      and state.course_id = v_course_id
+      and state.offering_id = v_offering_id
   ),
   summary as (
     select count(*) filter (where rows.is_required)::integer as required_total,
@@ -12511,7 +12418,7 @@ begin
   left join private.assignment_participant_states as state
     on state.profile_id = v_actor_profile_id
    and state.assignment_id = v_assignment_id
-   and state.course_id = v_course_id;
+   and state.offering_id = v_offering_id;
 end
 $function$;
 
@@ -12548,7 +12455,7 @@ CREATE OR REPLACE FUNCTION public.get_my_assignment_submission (
     review_points_awarded_numerator      text,
     review_points_awarded_denominator    text,
     review_feedback                      text,
-    reviewer_role                        private.course_membership_role,
+    reviewer_role                        private.offering_membership_role,
     reviewed_at                          timestamp with time zone
   )
   LANGUAGE plpgsql
@@ -12591,7 +12498,7 @@ begin
          detail.reviewed_at
   from private.assignment_submission_details as detail
   join private.active_participants as membership
-    on membership.course_id = detail.course_id
+    on membership.offering_id = detail.offering_id
    and membership.profile_id = detail.profile_id
   where detail.submission_id = p_submission_id
     and detail.profile_id = v_actor_profile_id;
@@ -12642,9 +12549,9 @@ begin
          version.assignment_version,
          version.backend
   into v_assignment
-  from public.courses as course
+  from public.offerings as offering
   join private.assignments as assignment
-    on assignment.course_id = course.id
+    on assignment.offering_id = offering.id
    and assignment.availability = 'enabled'
   join private.assignment_versions as version
     on version.id = assignment.assignment_version_id
@@ -12652,10 +12559,10 @@ begin
    and version.assignment_key = assignment.assignment_key
    and version.backend in ('artifact', 'instance')
   join private.active_participants as membership
-    on membership.course_id = course.id
+    on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id
-    and course.status = 'published';
+    and offering.status = 'published';
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
@@ -12835,12 +12742,12 @@ CREATE OR REPLACE FUNCTION public.get_my_challenge_connection_status()
   from private.assignment_instances as instance
   join private.assignments as assignment
     on assignment.id = instance.assignment_id
-   and assignment.course_id = instance.course_id
+   and assignment.offering_id = instance.offering_id
   join private.assignment_ingress_policies as policy
     on policy.assignment_id = assignment.id
    and policy.revision = assignment.ingress_policy_revision
   join private.active_participants as membership
-    on membership.course_id = instance.course_id
+    on membership.offering_id = instance.offering_id
    and membership.profile_id = instance.profile_id
   left join private.assignment_ingress_accounting as accounting
     on accounting.profile_id = instance.profile_id
@@ -12892,203 +12799,6 @@ REVOKE ALL ON FUNCTION "public"."get_my_challenge_ticket"() FROM PUBLIC, "anon",
 
 ALTER FUNCTION "public"."get_my_challenge_ticket"() OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION public.get_my_course_access_state (
-  p_course_route_key text
-)
-  RETURNS public.course_access_state
-  LANGUAGE plpgsql
-  STABLE
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_profile_id uuid := private.current_profile_id();
-  v_course public.courses%rowtype;
-begin
-  select course.* into v_course from public.courses as course where course.route_key = p_course_route_key;
-  if v_course.id is null or (
-    v_course.status = 'draft'
-    and not private.has_course_role(v_course.id, array['owner', 'instructor']::private.course_membership_role[])
-  ) then
-    raise sqlstate 'PT404' using message = 'course_not_found';
-  end if;
-  return private.course_access_state(v_course.id, v_profile_id);
-end
-$function$;
-
-REVOKE ALL ON FUNCTION "public"."get_my_course_access_state"(text) FROM PUBLIC, "anon", "service_role";
-
-ALTER FUNCTION "public"."get_my_course_access_state"(text) OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION public.get_my_course_membership (
-  p_course_route_key text
-)
-  RETURNS TABLE (
-    offering_key                 text,
-    course_definition_key        text,
-    course_definition_release_id uuid
-  )
-  LANGUAGE plpgsql
-  STABLE
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_profile_id uuid := private.current_profile_id();
-begin
-  return query
-  select course.offering_key::text, course.course_definition_key::text, course.course_definition_release_id
-  from public.courses as course
-  join public.course_memberships as membership on membership.course_id = course.id
-  where membership.profile_id = v_profile_id
-    and membership.status = 'active'
-    and course.route_key = p_course_route_key
-    and (
-      course.status in ('published', 'archived')
-      or (course.status = 'draft' and membership.role in ('owner', 'instructor'))
-    );
-end
-$function$;
-
-REVOKE ALL ON FUNCTION "public"."get_my_course_membership"(text) FROM PUBLIC, "anon", "service_role";
-
-ALTER FUNCTION "public"."get_my_course_membership"(text) OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION public.get_my_course_progress (
-  p_course_route_key text
-)
-  RETURNS TABLE (
-    offering_key                 text,
-    required_subparts_completed  integer,
-    required_subparts_total      integer,
-    earned_points_numerator      text,
-    earned_points_denominator    text,
-    available_points_numerator   text,
-    available_points_denominator text,
-    progress_percent             integer,
-    progress_status              private.assignment_progress_status,
-    locked_assignments           integer
-  )
-  LANGUAGE plpgsql
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_actor_profile_id uuid;
-  v_course_id uuid;
-begin
-  v_actor_profile_id := private.current_profile_id();
-
-  v_course_id := private.require_course(p_course_route_key, '{participant}');
-
-  return query
-  with subpart_rows as (
-    select * from private.assignment_subpart_scores(v_actor_profile_id, v_course_id)
-  ),
-  summary as (
-    select count(*) filter (where rows.is_required)::integer as required_total,
-           count(*) filter (where rows.is_required and rows.completed)::integer as required_completed,
-           private.rational_sum(
-             rows.earned_points_numerator,
-             rows.earned_points_denominator
-           ) as earned_total,
-           private.rational_sum(
-             rows.available_points_numerator,
-             rows.available_points_denominator
-           ) as available_total,
-           coalesce(bool_or(rows.has_activity), false) as has_activity,
-           count(distinct rows.assignment_id) filter (where rows.generation_locked)::integer as locked_count
-    from subpart_rows as rows
-  )
-  select (select course.offering_key::text from public.courses as course where course.id = v_course_id),
-         summary.required_completed,
-         summary.required_total,
-         (summary.earned_total).numerator::text,
-         (summary.earned_total).denominator::text,
-         (summary.available_total).numerator::text,
-         (summary.available_total).denominator::text,
-         case
-           when summary.required_total = 0 then null
-           else summary.required_completed * 100 / summary.required_total
-         end,
-         private.assignment_progress_status(summary.required_total, summary.required_completed, summary.has_activity),
-         summary.locked_count
-  from summary;
-end
-$function$;
-
-REVOKE ALL ON FUNCTION "public"."get_my_course_progress"(text) FROM PUBLIC, "anon", "service_role";
-
-ALTER FUNCTION "public"."get_my_course_progress"(text) OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION public.get_my_course_repository (
-  p_course_route_key text
-)
-  RETURNS jsonb
-  LANGUAGE plpgsql
-  STABLE
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_profile_id uuid := private.current_profile_id();
-  v_course_id uuid;
-  v_course_status private.course_offering_status;
-  v_repository_available boolean;
-  v_repository private.course_repository_provisioning%rowtype;
-begin
-  select
-    course.id,
-    course.status,
-    exists (
-      select 1
-      from private.course_definition_external_groups as external_group
-      where external_group.course_definition_key = course.course_definition_key
-    )
-  into v_course_id, v_course_status, v_repository_available
-  from public.courses as course
-  join private.active_participants as membership
-    on membership.course_id = course.id
-   and membership.profile_id = v_profile_id
-  where course.route_key = p_course_route_key
-    and course.status in ('published', 'archived');
-
-  if v_course_id is null then
-    raise sqlstate 'PT404' using message = 'course_membership_not_found';
-  end if;
-
-  select repository.*
-  into v_repository
-  from private.course_repository_provisioning as repository
-  where repository.course_id = v_course_id
-    and repository.profile_id = v_profile_id;
-
-  if not found then
-    return jsonb_build_object(
-      'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
-      'state', case
-        when v_course_status = 'published' and v_repository_available then 'not_requested'
-        else 'unavailable'
-      end
-    );
-  end if;
-
-  return jsonb_strip_nulls(jsonb_build_object(
-    'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
-    'state', v_repository.state,
-    'repository_name', v_repository.repository_name,
-    'repository_url', v_repository.external_repository_url,
-    'failure_code', v_repository.last_error,
-    'requested_at', v_repository.created_at,
-    'updated_at', v_repository.updated_at
-  ));
-end
-$function$;
-
-REVOKE ALL ON FUNCTION "public"."get_my_course_repository"(text) FROM PUBLIC, "anon", "service_role";
-
-ALTER FUNCTION "public"."get_my_course_repository"(text) OWNER TO "ainigma_function_owner";
-
 CREATE OR REPLACE FUNCTION public.get_my_learning_workspace()
   RETURNS jsonb
   LANGUAGE plpgsql
@@ -13100,32 +12810,32 @@ declare
   v_profile_id uuid := private.current_profile_id();
   v_result jsonb;
 begin
-  with enrolled_courses as (
+  with enrolled_offerings as (
     select
-      course.id,
-      course.offering_key,
-      course.course_definition_key,
-      course.course_definition_release_id,
-      course.starts_at,
-      course.ends_at,
-      course.status,
+      offering.id,
+      offering.offering_key,
+      offering.track_key,
+      offering.track_release_id,
+      offering.starts_at,
+      offering.ends_at,
+      offering.status,
       membership.role
-    from public.courses as course
-    join public.course_memberships as membership
-      on membership.course_id = course.id
+    from public.offerings as offering
+    join public.offering_memberships as membership
+      on membership.offering_id = offering.id
      and membership.profile_id = v_profile_id
      and membership.status = 'active'
-    where course.status in ('published', 'archived')
+    where offering.status in ('published', 'archived')
       or membership.role in ('owner', 'instructor')
   ),
   subpart_scores as (
-    select course.id as course_id, score.*
-    from enrolled_courses as course
-    cross join lateral private.assignment_subpart_scores(v_profile_id, course.id) as score
+    select offering.id as offering_id, score.*
+    from enrolled_offerings as offering
+    cross join lateral private.assignment_subpart_scores(v_profile_id, offering.id) as score
   ),
-  course_progress as (
+  offering_progress as (
     select
-      course.id as course_id,
+      offering.id as offering_id,
       count(*) filter (where score.is_required)::integer as required_total,
       count(*) filter (where score.is_required and score.completed)::integer as required_completed,
       private.rational_sum(
@@ -13137,9 +12847,9 @@ begin
         score.available_points_denominator
       ) as available_points,
       coalesce(bool_or(score.has_activity), false) as has_activity
-    from enrolled_courses as course
-    left join subpart_scores as score on score.course_id = course.id
-    group by course.id
+    from enrolled_offerings as offering
+    left join subpart_scores as score on score.offering_id = offering.id
+    group by offering.id
   ),
   assignment_progress as (
     select
@@ -13154,11 +12864,11 @@ begin
     select
       assignment.id,
       assignment.assignment_key,
-      course.offering_key,
-      course.course_definition_key,
+      offering.offering_key,
+      offering.track_key,
       private.effective_assignment_deadline(
         assignment.id,
-        course.id,
+        offering.id,
         v_profile_id
       ) as effective_deadline,
       private.assignment_progress_status(
@@ -13166,11 +12876,11 @@ begin
         coalesce(progress.required_completed, 0),
         coalesce(progress.has_activity, false)
       ) as progress_status
-    from enrolled_courses as course
-    join private.assignments as assignment on assignment.course_id = course.id
+    from enrolled_offerings as offering
+    join private.assignments as assignment on assignment.offering_id = offering.id
     left join assignment_progress as progress on progress.assignment_id = assignment.id
-    where course.status = 'published'
-      and course.role = 'participant'
+    where offering.status = 'published'
+      and offering.role = 'participant'
       and assignment.availability = 'enabled'
   ),
   recent_activity as materialized (
@@ -13178,15 +12888,15 @@ begin
   )
   select jsonb_build_object(
     'as_of', current_timestamp,
-    'courses', coalesce(
+    'offerings', coalesce(
       (
         select jsonb_agg(
           jsonb_build_object(
-            'offering_key', course.offering_key,
-            'course_definition_key', course.course_definition_key,
-            'course_definition_release_id', course.course_definition_release_id,
-            'starts_at', course.starts_at,
-            'ends_at', course.ends_at,
+            'offering_key', offering.offering_key,
+            'track_key', offering.track_key,
+            'track_release_id', offering.track_release_id,
+            'starts_at', offering.starts_at,
+            'ends_at', offering.ends_at,
             'required_activities_completed', progress.required_completed,
             'required_activities_total', progress.required_total,
             'earned_points_numerator', (progress.earned_points).numerator::text,
@@ -13203,10 +12913,10 @@ begin
               progress.has_activity
             )
           )
-          order by course.offering_key
+          order by offering.offering_key
         )
-        from enrolled_courses as course
-        join course_progress as progress on progress.course_id = course.id
+        from enrolled_offerings as offering
+        join offering_progress as progress on progress.offering_id = offering.id
       ),
       '[]'::jsonb
     ),
@@ -13216,7 +12926,7 @@ begin
           jsonb_build_object(
             'id', announcement.id,
             'offering_key', announcement.offering_key,
-            'course_definition_key', announcement.course_definition_key,
+            'track_key', announcement.track_key,
             'title', announcement.title,
             'published_at', announcement.published_at
           )
@@ -13225,12 +12935,12 @@ begin
         from (
           select
             announcement.id,
-            course.offering_key,
-            course.course_definition_key,
+            offering.offering_key,
+            offering.track_key,
             announcement.title,
             announcement.published_at
-          from private.course_announcements as announcement
-          join enrolled_courses as course on course.id = announcement.course_id
+          from private.offering_announcements as announcement
+          join enrolled_offerings as offering on offering.id = announcement.offering_id
           order by announcement.published_at desc, announcement.id desc
           limit 20
         ) as announcement
@@ -13243,7 +12953,7 @@ begin
           jsonb_build_object(
             'id', assignment.id,
             'offering_key', assignment.offering_key,
-            'course_definition_key', assignment.course_definition_key,
+            'track_key', assignment.track_key,
             'assignment_key', assignment.assignment_key,
             'effective_deadline', assignment.effective_deadline,
             'progress_status', assignment.progress_status
@@ -13274,6 +12984,203 @@ REVOKE ALL ON FUNCTION "public"."get_my_learning_workspace"() FROM PUBLIC, "anon
 
 ALTER FUNCTION "public"."get_my_learning_workspace"() OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION public.get_my_offering_access_state (
+  p_offering_route_key text
+)
+  RETURNS public.offering_access_state
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+  v_offering public.offerings%rowtype;
+begin
+  select offering.* into v_offering from public.offerings as offering where offering.route_key = p_offering_route_key;
+  if v_offering.id is null or (
+    v_offering.status = 'draft'
+    and not private.has_offering_role(v_offering.id, array['owner', 'instructor']::private.offering_membership_role[])
+  ) then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+  return private.offering_access_state(v_offering.id, v_profile_id);
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_access_state"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_offering_access_state"(text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_offering_membership (
+  p_offering_route_key text
+)
+  RETURNS TABLE (
+    offering_key     text,
+    track_key        text,
+    track_release_id uuid
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+begin
+  return query
+  select offering.offering_key::text, offering.track_key::text, offering.track_release_id
+  from public.offerings as offering
+  join public.offering_memberships as membership on membership.offering_id = offering.id
+  where membership.profile_id = v_profile_id
+    and membership.status = 'active'
+    and offering.route_key = p_offering_route_key
+    and (
+      offering.status in ('published', 'archived')
+      or (offering.status = 'draft' and membership.role in ('owner', 'instructor'))
+    );
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_membership"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_offering_membership"(text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_offering_progress (
+  p_offering_route_key text
+)
+  RETURNS TABLE (
+    offering_key                 text,
+    required_subparts_completed  integer,
+    required_subparts_total      integer,
+    earned_points_numerator      text,
+    earned_points_denominator    text,
+    available_points_numerator   text,
+    available_points_denominator text,
+    progress_percent             integer,
+    progress_status              private.assignment_progress_status,
+    locked_assignments           integer
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid;
+  v_offering_id uuid;
+begin
+  v_actor_profile_id := private.current_profile_id();
+
+  v_offering_id := private.require_offering(p_offering_route_key, '{participant}');
+
+  return query
+  with subpart_rows as (
+    select * from private.assignment_subpart_scores(v_actor_profile_id, v_offering_id)
+  ),
+  summary as (
+    select count(*) filter (where rows.is_required)::integer as required_total,
+           count(*) filter (where rows.is_required and rows.completed)::integer as required_completed,
+           private.rational_sum(
+             rows.earned_points_numerator,
+             rows.earned_points_denominator
+           ) as earned_total,
+           private.rational_sum(
+             rows.available_points_numerator,
+             rows.available_points_denominator
+           ) as available_total,
+           coalesce(bool_or(rows.has_activity), false) as has_activity,
+           count(distinct rows.assignment_id) filter (where rows.generation_locked)::integer as locked_count
+    from subpart_rows as rows
+  )
+  select (select offering.offering_key::text from public.offerings as offering where offering.id = v_offering_id),
+         summary.required_completed,
+         summary.required_total,
+         (summary.earned_total).numerator::text,
+         (summary.earned_total).denominator::text,
+         (summary.available_total).numerator::text,
+         (summary.available_total).denominator::text,
+         case
+           when summary.required_total = 0 then null
+           else summary.required_completed * 100 / summary.required_total
+         end,
+         private.assignment_progress_status(summary.required_total, summary.required_completed, summary.has_activity),
+         summary.locked_count
+  from summary;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_progress"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_offering_progress"(text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_offering_repository (
+  p_offering_route_key text
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+  v_offering_id uuid;
+  v_offering_status private.offering_status;
+  v_repository_available boolean;
+  v_repository private.offering_repository_provisioning%rowtype;
+begin
+  select
+    offering.id,
+    offering.status,
+    exists (
+      select 1
+      from private.track_external_groups as external_group
+      where external_group.track_key = offering.track_key
+    )
+  into v_offering_id, v_offering_status, v_repository_available
+  from public.offerings as offering
+  join private.active_participants as membership
+    on membership.offering_id = offering.id
+   and membership.profile_id = v_profile_id
+  where offering.route_key = p_offering_route_key
+    and offering.status in ('published', 'archived');
+
+  if v_offering_id is null then
+    raise sqlstate 'PT404' using message = 'offering_membership_not_found';
+  end if;
+
+  select repository.*
+  into v_repository
+  from private.offering_repository_provisioning as repository
+  where repository.offering_id = v_offering_id
+    and repository.profile_id = v_profile_id;
+
+  if not found then
+    return jsonb_build_object(
+      'offering_key', (select offering.offering_key from public.offerings as offering where offering.id = v_offering_id),
+      'state', case
+        when v_offering_status = 'published' and v_repository_available then 'not_requested'
+        else 'unavailable'
+      end
+    );
+  end if;
+
+  return jsonb_strip_nulls(jsonb_build_object(
+    'offering_key', (select offering.offering_key from public.offerings as offering where offering.id = v_offering_id),
+    'state', v_repository.state,
+    'repository_name', v_repository.repository_name,
+    'repository_url', v_repository.external_repository_url,
+    'failure_code', v_repository.last_error,
+    'requested_at', v_repository.created_at,
+    'updated_at', v_repository.updated_at
+  ));
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_repository"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_offering_repository"(text) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION public.get_my_profile()
   RETURNS TABLE (
     display_name text,
@@ -13296,280 +13203,9 @@ REVOKE ALL ON FUNCTION "public"."get_my_profile"() FROM PUBLIC, "anon", "service
 
 ALTER FUNCTION "public"."get_my_profile"() OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION public.list_available_courses()
-  RETURNS TABLE (
-    offering_key                 text,
-    course_definition_key        text,
-    course_definition_release_id uuid,
-    code                         text,
-    enrollment_mode              public.course_enrollment_mode,
-    starts_at                    timestamp with time zone,
-    ends_at                      timestamp with time zone,
-    external_url                 text
-  )
-  LANGUAGE sql
-  STABLE
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-  select
-    course.offering_key,
-    course.course_definition_key,
-    course.course_definition_release_id,
-    course.code,
-    course.enrollment_mode,
-    course.starts_at,
-    course.ends_at,
-    course.external_url
-  from public.courses as course
-  where course.status = 'published';
-$function$;
-
-REVOKE ALL ON FUNCTION "public"."list_available_courses"() FROM PUBLIC, "service_role";
-
-ALTER FUNCTION "public"."list_available_courses"() OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION public.list_course_access_requests (
-  p_course_route_key     text,
-  p_status               public.course_access_request_status DEFAULT 'pending'::public.course_access_request_status,
-  p_authorization_filter text                                DEFAULT NULL::text
-)
-  RETURNS TABLE (
-    request_id            uuid,
-    offering_key          text,
-    display_name          text,
-    external_user_id      text,
-    external_user_handle  text,
-    verified_email        text,
-    reason                text,
-    status                public.course_access_request_status,
-    authorization_status  private.course_access_authorization_status,
-    requested_at          timestamp with time zone,
-    decided_at            timestamp with time zone,
-    external_access_state private.external_course_access_state
-  )
-  LANGUAGE plpgsql
-  STABLE
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_course_id uuid;
-  v_provider_issuer text;
-  v_authorization_filter private.course_access_authorization_status;
-begin
-  select course.id, organization.provider_issuer
-  into v_course_id, v_provider_issuer
-  from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.route_key = p_course_route_key;
-
-  if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
-    raise sqlstate 'PT404' using message = 'course_not_found';
-  end if;
-
-  if p_authorization_filter is not null then
-    begin
-      v_authorization_filter := p_authorization_filter::private.course_access_authorization_status;
-    exception
-      when invalid_text_representation then
-        raise sqlstate 'PT400' using message = 'invalid_authorization_filter';
-    end;
-  end if;
-
-  return query
-  select
-    request_row.id,
-    course.offering_key::text,
-    profile.display_name,
-    private.unique_active_profile_identifier(
-      request_row.requester_profile_id,
-      'external_user_id',
-      v_provider_issuer
-    ),
-    private.unique_active_profile_identifier(
-      request_row.requester_profile_id,
-      'external_user_handle',
-      v_provider_issuer
-    ),
-    private.unique_active_profile_identifier(
-      request_row.requester_profile_id,
-      'email',
-      null
-    ),
-    request_row.reason::text,
-    request_row.status,
-    authz.status,
-    request_row.requested_at,
-    request_row.decided_at,
-    access_row.state
-  from private.course_access_requests as request_row
-  join public.courses as course on course.id = request_row.course_id
-  join public.profiles as profile on profile.id = request_row.requester_profile_id
-  left join private.external_course_access as access_row on access_row.access_request_id = request_row.id
-  cross join lateral (
-    select case
-      when exists (
-        select 1
-        from private.course_roster_allowlist as allowlist
-        join private.profile_identifiers as identifier
-          on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
-         and identifier.issuer = allowlist.identifier_issuer
-         and identifier.scheme_version = allowlist.identifier_scheme_version
-         and identifier.normalized_value = allowlist.normalized_identifier_value
-         and identifier.profile_id = request_row.requester_profile_id
-         and identifier.revoked_at is null
-        where allowlist.course_id = v_course_id
-          and allowlist.status = 'active'
-      ) then 'preauthorized'
-      when exists (
-        select 1 from private.profile_identifiers as identifier
-        where identifier.profile_id = request_row.requester_profile_id
-          and identifier.revoked_at is null
-      ) then 'not_preauthorized'
-      else 'unverified'
-    end::private.course_access_authorization_status as status
-  ) as authz
-  where request_row.course_id = v_course_id
-    and request_row.requested_role = 'participant'
-    and (p_status is null or request_row.status = p_status)
-    and (
-      v_authorization_filter is null
-      or v_authorization_filter = authz.status
-    )
-  order by request_row.requested_at;
-end
-$function$;
-
-REVOKE ALL ON FUNCTION "public"."list_course_access_requests"(text, public.course_access_request_status, text) FROM PUBLIC, "anon", "service_role";
-
-ALTER FUNCTION "public"."list_course_access_requests"(text, public.course_access_request_status, text) OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION public.list_course_assignment_scores (
-  p_course_route_key text,
-  p_assignment_key   text    DEFAULT NULL::text,
-  p_cursor_event_id  bigint  DEFAULT NULL::bigint,
-  p_limit            integer DEFAULT 50
-)
-  RETURNS TABLE (
-    profile_id                   uuid,
-    participant_display_name     text,
-    assignment_id                uuid,
-    assignment_key               text,
-    assignment_version           text,
-    subpart_key                  text,
-    required                     boolean,
-    weight                       integer,
-    available_points_numerator   text,
-    available_points_denominator text,
-    earned_points_numerator      text,
-    earned_points_denominator    text,
-    credit_numerator             text,
-    credit_denominator           text,
-    completion_source            private.assignment_completion_source,
-    generation_id                uuid,
-    score_event_id               bigint,
-    attempt_number               integer,
-    completed_at                 timestamp with time zone,
-    effective_deadline           timestamp with time zone,
-    generation_locked            boolean
-  )
-  LANGUAGE plpgsql
-  STABLE
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_course_id uuid;
-  v_limit integer;
-begin
-  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
-
-  v_limit := coalesce(p_limit, 50);
-  if v_limit < 1 or v_limit > 100 then
-    raise sqlstate 'PT400' using message = 'invalid_page_limit';
-  end if;
-
-  return query
-  select progress.profile_id,
-         profile.display_name,
-         progress.assignment_id,
-         assignment.assignment_key::text,
-         version.assignment_version::text,
-         progress.subpart_key::text,
-         subpart.is_required,
-         subpart.weight::integer,
-         available_points.numerator::text,
-         available_points.denominator::text,
-         earned_points.numerator::text,
-         earned_points.denominator::text,
-         progress.credit_numerator::text,
-         progress.credit_denominator::text,
-         progress.source::text::private.assignment_completion_source,
-         progress.source_generation_id,
-         event_row.score_event_id,
-         event_row.attempt_number::integer,
-         progress.completed_at,
-         private.effective_assignment_deadline(
-           progress.assignment_id,
-           progress.course_id,
-           progress.profile_id
-         ),
-         state.generation_locked_at is not null
-  from private.assignment_subpart_progress as progress
-  join public.profiles as profile
-    on profile.id = progress.profile_id
-  join private.assignments as assignment
-    on assignment.id = progress.assignment_id
-   and assignment.course_id = progress.course_id
-  join private.assignment_versions as version
-    on version.id = assignment.assignment_version_id
-  join private.assignment_version_subparts as subpart
-    on subpart.assignment_version_id = assignment.assignment_version_id
-   and subpart.subpart_key = progress.subpart_key
-  cross join lateral private.assignment_version_subpart_points(
-    assignment.assignment_version_id,
-    subpart.id,
-    1,
-    1
-  ) as available_points
-  cross join lateral private.assignment_version_subpart_points(
-    assignment.assignment_version_id,
-    subpart.id,
-    progress.credit_numerator,
-    progress.credit_denominator
-  ) as earned_points
-  join private.assignment_score_events as event_row
-    on event_row.score_event_id = progress.source_score_event_id
-  left join private.assignment_participant_states as state
-    on state.profile_id = progress.profile_id
-   and state.assignment_id = progress.assignment_id
-   and state.course_id = progress.course_id
-  where progress.course_id = v_course_id
-    and (
-      p_assignment_key is null
-      or assignment.assignment_key::text = p_assignment_key
-    )
-    and (
-      p_cursor_event_id is null
-      or event_row.score_event_id < p_cursor_event_id
-    )
-  order by event_row.score_event_id desc
-  limit v_limit;
-end
-$function$;
-
-REVOKE ALL ON FUNCTION "public"."list_course_assignment_scores"(text, text, bigint, integer) FROM PUBLIC, "anon", "service_role";
-
-ALTER FUNCTION "public"."list_course_assignment_scores"(text, text, bigint, integer) OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION public.list_course_assignment_submissions (
-  p_course_route_key     text,
-  p_assignment_key       text                     DEFAULT NULL::text,
-  p_cursor_submitted_at  timestamp with time zone DEFAULT NULL::timestamp WITH time zone,
-  p_cursor_submission_id uuid                     DEFAULT NULL::uuid,
-  p_limit                integer                  DEFAULT 50
+CREATE OR REPLACE FUNCTION public.get_offering_assignment_submission (
+  p_offering_route_key text,
+  p_submission_id      uuid
 )
   RETURNS TABLE (
     submission_id                        uuid,
@@ -13585,6 +13221,8 @@ CREATE OR REPLACE FUNCTION public.list_course_assignment_submissions (
     automatic_points_awarded_denominator text,
     attempt_number                       integer,
     generation_id                        uuid,
+    submitted_answer                     text,
+    answer_available                     boolean,
     submitted_at                         timestamp with time zone,
     current_completed                    boolean,
     current_points_awarded_numerator     text,
@@ -13596,6 +13234,10 @@ CREATE OR REPLACE FUNCTION public.list_course_assignment_submissions (
     review_credit_denominator            text,
     review_points_awarded_numerator      text,
     review_points_awarded_denominator    text,
+    review_feedback                      text,
+    reviewer_profile_id                  uuid,
+    reviewer_display_name                text,
+    reviewer_role                        private.offering_membership_role,
     reviewed_at                          timestamp with time zone
   )
   LANGUAGE plpgsql
@@ -13604,15 +13246,9 @@ CREATE OR REPLACE FUNCTION public.list_course_assignment_submissions (
   SET search_path TO ''
   AS $function$
 declare
-  v_course_id uuid;
-  v_limit integer;
+  v_offering_id uuid;
 begin
-  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
-
-  v_limit := coalesce(p_limit, 50);
-  if v_limit < 1 or v_limit > 100 then
-    raise sqlstate 'PT400' using message = 'invalid_page_limit';
-  end if;
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
 
   return query
   select detail.submission_id,
@@ -13628,6 +13264,8 @@ begin
          detail.automatic_points_awarded_denominator::text,
          detail.attempt_number,
          detail.generation_id,
+         detail.submitted_answer,
+         detail.answer_available,
          detail.submitted_at,
          detail.current_completed,
          detail.current_points_awarded_numerator::text,
@@ -13639,86 +13277,73 @@ begin
          detail.review_credit_denominator::text,
          detail.review_points_awarded_numerator::text,
          detail.review_points_awarded_denominator::text,
+         detail.review_feedback,
+         detail.reviewer_profile_id,
+         reviewer.display_name,
+         detail.reviewer_role,
          detail.reviewed_at
   from private.assignment_submission_details as detail
   join public.profiles as participant on participant.id = detail.profile_id
-  where detail.course_id = v_course_id
-    and (
-      p_assignment_key is null
-      or detail.assignment_key::text = p_assignment_key
-    )
-    and (
-      p_cursor_submitted_at is null
-      or detail.submitted_at < p_cursor_submitted_at
-      or (
-        detail.submitted_at = p_cursor_submitted_at
-        and p_cursor_submission_id is not null
-        and detail.submission_id < p_cursor_submission_id
-      )
-    )
-  order by detail.submitted_at desc, detail.submission_id desc
-  limit v_limit;
+  left join public.profiles as reviewer on reviewer.id = detail.reviewer_profile_id
+  where detail.submission_id = p_submission_id
+    and detail.offering_id = v_offering_id;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'assignment_submission_not_found';
+  end if;
 end
 $function$;
 
-REVOKE ALL ON FUNCTION "public"."list_course_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) FROM PUBLIC, "anon", "service_role";
+REVOKE ALL ON FUNCTION "public"."get_offering_assignment_submission"(text, uuid) FROM PUBLIC, "anon", "service_role";
 
-ALTER FUNCTION "public"."list_course_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "public"."get_offering_assignment_submission"(text, uuid) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION public.list_course_roster (
-  p_course_route_key text
-)
+CREATE OR REPLACE FUNCTION public.list_available_offerings()
   RETURNS TABLE (
-    display_name text,
-    role         private.course_membership_role,
-    status       private.course_membership_status,
-    created_at   timestamp with time zone,
-    suspended_at timestamp with time zone,
-    revoked_at   timestamp with time zone
+    offering_key     text,
+    track_key        text,
+    track_release_id uuid,
+    code             text,
+    enrollment_mode  public.offering_enrollment_mode,
+    starts_at        timestamp with time zone,
+    ends_at          timestamp with time zone,
+    external_url     text
   )
-  LANGUAGE plpgsql
+  LANGUAGE sql
   STABLE
   SECURITY DEFINER
   SET search_path TO ''
   AS $function$
-declare
-  v_course_id uuid;
-begin
-  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
-
-  return query
   select
-    profile.display_name,
-    membership.role,
-    membership.status,
-    membership.created_at,
-    membership.suspended_at,
-    membership.revoked_at
-  from public.course_memberships as membership
-  join public.profiles as profile
-    on profile.id = membership.profile_id
-  where membership.course_id = v_course_id
-  order by membership.created_at, profile.id;
-end
+    offering.offering_key,
+    offering.track_key,
+    offering.track_release_id,
+    offering.code,
+    offering.enrollment_mode,
+    offering.starts_at,
+    offering.ends_at,
+    offering.external_url
+  from public.offerings as offering
+  where offering.status = 'published';
 $function$;
 
-REVOKE ALL ON FUNCTION "public"."list_course_roster"(text) FROM PUBLIC, "anon", "service_role";
+REVOKE ALL ON FUNCTION "public"."list_available_offerings"() FROM PUBLIC, "service_role";
 
-ALTER FUNCTION "public"."list_course_roster"(text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "public"."list_available_offerings"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.list_my_activity (
   p_before_event_id bigint  DEFAULT NULL::bigint,
   p_limit           integer DEFAULT 50
 )
   RETURNS TABLE (
-    event_id              bigint,
-    offering_key          text,
-    course_definition_key text,
-    assignment_id         uuid,
-    assignment_key        text,
-    activity_kind         private.participant_activity_kind,
-    occurred_at           timestamp with time zone,
-    is_cleared            boolean
+    event_id       bigint,
+    offering_key   text,
+    track_key      text,
+    assignment_id  uuid,
+    assignment_key text,
+    activity_kind  private.participant_activity_kind,
+    occurred_at    timestamp with time zone,
+    is_cleared     boolean
   )
   LANGUAGE plpgsql
   STABLE
@@ -13739,8 +13364,8 @@ begin
   return query
   select
     activity.event_id,
-    course.offering_key::text,
-    course.course_definition_key::text,
+    offering.offering_key::text,
+    offering.track_key::text,
     activity.assignment_id,
     assignment.assignment_key::text,
     activity.event_kind,
@@ -13751,14 +13376,14 @@ begin
     on generation.generation_id = activity.generation_id
    and generation.profile_id = activity.profile_id
    and generation.assignment_id = activity.assignment_id
-   and generation.course_id = activity.course_id
+   and generation.offering_id = activity.offering_id
   left join private.assignments as assignment
     on assignment.id = activity.assignment_id
-   and assignment.course_id = activity.course_id
-  join public.courses as course
-    on course.id = activity.course_id
+   and assignment.offering_id = activity.offering_id
+  join public.offerings as offering
+    on offering.id = activity.offering_id
   join private.active_participants as membership
-    on membership.course_id = activity.course_id
+    on membership.offering_id = activity.offering_id
    and membership.profile_id = activity.profile_id
   left join private.participant_activity_inbox_states as inbox
     on inbox.profile_id = activity.profile_id
@@ -13774,8 +13399,8 @@ REVOKE ALL ON FUNCTION "public"."list_my_activity"(bigint, integer) FROM PUBLIC,
 ALTER FUNCTION "public"."list_my_activity"(bigint, integer) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.list_my_assignment_instances (
-  p_course_route_key text,
-  p_assignment_key   text DEFAULT NULL::text
+  p_offering_route_key text,
+  p_assignment_key     text DEFAULT NULL::text
 )
   RETURNS TABLE (
     instance_id              uuid,
@@ -13796,11 +13421,11 @@ CREATE OR REPLACE FUNCTION public.list_my_assignment_instances (
   SECURITY DEFINER
   SET search_path TO ''
   AS $function$
-declare v_profile_id uuid; v_course_id uuid; v_assignment_key private.assignment_key;
+declare v_profile_id uuid; v_offering_id uuid; v_assignment_key private.assignment_key;
 begin
-  if p_course_route_key is null then raise sqlstate 'PT400' using message = 'offering_key_required'; end if;
+  if p_offering_route_key is null then raise sqlstate 'PT400' using message = 'offering_key_required'; end if;
   v_profile_id := private.current_profile_id();
-  v_course_id := private.require_course(p_course_route_key, '{participant}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{participant}');
   if p_assignment_key is not null then v_assignment_key := p_assignment_key::private.assignment_key; end if;
   return query
   select instance.instance_id, instance.assignment_id, assignment.assignment_key::text,
@@ -13808,9 +13433,9 @@ begin
     instance.provisioning_deadline_at, instance.expires_at, instance.ready_at, instance.stopped_at,
     instance.connection_protocol, instance.connection_host::text, instance.connection_port::integer
   from private.assignment_instances as instance
-  join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.course_id = instance.course_id
+  join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.offering_id = instance.offering_id
   join private.assignment_versions as version on version.id = assignment.assignment_version_id
-  where instance.profile_id = v_profile_id and instance.course_id = v_course_id
+  where instance.profile_id = v_profile_id and instance.offering_id = v_offering_id
     and (v_assignment_key is null or assignment.assignment_key = v_assignment_key)
   order by instance.created_at desc, instance.instance_id;
 end
@@ -13821,7 +13446,7 @@ REVOKE ALL ON FUNCTION "public"."list_my_assignment_instances"(text, text) FROM 
 ALTER FUNCTION "public"."list_my_assignment_instances"(text, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.list_my_assignment_submissions (
-  p_course_route_key     text,
+  p_offering_route_key   text,
   p_assignment_key       text,
   p_cursor_submitted_at  timestamp with time zone DEFAULT NULL::timestamp WITH time zone,
   p_cursor_submission_id uuid                     DEFAULT NULL::uuid,
@@ -13851,7 +13476,7 @@ CREATE OR REPLACE FUNCTION public.list_my_assignment_submissions (
     review_points_awarded_numerator      text,
     review_points_awarded_denominator    text,
     review_feedback                      text,
-    reviewer_role                        private.course_membership_role,
+    reviewer_role                        private.offering_membership_role,
     reviewed_at                          timestamp with time zone
   )
   LANGUAGE plpgsql
@@ -13861,22 +13486,22 @@ CREATE OR REPLACE FUNCTION public.list_my_assignment_submissions (
   AS $function$
 declare
   v_actor_profile_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_assignment_id uuid;
   v_limit integer;
 begin
   v_actor_profile_id := private.current_profile_id();
 
-  select course.id, assignment.id
-  into v_course_id, v_assignment_id
-  from public.courses as course
+  select offering.id, assignment.id
+  into v_offering_id, v_assignment_id
+  from public.offerings as offering
   join private.assignments as assignment
-    on assignment.course_id = course.id
+    on assignment.offering_id = offering.id
    and assignment.assignment_key = p_assignment_key
   join private.active_participants as membership
-    on membership.course_id = course.id
+    on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
-  where course.route_key = p_course_route_key;
+  where offering.route_key = p_offering_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
@@ -13915,7 +13540,7 @@ begin
          detail.reviewed_at
   from private.assignment_submission_details as detail
   where detail.profile_id = v_actor_profile_id
-    and detail.course_id = v_course_id
+    and detail.offering_id = v_offering_id
     and detail.assignment_id = v_assignment_id
     and (
       p_cursor_submitted_at is null
@@ -13935,42 +13560,42 @@ REVOKE ALL ON FUNCTION "public"."list_my_assignment_submissions"(text, text, tim
 
 ALTER FUNCTION "public"."list_my_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION public.list_my_course_access_requests()
+CREATE OR REPLACE FUNCTION public.list_my_offering_access_requests()
   RETURNS TABLE (
     offering_key          text,
-    course_definition_key text,
+    track_key             text,
     request_id            uuid,
-    status                public.course_access_request_status,
+    status                public.offering_access_request_status,
     reason                text,
     requested_at          timestamp with time zone,
     decided_at            timestamp with time zone,
-    external_access_state private.external_course_access_state
+    external_access_state private.external_offering_access_state
   )
   LANGUAGE sql
   STABLE
   SECURITY DEFINER
   SET search_path TO ''
 BEGIN ATOMIC
- SELECT course.offering_key,
-     course.course_definition_key,
+ SELECT offering.offering_key,
+     offering.track_key,
      request_row.id,
      request_row.status,
      request_row.reason,
      request_row.requested_at,
      request_row.decided_at,
      access_row.state
-    FROM ((private.course_access_requests request_row
-      JOIN public.courses course ON ((course.id = request_row.course_id)))
-      LEFT JOIN private.external_course_access access_row ON ((access_row.access_request_id = request_row.id)))
+    FROM ((private.offering_access_requests request_row
+      JOIN public.offerings offering ON ((offering.id = request_row.offering_id)))
+      LEFT JOIN private.external_offering_access access_row ON ((access_row.access_request_id = request_row.id)))
    WHERE (request_row.requester_profile_id = private.current_profile_id())
    ORDER BY request_row.requested_at DESC;
 END;
 
-REVOKE ALL ON FUNCTION "public"."list_my_course_access_requests"() FROM PUBLIC, "anon", "service_role";
+REVOKE ALL ON FUNCTION "public"."list_my_offering_access_requests"() FROM PUBLIC, "anon", "service_role";
 
-ALTER FUNCTION "public"."list_my_course_access_requests"() OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "public"."list_my_offering_access_requests"() OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION public.list_my_courses()
+CREATE OR REPLACE FUNCTION public.list_my_offerings()
   RETURNS jsonb
   LANGUAGE sql
   STABLE
@@ -13978,50 +13603,426 @@ CREATE OR REPLACE FUNCTION public.list_my_courses()
   SET search_path TO ''
 BEGIN ATOMIC
  SELECT
-   jsonb_build_object('courses', COALESCE(( SELECT jsonb_agg(jsonb_build_object('offering_key', course.offering_key, 'course_definition_key', course.course_definition_key,
-   'course_definition_release_id',
-   course.course_definition_release_id,
+   jsonb_build_object('offerings', COALESCE(( SELECT jsonb_agg(jsonb_build_object('offering_key', offering.offering_key, 'track_key', offering.track_key, 'track_release_id',
+   offering.track_release_id,
    'code',
-   course.code,
-   'course_status',
-   course.status,
+   offering.code,
+   'offering_status',
+   offering.status,
    'membership_role',
    membership.role,
    'membership_status',
    membership.status,
    'starts_at',
-   course.starts_at,
-   'ends_at', course.ends_at, 'external_url', course.external_url, 'created_at', course.created_at, 'updated_at', course.updated_at) ORDER BY course.offering_key) AS jsonb_agg
-            FROM (public.courses course
-              JOIN public.course_memberships membership ON ((membership.course_id = course.id)))
+   offering.starts_at,
+   'ends_at',
+   offering.ends_at, 'external_url', offering.external_url, 'created_at', offering.created_at, 'updated_at', offering.updated_at) ORDER BY offering.offering_key) AS jsonb_agg
+            FROM (public.offerings offering
+              JOIN public.offering_memberships membership ON ((membership.offering_id = offering.id)))
            WHERE
-             ((membership.profile_id = private.current_profile_id()) AND (membership.status = 'active'::private.course_membership_status) AND ((course.status = ANY
-             (ARRAY['published'::private.course_offering_status, 'archived'::private.course_offering_status])) OR
-             ((course.status = 'draft'::private.course_offering_status) AND (membership.role = ANY (ARRAY['owner'::private.course_membership_role,
-             'instructor'::private.course_membership_role])))))),
+             ((membership.profile_id = private.current_profile_id()) AND (membership.status = 'active'::private.offering_membership_status) AND ((offering.status = ANY
+             (ARRAY['published'::private.offering_status, 'archived'::private.offering_status])) OR
+             ((offering.status = 'draft'::private.offering_status) AND (membership.role = ANY (ARRAY['owner'::private.offering_membership_role,
+             'instructor'::private.offering_membership_role])))))),
              '[]'::jsonb),
              'inactive_memberships',
-             COALESCE(( SELECT jsonb_agg(jsonb_build_object('offering_key', course.offering_key, 'course_definition_release_id', course.course_definition_release_id,
-             'course_status',
-             course.status,
+             COALESCE(( SELECT jsonb_agg(jsonb_build_object('offering_key', offering.offering_key, 'track_release_id', offering.track_release_id, 'offering_status',
+             offering.status,
              'membership_role',
              membership.role,
              'membership_status',
              membership.status,
-             'created_at', membership.created_at, 'suspended_at', membership.suspended_at, 'revoked_at', membership.revoked_at) ORDER BY course.offering_key) AS jsonb_agg
-            FROM (public.courses course
-              JOIN public.course_memberships membership ON ((membership.course_id = course.id)))
+             'created_at', membership.created_at, 'suspended_at', membership.suspended_at, 'revoked_at', membership.revoked_at) ORDER BY offering.offering_key) AS jsonb_agg
+            FROM (public.offerings offering
+              JOIN public.offering_memberships membership ON ((membership.offering_id = offering.id)))
            WHERE
-             ((membership.profile_id = private.current_profile_id()) AND (NOT ((membership.status = 'active'::private.course_membership_status) AND ((course.status = ANY
-             (ARRAY['published'::private.course_offering_status, 'archived'::private.course_offering_status])) OR
-             ((course.status = 'draft'::private.course_offering_status) AND (membership.role = ANY (ARRAY['owner'::private.course_membership_role,
-             'instructor'::private.course_membership_role])))))))), '[]'::jsonb))
+             ((membership.profile_id = private.current_profile_id()) AND (NOT ((membership.status = 'active'::private.offering_membership_status) AND ((offering.status = ANY
+             (ARRAY['published'::private.offering_status, 'archived'::private.offering_status])) OR
+             ((offering.status = 'draft'::private.offering_status) AND (membership.role = ANY (ARRAY['owner'::private.offering_membership_role,
+             'instructor'::private.offering_membership_role])))))))), '[]'::jsonb))
   AS jsonb_build_object;
 END;
 
-REVOKE ALL ON FUNCTION "public"."list_my_courses"() FROM PUBLIC, "anon", "service_role";
+REVOKE ALL ON FUNCTION "public"."list_my_offerings"() FROM PUBLIC, "anon", "service_role";
 
-ALTER FUNCTION "public"."list_my_courses"() OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "public"."list_my_offerings"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_offering_access_requests (
+  p_offering_route_key   text,
+  p_status               public.offering_access_request_status DEFAULT 'pending'::public.offering_access_request_status,
+  p_authorization_filter text                                  DEFAULT NULL::text
+)
+  RETURNS TABLE (
+    request_id            uuid,
+    offering_key          text,
+    display_name          text,
+    external_user_id      text,
+    external_user_handle  text,
+    verified_email        text,
+    reason                text,
+    status                public.offering_access_request_status,
+    authorization_status  private.offering_access_authorization_status,
+    requested_at          timestamp with time zone,
+    decided_at            timestamp with time zone,
+    external_access_state private.external_offering_access_state
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+  v_provider_issuer text;
+  v_authorization_filter private.offering_access_authorization_status;
+begin
+  select offering.id, organization.provider_issuer
+  into v_offering_id, v_provider_issuer
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.route_key = p_offering_route_key;
+
+  if v_offering_id is null or not private.has_offering_role(v_offering_id, array['owner', 'instructor']::private.offering_membership_role[]) then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+
+  if p_authorization_filter is not null then
+    begin
+      v_authorization_filter := p_authorization_filter::private.offering_access_authorization_status;
+    exception
+      when invalid_text_representation then
+        raise sqlstate 'PT400' using message = 'invalid_authorization_filter';
+    end;
+  end if;
+
+  return query
+  select
+    request_row.id,
+    offering.offering_key::text,
+    profile.display_name,
+    private.unique_active_profile_identifier(
+      request_row.requester_profile_id,
+      'external_user_id',
+      v_provider_issuer
+    ),
+    private.unique_active_profile_identifier(
+      request_row.requester_profile_id,
+      'external_user_handle',
+      v_provider_issuer
+    ),
+    private.unique_active_profile_identifier(
+      request_row.requester_profile_id,
+      'email',
+      null
+    ),
+    request_row.reason::text,
+    request_row.status,
+    authz.status,
+    request_row.requested_at,
+    request_row.decided_at,
+    access_row.state
+  from private.offering_access_requests as request_row
+  join public.offerings as offering on offering.id = request_row.offering_id
+  join public.profiles as profile on profile.id = request_row.requester_profile_id
+  left join private.external_offering_access as access_row on access_row.access_request_id = request_row.id
+  cross join lateral (
+    select case
+      when exists (
+        select 1
+        from private.offering_roster_allowlist as allowlist
+        join private.profile_identifiers as identifier
+          on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
+         and identifier.issuer = allowlist.identifier_issuer
+         and identifier.scheme_version = allowlist.identifier_scheme_version
+         and identifier.normalized_value = allowlist.normalized_identifier_value
+         and identifier.profile_id = request_row.requester_profile_id
+         and identifier.revoked_at is null
+        where allowlist.offering_id = v_offering_id
+          and allowlist.status = 'active'
+      ) then 'preauthorized'
+      when exists (
+        select 1 from private.profile_identifiers as identifier
+        where identifier.profile_id = request_row.requester_profile_id
+          and identifier.revoked_at is null
+      ) then 'not_preauthorized'
+      else 'unverified'
+    end::private.offering_access_authorization_status as status
+  ) as authz
+  where request_row.offering_id = v_offering_id
+    and request_row.requested_role = 'participant'
+    and (p_status is null or request_row.status = p_status)
+    and (
+      v_authorization_filter is null
+      or v_authorization_filter = authz.status
+    )
+  order by request_row.requested_at;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."list_offering_access_requests"(text, public.offering_access_request_status, text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_offering_access_requests"(text, public.offering_access_request_status, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_offering_assignment_scores (
+  p_offering_route_key text,
+  p_assignment_key     text    DEFAULT NULL::text,
+  p_cursor_event_id    bigint  DEFAULT NULL::bigint,
+  p_limit              integer DEFAULT 50
+)
+  RETURNS TABLE (
+    profile_id                   uuid,
+    participant_display_name     text,
+    assignment_id                uuid,
+    assignment_key               text,
+    assignment_version           text,
+    subpart_key                  text,
+    required                     boolean,
+    weight                       integer,
+    available_points_numerator   text,
+    available_points_denominator text,
+    earned_points_numerator      text,
+    earned_points_denominator    text,
+    credit_numerator             text,
+    credit_denominator           text,
+    completion_source            private.assignment_completion_source,
+    generation_id                uuid,
+    score_event_id               bigint,
+    attempt_number               integer,
+    completed_at                 timestamp with time zone,
+    effective_deadline           timestamp with time zone,
+    generation_locked            boolean
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+  v_limit integer;
+begin
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+
+  v_limit := coalesce(p_limit, 50);
+  if v_limit < 1 or v_limit > 100 then
+    raise sqlstate 'PT400' using message = 'invalid_page_limit';
+  end if;
+
+  return query
+  select progress.profile_id,
+         profile.display_name,
+         progress.assignment_id,
+         assignment.assignment_key::text,
+         version.assignment_version::text,
+         progress.subpart_key::text,
+         subpart.is_required,
+         subpart.weight::integer,
+         available_points.numerator::text,
+         available_points.denominator::text,
+         earned_points.numerator::text,
+         earned_points.denominator::text,
+         progress.credit_numerator::text,
+         progress.credit_denominator::text,
+         progress.source::text::private.assignment_completion_source,
+         progress.source_generation_id,
+         event_row.score_event_id,
+         event_row.attempt_number::integer,
+         progress.completed_at,
+         private.effective_assignment_deadline(
+           progress.assignment_id,
+           progress.offering_id,
+           progress.profile_id
+         ),
+         state.generation_locked_at is not null
+  from private.assignment_subpart_progress as progress
+  join public.profiles as profile
+    on profile.id = progress.profile_id
+  join private.assignments as assignment
+    on assignment.id = progress.assignment_id
+   and assignment.offering_id = progress.offering_id
+  join private.assignment_versions as version
+    on version.id = assignment.assignment_version_id
+  join private.assignment_version_subparts as subpart
+    on subpart.assignment_version_id = assignment.assignment_version_id
+   and subpart.subpart_key = progress.subpart_key
+  cross join lateral private.assignment_version_subpart_points(
+    assignment.assignment_version_id,
+    subpart.id,
+    1,
+    1
+  ) as available_points
+  cross join lateral private.assignment_version_subpart_points(
+    assignment.assignment_version_id,
+    subpart.id,
+    progress.credit_numerator,
+    progress.credit_denominator
+  ) as earned_points
+  join private.assignment_score_events as event_row
+    on event_row.score_event_id = progress.source_score_event_id
+  left join private.assignment_participant_states as state
+    on state.profile_id = progress.profile_id
+   and state.assignment_id = progress.assignment_id
+   and state.offering_id = progress.offering_id
+  where progress.offering_id = v_offering_id
+    and (
+      p_assignment_key is null
+      or assignment.assignment_key::text = p_assignment_key
+    )
+    and (
+      p_cursor_event_id is null
+      or event_row.score_event_id < p_cursor_event_id
+    )
+  order by event_row.score_event_id desc
+  limit v_limit;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."list_offering_assignment_scores"(text, text, bigint, integer) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_offering_assignment_scores"(text, text, bigint, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_offering_assignment_submissions (
+  p_offering_route_key   text,
+  p_assignment_key       text                     DEFAULT NULL::text,
+  p_cursor_submitted_at  timestamp with time zone DEFAULT NULL::timestamp WITH time zone,
+  p_cursor_submission_id uuid                     DEFAULT NULL::uuid,
+  p_limit                integer                  DEFAULT 50
+)
+  RETURNS TABLE (
+    submission_id                        uuid,
+    profile_id                           uuid,
+    participant_display_name             text,
+    assignment_id                        uuid,
+    assignment_key                       text,
+    assignment_version                   text,
+    subpart_key                          text,
+    scoring_mode                         private.assignment_scoring_mode,
+    verdict                              private.assignment_submission_verdict,
+    automatic_points_awarded_numerator   text,
+    automatic_points_awarded_denominator text,
+    attempt_number                       integer,
+    generation_id                        uuid,
+    submitted_at                         timestamp with time zone,
+    current_completed                    boolean,
+    current_points_awarded_numerator     text,
+    current_points_awarded_denominator   text,
+    completion_source                    private.assignment_completion_source,
+    review_event_id                      bigint,
+    review_completed                     boolean,
+    review_credit_numerator              text,
+    review_credit_denominator            text,
+    review_points_awarded_numerator      text,
+    review_points_awarded_denominator    text,
+    reviewed_at                          timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+  v_limit integer;
+begin
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+
+  v_limit := coalesce(p_limit, 50);
+  if v_limit < 1 or v_limit > 100 then
+    raise sqlstate 'PT400' using message = 'invalid_page_limit';
+  end if;
+
+  return query
+  select detail.submission_id,
+         detail.profile_id,
+         participant.display_name,
+         detail.assignment_id,
+         detail.assignment_key::text,
+         detail.assignment_version::text,
+         detail.subpart_key::text,
+         detail.scoring_mode,
+         detail.verdict,
+         detail.automatic_points_awarded_numerator::text,
+         detail.automatic_points_awarded_denominator::text,
+         detail.attempt_number,
+         detail.generation_id,
+         detail.submitted_at,
+         detail.current_completed,
+         detail.current_points_awarded_numerator::text,
+         detail.current_points_awarded_denominator::text,
+         detail.completion_source,
+         detail.review_event_id,
+         detail.review_completed,
+         detail.review_credit_numerator::text,
+         detail.review_credit_denominator::text,
+         detail.review_points_awarded_numerator::text,
+         detail.review_points_awarded_denominator::text,
+         detail.reviewed_at
+  from private.assignment_submission_details as detail
+  join public.profiles as participant on participant.id = detail.profile_id
+  where detail.offering_id = v_offering_id
+    and (
+      p_assignment_key is null
+      or detail.assignment_key::text = p_assignment_key
+    )
+    and (
+      p_cursor_submitted_at is null
+      or detail.submitted_at < p_cursor_submitted_at
+      or (
+        detail.submitted_at = p_cursor_submitted_at
+        and p_cursor_submission_id is not null
+        and detail.submission_id < p_cursor_submission_id
+      )
+    )
+  order by detail.submitted_at desc, detail.submission_id desc
+  limit v_limit;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."list_offering_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_offering_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_offering_roster (
+  p_offering_route_key text
+)
+  RETURNS TABLE (
+    display_name text,
+    role         private.offering_membership_role,
+    status       private.offering_membership_status,
+    created_at   timestamp with time zone,
+    suspended_at timestamp with time zone,
+    revoked_at   timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+begin
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+
+  return query
+  select
+    profile.display_name,
+    membership.role,
+    membership.status,
+    membership.created_at,
+    membership.suspended_at,
+    membership.revoked_at
+  from public.offering_memberships as membership
+  join public.profiles as profile
+    on profile.id = membership.profile_id
+  where membership.offering_id = v_offering_id
+  order by membership.created_at, profile.id;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."list_offering_roster"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_offering_roster"(text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.receive_external_platform_webhook (
   p_provider_kind private.external_provider_kind,
@@ -14083,10 +14084,10 @@ ALTER FUNCTION
   "public"."receive_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name,
   private.external_webhook_action, jsonb) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION public.reject_course_access_requests (
-  p_course_route_key text,
-  p_request_ids      uuid[] DEFAULT NULL::uuid[],
-  p_decision_reason  text   DEFAULT NULL::text
+CREATE OR REPLACE FUNCTION public.reject_offering_access_requests (
+  p_offering_route_key text,
+  p_request_ids        uuid[] DEFAULT NULL::uuid[],
+  p_decision_reason    text   DEFAULT NULL::text
 )
   RETURNS integer
   LANGUAGE plpgsql
@@ -14094,17 +14095,17 @@ CREATE OR REPLACE FUNCTION public.reject_course_access_requests (
   SET search_path TO ''
   AS $function$
 declare
-  v_course_id uuid;
+  v_offering_id uuid;
   v_actor_profile_id uuid := private.current_profile_id();
   v_count integer;
 begin
-  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
 
   if p_request_ids is not null and exists (
     select 1
-    from private.course_access_requests as request_row
+    from private.offering_access_requests as request_row
     where request_row.id = any (p_request_ids)
-      and request_row.course_id = v_course_id
+      and request_row.offering_id = v_offering_id
       and request_row.status = 'pending'
       and request_row.requested_role <> 'participant'
   ) then
@@ -14115,10 +14116,10 @@ begin
     raise sqlstate 'PT400' using message = 'decision_reason_too_long';
   end if;
 
-  update private.course_access_requests as request_row
+  update private.offering_access_requests as request_row
   set status = 'rejected', decided_at = clock_timestamp(), decided_by = v_actor_profile_id,
       decision_reason = nullif(btrim(p_decision_reason), '')
-  where request_row.course_id = v_course_id
+  where request_row.offering_id = v_offering_id
     and request_row.status = 'pending'
     and request_row.requested_role = 'participant'
     and (p_request_ids is null or request_row.id = any (p_request_ids));
@@ -14128,9 +14129,9 @@ begin
 end
 $function$;
 
-REVOKE ALL ON FUNCTION "public"."reject_course_access_requests"(text, uuid[], text) FROM PUBLIC, "anon", "service_role";
+REVOKE ALL ON FUNCTION "public"."reject_offering_access_requests"(text, uuid[], text) FROM PUBLIC, "anon", "service_role";
 
-ALTER FUNCTION "public"."reject_course_access_requests"(text, uuid[], text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "public"."reject_offering_access_requests"(text, uuid[], text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.request_assignment_generation (
   p_assignment_id      uuid,
@@ -14166,7 +14167,7 @@ declare
   v_generation private.assignment_generations%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_participant(assignment.course_id, v_actor_profile_id)
+  perform private.lock_participant(assignment.offering_id, v_actor_profile_id)
   from private.assignments as assignment where assignment.id = p_assignment_id;
 
   -- Resolve membership before validating caller-supplied version/key domains.
@@ -14175,7 +14176,7 @@ begin
   into v_assignment
   from private.assignments as assignment
   join private.active_participants as membership
-    on membership.course_id = assignment.course_id
+    on membership.offering_id = assignment.offering_id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id;
 
@@ -14202,12 +14203,12 @@ begin
   insert into private.assignment_participant_states (
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   )
   values (
     v_actor_profile_id,
     v_assignment.id,
-    v_assignment.course_id
+    v_assignment.offering_id
   )
   on conflict on constraint assignment_participant_states_pkey do nothing;
 
@@ -14268,7 +14269,7 @@ begin
 
   v_deadline := private.effective_assignment_deadline(
     v_assignment.id,
-    v_assignment.course_id,
+    v_assignment.offering_id,
     v_actor_profile_id
   );
 
@@ -14338,8 +14339,8 @@ begin
   insert into private.assignment_generations (
     profile_id,
     assignment_id,
-    course_id,
-    course_definition_release_id,
+    offering_id,
+    track_release_id,
     assignment_definition_id,
     assignment_version_id,
     backend,
@@ -14350,8 +14351,8 @@ begin
   values (
     v_actor_profile_id,
     v_assignment.id,
-    v_assignment.course_id,
-    v_assignment.course_definition_release_id,
+    v_assignment.offering_id,
+    v_assignment.track_release_id,
     v_assignment.assignment_definition_id,
     v_assignment.assignment_version_id,
     v_backend,
@@ -14432,7 +14433,7 @@ declare
   v_successor_generation_id uuid;
   v_successor_key private.assignment_idempotency_key;
 begin
-  perform private.lock_active_participant(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   if p_instance_id is null or p_idempotency_key is null then
     raise sqlstate 'PT400' using message = 'instance_restart_request_required';
@@ -14440,7 +14441,7 @@ begin
   v_profile_id := private.current_profile_id();
   v_key := p_idempotency_key::private.assignment_idempotency_key;
   select instance.* into v_instance from private.assignment_instances as instance
-  join private.active_participants as membership on membership.course_id = instance.course_id
+  join private.active_participants as membership on membership.offering_id = instance.offering_id
     and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
@@ -14460,7 +14461,7 @@ begin
   end if;
   select state.* into v_state from private.assignment_participant_states as state
   where state.profile_id = v_profile_id and state.assignment_id = v_instance.assignment_id
-    and state.course_id = v_instance.course_id for update;
+    and state.offering_id = v_instance.offering_id for update;
   if not found or v_state.generation_locked_at is not null then
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
   end if;
@@ -14478,10 +14479,10 @@ begin
   from public.request_assignment_generation(v_instance.assignment_id, v_version, v_successor_key::text) as successor;
   if v_instance.state = 'stopped' then
     insert into private.assignment_instance_control_operations (
-      generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
+      generation_id, profile_id, assignment_id, offering_id, instance_id, instance_incarnation,
       control_kind, status, successor_generation_id, request_idempotency_key, completed_at
     ) values (
-      v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
+      v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.offering_id,
       v_instance.instance_id, v_instance.instance_incarnation, 'restart', 'completed',
       v_successor_generation_id, v_key, clock_timestamp()
     ) returning * into v_control;
@@ -14532,7 +14533,7 @@ declare
   v_existing private.assignment_instance_control_operations%rowtype;
   v_pending_generation_id uuid;
 begin
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   if p_instance_id is null or p_idempotency_key is null then
     raise sqlstate 'PT400' using message = 'instance_stop_request_required';
@@ -14540,7 +14541,7 @@ begin
   v_profile_id := private.current_profile_id();
   v_key := p_idempotency_key::private.assignment_idempotency_key;
   select instance.* into v_instance from private.assignment_instances as instance
-  join private.active_participants as membership on membership.course_id = instance.course_id
+  join private.active_participants as membership on membership.offering_id = instance.offering_id
     and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
@@ -14555,15 +14556,15 @@ begin
   end if;
   for v_pending_generation_id in select generation.generation_id from private.assignment_generations as generation
     where generation.profile_id = v_profile_id and generation.assignment_id = v_instance.assignment_id
-      and generation.course_id = v_instance.course_id and generation.backend = 'instance'
+      and generation.offering_id = v_instance.offering_id and generation.backend = 'instance'
       and generation.slot = 'pending' for update
   loop perform private.cancel_assignment_instance_generation(v_pending_generation_id, 'stop requested'); end loop;
   if v_instance.state = 'stopped' then
     insert into private.assignment_instance_control_operations (
-      generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
+      generation_id, profile_id, assignment_id, offering_id, instance_id, instance_incarnation,
       control_kind, status, request_idempotency_key, completed_at
     ) values (
-      v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
+      v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.offering_id,
       v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'completed', v_key, clock_timestamp()
     ) returning * into v_control;
   else
@@ -14585,9 +14586,8 @@ REVOKE ALL ON FUNCTION "public"."request_assignment_instance_stop"(uuid, text) F
 
 ALTER FUNCTION "public"."request_assignment_instance_stop"(uuid, text) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION public.request_course_access (
-  p_course_route_key text,
-  p_reason           text DEFAULT NULL::text
+CREATE OR REPLACE FUNCTION public.request_my_offering_repository (
+  p_offering_route_key text
 )
   RETURNS jsonb
   LANGUAGE plpgsql
@@ -14596,44 +14596,79 @@ CREATE OR REPLACE FUNCTION public.request_course_access (
   AS $function$
 declare
   v_profile_id uuid := private.current_profile_id();
-  v_course public.courses%rowtype;
-  v_state public.course_access_state;
+  v_offering_id uuid;
+begin
+  select offering.id
+  into v_offering_id
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key
+  for no key update;
+
+  if v_offering_id is null then
+    raise sqlstate 'PT403' using message = 'offering_repository_request_not_allowed';
+  end if;
+
+  if not private.enqueue_offering_repository_provisioning(v_offering_id, v_profile_id) then
+    raise sqlstate 'PT403' using message = 'offering_repository_request_not_allowed';
+  end if;
+
+  return public.get_my_offering_repository(p_offering_route_key);
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."request_my_offering_repository"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."request_my_offering_repository"(text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.request_offering_access (
+  p_offering_route_key text,
+  p_reason             text DEFAULT NULL::text
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+  v_offering public.offerings%rowtype;
+  v_state public.offering_access_state;
   v_auto_approved boolean;
-  v_request private.course_access_requests%rowtype;
+  v_request private.offering_access_requests%rowtype;
 begin
   if p_reason is not null and (p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 2000) then
     raise sqlstate 'PT400' using message = 'invalid_request_reason';
   end if;
 
-  select course.* into v_course
-  from public.courses as course
-  where course.route_key = p_course_route_key
-    and course.status = 'published'
-  for no key update of course;
+  select offering.* into v_offering
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key
+    and offering.status = 'published'
+  for no key update of offering;
 
-  if v_course.id is null then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+  if v_offering.id is null then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
-  v_state := private.course_access_state(v_course.id, v_profile_id);
+  v_state := private.offering_access_state(v_offering.id, v_profile_id);
   case v_state
     when 'requestable' then
       null;
     when 'enrollment_closed' then
-      raise sqlstate 'PT403' using message = 'course_enrollment_closed';
+      raise sqlstate 'PT403' using message = 'offering_enrollment_closed';
     when 'suspended' then
-      raise sqlstate 'PT403' using message = 'course_membership_suspended';
+      raise sqlstate 'PT403' using message = 'offering_membership_suspended';
     when 'revoked' then
-      raise sqlstate 'PT403' using message = 'course_membership_revoked';
+      raise sqlstate 'PT403' using message = 'offering_membership_revoked';
     when 'active' then
-      return jsonb_build_object('state', v_state, 'offering_key', v_course.offering_key);
+      return jsonb_build_object('state', v_state, 'offering_key', v_offering.offering_key);
     when 'pending', 'awaiting_external_access' then
       return jsonb_build_object(
         'state', v_state,
-        'offering_key', v_course.offering_key,
+        'offering_key', v_offering.offering_key,
         'request_id', (
-          select request_row.id from private.course_access_requests as request_row
-          where request_row.course_id = v_course.id and request_row.requester_profile_id = v_profile_id
+          select request_row.id from private.offering_access_requests as request_row
+          where request_row.offering_id = v_offering.id and request_row.requester_profile_id = v_profile_id
           order by request_row.requested_at desc
           limit 1
         )
@@ -14643,17 +14678,17 @@ begin
   -- A requestable caller has no membership, or one the external group ended;
   -- a participant whose external access lapsed waits for staff, not the allowlist.
   select
-      v_course.enrollment_mode = 'allowlist_auto'
+      v_offering.enrollment_mode = 'allowlist_auto'
     and not exists (
-      select 1 from public.course_memberships as membership
-      where membership.course_id = v_course.id and membership.profile_id = v_profile_id
+      select 1 from public.offering_memberships as membership
+      where membership.offering_id = v_offering.id and membership.profile_id = v_profile_id
         and membership.status = 'revoked'
     )
-    and not exists (select 1 from private.external_course_access a where a.course_id = v_course.id
+    and not exists (select 1 from private.external_offering_access a where a.offering_id = v_offering.id
       and a.profile_id = v_profile_id and a.state = 'revoked')
     and exists (
       select 1
-      from private.course_roster_allowlist as allowlist
+      from private.offering_roster_allowlist as allowlist
       join private.profile_identifiers as identifier
         on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
        and identifier.issuer = allowlist.identifier_issuer
@@ -14661,12 +14696,12 @@ begin
        and identifier.normalized_value = allowlist.normalized_identifier_value
        and identifier.profile_id = v_profile_id
        and identifier.revoked_at is null
-      where allowlist.course_id = v_course.id and allowlist.status = 'active'
+      where allowlist.offering_id = v_offering.id and allowlist.status = 'active'
     )
   into v_auto_approved;
 
-  insert into private.course_access_requests (
-    course_id,
+  insert into private.offering_access_requests (
+    offering_id,
     requester_profile_id,
     reason,
     status,
@@ -14674,89 +14709,55 @@ begin
     decided_at
   )
   values (
-    v_course.id,
+    v_offering.id,
     v_profile_id,
     nullif(btrim(p_reason), ''),
-    case when v_auto_approved then 'approved'::public.course_access_request_status
-         else 'pending'::public.course_access_request_status end,
+    case when v_auto_approved then 'approved'::public.offering_access_request_status
+         else 'pending'::public.offering_access_request_status end,
     (
       case when v_auto_approved then 'allowlist' else 'owner' end
-    )::private.course_access_decision_source,
+    )::private.offering_access_decision_source,
     case when v_auto_approved then clock_timestamp() else null end
   )
   returning * into v_request;
 
   if v_auto_approved then
-    if v_course.membership_verification = 'approval_only' then
-      perform private.activate_course_membership_from_request(
+    if v_offering.membership_verification = 'approval_only' then
+      perform private.activate_offering_membership_from_request(
         v_request.id,
-        'Course access request approved from allowlist'
+        'Offering access request approved from allowlist'
       );
 
       return jsonb_build_object(
         'state', 'active',
-        'offering_key', v_course.offering_key,
+        'offering_key', v_offering.offering_key,
         'request_id', v_request.id
       );
     end if;
 
-    perform private.start_external_course_access(v_request.id);
+    perform private.start_external_offering_access(v_request.id);
 
     return jsonb_build_object(
       'state', 'awaiting_external_access',
-      'offering_key', v_course.offering_key,
+      'offering_key', v_offering.offering_key,
       'request_id', v_request.id
     );
   end if;
 
   return jsonb_build_object(
     'state', 'pending',
-    'offering_key', v_course.offering_key,
+    'offering_key', v_offering.offering_key,
     'request_id', v_request.id
   );
 end
 $function$;
 
-REVOKE ALL ON FUNCTION "public"."request_course_access"(text, text) FROM PUBLIC, "anon", "service_role";
+REVOKE ALL ON FUNCTION "public"."request_offering_access"(text, text) FROM PUBLIC, "anon", "service_role";
 
-ALTER FUNCTION "public"."request_course_access"(text, text) OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION public.request_my_course_repository (
-  p_course_route_key text
-)
-  RETURNS jsonb
-  LANGUAGE plpgsql
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_profile_id uuid := private.current_profile_id();
-  v_course_id uuid;
-begin
-  select course.id
-  into v_course_id
-  from public.courses as course
-  where course.route_key = p_course_route_key
-  for no key update;
-
-  if v_course_id is null then
-    raise sqlstate 'PT403' using message = 'course_repository_request_not_allowed';
-  end if;
-
-  if not private.enqueue_course_repository_provisioning(v_course_id, v_profile_id) then
-    raise sqlstate 'PT403' using message = 'course_repository_request_not_allowed';
-  end if;
-
-  return public.get_my_course_repository(p_course_route_key);
-end
-$function$;
-
-REVOKE ALL ON FUNCTION "public"."request_my_course_repository"(text) FROM PUBLIC, "anon", "service_role";
-
-ALTER FUNCTION "public"."request_my_course_repository"(text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "public"."request_offering_access"(text, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.review_assignment_submission (
-  p_course_route_key           text,
+  p_offering_route_key         text,
   p_submission_id              uuid,
   p_completed                  boolean,
   p_points_awarded_numerator   integer,
@@ -14777,7 +14778,7 @@ CREATE OR REPLACE FUNCTION public.review_assignment_submission (
     credit_denominator         text,
     feedback                   text,
     reviewer_profile_id        uuid,
-    reviewer_role              private.course_membership_role,
+    reviewer_role              private.offering_membership_role,
     reviewed_at                timestamp with time zone
   )
   LANGUAGE plpgsql
@@ -14786,9 +14787,9 @@ CREATE OR REPLACE FUNCTION public.review_assignment_submission (
   AS $function$
 declare
   v_actor_profile_id uuid;
-  v_course_id uuid;
-  v_course_status private.course_offering_status;
-  v_reviewer_role private.course_membership_role;
+  v_offering_id uuid;
+  v_offering_status private.offering_status;
+  v_reviewer_role private.offering_membership_role;
   v_idempotency_key private.assignment_idempotency_key;
   v_feedback text;
   v_submission private.assignment_submissions%rowtype;
@@ -14830,31 +14831,31 @@ begin
     raise sqlstate 'PT400' using message = 'assignment_review_feedback_too_large';
   end if;
 
-  select course.id
-  into v_course_id
-  from public.courses as course
-  where course.route_key = p_course_route_key;
+  select offering.id
+  into v_offering_id
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key;
 
   if not found then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
   -- Reviews are course-wide: they serialize with each other, so a retried
   -- idempotency key replays, and with the reviewer's own membership changes.
-  perform 1 from public.courses as course where course.id = v_course_id for no key update;
+  perform 1 from public.offerings as offering where offering.id = v_offering_id for no key update;
 
-  select course.status, membership.role
-  into v_course_status, v_reviewer_role
-  from public.courses as course
-  join public.course_memberships as membership
-    on membership.course_id = course.id
+  select offering.status, membership.role
+  into v_offering_status, v_reviewer_role
+  from public.offerings as offering
+  join public.offering_memberships as membership
+    on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
    and membership.status = 'active'
    and membership.role in ('owner', 'instructor')
-  where course.id = v_course_id;
+  where offering.id = v_offering_id;
 
   if not found then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
   -- Matching retries remain stable after archival, but no new review may
@@ -14864,7 +14865,7 @@ begin
   from private.assignment_score_events as event_row
   where event_row.event_kind = 'review'
     and event_row.reviewer_profile_id = v_actor_profile_id
-    and event_row.course_id = v_course_id
+    and event_row.offering_id = v_offering_id
     and event_row.idempotency_key = v_idempotency_key;
 
   if found then
@@ -14895,15 +14896,15 @@ begin
     return;
   end if;
 
-  if v_course_status = 'archived' then
-    raise sqlstate 'PT409' using message = 'course_archived_read_only';
+  if v_offering_status = 'archived' then
+    raise sqlstate 'PT409' using message = 'offering_archived_read_only';
   end if;
 
   select submission.*
   into v_submission
   from private.assignment_submissions as submission
   where submission.submission_id = p_submission_id
-    and submission.course_id = v_course_id;
+    and submission.offering_id = v_offering_id;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_submission_not_found';
@@ -14920,7 +14921,7 @@ begin
    and current_subpart.assignment_key = assignment.assignment_key
    and current_subpart.subpart_key = v_submission.subpart_key
   where assignment.id = v_submission.assignment_id
-    and assignment.course_id = v_submission.course_id;
+    and assignment.offering_id = v_submission.offering_id;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_submission_not_found';
@@ -14953,7 +14954,7 @@ begin
   from private.assignment_participant_states as state
   where state.profile_id = v_submission.profile_id
     and state.assignment_id = v_submission.assignment_id
-    and state.course_id = v_submission.course_id
+    and state.offering_id = v_submission.offering_id
   for update;
 
   if not found then
@@ -14964,7 +14965,7 @@ begin
     event_kind,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     assignment_version_id,
     generation_id,
     subpart_id,
@@ -14985,7 +14986,7 @@ begin
     'review',
     v_submission.profile_id,
     v_submission.assignment_id,
-    v_submission.course_id,
+    v_submission.offering_id,
     v_submission.assignment_version_id,
     v_submission.generation_id,
     v_submission.subpart_id,
@@ -15008,7 +15009,7 @@ begin
     insert into private.assignment_subpart_progress (
       profile_id,
       assignment_id,
-      course_id,
+      offering_id,
       assignment_version_id,
       subpart_id,
       subpart_key,
@@ -15022,7 +15023,7 @@ begin
     values (
       v_submission.profile_id,
       v_submission.assignment_id,
-      v_submission.course_id,
+      v_submission.offering_id,
       v_submission.assignment_version_id,
       v_submission.subpart_id,
       v_submission.subpart_key,
@@ -15034,7 +15035,7 @@ begin
       v_review.created_at
     )
     on conflict on constraint assignment_subpart_progress_pkey do update
-    set course_id = excluded.course_id,
+    set offering_id = excluded.offering_id,
         assignment_version_id = excluded.assignment_version_id,
         subpart_id = excluded.subpart_id,
         source = excluded.source,
@@ -15058,7 +15059,7 @@ begin
     set generation_locked_at = coalesce(state.generation_locked_at, clock_timestamp())
     where state.profile_id = v_submission.profile_id
       and state.assignment_id = v_submission.assignment_id
-      and state.course_id = v_submission.course_id;
+      and state.offering_id = v_submission.offering_id;
 
     update private.assignment_generations as generation
     set slot = null,
@@ -15073,7 +15074,7 @@ begin
     set generation_locked_at = null
     where state.profile_id = v_submission.profile_id
       and state.assignment_id = v_submission.assignment_id
-      and state.course_id = v_submission.course_id;
+      and state.offering_id = v_submission.offering_id;
   end if;
 
   return query
@@ -15115,23 +15116,23 @@ declare
   v_profile_id uuid := private.current_profile_id();
   v_challenge_ticket private.challenge_tickets%rowtype;
   v_ticket record;
-  v_course_id uuid;
+  v_offering_id uuid;
 begin
   if p_expected_generation is null or p_expected_generation < 1 then
     raise sqlstate 'PT400' using message = 'invalid_challenge_ticket_generation';
   end if;
-  -- Rotation closes the profile's live sessions in every course, so it locks
+  -- Rotation closes the profile's live sessions in every offering, so it locks
   -- those participants first, in lock order (24_assignment_operations), and the
   -- ticket after them, as admission does. An admission that then waits
   -- for the ticket sees it rotated.
-  for v_course_id in
-    select distinct session.course_id
+  for v_offering_id in
+    select distinct session.offering_id
     from private.challenge_ingress_sessions as session
     where session.profile_id = v_profile_id
       and session.state in ('reserved', 'active')
-    order by session.course_id
+    order by session.offering_id
   loop
-    perform private.lock_participant(v_course_id, v_profile_id);
+    perform private.lock_participant(v_offering_id, v_profile_id);
   end loop;
   select challenge_ticket.* into v_challenge_ticket
   from private.challenge_tickets as challenge_ticket
@@ -15175,51 +15176,8 @@ REVOKE ALL ON FUNCTION "public"."rotate_my_challenge_ticket"(integer) FROM PUBLI
 
 ALTER FUNCTION "public"."rotate_my_challenge_ticket"(integer) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION public.set_course_enrollment_mode (
-  p_course_route_key text,
-  p_enrollment_mode  public.course_enrollment_mode
-)
-  RETURNS public.course_enrollment_mode
-  LANGUAGE plpgsql
-  SECURITY DEFINER
-  SET search_path TO ''
-  AS $function$
-declare
-  v_course_id uuid;
-begin
-  if p_enrollment_mode is null then
-    raise sqlstate 'PT400' using message = 'enrollment_mode_required';
-  end if;
-
-  select course.id
-  into v_course_id
-  from public.courses as course
-  where course.route_key = p_course_route_key
-  for no key update;
-
-  if v_course_id is null
-    or not private.has_course_role(
-      v_course_id,
-      array['owner', 'instructor']::private.course_membership_role[]
-    )
-  then
-    raise sqlstate 'PT404' using message = 'course_not_found';
-  end if;
-
-  update public.courses as course
-  set enrollment_mode = p_enrollment_mode
-  where course.id = v_course_id;
-
-  return p_enrollment_mode;
-end
-$function$;
-
-REVOKE ALL ON FUNCTION "public"."set_course_enrollment_mode"(text, public.course_enrollment_mode) FROM PUBLIC, "anon", "service_role";
-
-ALTER FUNCTION "public"."set_course_enrollment_mode"(text, public.course_enrollment_mode) OWNER TO "ainigma_function_owner";
-
 CREATE OR REPLACE FUNCTION public.set_my_assignment_bookmark (
-  p_course_route_key   text,
+  p_offering_route_key text,
   p_assignment_key     text,
   p_assignment_version text,
   p_subpart_key        text,
@@ -15239,9 +15197,9 @@ CREATE OR REPLACE FUNCTION public.set_my_assignment_bookmark (
   AS $function$
 declare
   v_actor_profile_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_assignment_id uuid;
-  v_course_definition_release_id uuid;
+  v_track_release_id uuid;
   v_assignment_definition_id uuid;
   v_assignment_version_id uuid;
   v_assignment_key private.assignment_key;
@@ -15251,8 +15209,8 @@ declare
   v_updated_at timestamptz;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_participant(course.id, v_actor_profile_id)
-  from public.courses as course where course.route_key = p_course_route_key;
+  perform private.lock_participant(offering.id, v_actor_profile_id)
+  from public.offerings as offering where offering.route_key = p_offering_route_key;
 
   if p_completed is null then
     raise sqlstate 'PT400' using message = 'bookmark_completion_required';
@@ -15261,27 +15219,27 @@ begin
   -- Assignment/version/subpart resolution and participant membership are one
   -- predicate, so staff, revoked participants, stale versions, and answer
   -- subparts receive the same not-found response.
-  select course.id,
+  select offering.id,
          assignment.id,
-         assignment.course_definition_release_id,
+         assignment.track_release_id,
          assignment.assignment_definition_id,
          assignment.assignment_version_id,
          assignment.assignment_key,
          version.assignment_version,
          subpart.id,
          subpart.subpart_key
-  into v_course_id,
+  into v_offering_id,
        v_assignment_id,
-       v_course_definition_release_id,
+       v_track_release_id,
        v_assignment_definition_id,
        v_assignment_version_id,
        v_assignment_key,
        v_assignment_version,
        v_subpart_id,
        v_subpart_key
-  from public.courses as course
+  from public.offerings as offering
   join private.assignments as assignment
-    on assignment.course_id = course.id
+    on assignment.offering_id = offering.id
    and assignment.assignment_key = p_assignment_key
    and assignment.availability = 'enabled'
   join private.assignment_versions as version
@@ -15296,9 +15254,9 @@ begin
    and subpart.subpart_key = p_subpart_key
    and subpart.subpart_type = 'bookmark'
   join private.active_participants as membership
-    on membership.course_id = course.id
+    on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
-  where course.route_key = p_course_route_key;
+  where offering.route_key = p_offering_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
@@ -15307,8 +15265,8 @@ begin
   insert into private.assignment_bookmarks (
     profile_id,
     assignment_id,
-    course_id,
-    course_definition_release_id,
+    offering_id,
+    track_release_id,
     assignment_definition_id,
     assignment_version_id,
     subpart_id,
@@ -15318,8 +15276,8 @@ begin
   values (
     v_actor_profile_id,
     v_assignment_id,
-    v_course_id,
-    v_course_definition_release_id,
+    v_offering_id,
+    v_track_release_id,
     v_assignment_definition_id,
     v_assignment_version_id,
     v_subpart_id,
@@ -15331,7 +15289,7 @@ begin
   returning assignment_bookmarks.updated_at into v_updated_at;
 
   return query
-  select (select course.offering_key::text from public.courses as course where course.id = v_course_id),
+  select (select offering.offering_key::text from public.offerings as offering where offering.id = v_offering_id),
          v_assignment_key::text,
          v_assignment_version::text,
          v_subpart_key::text,
@@ -15343,6 +15301,49 @@ $function$;
 REVOKE ALL ON FUNCTION "public"."set_my_assignment_bookmark"(text, text, text, text, boolean) FROM PUBLIC, "anon", "service_role";
 
 ALTER FUNCTION "public"."set_my_assignment_bookmark"(text, text, text, text, boolean) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.set_offering_enrollment_mode (
+  p_offering_route_key text,
+  p_enrollment_mode    public.offering_enrollment_mode
+)
+  RETURNS public.offering_enrollment_mode
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+begin
+  if p_enrollment_mode is null then
+    raise sqlstate 'PT400' using message = 'enrollment_mode_required';
+  end if;
+
+  select offering.id
+  into v_offering_id
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key
+  for no key update;
+
+  if v_offering_id is null
+    or not private.has_offering_role(
+      v_offering_id,
+      array['owner', 'instructor']::private.offering_membership_role[]
+    )
+  then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+
+  update public.offerings as offering
+  set enrollment_mode = p_enrollment_mode
+  where offering.id = v_offering_id;
+
+  return p_enrollment_mode;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."set_offering_enrollment_mode"(text, public.offering_enrollment_mode) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."set_offering_enrollment_mode"(text, public.offering_enrollment_mode) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.submit_assignment_answer (
   p_assignment_id   uuid,
@@ -15394,7 +15395,7 @@ declare
   v_submission private.assignment_submissions%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_participant(assignment.course_id, v_actor_profile_id)
+  perform private.lock_participant(assignment.offering_id, v_actor_profile_id)
   from private.assignments as assignment where assignment.id = p_assignment_id;
 
   -- Assignment and active participant membership are resolved before validating
@@ -15403,7 +15404,7 @@ begin
   into v_assignment
   from private.assignments as assignment
   join private.active_participants as membership
-    on membership.course_id = assignment.course_id
+    on membership.offering_id = assignment.offering_id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id;
 
@@ -15426,7 +15427,7 @@ begin
   from private.assignment_participant_states as state
   where state.profile_id = v_actor_profile_id
     and state.assignment_id = v_assignment.id
-    and state.course_id = v_assignment.course_id
+    and state.offering_id = v_assignment.offering_id
   for update;
 
   if not found then
@@ -15485,7 +15486,7 @@ begin
   from private.assignment_generations as generation
   where generation.profile_id = v_actor_profile_id
     and generation.assignment_id = v_assignment.id
-    and generation.course_id = v_assignment.course_id
+    and generation.offering_id = v_assignment.offering_id
     and generation.slot = 'current'
     and generation.status = 'ready'
   for update;
@@ -15528,7 +15529,7 @@ begin
 
   v_deadline := private.effective_assignment_deadline(
     v_assignment.id,
-    v_assignment.course_id,
+    v_assignment.offering_id,
     v_actor_profile_id
   );
 
@@ -15590,7 +15591,7 @@ begin
         and verifier.generation_id = v_generation.generation_id
         and verifier.profile_id = v_actor_profile_id
         and verifier.assignment_id = v_assignment.id
-        and verifier.course_id = v_assignment.course_id;
+        and verifier.offering_id = v_assignment.offering_id;
     end if;
 
     if v_submission_verdict = 'invalid_format' then
@@ -15682,7 +15683,7 @@ begin
   insert into private.assignment_submissions (
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     assignment_version_id,
     generation_id,
     subpart_id,
@@ -15702,7 +15703,7 @@ begin
   values (
     v_actor_profile_id,
     v_assignment.id,
-    v_assignment.course_id,
+    v_assignment.offering_id,
     v_generation.assignment_version_id,
     v_generation.generation_id,
     v_subpart.id,
@@ -15728,7 +15729,7 @@ begin
     submission_id,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     submitted_answer,
     normalized_answer
   )
@@ -15736,7 +15737,7 @@ begin
     v_submission.submission_id,
     v_actor_profile_id,
     v_assignment.id,
-    v_assignment.course_id,
+    v_assignment.offering_id,
     p_answer,
     v_normalized_answer
   );
@@ -15751,7 +15752,7 @@ begin
       event_kind,
       profile_id,
       assignment_id,
-      course_id,
+      offering_id,
       assignment_version_id,
       generation_id,
       subpart_id,
@@ -15767,7 +15768,7 @@ begin
       'solve',
       v_actor_profile_id,
       v_assignment.id,
-      v_assignment.course_id,
+      v_assignment.offering_id,
       v_generation.assignment_version_id,
       v_generation.generation_id,
       v_subpart.id,
@@ -15795,7 +15796,7 @@ begin
     insert into private.assignment_subpart_progress (
       profile_id,
       assignment_id,
-      course_id,
+      offering_id,
       assignment_version_id,
       subpart_id,
       subpart_key,
@@ -15807,7 +15808,7 @@ begin
     values (
       v_actor_profile_id,
       v_assignment.id,
-      v_assignment.course_id,
+      v_assignment.offering_id,
       v_generation.assignment_version_id,
       v_subpart.id,
       v_subpart.subpart_key,
@@ -15823,7 +15824,7 @@ begin
       set generation_locked_at = coalesce(state.generation_locked_at, clock_timestamp())
       where state.profile_id = v_actor_profile_id
         and state.assignment_id = v_assignment.id
-        and state.course_id = v_assignment.course_id;
+        and state.offering_id = v_assignment.offering_id;
 
       update private.assignment_generations as generation
       set slot = null,
@@ -15890,10 +15891,10 @@ ALTER TABLE "private"."assignment_bookmarks"
   ADD CONSTRAINT "assignment_bookmarks_pkey" PRIMARY KEY (profile_id, assignment_id, subpart_key);
 
 ALTER TABLE "private"."assignment_definitions"
-  ADD CONSTRAINT "assignment_definitions_id_tuple_unique" UNIQUE (id, course_definition_key, assignment_key);
+  ADD CONSTRAINT "assignment_definitions_id_tuple_unique" UNIQUE (id, track_key, assignment_key);
 
 ALTER TABLE "private"."assignment_definitions"
-  ADD CONSTRAINT "assignment_definitions_key_unique" UNIQUE (course_definition_key, assignment_key);
+  ADD CONSTRAINT "assignment_definitions_key_unique" UNIQUE (track_key, assignment_key);
 
 ALTER TABLE "private"."assignment_generation_artifacts"
   ADD CONSTRAINT "assignment_generation_artifacts_operation_kind_check" CHECK ((operation_kind = 'build_assignment_artifact'::private.assignment_generation_operation_kind));
@@ -15906,11 +15907,11 @@ ALTER TABLE "private"."assignment_generation_operations"
   ADD CONSTRAINT "assignment_generation_operations_generation_kind_unique" UNIQUE (generation_id, operation_kind);
 
 ALTER TABLE "private"."assignment_generation_operations"
-  ADD CONSTRAINT "assignment_generation_operations_identity_unique" UNIQUE (operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind);
+  ADD CONSTRAINT "assignment_generation_operations_identity_unique" UNIQUE (operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind);
 
 ALTER TABLE "private"."assignment_generation_artifacts"
-  ADD CONSTRAINT "assignment_generation_artifacts_operation_fkey" FOREIGN KEY (operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind)
-    REFERENCES private.assignment_generation_operations(operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_generation_artifacts_operation_fkey" FOREIGN KEY (operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind)
+    REFERENCES private.assignment_generation_operations(operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_generation_operations"
   ADD CONSTRAINT "assignment_generation_operations_lifecycle_check"
@@ -15936,8 +15937,8 @@ ALTER TABLE "private"."assignment_generation_outputs"
   ADD CONSTRAINT "assignment_generation_outputs_generation_id_output_key_key" UNIQUE (generation_id, output_key);
 
 ALTER TABLE "private"."assignment_generation_outputs"
-  ADD CONSTRAINT "assignment_generation_outputs_operation_id_generation_id_p_fkey" FOREIGN KEY (operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind)
-    REFERENCES private.assignment_generation_operations(operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_generation_outputs_operation_id_generation_id_p_fkey" FOREIGN KEY (operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind)
+    REFERENCES private.assignment_generation_operations(operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_generation_outputs"
   ADD CONSTRAINT "assignment_generation_outputs_operation_kind_check" CHECK ((operation_kind = 'build_assignment_artifact'::private.assignment_generation_operation_kind));
@@ -15946,12 +15947,12 @@ ALTER TABLE "private"."assignment_generation_outputs"
   ADD CONSTRAINT "assignment_generation_outputs_output_key_check" CHECK ((output_key ~ '^[a-z][a-z0-9_-]{0,63}$'::text));
 
 ALTER TABLE "private"."assignment_generation_artifacts"
-  ADD CONSTRAINT "assignment_generation_artifacts_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_generation_artifacts_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, offering_id)
+    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_generation_operations"
-  ADD CONSTRAINT "assignment_generation_operations_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_generation_operations_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, offering_id)
+    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_generations"
   ADD CONSTRAINT "assignment_generations_lifecycle_check"
@@ -15969,15 +15970,16 @@ ALTER TABLE "private"."assignment_generations"
 ALTER TABLE "private"."assignment_generations"
   ADD CONSTRAINT "assignment_generations_request_unique" UNIQUE (profile_id, assignment_id, request_idempotency_key);
 
-ALTER TABLE "private"."assignment_groups"
-  ADD CONSTRAINT "assignment_groups_course_key_unique" UNIQUE (course_id, group_key);
-
 ALTER TABLE "private"."assignment_group_deadline_events"
-  ADD CONSTRAINT "assignment_group_deadline_events_group_fkey" FOREIGN KEY (assignment_group_id, course_id) REFERENCES private.assignment_groups(id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_group_deadline_events_group_fkey" FOREIGN KEY (assignment_group_id, offering_id) REFERENCES private.assignment_groups(id, offering_id)
+    ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_group_participant_extensions"
-  ADD CONSTRAINT "assignment_group_participant_extensions_group_fkey" FOREIGN KEY (assignment_group_id, course_id) REFERENCES private.assignment_groups(id, course_id)
+  ADD CONSTRAINT "assignment_group_participant_extensions_group_fkey" FOREIGN KEY (assignment_group_id, offering_id) REFERENCES private.assignment_groups(id, offering_id)
     ON DELETE RESTRICT;
+
+ALTER TABLE "private"."assignment_groups"
+  ADD CONSTRAINT "assignment_groups_offering_key_unique" UNIQUE (offering_id, group_key);
 
 ALTER TABLE "private"."assignment_ingress_accounting"
   ADD CONSTRAINT "assignment_ingress_accounting_bucket_check" CHECK ((bucket_tokens >= (0)::numeric));
@@ -16064,15 +16066,15 @@ ALTER TABLE "private"."assignment_instances"
   ADD CONSTRAINT "assignment_instances_failure_reason_check" CHECK (((failure_reason IS NULL) OR (state = 'cleanup_pending'::private.assignment_instance_state)));
 
 ALTER TABLE "private"."assignment_instances"
-  ADD CONSTRAINT "assignment_instances_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_instances_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, offering_id)
+    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_instances"
-  ADD CONSTRAINT "assignment_instances_identity_unique" UNIQUE (instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id);
+  ADD CONSTRAINT "assignment_instances_identity_unique" UNIQUE (instance_id, instance_incarnation, generation_id, profile_id, assignment_id, offering_id);
 
 ALTER TABLE "private"."assignment_instance_control_operations"
-  ADD CONSTRAINT "assignment_instance_control_instance_fkey" FOREIGN KEY (instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_instances(instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_instance_control_instance_fkey" FOREIGN KEY (instance_id, instance_incarnation, generation_id, profile_id, assignment_id, offering_id)
+    REFERENCES private.assignment_instances(instance_id, instance_incarnation, generation_id, profile_id, assignment_id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_instances"
   ADD CONSTRAINT "assignment_instances_lifecycle_check"
@@ -16084,14 +16086,14 @@ ALTER TABLE "private"."assignment_instances"
     ((state = 'stopped'::private.assignment_instance_state) AND (stopped_at IS NOT NULL))));
 
 ALTER TABLE "private"."assignment_instances"
-  ADD CONSTRAINT "assignment_instances_operation_fkey" FOREIGN KEY (operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind)
-    REFERENCES private.assignment_generation_operations(operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_instances_operation_fkey" FOREIGN KEY (operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind)
+    REFERENCES private.assignment_generation_operations(operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_instances"
   ADD CONSTRAINT "assignment_instances_operation_kind_check" CHECK ((operation_kind = 'provision_instance'::private.assignment_generation_operation_kind));
 
 ALTER TABLE "private"."assignment_instances"
-  ADD CONSTRAINT "assignment_instances_operation_unique" UNIQUE (operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind);
+  ADD CONSTRAINT "assignment_instances_operation_unique" UNIQUE (operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind);
 
 ALTER TABLE "private"."assignment_instances"
   ADD CONSTRAINT "assignment_instances_provider_ref_check"
@@ -16100,37 +16102,37 @@ ALTER TABLE "private"."assignment_instances"
     (char_length(provider_instance_ref) <= 255)) AND (provider_instance_ref !~ '[[:cntrl:]]'::text))));
 
 ALTER TABLE "private"."assignment_generations"
-  ADD CONSTRAINT "assignment_generations_state_fkey" FOREIGN KEY (profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_participant_states(profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_generations_state_fkey" FOREIGN KEY (profile_id, assignment_id, offering_id)
+    REFERENCES private.assignment_participant_states(profile_id, assignment_id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_score_events"
   ADD CONSTRAINT "assignment_score_events_feedback_check"
     CHECK (((feedback IS NULL) OR ((btrim(feedback) <> ''::text) AND (char_length(feedback) <= 10000) AND (octet_length(feedback) <= 65536))));
 
 ALTER TABLE "private"."assignment_score_events"
-  ADD CONSTRAINT "assignment_score_events_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
-    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id, assignment_version_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_score_events_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, offering_id, assignment_version_id)
+    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, offering_id, assignment_version_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_score_events"
   ADD CONSTRAINT "assignment_score_events_review_shape_check" CHECK ((((event_kind = 'review'::private.assignment_score_event_kind) AND (source_submission_id IS
     NOT NULL) AND (reviewer_profile_id IS
-    NOT NULL) AND (reviewer_role = ANY (ARRAY['owner'::private.course_membership_role, 'instructor'::private.course_membership_role])) AND (review_completed IS
+    NOT NULL) AND (reviewer_role = ANY (ARRAY['owner'::private.offering_membership_role, 'instructor'::private.offering_membership_role])) AND (review_completed IS
     NOT NULL) AND (idempotency_key IS
     NOT NULL) AND (reason IS NULL)) OR
     ((event_kind <> 'review'::private.assignment_score_event_kind) AND (reviewer_profile_id IS NULL) AND (reviewer_role IS NULL) AND (review_completed IS NULL) AND (feedback IS
     NULL) AND (idempotency_key IS NULL))));
 
 ALTER TABLE "private"."assignment_submissions"
-  ADD CONSTRAINT "assignment_submissions_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
-    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id, assignment_version_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_submissions_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, offering_id, assignment_version_id)
+    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, offering_id, assignment_version_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_score_events"
-  ADD CONSTRAINT "assignment_score_events_submission_fkey" FOREIGN KEY (source_submission_id, profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_submissions(submission_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_score_events_submission_fkey" FOREIGN KEY (source_submission_id, profile_id, assignment_id, offering_id)
+    REFERENCES private.assignment_submissions(submission_id, profile_id, assignment_id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_submission_answers"
-  ADD CONSTRAINT "assignment_submission_answers_submission_fkey" FOREIGN KEY (submission_id, profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_submissions(submission_id, profile_id, assignment_id, course_id) ON DELETE CASCADE;
+  ADD CONSTRAINT "assignment_submission_answers_submission_fkey" FOREIGN KEY (submission_id, profile_id, assignment_id, offering_id)
+    REFERENCES private.assignment_submissions(submission_id, profile_id, assignment_id, offering_id) ON DELETE CASCADE;
 
 ALTER TABLE "private"."assignment_submissions"
   ADD CONSTRAINT "assignment_submissions_idempotency_unique" UNIQUE (profile_id, assignment_id, idempotency_key);
@@ -16143,8 +16145,8 @@ ALTER TABLE "private"."assignment_submissions"
     'submitted_for_review'::private.assignment_submission_verdict])) AND (verifier_id IS NULL))));
 
 ALTER TABLE "private"."assignment_subpart_progress"
-  ADD CONSTRAINT "assignment_subpart_progress_generation_fkey" FOREIGN KEY (source_generation_id, profile_id, assignment_id, course_id, assignment_version_id)
-    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id, assignment_version_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_subpart_progress_generation_fkey" FOREIGN KEY (source_generation_id, profile_id, assignment_id, offering_id, assignment_version_id)
+    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, offering_id, assignment_version_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_subpart_progress"
   ADD CONSTRAINT "assignment_subpart_progress_pkey" PRIMARY KEY (profile_id, assignment_id, subpart_key);
@@ -16163,8 +16165,8 @@ ALTER TABLE "private"."assignment_submissions"
     ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_verifiers"
-  ADD CONSTRAINT "assignment_verifiers_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id, assignment_version_id)
-    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id, assignment_version_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_verifiers_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, offering_id, assignment_version_id)
+    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, offering_id, assignment_version_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_verifiers"
   ADD CONSTRAINT "assignment_verifiers_id_tuple_unique" UNIQUE (verifier_id, subpart_id);
@@ -16178,9 +16180,9 @@ ALTER TABLE "private"."assignment_verifiers"
 ALTER TABLE "private"."assignment_verifiers"
   ADD CONSTRAINT "assignment_verifiers_scope_check"
     CHECK
-    ((((verifier_kind = 'shared'::private.assignment_verifier_kind) AND (generation_id IS NULL) AND (profile_id IS NULL) AND (assignment_id IS NULL) AND (course_id IS NULL)) OR
-    ((verifier_kind = 'generated'::private.assignment_verifier_kind) AND (generation_id IS NOT NULL) AND (profile_id IS NOT NULL) AND (assignment_id IS NOT NULL) AND (course_id IS
-    NOT NULL))));
+    ((((verifier_kind = 'shared'::private.assignment_verifier_kind) AND (generation_id IS NULL) AND (profile_id IS NULL) AND (assignment_id IS NULL) AND (offering_id IS NULL)) OR
+    ((verifier_kind = 'generated'::private.assignment_verifier_kind) AND (generation_id IS NOT NULL) AND (profile_id IS NOT NULL) AND (assignment_id IS
+    NOT NULL) AND (offering_id IS NOT NULL))));
 
 ALTER TABLE "private"."assignment_version_subparts"
   ADD CONSTRAINT "assignment_version_subparts_key_unique" UNIQUE (assignment_version_id, subpart_key);
@@ -16215,8 +16217,8 @@ ALTER TABLE "private"."assignment_verifiers"
     REFERENCES private.assignment_version_subparts(id, assignment_version_id, subpart_key) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_versions"
-  ADD CONSTRAINT "assignment_versions_definition_fkey" FOREIGN KEY (assignment_definition_id, course_definition_key, assignment_key)
-    REFERENCES private.assignment_definitions(id, course_definition_key, assignment_key) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_versions_definition_fkey" FOREIGN KEY (assignment_definition_id, track_key, assignment_key)
+    REFERENCES private.assignment_definitions(id, track_key, assignment_key) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_generations"
   ADD CONSTRAINT "assignment_generations_version_fkey" FOREIGN KEY (assignment_version_id, assignment_definition_id)
@@ -16233,32 +16235,32 @@ ALTER TABLE "private"."assignment_verifiers"
   ADD CONSTRAINT "assignment_verifiers_version_fkey" FOREIGN KEY (assignment_version_id) REFERENCES private.assignment_versions(id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignments"
-  ADD CONSTRAINT "assignments_course_key_unique" UNIQUE (course_id, assignment_key);
+  ADD CONSTRAINT "assignments_definition_fkey" FOREIGN KEY (assignment_definition_id, track_key, assignment_key)
+    REFERENCES private.assignment_definitions(id, track_key, assignment_key) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignments"
-  ADD CONSTRAINT "assignments_definition_fkey" FOREIGN KEY (assignment_definition_id, course_definition_key, assignment_key)
-    REFERENCES private.assignment_definitions(id, course_definition_key, assignment_key) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."assignments"
-  ADD CONSTRAINT "assignments_generation_parent_unique" UNIQUE (id, course_id, assignment_definition_id);
+  ADD CONSTRAINT "assignments_generation_parent_unique" UNIQUE (id, offering_id, assignment_definition_id);
 
 ALTER TABLE "private"."assignment_bookmarks"
-  ADD CONSTRAINT "assignment_bookmarks_assignment_fkey" FOREIGN KEY (assignment_id, course_id, assignment_definition_id)
-    REFERENCES private.assignments(id, course_id, assignment_definition_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_bookmarks_assignment_fkey" FOREIGN KEY (assignment_id, offering_id, assignment_definition_id)
+    REFERENCES private.assignments(id, offering_id, assignment_definition_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_generations"
-  ADD CONSTRAINT "assignment_generations_assignment_fkey" FOREIGN KEY (assignment_id, course_id, assignment_definition_id)
-    REFERENCES private.assignments(id, course_id, assignment_definition_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_generations_assignment_fkey" FOREIGN KEY (assignment_id, offering_id, assignment_definition_id)
+    REFERENCES private.assignments(id, offering_id, assignment_definition_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignments"
-  ADD CONSTRAINT "assignments_group_fkey" FOREIGN KEY (assignment_group_id, course_id) REFERENCES private.assignment_groups(id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignments_group_fkey" FOREIGN KEY (assignment_group_id, offering_id) REFERENCES private.assignment_groups(id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_participant_states"
-  ADD CONSTRAINT "assignment_participant_states_assignment_fkey" FOREIGN KEY (assignment_id, course_id) REFERENCES private.assignments(id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_participant_states_assignment_fkey" FOREIGN KEY (assignment_id, offering_id) REFERENCES private.assignments(id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignments"
   ADD CONSTRAINT "assignments_ingress_policy_fkey" FOREIGN KEY (id, ingress_policy_revision) REFERENCES private.assignment_ingress_policies(assignment_id, revision) DEFERRABLE
     INITIALLY DEFERRED;
+
+ALTER TABLE "private"."assignments"
+  ADD CONSTRAINT "assignments_offering_key_unique" UNIQUE (offering_id, assignment_key);
 
 ALTER TABLE "private"."assignment_ingress_accounting"
   ADD CONSTRAINT "assignment_ingress_accounting_assignment_id_fkey" FOREIGN KEY (assignment_id) REFERENCES private.assignments(id) ON DELETE RESTRICT;
@@ -16274,11 +16276,11 @@ ALTER TABLE "private"."auth_user_links"
   ADD CONSTRAINT "auth_user_links_auth_user_id_fkey" FOREIGN KEY (auth_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 
 ALTER TABLE "private"."challenge_ingress_sessions"
-  ADD CONSTRAINT "challenge_ingress_sessions_assignment_fkey" FOREIGN KEY (assignment_id, course_id) REFERENCES private.assignments(id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "challenge_ingress_sessions_assignment_fkey" FOREIGN KEY (assignment_id, offering_id) REFERENCES private.assignments(id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."challenge_ingress_sessions"
-  ADD CONSTRAINT "challenge_ingress_sessions_instance_fkey" FOREIGN KEY (instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_instances(instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "challenge_ingress_sessions_instance_fkey" FOREIGN KEY (instance_id, instance_incarnation, generation_id, profile_id, assignment_id, offering_id)
+    REFERENCES private.assignment_instances(instance_id, instance_incarnation, generation_id, profile_id, assignment_id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."challenge_ingress_sessions"
   ADD CONSTRAINT "challenge_ingress_sessions_lifecycle_check"
@@ -16316,177 +16318,31 @@ ALTER TABLE "private"."challenge_tickets"
 ALTER TABLE "private"."challenge_tickets"
   ADD CONSTRAINT "challenge_tickets_token_digest_key" UNIQUE (token_digest);
 
-ALTER TABLE "private"."course_access_requests"
-  ADD CONSTRAINT "course_access_requests_decision_reason_check" CHECK (((decision_reason IS NULL) OR (status = 'rejected'::public.course_access_request_status)));
-
-ALTER TABLE "private"."course_access_requests"
-  ADD CONSTRAINT "course_access_requests_decision_shape_check"
-    CHECK
-    ((((status = ANY (ARRAY['pending'::public.course_access_request_status, 'cancelled'::public.course_access_request_status])) AND (decided_at IS NULL) AND (decided_by IS NULL))
-    OR ((status = 'approved'::public.course_access_request_status) AND (decided_at IS NOT NULL) AND ((decided_by IS
-    NOT NULL) OR (decision_source = 'allowlist'::private.course_access_decision_source))) OR ((status = 'rejected'::public.course_access_request_status) AND (decided_at IS
-    NOT NULL) AND (decided_by IS NOT NULL) AND (decision_source = 'owner'::private.course_access_decision_source))));
-
-ALTER TABLE "private"."course_definition_external_email_domains"
-  ADD CONSTRAINT "course_definition_external_email_domains_pkey" PRIMARY KEY (course_definition_key, domain_suffix);
-
-ALTER TABLE "private"."course_definition_external_email_domains"
-  ADD CONSTRAINT "course_definition_external_email_domains_suffix_check"
-    CHECK
-    (((domain_suffix = lower(btrim(domain_suffix))) AND (domain_suffix !~ '[[:space:]@]'::text) AND (domain_suffix !~ '(^[.]|[.]$|[.][.])'::text) AND (domain_suffix ~
-    '^[a-z0-9-]+([.][a-z0-9-]+)*$'::text)));
-
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD CONSTRAINT "course_definition_external_grou_invitation_retention_days_check" CHECK (((invitation_retention_days >= 1) AND (invitation_retention_days <= 365)));
-
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD CONSTRAINT "course_definition_external_groups_pkey" PRIMARY KEY (course_definition_key);
-
-ALTER TABLE "private"."assignment_definitions"
-  ADD CONSTRAINT "assignment_definitions_external_group_fkey" FOREIGN KEY (course_definition_key) REFERENCES private.course_definition_external_groups(course_definition_key)
-    ON DELETE RESTRICT;
-
-ALTER TABLE "private"."course_definition_external_email_domains"
-  ADD CONSTRAINT "course_definition_external_email_dom_course_definition_key_fkey" FOREIGN KEY (course_definition_key)
-    REFERENCES private.course_definition_external_groups(course_definition_key) ON DELETE CASCADE;
-
-ALTER TABLE "private"."course_definition_external_groups"
-  ADD CONSTRAINT "course_definition_external_groups_repository_target_unique" UNIQUE (course_definition_key, external_group_id, external_group_handle);
-
-ALTER TABLE "private"."course_definition_releases"
-  ADD CONSTRAINT "course_definition_releases_artifact_ref_check"
-    CHECK (((artifact_ref = btrim(artifact_ref)) AND ((char_length(artifact_ref) >= 1) AND (char_length(artifact_ref) <= 2048))));
-
-ALTER TABLE "private"."course_definition_releases"
-  ADD CONSTRAINT "course_definition_releases_external_group_fkey" FOREIGN KEY (course_definition_key) REFERENCES private.course_definition_external_groups(course_definition_key)
-    ON DELETE RESTRICT;
-
-ALTER TABLE "private"."course_definition_releases"
-  ADD CONSTRAINT "course_definition_releases_id_definition_key_unique" UNIQUE (id, course_definition_key);
-
-ALTER TABLE "private"."assignments"
-  ADD CONSTRAINT "assignments_release_fkey" FOREIGN KEY (course_definition_release_id, course_definition_key)
-    REFERENCES private.course_definition_releases(id, course_definition_key) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."course_definition_releases"
-  ADD CONSTRAINT "course_definition_releases_source_commit_sha_check" CHECK ((source_commit_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'::text));
-
-ALTER TABLE "private"."course_membership_events"
-  ADD CONSTRAINT "course_membership_events_previous_state_check" CHECK (((previous_role IS NULL) = (previous_status IS NULL)));
-
-ALTER TABLE "private"."course_release_assignments"
-  ADD CONSTRAINT "course_release_assignments_definition_fkey" FOREIGN KEY (assignment_definition_id, course_definition_key, assignment_key)
-    REFERENCES private.assignment_definitions(id, course_definition_key, assignment_key) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."course_release_assignments"
-  ADD CONSTRAINT "course_release_assignments_key_unique" UNIQUE (course_definition_release_id, assignment_key);
-
-ALTER TABLE "private"."course_release_assignments"
-  ADD CONSTRAINT "course_release_assignments_pkey" PRIMARY KEY (course_definition_release_id, assignment_definition_id);
-
-ALTER TABLE "private"."course_release_assignments"
-  ADD CONSTRAINT "course_release_assignments_release_fkey" FOREIGN KEY (course_definition_release_id, course_definition_key)
-    REFERENCES private.course_definition_releases(id, course_definition_key) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."course_release_assignments"
-  ADD
-    CONSTRAINT "course_release_assignments_tuple_unique" UNIQUE
-    (course_definition_release_id, course_definition_key, assignment_definition_id, assignment_version_id, assignment_key);
-
-ALTER TABLE "private"."assignments"
-  ADD CONSTRAINT "assignments_release_mapping_fkey"
-    FOREIGN KEY (course_definition_release_id, course_definition_key, assignment_definition_id, assignment_version_id, assignment_key)
-    REFERENCES private.course_release_assignments(course_definition_release_id, course_definition_key, assignment_definition_id, assignment_version_id, assignment_key)
-    ON DELETE RESTRICT;
-
-ALTER TABLE "private"."course_release_assignments"
-  ADD CONSTRAINT "course_release_assignments_version_fkey" FOREIGN KEY (assignment_version_id, assignment_definition_id, assignment_key)
-    REFERENCES private.assignment_versions(id, assignment_definition_id, assignment_key) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."course_release_assignments"
-  ADD CONSTRAINT "course_release_assignments_version_unique" UNIQUE (course_definition_release_id, assignment_definition_id, assignment_version_id);
-
-ALTER TABLE "private"."assignment_bookmarks"
-  ADD CONSTRAINT "assignment_bookmarks_release_mapping_fkey" FOREIGN KEY (course_definition_release_id, assignment_definition_id, assignment_version_id)
-    REFERENCES private.course_release_assignments(course_definition_release_id, assignment_definition_id, assignment_version_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."assignment_generations"
-  ADD CONSTRAINT "assignment_generations_release_mapping_fkey" FOREIGN KEY (course_definition_release_id, assignment_definition_id, assignment_version_id)
-    REFERENCES private.course_release_assignments(course_definition_release_id, assignment_definition_id, assignment_version_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD CONSTRAINT "course_repository_provisioning_access_request_fkey" FOREIGN KEY (access_request_id, course_id, profile_id)
-    REFERENCES private.course_access_requests(id, course_id, requester_profile_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD CONSTRAINT "course_repository_provisioning_error_check"
-    CHECK ((((state = ANY (ARRAY['retry_wait'::private.repository_provisioning_state, 'blocked'::private.repository_provisioning_state])) AND (last_error IS
-    NOT NULL) AND (last_error = btrim(last_error)) AND ((char_length(last_error) >= 1) AND (char_length(last_error) <= 1000))) OR
-    ((state <> ALL (ARRAY['retry_wait'::private.repository_provisioning_state, 'blocked'::private.repository_provisioning_state])) AND (last_error IS NULL))));
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD CONSTRAINT "course_repository_provisioning_lease_check" CHECK ((((state = 'provisioning'::private.repository_provisioning_state) AND (lease_token IS
-    NOT NULL)) OR ((state <> 'provisioning'::private.repository_provisioning_state) AND (lease_token IS NULL))));
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD CONSTRAINT "course_repository_provisioning_name_check"
-    CHECK (((repository_name IS NULL) OR ((repository_name = btrim(repository_name)) AND ((char_length(repository_name) >= 1) AND (char_length(repository_name) <= 100)))));
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD CONSTRAINT "course_repository_provisioning_ready_shape_check" CHECK ((((state = 'ready'::private.repository_provisioning_state) AND (repository_name IS
-    NOT NULL) AND (external_repository_id IS NOT NULL) AND (external_repository_url IS NOT NULL)) OR (state <> 'ready'::private.repository_provisioning_state)));
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD CONSTRAINT "course_repository_provisioning_repository_target_fkey" FOREIGN KEY (course_definition_key, external_group_id, external_group_handle)
-    REFERENCES private.course_definition_external_groups(course_definition_key, external_group_id, external_group_handle) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD CONSTRAINT "course_repository_provisioning_url_check"
-    CHECK
-    (((external_repository_url IS NULL) OR ((external_repository_url = btrim(external_repository_url)) AND ((char_length(external_repository_url) >= 1) AND
-    (char_length(external_repository_url) <= 2048)))));
-
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD CONSTRAINT "course_repository_provisioning_work_check" CHECK (((work_receipt IS NULL) OR (work_message_id IS NOT NULL)));
-
-ALTER TABLE "private"."course_roster_allowlist"
-  ADD CONSTRAINT "course_roster_allowlist_revoked_shape_check"
-    CHECK
-    ((((status = 'active'::private.course_roster_allowlist_status) AND (revoked_at IS NULL)) OR ((status = 'revoked'::private.course_roster_allowlist_status) AND (revoked_at IS
-    NOT NULL))));
-
-ALTER TABLE "private"."course_roster_allowlist"
-  ADD CONSTRAINT "course_roster_allowlist_source_check" CHECK (((source = btrim(source)) AND ((char_length(source) >= 1) AND (char_length(source) <= 255))));
-
-ALTER TABLE "private"."external_course_access"
-  ADD CONSTRAINT "external_course_access_failure_check"
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_failure_check"
     CHECK (((failure_code IS NULL) OR ((failure_code = btrim(failure_code)) AND ((char_length(failure_code) >= 1) AND (char_length(failure_code) <= 255)))));
 
-ALTER TABLE "private"."external_course_access"
-  ADD CONSTRAINT "external_course_access_group_shape_check"
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_group_shape_check"
     CHECK
-    ((((state = 'not_started'::private.external_course_access_state) AND (external_group_id IS NULL) AND (external_group_handle IS NULL)) OR ((state <>
-    'not_started'::private.external_course_access_state) AND (external_group_id IS NOT NULL) AND (external_group_handle IS NOT NULL))));
+    ((((state = 'not_started'::private.external_offering_access_state) AND (external_group_id IS NULL) AND (external_group_handle IS NULL)) OR ((state <>
+    'not_started'::private.external_offering_access_state) AND (external_group_id IS NOT NULL) AND (external_group_handle IS NOT NULL))));
 
-ALTER TABLE "private"."external_course_access"
-  ADD CONSTRAINT "external_course_access_identity_shape_check" CHECK (((external_user_id IS
-    NOT NULL) OR ((invitation_method = 'email'::private.external_invitation_method) AND (state <> 'active'::private.external_course_access_state))));
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_identity_shape_check" CHECK (((external_user_id IS
+    NOT NULL) OR ((invitation_method = 'email'::private.external_invitation_method) AND (state <> 'active'::private.external_offering_access_state))));
 
-ALTER TABLE "private"."external_course_access"
-  ADD CONSTRAINT "external_course_access_repository_identity_unique" UNIQUE (course_id, profile_id, access_request_id, external_group_id, external_group_handle);
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_repository_identity_unique" UNIQUE (offering_id, profile_id, access_request_id, external_group_id, external_group_handle);
 
-ALTER TABLE "private"."external_course_access"
-  ADD CONSTRAINT "external_course_access_request_course_profile_fk" FOREIGN KEY (access_request_id, course_id, profile_id)
-    REFERENCES private.course_access_requests(id, course_id, requester_profile_id) ON DELETE RESTRICT;
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_state_evidence_check"
+    CHECK ((((state <> ALL (ARRAY['invitation_pending'::private.external_offering_access_state, 'sso_required'::private.external_offering_access_state])) OR (invited_at IS
+    NOT NULL)) AND ((state <> 'active'::private.external_offering_access_state) OR (accepted_at IS
+    NOT NULL)) AND ((state <> 'failed'::private.external_offering_access_state) OR (failure_code IS NOT NULL)) AND ((external_invitation_id IS NULL) OR (invited_at IS NOT NULL))));
 
-ALTER TABLE "private"."external_course_access"
-  ADD CONSTRAINT "external_course_access_state_evidence_check"
-    CHECK ((((state <> ALL (ARRAY['invitation_pending'::private.external_course_access_state, 'sso_required'::private.external_course_access_state])) OR (invited_at IS
-    NOT NULL)) AND ((state <> 'active'::private.external_course_access_state) OR (accepted_at IS
-    NOT NULL)) AND ((state <> 'failed'::private.external_course_access_state) OR (failure_code IS NOT NULL)) AND ((external_invitation_id IS NULL) OR (invited_at IS NOT NULL))));
-
-ALTER TABLE "private"."external_course_access"
-  ADD CONSTRAINT "external_course_access_user_handle_check"
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_user_handle_check"
     CHECK
     (((external_user_handle IS NULL) OR ((external_user_handle = btrim(external_user_handle)) AND ((char_length(external_user_handle) >= 1) AND (char_length(external_user_handle)
     <= 255)) AND (external_user_handle !~ '[[:space:]]'::text))));
@@ -16522,34 +16378,92 @@ ALTER TABLE "private"."challenge_ingress_sessions"
 ALTER TABLE "private"."ingress_allowed_worker_endpoints"
   ADD CONSTRAINT "ingress_allowed_worker_endpoints_ingress_host_id_fkey" FOREIGN KEY (ingress_host_id) REFERENCES private.ingress_hosts(ingress_host_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."participant_activity_events"
-  ADD CONSTRAINT "participant_activity_events_assignment_fkey" FOREIGN KEY (assignment_id, course_id) REFERENCES private.assignments(id, course_id) ON DELETE RESTRICT;
+ALTER TABLE "private"."offering_access_requests"
+  ADD CONSTRAINT "offering_access_requests_decision_reason_check" CHECK (((decision_reason IS NULL) OR (status = 'rejected'::public.offering_access_request_status)));
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD CONSTRAINT "offering_access_requests_decision_shape_check"
+    CHECK
+    ((((status = ANY (ARRAY['pending'::public.offering_access_request_status, 'cancelled'::public.offering_access_request_status])) AND (decided_at IS NULL) AND (decided_by IS
+    NULL)) OR ((status = 'approved'::public.offering_access_request_status) AND (decided_at IS NOT NULL) AND ((decided_by IS
+    NOT NULL) OR (decision_source = 'allowlist'::private.offering_access_decision_source))) OR ((status = 'rejected'::public.offering_access_request_status) AND (decided_at IS
+    NOT NULL) AND (decided_by IS NOT NULL) AND (decision_source = 'owner'::private.offering_access_decision_source))));
+
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_request_offering_profile_fk" FOREIGN KEY (access_request_id, offering_id, profile_id)
+    REFERENCES private.offering_access_requests(id, offering_id, requester_profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD CONSTRAINT "offering_membership_events_previous_state_check" CHECK (((previous_role IS NULL) = (previous_status IS NULL)));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_access_request_fkey" FOREIGN KEY (access_request_id, offering_id, profile_id)
+    REFERENCES private.offering_access_requests(id, offering_id, requester_profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_error_check"
+    CHECK ((((state = ANY (ARRAY['retry_wait'::private.repository_provisioning_state, 'blocked'::private.repository_provisioning_state])) AND (last_error IS
+    NOT NULL) AND (last_error = btrim(last_error)) AND ((char_length(last_error) >= 1) AND (char_length(last_error) <= 1000))) OR
+    ((state <> ALL (ARRAY['retry_wait'::private.repository_provisioning_state, 'blocked'::private.repository_provisioning_state])) AND (last_error IS NULL))));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_lease_check" CHECK ((((state = 'provisioning'::private.repository_provisioning_state) AND (lease_token IS
+    NOT NULL)) OR ((state <> 'provisioning'::private.repository_provisioning_state) AND (lease_token IS NULL))));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_name_check"
+    CHECK (((repository_name IS NULL) OR ((repository_name = btrim(repository_name)) AND ((char_length(repository_name) >= 1) AND (char_length(repository_name) <= 100)))));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_ready_shape_check" CHECK ((((state = 'ready'::private.repository_provisioning_state) AND (repository_name IS
+    NOT NULL) AND (external_repository_id IS NOT NULL) AND (external_repository_url IS NOT NULL)) OR (state <> 'ready'::private.repository_provisioning_state)));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_url_check"
+    CHECK
+    (((external_repository_url IS NULL) OR ((external_repository_url = btrim(external_repository_url)) AND ((char_length(external_repository_url) >= 1) AND
+    (char_length(external_repository_url) <= 2048)))));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_work_check" CHECK (((work_receipt IS NULL) OR (work_message_id IS NOT NULL)));
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD CONSTRAINT "offering_roster_allowlist_revoked_shape_check"
+    CHECK
+    ((((status = 'active'::private.offering_roster_allowlist_status) AND (revoked_at IS NULL)) OR ((status = 'revoked'::private.offering_roster_allowlist_status) AND (revoked_at IS
+    NOT NULL))));
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD CONSTRAINT "offering_roster_allowlist_source_check" CHECK (((source = btrim(source)) AND ((char_length(source) >= 1) AND (char_length(source) <= 255))));
 
 ALTER TABLE "private"."participant_activity_events"
-  ADD CONSTRAINT "participant_activity_events_course_membership_event_fkey" FOREIGN KEY (course_membership_event_id, profile_id, course_id)
-    REFERENCES private.course_membership_events(id, profile_id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "participant_activity_events_assignment_fkey" FOREIGN KEY (assignment_id, offering_id) REFERENCES private.assignments(id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."participant_activity_events"
-  ADD CONSTRAINT "participant_activity_events_course_membership_event_key" UNIQUE (course_membership_event_id);
+  ADD CONSTRAINT "participant_activity_events_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, offering_id)
+    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."participant_activity_events"
-  ADD CONSTRAINT "participant_activity_events_generation_fkey" FOREIGN KEY (generation_id, profile_id, assignment_id, course_id)
-    REFERENCES private.assignment_generations(generation_id, profile_id, assignment_id, course_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "participant_activity_events_offering_membership_event_fkey" FOREIGN KEY (offering_membership_event_id, profile_id, offering_id)
+    REFERENCES private.offering_membership_events(id, profile_id, offering_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."participant_activity_events"
-  ADD CONSTRAINT "participant_activity_events_repository_fkey" FOREIGN KEY (course_id, repository_profile_id)
-    REFERENCES private.course_repository_provisioning(course_id, profile_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "participant_activity_events_offering_membership_event_key" UNIQUE (offering_membership_event_id);
+
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_repository_fkey" FOREIGN KEY (offering_id, repository_profile_id)
+    REFERENCES private.offering_repository_provisioning(offering_id, profile_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."participant_activity_events"
   ADD CONSTRAINT "participant_activity_events_target_check"
     CHECK ((((event_kind = ANY (ARRAY['artifact_ready'::private.participant_activity_kind, 'instance_ready'::private.participant_activity_kind])) AND (assignment_id IS
     NOT NULL) AND (generation_id IS
-    NOT NULL) AND (repository_profile_id IS NULL) AND (course_membership_event_id IS NULL)) OR
+    NOT NULL) AND (repository_profile_id IS NULL) AND (offering_membership_event_id IS NULL)) OR
     ((event_kind = 'repository_ready'::private.participant_activity_kind) AND (assignment_id IS NULL) AND (generation_id IS NULL) AND (repository_profile_id IS
-    NOT NULL) AND (repository_profile_id = profile_id) AND (course_membership_event_id IS NULL)) OR
-    ((event_kind = 'course_access_granted'::private.participant_activity_kind) AND (assignment_id IS NULL) AND (generation_id IS NULL) AND (repository_profile_id IS NULL) AND
-    (course_membership_event_id IS NOT NULL)) OR ((event_kind = 'assignment_completed'::private.participant_activity_kind) AND (assignment_id IS
-    NOT NULL) AND (generation_id IS NULL) AND (repository_profile_id IS NULL) AND (course_membership_event_id IS NULL))));
+    NOT NULL) AND (repository_profile_id = profile_id) AND (offering_membership_event_id IS NULL)) OR
+    ((event_kind = 'offering_access_granted'::private.participant_activity_kind) AND (assignment_id IS NULL) AND (generation_id IS NULL) AND (repository_profile_id IS NULL) AND
+    (offering_membership_event_id IS NOT NULL)) OR ((event_kind = 'assignment_completed'::private.participant_activity_kind) AND (assignment_id IS
+    NOT NULL) AND (generation_id IS NULL) AND (repository_profile_id IS NULL) AND (offering_membership_event_id IS NULL))));
 
 ALTER TABLE "private"."participant_activity_events"
   ADD CONSTRAINT "participant_activity_events_time_check" CHECK ((created_at >= occurred_at));
@@ -16564,6 +16478,84 @@ ALTER TABLE "private"."profile_identifiers"
 ALTER TABLE "private"."profile_identifiers"
   ADD CONSTRAINT "profile_identifiers_verification_window_check" CHECK (((last_verified_at >= verified_at) AND ((revoked_at IS NULL) OR (revoked_at >= verified_at))));
 
+ALTER TABLE "private"."track_external_email_domains"
+  ADD CONSTRAINT "track_external_email_domains_pkey" PRIMARY KEY (track_key, domain_suffix);
+
+ALTER TABLE "private"."track_external_email_domains"
+  ADD CONSTRAINT "track_external_email_domains_suffix_check"
+    CHECK
+    (((domain_suffix = lower(btrim(domain_suffix))) AND (domain_suffix !~ '[[:space:]@]'::text) AND (domain_suffix !~ '(^[.]|[.]$|[.][.])'::text) AND (domain_suffix ~
+    '^[a-z0-9-]+([.][a-z0-9-]+)*$'::text)));
+
+ALTER TABLE "private"."track_external_groups"
+  ADD CONSTRAINT "track_external_groups_invitation_retention_days_check" CHECK (((invitation_retention_days >= 1) AND (invitation_retention_days <= 365)));
+
+ALTER TABLE "private"."track_external_groups"
+  ADD CONSTRAINT "track_external_groups_pkey" PRIMARY KEY (track_key);
+
+ALTER TABLE "private"."assignment_definitions"
+  ADD CONSTRAINT "assignment_definitions_external_group_fkey" FOREIGN KEY (track_key) REFERENCES private.track_external_groups(track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_external_email_domains"
+  ADD CONSTRAINT "track_external_email_domains_track_key_fkey" FOREIGN KEY (track_key) REFERENCES private.track_external_groups(track_key) ON DELETE CASCADE;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD CONSTRAINT "track_external_groups_repository_target_unique" UNIQUE (track_key, external_group_id, external_group_handle);
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_repository_target_fkey" FOREIGN KEY (track_key, external_group_id, external_group_handle)
+    REFERENCES private.track_external_groups(track_key, external_group_id, external_group_handle) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_release_assignments"
+  ADD CONSTRAINT "track_release_assignments_definition_fkey" FOREIGN KEY (assignment_definition_id, track_key, assignment_key)
+    REFERENCES private.assignment_definitions(id, track_key, assignment_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_release_assignments"
+  ADD CONSTRAINT "track_release_assignments_key_unique" UNIQUE (track_release_id, assignment_key);
+
+ALTER TABLE "private"."track_release_assignments"
+  ADD CONSTRAINT "track_release_assignments_pkey" PRIMARY KEY (track_release_id, assignment_definition_id);
+
+ALTER TABLE "private"."track_release_assignments"
+  ADD CONSTRAINT "track_release_assignments_tuple_unique" UNIQUE (track_release_id, track_key, assignment_definition_id, assignment_version_id, assignment_key);
+
+ALTER TABLE "private"."assignments"
+  ADD CONSTRAINT "assignments_release_mapping_fkey" FOREIGN KEY (track_release_id, track_key, assignment_definition_id, assignment_version_id, assignment_key)
+    REFERENCES private.track_release_assignments(track_release_id, track_key, assignment_definition_id, assignment_version_id, assignment_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_release_assignments"
+  ADD CONSTRAINT "track_release_assignments_version_fkey" FOREIGN KEY (assignment_version_id, assignment_definition_id, assignment_key)
+    REFERENCES private.assignment_versions(id, assignment_definition_id, assignment_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_release_assignments"
+  ADD CONSTRAINT "track_release_assignments_version_unique" UNIQUE (track_release_id, assignment_definition_id, assignment_version_id);
+
+ALTER TABLE "private"."assignment_bookmarks"
+  ADD CONSTRAINT "assignment_bookmarks_release_mapping_fkey" FOREIGN KEY (track_release_id, assignment_definition_id, assignment_version_id)
+    REFERENCES private.track_release_assignments(track_release_id, assignment_definition_id, assignment_version_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."assignment_generations"
+  ADD CONSTRAINT "assignment_generations_release_mapping_fkey" FOREIGN KEY (track_release_id, assignment_definition_id, assignment_version_id)
+    REFERENCES private.track_release_assignments(track_release_id, assignment_definition_id, assignment_version_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_releases"
+  ADD CONSTRAINT "track_releases_artifact_ref_check" CHECK (((artifact_ref = btrim(artifact_ref)) AND ((char_length(artifact_ref) >= 1) AND (char_length(artifact_ref) <= 2048))));
+
+ALTER TABLE "private"."track_releases"
+  ADD CONSTRAINT "track_releases_external_group_fkey" FOREIGN KEY (track_key) REFERENCES private.track_external_groups(track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_releases"
+  ADD CONSTRAINT "track_releases_id_definition_key_unique" UNIQUE (id, track_key);
+
+ALTER TABLE "private"."assignments"
+  ADD CONSTRAINT "assignments_release_fkey" FOREIGN KEY (track_release_id, track_key) REFERENCES private.track_releases(id, track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_release_assignments"
+  ADD CONSTRAINT "track_release_assignments_release_fkey" FOREIGN KEY (track_release_id, track_key) REFERENCES private.track_releases(id, track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_releases"
+  ADD CONSTRAINT "track_releases_source_commit_sha_check" CHECK ((source_commit_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'::text));
+
 ALTER TABLE "private"."worker_assignment_support"
   ADD CONSTRAINT "worker_assignment_support_pkey" PRIMARY KEY (worker_host_id, assignment_backend, assignment_version_range);
 
@@ -16572,7 +16564,7 @@ ALTER TABLE "private"."worker_hosts"
 
 ALTER TABLE "private"."worker_hosts"
   ADD CONSTRAINT "worker_hosts_offering_scope_check"
-    CHECK (((worker_kind = 'instance_worker'::private.worker_kind) OR ((worker_kind = 'artifact_builder'::private.worker_kind) AND (course_id IS NULL))));
+    CHECK (((worker_kind = 'instance_worker'::private.worker_kind) OR ((worker_kind = 'artifact_builder'::private.worker_kind) AND (offering_id IS NULL))));
 
 ALTER TABLE "private"."assignment_generation_operations"
   ADD CONSTRAINT "assignment_generation_operations_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
@@ -16611,106 +16603,105 @@ ALTER TABLE "private"."challenge_ingress_sessions"
 ALTER TABLE "private"."worker_ingress_endpoints"
   ADD CONSTRAINT "worker_ingress_endpoints_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
 
-ALTER TABLE "public"."course_memberships"
-  ADD CONSTRAINT "course_memberships_access_request_fk" FOREIGN KEY (created_from_access_request_id) REFERENCES private.course_access_requests(id) ON DELETE RESTRICT;
+ALTER TABLE "public"."offering_memberships"
+  ADD CONSTRAINT "offering_memberships_access_request_fk" FOREIGN KEY (created_from_access_request_id) REFERENCES private.offering_access_requests(id) ON DELETE RESTRICT;
 
-ALTER TABLE "public"."course_memberships"
-  ADD CONSTRAINT "course_memberships_owner_status_check" CHECK (((role <> 'owner'::private.course_membership_role) OR (status = 'active'::private.course_membership_status)));
+ALTER TABLE "public"."offering_memberships"
+  ADD CONSTRAINT "offering_memberships_owner_status_check" CHECK (((role <> 'owner'::private.offering_membership_role) OR (status = 'active'::private.offering_membership_status)));
 
 ALTER TABLE "private"."assignment_bookmarks"
-  ADD CONSTRAINT "assignment_bookmarks_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_bookmarks_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_generations"
-  ADD CONSTRAINT "assignment_generations_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_generations_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_group_deadline_events"
-  ADD CONSTRAINT "assignment_group_deadline_events_target_membership_fkey" FOREIGN KEY (course_id, target_profile_id) REFERENCES public.course_memberships(course_id, profile_id)
-    ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_group_deadline_events_target_membership_fkey" FOREIGN KEY (offering_id, target_profile_id)
+    REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_group_participant_extensions"
-  ADD CONSTRAINT "assignment_group_participant_extensions_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id)
+  ADD CONSTRAINT "assignment_group_participant_extensions_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
     ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_participant_states"
-  ADD CONSTRAINT "assignment_participant_states_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_participant_states_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
+    ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_score_events"
-  ADD CONSTRAINT "assignment_score_events_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_score_events_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_score_events"
-  ADD CONSTRAINT "assignment_score_events_reviewer_membership_fkey" FOREIGN KEY (course_id, reviewer_profile_id) REFERENCES public.course_memberships(course_id, profile_id)
+  ADD CONSTRAINT "assignment_score_events_reviewer_membership_fkey" FOREIGN KEY (offering_id, reviewer_profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
     ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_submissions"
-  ADD CONSTRAINT "assignment_submissions_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_submissions_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_subpart_progress"
-  ADD CONSTRAINT "assignment_subpart_progress_membership_fkey" FOREIGN KEY (course_id, profile_id) REFERENCES public.course_memberships(course_id, profile_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_subpart_progress_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
+    ON DELETE RESTRICT;
 
-ALTER TABLE "public"."course_memberships"
-  ADD CONSTRAINT "course_memberships_status_check"
+ALTER TABLE "public"."offering_memberships"
+  ADD CONSTRAINT "offering_memberships_status_check"
     CHECK
-    ((((status = 'active'::private.course_membership_status) AND (suspended_at IS NULL) AND (revoked_at IS NULL) AND (revocation_source IS NULL)) OR ((status =
-    'suspended'::private.course_membership_status) AND (suspended_at IS
-    NOT NULL) AND (revoked_at IS NULL) AND (revocation_source IS NULL)) OR ((status = 'revoked'::private.course_membership_status) AND (revoked_at IS
+    ((((status = 'active'::private.offering_membership_status) AND (suspended_at IS NULL) AND (revoked_at IS NULL) AND (revocation_source IS NULL)) OR ((status =
+    'suspended'::private.offering_membership_status) AND (suspended_at IS
+    NOT NULL) AND (revoked_at IS NULL) AND (revocation_source IS NULL)) OR ((status = 'revoked'::private.offering_membership_status) AND (revoked_at IS
     NOT NULL) AND (revocation_source IS NOT NULL))));
 
-ALTER TABLE "public"."courses"
-  ADD CONSTRAINT "courses_code_check" CHECK (((code = btrim(code)) AND ((char_length(code) >= 1) AND (char_length(code) <= 32))));
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_code_check" CHECK (((code = btrim(code)) AND ((char_length(code) >= 1) AND (char_length(code) <= 32))));
 
-ALTER TABLE "public"."courses"
-  ADD CONSTRAINT "courses_course_definition_external_group_fkey" FOREIGN KEY (course_definition_key) REFERENCES private.course_definition_external_groups(course_definition_key)
-    ON DELETE RESTRICT;
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_definition_offering_unique" UNIQUE (track_key, offering_key);
 
-ALTER TABLE "public"."courses"
-  ADD CONSTRAINT "courses_course_definition_release_fkey" FOREIGN KEY (course_definition_release_id, course_definition_key)
-    REFERENCES private.course_definition_releases(id, course_definition_key) ON DELETE RESTRICT;
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_external_url_check" CHECK (((external_url IS NULL) OR ((char_length(external_url) <= 2048) AND (external_url ~ '^https?://'::text))));
 
-ALTER TABLE "public"."courses"
-  ADD CONSTRAINT "courses_definition_offering_unique" UNIQUE (course_definition_key, offering_key);
-
-ALTER TABLE "public"."courses"
-  ADD CONSTRAINT "courses_external_url_check" CHECK (((external_url IS NULL) OR ((char_length(external_url) <= 2048) AND (external_url ~ '^https?://'::text))));
-
-ALTER TABLE "public"."courses"
-  ADD CONSTRAINT "courses_id_definition_key_unique" UNIQUE (id, course_definition_key);
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_id_definition_key_unique" UNIQUE (id, track_key);
 
 ALTER TABLE "private"."assignments"
-  ADD CONSTRAINT "assignments_course_fkey" FOREIGN KEY (course_id, course_definition_key) REFERENCES public.courses(id, course_definition_key) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignments_offering_fkey" FOREIGN KEY (offering_id, track_key) REFERENCES public.offerings(id, track_key) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."course_repository_provisioning"
-  ADD CONSTRAINT "course_repository_provisioning_course_definition_fkey" FOREIGN KEY (course_id, course_definition_key) REFERENCES public.courses(id, course_definition_key)
-    ON DELETE RESTRICT;
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_track_fkey" FOREIGN KEY (offering_id, track_key) REFERENCES public.offerings(id, track_key) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_groups"
-  ADD CONSTRAINT "assignment_groups_course_id_fkey" FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "assignment_groups_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."course_access_requests"
-  ADD CONSTRAINT "course_access_requests_course_id_fkey" FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE RESTRICT;
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."course_announcements"
-  ADD CONSTRAINT "course_announcements_course_id_fkey" FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE RESTRICT;
+ALTER TABLE "private"."offering_access_requests"
+  ADD CONSTRAINT "offering_access_requests_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."course_membership_events"
-  ADD CONSTRAINT "course_membership_events_course_id_fkey" FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE RESTRICT;
+ALTER TABLE "private"."offering_announcements"
+  ADD CONSTRAINT "offering_announcements_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."course_roster_allowlist"
-  ADD CONSTRAINT "course_roster_allowlist_course_id_fkey" FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE RESTRICT;
+ALTER TABLE "private"."offering_membership_events"
+  ADD CONSTRAINT "offering_membership_events_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."external_course_access"
-  ADD CONSTRAINT "external_course_access_course_id_fkey" FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE RESTRICT;
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD CONSTRAINT "offering_roster_allowlist_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."worker_hosts"
-  ADD CONSTRAINT "worker_hosts_course_id_fkey" FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "worker_hosts_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
 
-ALTER TABLE "public"."course_memberships"
-  ADD CONSTRAINT "course_memberships_course_id_fkey" FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE RESTRICT;
+ALTER TABLE "public"."offering_memberships"
+  ADD CONSTRAINT "offering_memberships_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
 
-ALTER TABLE "public"."courses"
-  ADD CONSTRAINT "courses_route_key_unique" UNIQUE (route_key);
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_route_key_unique" UNIQUE (route_key);
 
-ALTER TABLE "public"."courses"
-  ADD CONSTRAINT "courses_time_window_check" CHECK (((ends_at IS NULL) OR (starts_at IS NULL) OR (ends_at > starts_at)));
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_time_window_check" CHECK (((ends_at IS NULL) OR (starts_at IS NULL) OR (ends_at > starts_at)));
+
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_track_external_group_fkey" FOREIGN KEY (track_key) REFERENCES private.track_external_groups(track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_track_release_fkey" FOREIGN KEY (track_release_id, track_key) REFERENCES private.track_releases(id, track_key) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."assignment_group_deadline_events"
   ADD CONSTRAINT "assignment_group_deadline_events_actor_profile_id_fkey" FOREIGN KEY (actor_profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
@@ -16730,23 +16721,23 @@ ALTER TABLE "private"."challenge_ingress_sessions"
 ALTER TABLE "private"."challenge_tickets"
   ADD CONSTRAINT "challenge_tickets_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."course_access_requests"
-  ADD CONSTRAINT "course_access_requests_decided_by_fkey" FOREIGN KEY (decided_by) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."course_access_requests"
-  ADD CONSTRAINT "course_access_requests_requester_profile_id_fkey" FOREIGN KEY (requester_profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+ALTER TABLE "private"."offering_access_requests"
+  ADD CONSTRAINT "offering_access_requests_decided_by_fkey" FOREIGN KEY (decided_by) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."course_membership_events"
-  ADD CONSTRAINT "course_membership_events_actor_profile_id_fkey" FOREIGN KEY (actor_profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+ALTER TABLE "private"."offering_access_requests"
+  ADD CONSTRAINT "offering_access_requests_requester_profile_id_fkey" FOREIGN KEY (requester_profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."course_membership_events"
-  ADD CONSTRAINT "course_membership_events_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+ALTER TABLE "private"."offering_membership_events"
+  ADD CONSTRAINT "offering_membership_events_actor_profile_id_fkey" FOREIGN KEY (actor_profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."course_roster_allowlist"
-  ADD CONSTRAINT "course_roster_allowlist_imported_by_fkey" FOREIGN KEY (imported_by) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+ALTER TABLE "private"."offering_membership_events"
+  ADD CONSTRAINT "offering_membership_events_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."external_course_access"
-  ADD CONSTRAINT "external_course_access_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD CONSTRAINT "offering_roster_allowlist_imported_by_fkey" FOREIGN KEY (imported_by) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."participant_activity_inbox_states"
   ADD CONSTRAINT "participant_activity_inbox_states_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
@@ -16754,14 +16745,14 @@ ALTER TABLE "private"."participant_activity_inbox_states"
 ALTER TABLE "private"."profile_identifiers"
   ADD CONSTRAINT "profile_identifiers_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
-ALTER TABLE "public"."course_memberships"
-  ADD CONSTRAINT "course_memberships_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+ALTER TABLE "public"."offering_memberships"
+  ADD CONSTRAINT "offering_memberships_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
-CREATE VIEW "private"."active_participants" WITH (security_invoker=true) AS  SELECT course_id,
+CREATE VIEW "private"."active_participants" WITH (security_invoker=true) AS  SELECT offering_id,
     profile_id,
     created_from_access_request_id
-   FROM public.course_memberships membership
-  WHERE ((role = 'participant'::private.course_membership_role) AND (status = 'active'::private.course_membership_status));
+   FROM public.offering_memberships membership
+  WHERE ((role = 'participant'::private.offering_membership_role) AND (status = 'active'::private.offering_membership_status));
 
 CREATE OR REPLACE FUNCTION private.can_download_assignment_object (
   p_bucket_id   text,
@@ -16778,18 +16769,18 @@ BEGIN ATOMIC
               JOIN private.assignment_generations generation
                 ON
                 (((generation.generation_id = output.generation_id) AND (generation.profile_id = output.profile_id) AND (generation.assignment_id = output.assignment_id) AND
-                (generation.course_id = output.course_id))))
+                (generation.offering_id = output.offering_id))))
               JOIN private.assignment_generation_artifacts artifact
                 ON
                 (((artifact.generation_id = output.generation_id) AND (artifact.profile_id = output.profile_id) AND (artifact.assignment_id = output.assignment_id) AND
-                (artifact.course_id = output.course_id))))
+                (artifact.offering_id = output.offering_id))))
               JOIN private.assignments assignment
                 ON
                 (((assignment.id = output.assignment_id) AND (assignment.assignment_version_id = generation.assignment_version_id) AND (assignment.availability =
                 'enabled'::private.assignment_availability))))
-              JOIN public.courses course ON (((course.id = output.course_id) AND (course.status = 'published'::private.course_offering_status))))
+              JOIN public.offerings offering ON (((offering.id = output.offering_id) AND (offering.status = 'published'::private.offering_status))))
               JOIN private.auth_user_links auth_link ON (((auth_link.profile_id = output.profile_id) AND (auth_link.auth_user_id = private.request_auth_user_id()))))
-              JOIN private.active_participants membership ON (((membership.course_id = output.course_id) AND (membership.profile_id = output.profile_id))))
+              JOIN private.active_participants membership ON (((membership.offering_id = output.offering_id) AND (membership.profile_id = output.profile_id))))
            WHERE
              ((output.output_kind = 'download'::private.assignment_generation_output_kind) AND (output.object_ref = can_download_assignment_object.p_object_name) AND
              (generation.slot = 'current'::private.assignment_generation_slot) AND (generation.status = 'ready'::private.assignment_generation_status))))), false)
@@ -16849,9 +16840,9 @@ CREATE VIEW "private"."auth_users" AS  SELECT id,
     deleted_at
    FROM auth.users auth_user;
 
-CREATE INDEX assignment_bookmarks_course_profile_idx ON private.assignment_bookmarks USING btree (course_id, profile_id, assignment_id, subpart_key);
+CREATE INDEX assignment_bookmarks_offering_profile_idx ON private.assignment_bookmarks USING btree (offering_id, profile_id, assignment_id, subpart_key);
 
-CREATE INDEX assignment_generation_artifacts_course_idx ON private.assignment_generation_artifacts USING btree (course_id, assignment_id, committed_at DESC);
+CREATE INDEX assignment_generation_artifacts_offering_idx ON private.assignment_generation_artifacts USING btree (offering_id, assignment_id, committed_at DESC);
 
 CREATE INDEX assignment_generation_operations_claim_idx ON private.assignment_generation_operations USING btree (operation_kind, status, requested_at, operation_id);
 
@@ -16862,10 +16853,10 @@ CREATE UNIQUE INDEX assignment_generation_outputs_download_object_ref_key ON pri
 
 CREATE INDEX assignment_generations_assignment_profile_idx ON private.assignment_generations USING btree (assignment_id, profile_id, created_at DESC);
 
-CREATE INDEX assignment_generations_course_profile_idx ON private.assignment_generations USING btree (course_id, profile_id, created_at DESC);
-
 CREATE UNIQUE INDEX assignment_generations_current_uidx ON private.assignment_generations USING btree (profile_id, assignment_id)
   WHERE (slot = 'current'::private.assignment_generation_slot);
+
+CREATE INDEX assignment_generations_offering_profile_idx ON private.assignment_generations USING btree (offering_id, profile_id, created_at DESC);
 
 CREATE INDEX assignment_generations_pending_instance_profile_idx ON private.assignment_generations USING btree (profile_id, created_at DESC)
   WHERE ((backend = 'instance'::private.assignment_backend) AND (slot = 'pending'::private.assignment_generation_slot));
@@ -16876,16 +16867,16 @@ CREATE UNIQUE INDEX assignment_generations_pending_instance_profile_uidx ON priv
 CREATE UNIQUE INDEX assignment_generations_pending_uidx ON private.assignment_generations USING btree (profile_id, assignment_id)
   WHERE (slot = 'pending'::private.assignment_generation_slot);
 
-CREATE INDEX assignment_group_deadline_events_course_idx ON private.assignment_group_deadline_events USING btree (course_id, created_at DESC, id DESC);
-
 CREATE UNIQUE INDEX assignment_group_deadline_events_idempotency_uidx ON private.assignment_group_deadline_events
-  USING btree (assignment_group_id, course_id, actor_profile_id, idempotency_key);
+  USING btree (assignment_group_id, offering_id, actor_profile_id, idempotency_key);
 
-CREATE INDEX assignment_group_deadline_events_target_idx ON private.assignment_group_deadline_events USING btree (course_id, target_profile_id, created_at DESC, id DESC);
+CREATE INDEX assignment_group_deadline_events_offering_idx ON private.assignment_group_deadline_events USING btree (offering_id, created_at DESC, id DESC);
 
-CREATE INDEX assignment_group_extensions_profile_idx ON private.assignment_group_participant_extensions USING btree (course_id, profile_id, assignment_group_id);
+CREATE INDEX assignment_group_deadline_events_target_idx ON private.assignment_group_deadline_events USING btree (offering_id, target_profile_id, created_at DESC, id DESC);
 
-CREATE INDEX assignment_groups_course_idx ON private.assignment_groups USING btree (course_id, group_key);
+CREATE INDEX assignment_group_extensions_profile_idx ON private.assignment_group_participant_extensions USING btree (offering_id, profile_id, assignment_group_id);
+
+CREATE INDEX assignment_groups_offering_idx ON private.assignment_groups USING btree (offering_id, group_key);
 
 CREATE INDEX assignment_instance_control_instance_idx ON private.assignment_instance_control_operations USING btree (instance_id, instance_incarnation, requested_at DESC);
 
@@ -16904,16 +16895,16 @@ CREATE UNIQUE INDEX assignment_instances_provider_ref_uidx ON private.assignment
 
 CREATE INDEX assignment_instances_worker_state_idx ON private.assignment_instances USING btree (worker_host_id, state, expires_at);
 
-CREATE INDEX assignment_participant_states_course_profile_idx ON private.assignment_participant_states USING btree (course_id, profile_id, assignment_id);
+CREATE INDEX assignment_participant_states_offering_profile_idx ON private.assignment_participant_states USING btree (offering_id, profile_id, assignment_id);
 
-CREATE INDEX assignment_score_events_course_created_idx ON private.assignment_score_events USING btree (course_id, created_at DESC, score_event_id DESC);
+CREATE INDEX assignment_score_events_offering_created_idx ON private.assignment_score_events USING btree (offering_id, created_at DESC, score_event_id DESC);
 
 CREATE INDEX assignment_score_events_participant_assignment_idx ON private.assignment_score_events USING btree (profile_id, assignment_id, subpart_id, score_event_id);
 
-CREATE UNIQUE INDEX assignment_score_events_review_idempotency_uidx ON private.assignment_score_events USING btree (reviewer_profile_id, course_id, idempotency_key)
+CREATE UNIQUE INDEX assignment_score_events_review_idempotency_uidx ON private.assignment_score_events USING btree (reviewer_profile_id, offering_id, idempotency_key)
   WHERE (event_kind = 'review'::private.assignment_score_event_kind);
 
-CREATE INDEX assignment_score_events_reviewer_membership_idx ON private.assignment_score_events USING btree (course_id, reviewer_profile_id)
+CREATE INDEX assignment_score_events_reviewer_membership_idx ON private.assignment_score_events USING btree (offering_id, reviewer_profile_id)
   WHERE (reviewer_profile_id IS NOT NULL);
 
 CREATE UNIQUE INDEX assignment_score_events_solve_uidx ON private.assignment_score_events USING btree (profile_id, assignment_id, subpart_key)
@@ -16929,11 +16920,11 @@ CREATE INDEX assignment_submission_answers_retention_idx ON private.assignment_s
 
 CREATE INDEX assignment_submissions_answer_retention_idx ON private.assignment_submissions USING btree (answer_retention_until, submission_id);
 
-CREATE INDEX assignment_submissions_course_created_idx ON private.assignment_submissions USING btree (course_id, submitted_at DESC, submission_id DESC);
+CREATE INDEX assignment_submissions_offering_created_idx ON private.assignment_submissions USING btree (offering_id, submitted_at DESC, submission_id DESC);
 
 CREATE INDEX assignment_submissions_participant_assignment_idx ON private.assignment_submissions USING btree (profile_id, assignment_id, subpart_key, attempt_number DESC);
 
-CREATE INDEX assignment_subpart_progress_course_profile_idx ON private.assignment_subpart_progress USING btree (course_id, profile_id, assignment_id, subpart_key);
+CREATE INDEX assignment_subpart_progress_offering_profile_idx ON private.assignment_subpart_progress USING btree (offering_id, profile_id, assignment_id, subpart_key);
 
 CREATE INDEX assignment_verifier_peppers_active_idx ON private.assignment_verifier_peppers USING btree (status, created_at DESC);
 
@@ -16948,11 +16939,11 @@ CREATE UNIQUE INDEX assignment_verifiers_shared_uidx ON private.assignment_verif
 
 CREATE INDEX assignment_verifiers_subpart_idx ON private.assignment_verifiers USING btree (assignment_version_id, subpart_key);
 
-CREATE INDEX assignments_course_group_idx ON private.assignments USING btree (course_id, assignment_group_id, assignment_key);
+CREATE INDEX assignments_definition_idx ON private.assignments USING btree (assignment_definition_id, offering_id);
 
-CREATE INDEX assignments_definition_idx ON private.assignments USING btree (assignment_definition_id, course_id);
+CREATE INDEX assignments_offering_group_idx ON private.assignments USING btree (offering_id, assignment_group_id, assignment_key);
 
-CREATE INDEX assignments_release_idx ON private.assignments USING btree (course_definition_release_id, course_id, assignment_key);
+CREATE INDEX assignments_release_idx ON private.assignments USING btree (track_release_id, offering_id, assignment_key);
 
 CREATE INDEX auth_user_links_profile_id_idx ON private.auth_user_links USING btree (profile_id);
 
@@ -16968,50 +16959,41 @@ CREATE INDEX challenge_ingress_sessions_profile_assignment_admitted_idx ON priva
 CREATE INDEX challenge_ingress_sessions_worker_lease_idx ON private.challenge_ingress_sessions USING btree (worker_host_id, state, worker_lease_expires_at)
   WHERE (state = ANY (ARRAY['active'::private.challenge_ingress_session_state, 'closing'::private.challenge_ingress_session_state]));
 
-CREATE INDEX course_access_requests_course_status_idx ON private.course_access_requests USING btree (course_id, status, requested_at);
+CREATE UNIQUE INDEX external_offering_access_request_uidx ON private.external_offering_access USING btree (access_request_id);
 
-CREATE UNIQUE INDEX course_access_requests_pending_uidx ON private.course_access_requests USING btree (course_id, requester_profile_id)
-  WHERE (status = 'pending'::public.course_access_request_status);
-
-CREATE INDEX course_announcements_course_published_idx ON private.course_announcements USING btree (course_id, published_at DESC, id DESC);
-
-CREATE UNIQUE INDEX course_definition_external_groups_github_org_uidx ON private.course_definition_external_groups USING btree (provider_issuer, external_group_id)
-  WHERE ((provider_kind)::text = 'github'::text);
-
-CREATE INDEX course_definition_external_groups_group_id_idx ON private.course_definition_external_groups USING btree (external_group_id);
-
-CREATE INDEX course_definition_releases_latest_idx ON private.course_definition_releases USING btree (course_definition_key, created_at DESC, id);
-
-CREATE INDEX course_membership_events_course_created_idx ON private.course_membership_events USING btree (course_id, created_at DESC);
-
-CREATE INDEX course_membership_events_profile_created_idx ON private.course_membership_events USING btree (profile_id, created_at DESC);
-
-CREATE INDEX course_release_assignments_definition_idx ON private.course_release_assignments USING btree (assignment_definition_id, course_definition_release_id);
-
-CREATE UNIQUE INDEX course_repository_provisioning_org_name_uidx ON private.course_repository_provisioning USING btree (external_group_id, repository_name)
-  WHERE (repository_name IS NOT NULL);
-
-CREATE UNIQUE INDEX course_repository_provisioning_repository_id_uidx ON private.course_repository_provisioning USING btree (external_repository_id)
-  WHERE (external_repository_id IS NOT NULL);
-
-CREATE UNIQUE INDEX course_repository_provisioning_work_uidx ON private.course_repository_provisioning USING btree (work_message_id);
-
-CREATE UNIQUE INDEX course_roster_allowlist_active_uidx ON private.course_roster_allowlist
-  USING btree (course_id, identifier_kind, identifier_issuer, identifier_scheme_version, normalized_identifier_value)
-  WHERE (status = 'active'::private.course_roster_allowlist_status);
-
-CREATE INDEX course_roster_allowlist_course_idx ON private.course_roster_allowlist USING btree (course_id, status);
-
-CREATE UNIQUE INDEX external_course_access_request_uidx ON private.external_course_access USING btree (access_request_id);
-
-CREATE UNIQUE INDEX external_course_access_work_uidx ON private.external_course_access USING btree (work_message_id);
+CREATE UNIQUE INDEX external_offering_access_work_uidx ON private.external_offering_access USING btree (work_message_id);
 
 CREATE UNIQUE INDEX external_platform_webhook_work_uidx ON private.external_platform_webhook_events USING btree (work_message_id);
+
+CREATE INDEX offering_access_requests_offering_status_idx ON private.offering_access_requests USING btree (offering_id, status, requested_at);
+
+CREATE UNIQUE INDEX offering_access_requests_pending_uidx ON private.offering_access_requests USING btree (offering_id, requester_profile_id)
+  WHERE (status = 'pending'::public.offering_access_request_status);
+
+CREATE INDEX offering_announcements_offering_published_idx ON private.offering_announcements USING btree (offering_id, published_at DESC, id DESC);
+
+CREATE INDEX offering_membership_events_offering_created_idx ON private.offering_membership_events USING btree (offering_id, created_at DESC);
+
+CREATE INDEX offering_membership_events_profile_created_idx ON private.offering_membership_events USING btree (profile_id, created_at DESC);
+
+CREATE UNIQUE INDEX offering_repository_provisioning_org_name_uidx ON private.offering_repository_provisioning USING btree (external_group_id, repository_name)
+  WHERE (repository_name IS NOT NULL);
+
+CREATE UNIQUE INDEX offering_repository_provisioning_repository_id_uidx ON private.offering_repository_provisioning USING btree (external_repository_id)
+  WHERE (external_repository_id IS NOT NULL);
+
+CREATE UNIQUE INDEX offering_repository_provisioning_work_uidx ON private.offering_repository_provisioning USING btree (work_message_id);
+
+CREATE UNIQUE INDEX offering_roster_allowlist_active_uidx ON private.offering_roster_allowlist
+  USING btree (offering_id, identifier_kind, identifier_issuer, identifier_scheme_version, normalized_identifier_value)
+  WHERE (status = 'active'::private.offering_roster_allowlist_status);
+
+CREATE INDEX offering_roster_allowlist_offering_idx ON private.offering_roster_allowlist USING btree (offering_id, status);
 
 CREATE UNIQUE INDEX participant_activity_events_assignment_completion_key ON private.participant_activity_events USING btree (profile_id, assignment_id)
   WHERE (event_kind = 'assignment_completed'::private.participant_activity_kind);
 
-CREATE UNIQUE INDEX participant_activity_events_repository_key ON private.participant_activity_events USING btree (course_id, repository_profile_id)
+CREATE UNIQUE INDEX participant_activity_events_repository_key ON private.participant_activity_events USING btree (offering_id, repository_profile_id)
   WHERE (repository_profile_id IS NOT NULL);
 
 CREATE UNIQUE INDEX profile_identifiers_active_external_user_uidx ON private.profile_identifiers USING btree (profile_id, issuer, scheme_version)
@@ -17029,9 +17011,18 @@ CREATE INDEX profile_identifiers_profile_active_idx ON private.profile_identifie
 CREATE INDEX profile_identifiers_source_auth_user_idx ON private.profile_identifiers USING btree (source_auth_user_id)
   WHERE (source_auth_user_id IS NOT NULL);
 
+CREATE UNIQUE INDEX track_external_groups_github_org_uidx ON private.track_external_groups USING btree (provider_issuer, external_group_id)
+  WHERE ((provider_kind)::text = 'github'::text);
+
+CREATE INDEX track_external_groups_group_id_idx ON private.track_external_groups USING btree (external_group_id);
+
+CREATE INDEX track_release_assignments_definition_idx ON private.track_release_assignments USING btree (assignment_definition_id, track_release_id);
+
+CREATE INDEX track_releases_latest_idx ON private.track_releases USING btree (track_key, created_at DESC, id);
+
 CREATE INDEX worker_assignment_support_backend_idx ON private.worker_assignment_support USING btree (assignment_backend, worker_host_id);
 
-CREATE INDEX worker_hosts_course_status_idx ON private.worker_hosts USING btree (course_id, status, worker_host_id)
+CREATE INDEX worker_hosts_offering_status_idx ON private.worker_hosts USING btree (offering_id, status, worker_host_id)
   WHERE (worker_kind = 'instance_worker'::private.worker_kind);
 
 CREATE INDEX worker_hosts_status_idx ON private.worker_hosts USING btree (status, worker_host_id);
@@ -17039,21 +17030,21 @@ CREATE INDEX worker_hosts_status_idx ON private.worker_hosts USING btree (status
 CREATE UNIQUE INDEX worker_ingress_endpoints_enabled_worker_uidx ON private.worker_ingress_endpoints USING btree (worker_host_id)
   WHERE enabled;
 
-CREATE UNIQUE INDEX course_memberships_access_request_uidx ON public.course_memberships USING btree (created_from_access_request_id)
+CREATE UNIQUE INDEX offering_memberships_access_request_uidx ON public.offering_memberships USING btree (created_from_access_request_id)
   WHERE (created_from_access_request_id IS NOT NULL);
 
-CREATE INDEX course_memberships_course_role_status_idx ON public.course_memberships USING btree (course_id, ROLE, status);
+CREATE INDEX offering_memberships_offering_role_status_idx ON public.offering_memberships USING btree (offering_id, ROLE, status);
 
-CREATE UNIQUE INDEX course_memberships_one_active_owner_uidx ON public.course_memberships USING btree (course_id)
-  WHERE ((ROLE = 'owner'::private.course_membership_role) AND (status = 'active'::private.course_membership_status));
+CREATE UNIQUE INDEX offering_memberships_one_active_owner_uidx ON public.offering_memberships USING btree (offering_id)
+  WHERE ((ROLE = 'owner'::private.offering_membership_role) AND (status = 'active'::private.offering_membership_status));
 
-CREATE INDEX course_memberships_profile_status_role_idx ON public.course_memberships USING btree (profile_id, status, ROLE, course_id);
+CREATE INDEX offering_memberships_profile_status_role_idx ON public.offering_memberships USING btree (profile_id, status, ROLE, offering_id);
 
-CREATE INDEX courses_course_definition_key_idx ON public.courses USING btree (course_definition_key);
+CREATE INDEX offerings_status_window_idx ON public.offerings USING btree (status, starts_at, ends_at);
 
-CREATE INDEX courses_course_definition_release_id_idx ON public.courses USING btree (course_definition_release_id);
+CREATE INDEX offerings_track_key_idx ON public.offerings USING btree (track_key);
 
-CREATE INDEX courses_status_window_idx ON public.courses USING btree (status, starts_at, ends_at);
+CREATE INDEX offerings_track_release_id_idx ON public.offerings USING btree (track_release_id);
 
 CREATE TRIGGER on_auth_identity_changed
   AFTER INSERT OR UPDATE OF provider_id, identity_data, PROVIDER ON auth.identities
@@ -17234,57 +17225,8 @@ CREATE TRIGGER challenge_tickets_set_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
-CREATE TRIGGER course_announcements_reject_mutation
-  BEFORE DELETE OR UPDATE ON private.course_announcements
-  FOR EACH ROW
-  EXECUTE FUNCTION private.reject_mutation();
-
-CREATE TRIGGER course_definition_releases_reject_mutation
-  BEFORE DELETE OR UPDATE ON private.course_definition_releases
-  FOR EACH ROW
-  EXECUTE FUNCTION private.reject_mutation();
-
-CREATE TRIGGER course_membership_events_record_access_granted_activity
-  AFTER INSERT ON private.course_membership_events
-  FOR EACH ROW
-  WHEN
-    (((new.new_role = 'participant'::private.course_membership_role) AND (new.new_status = 'active'::private.course_membership_status) AND ((new.previous_status IS NULL) OR
-    (new.previous_status <> 'active'::private.course_membership_status))))
-  EXECUTE FUNCTION private.record_course_access_granted_activity();
-
-CREATE TRIGGER course_membership_events_reject_mutation
-  BEFORE DELETE OR UPDATE ON private.course_membership_events
-  FOR EACH ROW
-  EXECUTE FUNCTION private.reject_mutation();
-
-CREATE TRIGGER assignment_releases_validate_publication
-  BEFORE INSERT ON private.course_release_assignments
-  FOR EACH ROW
-  EXECUTE FUNCTION private.validate_assignment_release_publication();
-
-CREATE TRIGGER course_release_assignments_reject_mutation
-  BEFORE DELETE OR UPDATE ON private.course_release_assignments
-  FOR EACH ROW
-  EXECUTE FUNCTION private.reject_mutation();
-
-CREATE TRIGGER course_repository_enqueue
-  AFTER INSERT OR UPDATE OF access_request_id ON private.course_repository_provisioning
-  FOR EACH ROW
-  EXECUTE FUNCTION private.schedule_course_repository();
-
-CREATE TRIGGER course_repository_provisioning_record_ready_activity
-  AFTER UPDATE OF state ON private.course_repository_provisioning
-  FOR EACH ROW
-  WHEN (((old.state <> 'ready'::private.repository_provisioning_state) AND (new.state = 'ready'::private.repository_provisioning_state)))
-  EXECUTE FUNCTION private.record_ready_repository_activity();
-
-CREATE TRIGGER course_repository_provisioning_set_updated_at
-  BEFORE UPDATE ON private.course_repository_provisioning
-  FOR EACH ROW
-  EXECUTE FUNCTION private.set_updated_at();
-
 CREATE TRIGGER external_invitation_enqueue
-  AFTER INSERT OR UPDATE OF access_request_id ON private.external_course_access
+  AFTER INSERT OR UPDATE OF access_request_id ON private.external_offering_access
   FOR EACH ROW
   EXECUTE FUNCTION private.schedule_external_invitation();
 
@@ -17295,6 +17237,40 @@ CREATE TRIGGER external_platform_webhook_set_updated_at
 
 CREATE TRIGGER ingress_hosts_set_updated_at
   BEFORE UPDATE ON private.ingress_hosts
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER offering_announcements_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.offering_announcements
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER offering_membership_events_record_access_granted_activity
+  AFTER INSERT ON private.offering_membership_events
+  FOR EACH ROW
+  WHEN
+    (((new.new_role = 'participant'::private.offering_membership_role) AND (new.new_status = 'active'::private.offering_membership_status) AND ((new.previous_status IS NULL) OR
+    (new.previous_status <> 'active'::private.offering_membership_status))))
+  EXECUTE FUNCTION private.record_offering_access_granted_activity();
+
+CREATE TRIGGER offering_membership_events_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.offering_membership_events
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER offering_repository_enqueue
+  AFTER INSERT OR UPDATE OF access_request_id ON private.offering_repository_provisioning
+  FOR EACH ROW
+  EXECUTE FUNCTION private.schedule_offering_repository();
+
+CREATE TRIGGER offering_repository_provisioning_record_ready_activity
+  AFTER UPDATE OF state ON private.offering_repository_provisioning
+  FOR EACH ROW
+  WHEN (((old.state <> 'ready'::private.repository_provisioning_state) AND (new.state = 'ready'::private.repository_provisioning_state)))
+  EXECUTE FUNCTION private.record_ready_repository_activity();
+
+CREATE TRIGGER offering_repository_provisioning_set_updated_at
+  BEFORE UPDATE ON private.offering_repository_provisioning
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
@@ -17313,6 +17289,21 @@ CREATE TRIGGER profile_identifiers_set_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
+CREATE TRIGGER assignment_releases_validate_publication
+  BEFORE INSERT ON private.track_release_assignments
+  FOR EACH ROW
+  EXECUTE FUNCTION private.validate_assignment_release_publication();
+
+CREATE TRIGGER track_release_assignments_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.track_release_assignments
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER track_releases_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.track_releases
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
 CREATE TRIGGER worker_hosts_set_updated_at
   BEFORE UPDATE ON private.worker_hosts
   FOR EACH ROW
@@ -17323,33 +17314,33 @@ CREATE TRIGGER worker_ingress_endpoints_set_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
-CREATE TRIGGER course_memberships_close_challenge_sessions
-  AFTER UPDATE OF ROLE, status ON public.course_memberships
+CREATE TRIGGER offering_memberships_close_challenge_sessions
+  AFTER UPDATE OF ROLE, status ON public.offering_memberships
   FOR EACH ROW
   EXECUTE FUNCTION private.close_membership_challenge_sessions();
 
-CREATE TRIGGER course_memberships_ensure_challenge_ticket
-  AFTER INSERT OR UPDATE OF ROLE, status ON public.course_memberships
+CREATE TRIGGER offering_memberships_ensure_challenge_ticket
+  AFTER INSERT OR UPDATE OF ROLE, status ON public.offering_memberships
   FOR EACH ROW
   EXECUTE FUNCTION private.ensure_membership_challenge_ticket();
 
-CREATE TRIGGER course_memberships_revoke_assignment_execution
-  AFTER UPDATE OF ROLE, status ON public.course_memberships
+CREATE TRIGGER offering_memberships_revoke_assignment_execution
+  AFTER UPDATE OF ROLE, status ON public.offering_memberships
   FOR EACH ROW
   EXECUTE FUNCTION private.revoke_assignment_execution();
 
-CREATE TRIGGER courses_advance_assignment_contracts
-  AFTER UPDATE OF course_definition_release_id ON public.courses
+CREATE TRIGGER offerings_advance_assignment_contracts
+  AFTER UPDATE OF track_release_id ON public.offerings
   FOR EACH ROW
   EXECUTE FUNCTION private.advance_offering_assignment_contracts();
 
-CREATE TRIGGER courses_close_archived_challenge_execution
-  AFTER UPDATE OF status ON public.courses
+CREATE TRIGGER offerings_close_archived_challenge_execution
+  AFTER UPDATE OF status ON public.offerings
   FOR EACH ROW
   EXECUTE FUNCTION private.close_archived_offering_execution();
 
-CREATE TRIGGER courses_set_updated_at
-  BEFORE UPDATE ON public.courses
+CREATE TRIGGER offerings_set_updated_at
+  BEFORE UPDATE ON public.offerings
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
@@ -17526,89 +17517,13 @@ CREATE POLICY "challenge_tickets_function_access" ON "private"."challenge_ticket
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "course_access_requests_function_access" ON "private"."course_access_requests"
+CREATE POLICY "external_offering_access_function_access" ON "private"."external_offering_access"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "course_access_requests_maintenance_access" ON "private"."course_access_requests"
-  FOR ALL
-  TO "ainigma_maintenance"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "course_announcements_function_access" ON "private"."course_announcements"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "course_definition_external_email_domains_function_access" ON "private"."course_definition_external_email_domains"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "course_definition_external_email_domains_worker_read" ON "private"."course_definition_external_email_domains"
-  FOR SELECT
-  TO "ainigma_external_provisioning_worker"
-  USING (true);
-
-CREATE POLICY "course_definition_external_groups_function_access" ON "private"."course_definition_external_groups"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "course_definition_external_groups_worker_read" ON "private"."course_definition_external_groups"
-  FOR SELECT
-  TO "ainigma_external_provisioning_worker"
-  USING (true);
-
-CREATE POLICY "course_definition_releases_function_access" ON "private"."course_definition_releases"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "course_membership_events_function_access" ON "private"."course_membership_events"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "course_release_assignments_function_access" ON "private"."course_release_assignments"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "course_repository_provisioning_function_access" ON "private"."course_repository_provisioning"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "course_roster_allowlist_function_access" ON "private"."course_roster_allowlist"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "course_roster_allowlist_maintenance_access" ON "private"."course_roster_allowlist"
-  FOR ALL
-  TO "ainigma_maintenance"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "external_course_access_function_access" ON "private"."external_course_access"
-  FOR ALL
-  TO "ainigma_function_owner"
-  USING (true)
-  WITH CHECK (true);
-
-CREATE POLICY "external_course_access_maintenance_access" ON "private"."external_course_access"
+CREATE POLICY "external_offering_access_maintenance_access" ON "private"."external_offering_access"
   FOR ALL
   TO "ainigma_maintenance"
   USING (true)
@@ -17638,6 +17553,48 @@ CREATE POLICY "ingress_hosts_function_access" ON "private"."ingress_hosts"
   USING (true)
   WITH CHECK (true);
 
+CREATE POLICY "offering_access_requests_function_access" ON "private"."offering_access_requests"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_access_requests_maintenance_access" ON "private"."offering_access_requests"
+  FOR ALL
+  TO "ainigma_maintenance"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_announcements_function_access" ON "private"."offering_announcements"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_membership_events_function_access" ON "private"."offering_membership_events"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_repository_provisioning_function_access" ON "private"."offering_repository_provisioning"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_roster_allowlist_function_access" ON "private"."offering_roster_allowlist"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_roster_allowlist_maintenance_access" ON "private"."offering_roster_allowlist"
+  FOR ALL
+  TO "ainigma_maintenance"
+  USING (true)
+  WITH CHECK (true);
+
 CREATE POLICY "participant_activity_events_function_access" ON "private"."participant_activity_events"
   FOR ALL
   TO "ainigma_function_owner"
@@ -17651,6 +17608,40 @@ CREATE POLICY "participant_activity_inbox_states_function_access" ON "private"."
   WITH CHECK (true);
 
 CREATE POLICY "profile_identifiers_function_access" ON "private"."profile_identifiers"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "track_external_email_domains_function_access" ON "private"."track_external_email_domains"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "track_external_email_domains_worker_read" ON "private"."track_external_email_domains"
+  FOR SELECT
+  TO "ainigma_external_provisioning_worker"
+  USING (true);
+
+CREATE POLICY "track_external_groups_function_access" ON "private"."track_external_groups"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "track_external_groups_worker_read" ON "private"."track_external_groups"
+  FOR SELECT
+  TO "ainigma_external_provisioning_worker"
+  USING (true);
+
+CREATE POLICY "track_release_assignments_function_access" ON "private"."track_release_assignments"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "track_releases_function_access" ON "private"."track_releases"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
@@ -17674,24 +17665,24 @@ CREATE POLICY "worker_ingress_endpoints_function_access" ON "private"."worker_in
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "course_memberships_function_access" ON "public"."course_memberships"
+CREATE POLICY "offering_memberships_function_access" ON "public"."offering_memberships"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "courses_function_access" ON "public"."courses"
+CREATE POLICY "offerings_function_access" ON "public"."offerings"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "courses_select_external_provisioning" ON "public"."courses"
+CREATE POLICY "offerings_select_external_provisioning" ON "public"."offerings"
   FOR SELECT
   TO "ainigma_external_provisioning_worker"
   USING ((EXISTS ( SELECT 1
-   FROM private.course_definition_external_groups organization
-  WHERE ((organization.course_definition_key)::text = (courses.course_definition_key)::text))));
+   FROM private.track_external_groups organization
+  WHERE ((organization.track_key)::text = (offerings.track_key)::text))));
 
 CREATE POLICY "profiles_function_access" ON "public"."profiles"
   FOR ALL
@@ -17718,47 +17709,47 @@ CREATE POLICY "assignment_downloads_worker_upload" ON "storage"."objects"
   TO "ainigma_artifact_storage_uploader"
   WITH CHECK (((bucket_id = 'assignment-downloads'::text) AND private.can_upload_assignment_download_object(bucket_id, name)));
 
-COMMENT ON COLUMN "private"."course_definition_external_groups"."email_domain_enforced" IS 'Whether email invitation targets must match the configured domain suffixes.';
+COMMENT ON COLUMN "private"."external_offering_access"."external_invitation_id" IS 'Provider invitation ID for the current invitation attempt; acceptance must match this ID.';
 
-COMMENT ON COLUMN "private"."course_definition_external_groups"."external_group_handle" IS 'Current provider group handle for diagnostics and display; external_group_id is authoritative.';
+COMMENT ON COLUMN "private"."external_offering_access"."external_user_handle" IS 'Current provider login or handle cached from verified membership (e.g. GitHub username). It may change and is not an identity key.';
 
-COMMENT ON COLUMN "private"."course_definition_external_groups"."external_group_id" IS 'Stable provider group ID used for external membership verification when configured; the handle is only a display snapshot.';
-
-COMMENT ON COLUMN "private"."course_definition_external_groups"."invitation_retention_days" IS 'How long an unaccepted provider invitation remains locally recoverable.';
-
-COMMENT ON COLUMN "private"."course_definition_external_groups"."provider_issuer" IS 'Trusted identity namespace used to select verified profile facts for this provider target.';
-
-COMMENT ON COLUMN "private"."course_definition_external_groups"."provider_kind" IS 'Opaque provider adapter key used to route external membership and repository operations.';
-
-COMMENT ON COLUMN "private"."course_definition_external_groups"."repository_template_name" IS 'Provider repository name of the public template used for student repositories.';
-
-COMMENT ON COLUMN "private"."course_definition_external_groups"."repository_template_owner" IS 'Provider owner of the public repository template; it may differ from the access group.';
-
-COMMENT ON COLUMN "private"."course_definition_releases"."artifact_ref" IS 'Immutable deployable artifact reference resolved by the compiler and deployment system.';
-
-COMMENT ON COLUMN "private"."course_repository_provisioning"."external_repository_id" IS 'Stable provider repository ID; used instead of the mutable repository name for reconciliation.';
-
-COMMENT ON COLUMN "private"."course_repository_provisioning"."repository_name" IS 'Deterministic offering-specific repository name, normally submissions-<offering_key>-<user_handle>.';
-
-COMMENT ON COLUMN "private"."course_repository_provisioning"."repository_template_name" IS 'Snapshot of the public repository template name used for this job.';
-
-COMMENT ON COLUMN "private"."course_repository_provisioning"."repository_template_owner" IS 'Snapshot of the public repository template owner used for this job; it may differ from the target group.';
-
-COMMENT ON COLUMN "private"."external_course_access"."external_invitation_id" IS 'Provider invitation ID for the current invitation attempt; acceptance must match this ID.';
-
-COMMENT ON COLUMN "private"."external_course_access"."external_user_handle" IS 'Current provider login or handle cached from verified membership (e.g. GitHub username). It may change and is not an identity key.';
-
-COMMENT ON COLUMN "private"."external_course_access"."external_user_id" IS 'Stable external provider account ID. It is bound after the invitation is accepted and is the identity key thereafter.';
+COMMENT ON COLUMN "private"."external_offering_access"."external_user_id" IS 'Stable external provider account ID. It is bound after the invitation is accepted and is the identity key thereafter.';
 
 COMMENT ON COLUMN "private"."external_platform_webhook_events"."payload" IS 'Parsed signed provider payload retained for audit and future event-specific handling; the worker re-fetches authoritative state.';
 
-COMMENT ON COLUMN "public"."courses"."course_definition_key" IS 'Immutable key of the reusable Git-authored course definition rendered for this offering.';
+COMMENT ON COLUMN "private"."offering_repository_provisioning"."external_repository_id" IS 'Stable provider repository ID; used instead of the mutable repository name for reconciliation.';
 
-COMMENT ON COLUMN "public"."courses"."course_definition_release_id" IS 'Latest compiler release reached by this rolling offering. NULL means no compiler release has been published since the offering was created, so the web app follows deployed content by course_definition_key. Non-archived offerings advance from NULL and between releases; archived offerings retain their final pointer. Assignment publication and scoring require a non-null value.';
+COMMENT ON COLUMN "private"."offering_repository_provisioning"."repository_name" IS 'Deterministic offering-specific repository name, normally submissions-<offering_key>-<user_handle>.';
 
-COMMENT ON COLUMN "public"."courses"."membership_verification" IS 'Post-approval course membership gate: external_membership requires the configured provider group; approval_only relies on first-party identity and request approval.';
+COMMENT ON COLUMN "private"."offering_repository_provisioning"."repository_template_name" IS 'Snapshot of the public repository template name used for this job.';
 
-COMMENT ON COLUMN "public"."courses"."offering_key" IS 'Immutable term or cohort key, unique within a course definition. Web routes append it to the course definition key; the stored value stays separate.';
+COMMENT ON COLUMN "private"."offering_repository_provisioning"."repository_template_owner" IS 'Snapshot of the public repository template owner used for this job; it may differ from the target group.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."email_domain_enforced" IS 'Whether email invitation targets must match the configured domain suffixes.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."external_group_handle" IS 'Current provider group handle for diagnostics and display; external_group_id is authoritative.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."external_group_id" IS 'Stable provider group ID used for external membership verification when configured; the handle is only a display snapshot.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."invitation_retention_days" IS 'How long an unaccepted provider invitation remains locally recoverable.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."provider_issuer" IS 'Trusted identity namespace used to select verified profile facts for this provider target.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."provider_kind" IS 'Opaque provider adapter key used to route external membership and repository operations.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."repository_template_name" IS 'Provider repository name of the public template used for student repositories.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."repository_template_owner" IS 'Provider owner of the public repository template; it may differ from the access group.';
+
+COMMENT ON COLUMN "private"."track_releases"."artifact_ref" IS 'Immutable deployable artifact reference resolved by the compiler and deployment system.';
+
+COMMENT ON COLUMN "public"."offerings"."membership_verification" IS 'Post-approval offering membership gate: external_membership requires the configured provider group; approval_only relies on first-party identity and request approval.';
+
+COMMENT ON COLUMN "public"."offerings"."offering_key" IS 'Immutable term or cohort key, unique within a track. Web routes append it to the track key; the stored value stays separate.';
+
+COMMENT ON COLUMN "public"."offerings"."track_key" IS 'Immutable key of the reusable Git-authored track rendered for this offering.';
+
+COMMENT ON COLUMN "public"."offerings"."track_release_id" IS 'Latest compiler release reached by this rolling offering. NULL means no compiler release has been published since the offering was created, so the web app follows deployed content by track_key. Non-archived offerings advance from NULL and between releases; archived offerings retain their final pointer. Assignment publication and scoring require a non-null value.';
 
 COMMENT ON EXTENSION "pg_cron" IS 'Job scheduler for PostgreSQL';
 
@@ -17780,7 +17771,7 @@ COMMENT ON FUNCTION "private"."complete_assignment_instance_provision"(uuid, uui
 
 COMMENT ON FUNCTION "private"."configure_assignment_instance_capacity"(integer, integer, integer, integer, integer) IS 'Set bounded instance fleet capacity, provisioning timeout, and execution lifetime.';
 
-COMMENT ON FUNCTION "private"."configure_github_course_definition"(text, text, text, text, text, text) IS 'Publisher-only, retry-safe admission of GitHub adapter configuration into the provider-neutral course-definition target. The identity issuer is the exact Supabase GitHub issuer https://api.github.com. Exact retries are no-ops and this operation never retargets an existing definition.';
+COMMENT ON FUNCTION "private"."configure_github_track"(text, text, text, text, text, text) IS 'Publisher-only, retry-safe admission of GitHub adapter configuration into the provider-neutral course-definition target. The identity issuer is the exact Supabase GitHub issuer https://api.github.com. Exact retries are no-ops and this operation never retargets an existing definition.';
 
 COMMENT ON FUNCTION "private"."current_worker_host_id"() IS 'Resolve worker authority from session_user; caller-supplied host IDs are not accepted.';
 
@@ -17796,12 +17787,12 @@ COMMENT ON FUNCTION "private"."fail_assignment_artifact_build"(uuid, uuid, text)
 
 COMMENT ON FUNCTION "private"."fail_assignment_instance_provision"(uuid, uuid, uuid, uuid, text) IS 'Record a terminal provisioning failure; a later event trigger queues cleanup.';
 
-COMMENT ON FUNCTION "private"."provision_live_course_offering"(text, text, text, uuid, timestamp with time zone, timestamp
-  with time zone, text, private.course_membership_verification, private.course_offering_status) IS 'Publisher-only, retry-safe registration of a rolling offering and its initial owner. A new offering starts without a synthetic release, follows deployed web content, and advances when a real compiler release is published. Auth user creation remains outside SQL, and assignment publication remains release-backed.';
+COMMENT ON FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp with time zone, timestamp
+  with time zone, text, private.offering_membership_verification, private.offering_status) IS 'Publisher-only, retry-safe registration of a rolling offering and its initial owner. A new offering starts without a synthetic release, follows deployed web content, and advances when a real compiler release is published. Auth user creation remains outside SQL, and assignment publication remains release-backed.';
 
 COMMENT ON FUNCTION "private"."publish_assignment_release"(text, uuid, jsonb, uuid) IS 'Publisher-only atomic assignment release. The expected release is a compare-and-swap fence and may be NULL only for an offering awaiting its first release.';
 
-COMMENT ON FUNCTION "private"."publish_course_offering_assignments"(text, jsonb) IS 'Publisher-only idempotent publication of release assignments into one offering.';
+COMMENT ON FUNCTION "private"."publish_offering_assignments"(text, jsonb) IS 'Publisher-only idempotent publication of release assignments into one offering.';
 
 COMMENT ON FUNCTION "private"."purge_assignment_submission_answers"(integer) IS 'Bounded answer purge that retains unreviewed manual work and extends retention after the latest review; immutable evidence survives.';
 
@@ -17829,8 +17820,6 @@ COMMENT ON FUNCTION "public"."clear_my_activity"(bigint) IS 'Advance the authent
 
 COMMENT ON FUNCTION "public"."extend_assignment_group_deadline"(text, text, timestamp with time zone, text, text, uuid) IS 'Owner/instructor-only audited deadline extension; caller identity is derived from Auth.';
 
-COMMENT ON FUNCTION "public"."get_course_assignment_submission"(text, uuid) IS 'Return one retained answer and latest review to an active owner/instructor of the same offering.';
-
 COMMENT ON FUNCTION "public"."get_my_assignment_download"(uuid, uuid) IS 'Authorize one participant-owned download from the current ready generation and return its private storage locator to the delivery layer.';
 
 COMMENT ON FUNCTION "public"."get_my_assignment_generation"(uuid) IS 'Return only the authenticated participant current/pending generation summary.';
@@ -17843,19 +17832,21 @@ COMMENT ON FUNCTION "public"."get_my_assignment_submission"(uuid) IS 'Return one
 
 COMMENT ON FUNCTION "public"."get_my_assignment_workspace_status"(uuid) IS 'Return the authenticated participant lifecycle for generated files and an optional remote instance without exposing worker errors.';
 
-COMMENT ON FUNCTION "public"."get_my_course_progress"(text) IS 'Return current offering totals, repricing stable completed subparts using published points without rewriting award history.';
+COMMENT ON FUNCTION "public"."get_my_learning_workspace"() IS 'Return the authenticated participant workspace projection without authored track content or verifier material.';
 
-COMMENT ON FUNCTION "public"."get_my_learning_workspace"() IS 'Return the authenticated participant workspace projection without authored course content or verifier material.';
+COMMENT ON FUNCTION "public"."get_my_offering_progress"(text) IS 'Return current offering totals, repricing stable completed subparts using published points without rewriting award history.';
 
-COMMENT ON FUNCTION "public"."list_course_assignment_scores"(text, text, bigint, integer) IS 'Owner/instructor offering-scoped progress review with an event-id keyset cursor; no answer or verifier material.';
-
-COMMENT ON FUNCTION "public"."list_course_assignment_submissions"(text, text, timestamp with time zone, uuid, integer) IS 'Owner/instructor offering-scoped submission verdict review with a timestamp/UUID keyset cursor; no answer payload.';
+COMMENT ON FUNCTION "public"."get_offering_assignment_submission"(text, uuid) IS 'Return one retained answer and latest review to an active owner/instructor of the same offering.';
 
 COMMENT ON FUNCTION "public"."list_my_activity"(bigint, integer) IS 'Return one bounded keyset page of the authenticated participant activity history.';
 
 COMMENT ON FUNCTION "public"."list_my_assignment_instances"(text, text) IS 'List participant-owned instance records and their non-secret connection descriptors.';
 
 COMMENT ON FUNCTION "public"."list_my_assignment_submissions"(text, text, timestamp with time zone, uuid, integer) IS 'List the active participant own submission outcomes and latest review metadata without returning answer payloads.';
+
+COMMENT ON FUNCTION "public"."list_offering_assignment_scores"(text, text, bigint, integer) IS 'Owner/instructor offering-scoped progress review with an event-id keyset cursor; no answer or verifier material.';
+
+COMMENT ON FUNCTION "public"."list_offering_assignment_submissions"(text, text, timestamp with time zone, uuid, integer) IS 'Owner/instructor offering-scoped submission verdict review with a timestamp/UUID keyset cursor; no answer payload.';
 
 COMMENT ON FUNCTION "public"."request_assignment_generation"(uuid, text, text) IS 'Participant-owned generation request with exact-version, deadline, lock, and idempotency enforcement.';
 
@@ -17871,7 +17862,7 @@ COMMENT ON FUNCTION "public"."submit_assignment_answer"(uuid, text, text, text) 
 
 COMMENT ON TABLE "private"."assignment_bookmarks" IS 'Participant-controlled completion projection restricted to bookmark subparts; it does not affect grades or generation locks.';
 
-COMMENT ON TABLE "private"."assignment_definitions" IS 'Stable authored assignment identities within a reusable course definition.';
+COMMENT ON TABLE "private"."assignment_definitions" IS 'Stable authored assignment identities within a reusable track.';
 
 COMMENT ON TABLE "private"."assignment_generation_artifacts" IS 'Private artifact provenance committed before artifact generations are promoted or instance provisioning is admitted.';
 
@@ -17913,49 +17904,49 @@ COMMENT ON TABLE "private"."assignment_version_subparts" IS 'Immutable version-s
 
 COMMENT ON TABLE "private"."assignment_versions" IS 'Immutable exact-SemVer assignment contracts. A version is not a content digest.';
 
-COMMENT ON TABLE "private"."assignments" IS 'Stable offering assignment identities with current release/version pointers; evidence is independently pinned. A rolling offering with a NULL course release cannot publish assignments until its first release is published.';
+COMMENT ON TABLE "private"."assignments" IS 'Stable offering assignment identities with current release/version pointers; evidence is independently pinned. A rolling offering with a NULL track release cannot publish assignments until its first release is published.';
 
 COMMENT ON TABLE "private"."challenge_ingress_sessions" IS 'Durable idempotent admission reservations and independently leased relay observations.';
 
 COMMENT ON TABLE "private"."challenge_tickets" IS 'One reusable opaque account ticket; plaintext is available only through owner-scoped HTTPS RPCs.';
 
-COMMENT ON TABLE "private"."course_announcements" IS 'Append-only dated announcements shown to active members of one course offering.';
-
-COMMENT ON TABLE "private"."course_definition_external_email_domains" IS 'Allowed email domain suffixes for invitations to a course definition.';
-
-COMMENT ON TABLE "private"."course_definition_external_groups" IS 'The trusted external provider group configured for each reusable course definition.';
-
-COMMENT ON TABLE "private"."course_definition_releases" IS 'Immutable Ainigma compiler outputs for reusable course definitions.';
-
-COMMENT ON TABLE "private"."course_release_assignments" IS 'Exact assignment-version mappings included in one compiler release.';
-
-COMMENT ON TABLE "private"."course_repository_provisioning" IS 'Durable idempotent outbox for one external submissions repository per offering and profile.';
-
 COMMENT ON TABLE "private"."external_platform_webhook_events" IS 'Durable, deduplicated provider webhook inbox; payloads are hints and never direct authorization.';
 
 COMMENT ON TABLE "private"."ingress_hosts" IS 'Operator-managed ingress identities derived from dedicated PostgreSQL logins.';
 
-COMMENT ON TABLE "private"."participant_activity_events" IS 'Immutable participant-visible course and readiness history. Each event kind has a constrained relational target; Broadcast is derived delivery only.';
+COMMENT ON TABLE "private"."offering_announcements" IS 'Append-only dated announcements shown to active members of one offering.';
+
+COMMENT ON TABLE "private"."offering_repository_provisioning" IS 'Durable idempotent outbox for one external submissions repository per offering and profile.';
+
+COMMENT ON TABLE "private"."participant_activity_events" IS 'Immutable participant-visible offering and readiness history. Each event kind has a constrained relational target; Broadcast is derived delivery only.';
 
 COMMENT ON TABLE "private"."participant_activity_inbox_states" IS 'One monotonic per-profile cursor hiding recent notifications without deleting activity history.';
+
+COMMENT ON TABLE "private"."track_external_email_domains" IS 'Allowed email domain suffixes for invitations to a track.';
+
+COMMENT ON TABLE "private"."track_external_groups" IS 'The trusted external provider group configured for each reusable track.';
+
+COMMENT ON TABLE "private"."track_release_assignments" IS 'Exact assignment-version mappings included in one compiler release.';
+
+COMMENT ON TABLE "private"."track_releases" IS 'Immutable Ainigma compiler outputs for reusable tracks.';
 
 COMMENT ON TABLE "private"."worker_hosts" IS 'Operator-managed bindings between worker hosts, dedicated database login roles, and one offering per active instance worker; legacy unbound instance workers are denied new work until bound.';
 
 COMMENT ON TABLE "private"."worker_ingress_endpoints" IS 'Versioned worker transport endpoints; remote mTLS rows are disabled metadata only.';
 
-COMMENT ON TABLE "public"."courses" IS 'Operational course offerings. Titles, navigation, and authored content remain in Git. Non-archived offerings follow successive compiler releases; a new offering may start without one and render the deployed web definition until the first release is published. Assignment publication still requires a concrete release.';
+COMMENT ON TABLE "public"."offerings" IS 'Operational offerings. Titles, navigation, and authored content remain in Git. Non-archived offerings follow successive compiler releases; a new offering may start without one and render the deployed web definition until the first release is published. Assignment publication still requires a concrete release.';
 
 COMMENT ON TABLE "public"."profiles" IS 'Provider-neutral application identities. Authorization claims remain private.';
 
 REVOKE ALL ON FUNCTION "private"."rational_sum"(numeric, numeric) FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."activate_course_membership_from_request"(uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."activate_offering_membership_from_request"(uuid, text) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."activate_course_membership_from_request"(uuid, text) TO "ainigma_maintenance";
+GRANT EXECUTE ON FUNCTION "private"."activate_offering_membership_from_request"(uuid, text) TO "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."add_course_membership"(uuid, uuid, private.course_membership_role, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."add_offering_membership"(uuid, uuid, private.offering_membership_role, uuid, text) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."add_course_membership"(uuid, uuid, private.course_membership_role, uuid, text) TO "ainigma_maintenance";
+GRANT EXECUTE ON FUNCTION "private"."add_offering_membership"(uuid, uuid, private.offering_membership_role, uuid, text) TO "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."add_rational"(private.rational_value, numeric, numeric) FROM PUBLIC;
 
@@ -17965,9 +17956,9 @@ GRANT EXECUTE ON FUNCTION "private"."admit_challenge_connection"(bytea, uuid, uu
 
 REVOKE ALL ON FUNCTION "private"."advance_offering_assignment_contracts"() FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."advance_open_course_offerings_to_release"(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."advance_open_offerings_to_release"(uuid) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."advance_open_course_offerings_to_release"(uuid) TO "ainigma_maintenance";
+GRANT EXECUTE ON FUNCTION "private"."advance_open_offerings_to_release"(uuid) TO "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."assert_instance_assignment_deadline"() FROM PUBLIC;
 
@@ -18012,14 +18003,14 @@ REVOKE ALL ON FUNCTION "private"."bind_instance_worker_offering"(uuid, uuid) FRO
 GRANT EXECUTE ON FUNCTION "private"."bind_instance_worker_offering"(uuid, uuid) TO "ainigma_maintenance";
 
 REVOKE ALL
-  ON FUNCTION "private"."branch_course_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text, private.course_membership_verification)
+  ON FUNCTION "private"."branch_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text, private.offering_membership_verification)
   FROM PUBLIC;
 
 GRANT EXECUTE
-  ON FUNCTION "private"."branch_course_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text, private.course_membership_verification)
+  ON FUNCTION "private"."branch_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text, private.offering_membership_verification)
   TO "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."build_course_repository_name"(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."build_offering_repository_name"(text, text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."can_download_assignment_object"(text, text) FROM PUBLIC;
 
@@ -18045,10 +18036,6 @@ REVOKE ALL ON FUNCTION "private"."claim_assignment_instance_provision"(uuid, uui
 
 GRANT EXECUTE ON FUNCTION "private"."claim_assignment_instance_provision"(uuid, uuid, integer) TO "ainigma_instance_worker";
 
-REVOKE ALL ON FUNCTION "private"."claim_course_repository_provisioning"(integer, uuid, uuid, text) FROM PUBLIC;
-
-GRANT EXECUTE ON FUNCTION "private"."claim_course_repository_provisioning"(integer, uuid, uuid, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
-
 REVOKE ALL ON FUNCTION "private"."claim_external_invitation"(text, uuid, uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."claim_external_invitation"(text, uuid, uuid) TO "ainigma_external_provisioning_worker";
@@ -18060,6 +18047,10 @@ GRANT EXECUTE ON FUNCTION "private"."claim_external_platform_webhook"(private.ex
 REVOKE ALL ON FUNCTION "private"."claim_next_assignment_work"(uuid, text, integer) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."claim_next_assignment_work"(uuid, text, integer) TO "ainigma_artifact_builder", "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."claim_offering_repository_provisioning"(integer, uuid, uuid, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."claim_offering_repository_provisioning"(integer, uuid, uuid, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."claim_worker_challenge_session"(uuid, uuid) FROM PUBLIC;
 
@@ -18087,10 +18078,6 @@ REVOKE ALL ON FUNCTION "private"."complete_assignment_instance_provision"(uuid, 
 
 GRANT EXECUTE ON FUNCTION "private"."complete_assignment_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) TO "ainigma_instance_worker";
 
-REVOKE ALL ON FUNCTION "private"."complete_course_repository_provisioning"(uuid, uuid, uuid, text, text, text) FROM PUBLIC;
-
-GRANT EXECUTE ON FUNCTION "private"."complete_course_repository_provisioning"(uuid, uuid, uuid, text, text, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
-
 REVOKE ALL ON FUNCTION "private"."complete_external_invitation"(uuid, uuid, bigint, integer, text, text, text, boolean) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."complete_external_invitation"(uuid, uuid, bigint, integer, text, text, text, boolean) TO "ainigma_external_provisioning_worker";
@@ -18101,21 +18088,23 @@ GRANT EXECUTE
   ON FUNCTION "private"."complete_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, uuid)
   TO "ainigma_external_provisioning_worker";
 
+REVOKE ALL ON FUNCTION "private"."complete_offering_repository_provisioning"(uuid, uuid, uuid, text, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."complete_offering_repository_provisioning"(uuid, uuid, uuid, text, text, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+
 REVOKE ALL ON FUNCTION "private"."configure_assignment_instance_capacity"(integer, integer, integer, integer, integer) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."configure_assignment_instance_capacity"(integer, integer, integer, integer, integer) TO "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."configure_github_course_definition"(text, text, text, text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."configure_github_track"(text, text, text, text, text, text) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."configure_github_course_definition"(text, text, text, text, text, text) TO "ainigma_publisher";
+GRANT EXECUTE ON FUNCTION "private"."configure_github_track"(text, text, text, text, text, text) TO "ainigma_publisher";
 
-REVOKE ALL ON FUNCTION "private"."confirm_external_course_access"(uuid, uuid, text, text, text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."confirm_external_offering_access"(uuid, uuid, text, text, text, text, text) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."confirm_external_course_access"(uuid, uuid, text, text, text, text, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+GRANT EXECUTE ON FUNCTION "private"."confirm_external_offering_access"(uuid, uuid, text, text, text, text, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."consume_assignment_request_limit"(uuid, uuid, boolean) FROM PUBLIC;
-
-REVOKE ALL ON FUNCTION "private"."course_access_state"(uuid, uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."current_challenge_relay_side"() FROM PUBLIC;
 
@@ -18137,9 +18126,9 @@ REVOKE ALL ON FUNCTION "private"."enqueue_assignment_generation_operation"(uuid)
 
 REVOKE ALL ON FUNCTION "private"."enqueue_assignment_operation"(uuid, private.assignment_generation_operation_kind) FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."enqueue_course_repository_provisioning"(uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."enqueue_offering_repository_provisioning"(uuid, uuid) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."enqueue_course_repository_provisioning"(uuid, uuid) TO "ainigma_maintenance";
+GRANT EXECUTE ON FUNCTION "private"."enqueue_offering_repository_provisioning"(uuid, uuid) TO "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."ensure_assignment_instance_cleanup"(uuid, integer) FROM PUBLIC;
 
@@ -18171,7 +18160,7 @@ REVOKE ALL ON FUNCTION "private"."handle_auth_identity_changed"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."handle_auth_user_created"() FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."has_course_role"(uuid, private.course_membership_role[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."has_offering_role"(uuid, private.offering_membership_role[]) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."holds_worker_lease"(private.worker_hosts, private.assignment_generation_operations, uuid) FROM PUBLIC;
 
@@ -18183,9 +18172,9 @@ REVOKE ALL ON FUNCTION "private"."jsonb_is_nonnegative_integer"(jsonb) FROM PUBL
 
 REVOKE ALL ON FUNCTION "private"."jsonb_matches_object_shape"(jsonb, jsonb, jsonb) FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."list_external_course_access_to_reconcile"() FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."list_external_offering_access_to_reconcile"() FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."list_external_course_access_to_reconcile"() TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+GRANT EXECUTE ON FUNCTION "private"."list_external_offering_access_to_reconcile"() TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."lock_active_participant"(uuid, uuid) FROM PUBLIC;
 
@@ -18201,18 +18190,20 @@ REVOKE ALL ON FUNCTION "private"."new_challenge_ticket"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."normalize_assignment_answer"(private.assignment_normalizer, text) FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."offering_access_state"(uuid, uuid) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."parse_assignment_subpart_input"(jsonb) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."parse_exact_fraction_input"(jsonb) FROM PUBLIC;
 
 REVOKE ALL
-  ON FUNCTION "private"."provision_live_course_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp
-    WITH time zone, text, private.course_membership_verification, private.course_offering_status)
+  ON FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp
+    WITH time zone, text, private.offering_membership_verification, private.offering_status)
   FROM PUBLIC;
 
 GRANT EXECUTE
-  ON FUNCTION "private"."provision_live_course_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp
-    WITH time zone, text, private.course_membership_verification, private.course_offering_status)
+  ON FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp
+    WITH time zone, text, private.offering_membership_verification, private.offering_status)
   TO "ainigma_publisher";
 
 REVOKE ALL ON FUNCTION "private"."publish_assignment_ingress_policy"(uuid, jsonb) FROM PUBLIC;
@@ -18223,13 +18214,13 @@ REVOKE ALL ON FUNCTION "private"."publish_assignment_release"(text, uuid, jsonb,
 
 GRANT EXECUTE ON FUNCTION "private"."publish_assignment_release"(text, uuid, jsonb, uuid) TO "ainigma_publisher";
 
-REVOKE ALL ON FUNCTION "private"."publish_course_offering_assignments"(text, jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."publish_offering_assignments"(text, jsonb) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."publish_course_offering_assignments"(text, jsonb) TO "ainigma_publisher";
+GRANT EXECUTE ON FUNCTION "private"."publish_offering_assignments"(text, jsonb) TO "ainigma_publisher";
 
-REVOKE ALL ON FUNCTION "private"."publish_course_release_assignments"(uuid, jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."publish_track_release_assignments"(uuid, jsonb) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."publish_course_release_assignments"(uuid, jsonb) TO "ainigma_publisher";
+GRANT EXECUTE ON FUNCTION "private"."publish_track_release_assignments"(uuid, jsonb) TO "ainigma_publisher";
 
 REVOKE ALL ON FUNCTION "private"."purge_assignment_submission_answers"(integer) FROM PUBLIC;
 
@@ -18255,36 +18246,36 @@ GRANT EXECUTE ON FUNCTION "private"."reconcile_auth_users"() TO "ainigma_mainten
 
 REVOKE ALL ON FUNCTION "private"."record_completed_assignment_activity"() FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."record_course_access_granted_activity"() FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."record_external_offering_access_check_failure"(uuid, uuid, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."record_external_offering_access_check_failure"(uuid, uuid, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."record_external_offering_access_invitation"(uuid, uuid, private.external_invitation_method, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."record_external_offering_access_invitation"(uuid, uuid, private.external_invitation_method, text, text) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."record_external_offering_access_membership_absence"(uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."record_external_offering_access_membership_absence"(uuid, uuid) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."record_external_offering_access_status"(uuid, uuid, private.external_offering_access_state, text) FROM PUBLIC;
+
+GRANT EXECUTE
+  ON FUNCTION "private"."record_external_offering_access_status"(uuid, uuid, private.external_offering_access_state, text)
+  TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."record_offering_access_granted_activity"() FROM PUBLIC;
 
 REVOKE ALL
   ON FUNCTION
-    "private"."record_course_membership_event"(uuid, uuid, private.course_membership_role, private.course_membership_status, private.course_membership_role,
-    private.course_membership_status, uuid, text)
+    "private"."record_offering_membership_event"(uuid, uuid, private.offering_membership_role, private.offering_membership_status, private.offering_membership_role,
+    private.offering_membership_status, uuid, text)
   FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."record_course_repository_provisioning_failure"(uuid, uuid, uuid, text, boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."record_offering_repository_provisioning_failure"(uuid, uuid, uuid, text, boolean) FROM PUBLIC;
 
 GRANT EXECUTE
-  ON FUNCTION "private"."record_course_repository_provisioning_failure"(uuid, uuid, uuid, text, boolean)
-  TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
-
-REVOKE ALL ON FUNCTION "private"."record_external_course_access_check_failure"(uuid, uuid, text) FROM PUBLIC;
-
-GRANT EXECUTE ON FUNCTION "private"."record_external_course_access_check_failure"(uuid, uuid, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
-
-REVOKE ALL ON FUNCTION "private"."record_external_course_access_invitation"(uuid, uuid, private.external_invitation_method, text, text) FROM PUBLIC;
-
-GRANT EXECUTE ON FUNCTION "private"."record_external_course_access_invitation"(uuid, uuid, private.external_invitation_method, text, text) TO "ainigma_maintenance";
-
-REVOKE ALL ON FUNCTION "private"."record_external_course_access_membership_absence"(uuid, uuid) FROM PUBLIC;
-
-GRANT EXECUTE ON FUNCTION "private"."record_external_course_access_membership_absence"(uuid, uuid) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
-
-REVOKE ALL ON FUNCTION "private"."record_external_course_access_status"(uuid, uuid, private.external_course_access_state, text) FROM PUBLIC;
-
-GRANT EXECUTE
-  ON FUNCTION "private"."record_external_course_access_status"(uuid, uuid, private.external_course_access_state, text)
+  ON FUNCTION "private"."record_offering_repository_provisioning_failure"(uuid, uuid, uuid, text, boolean)
   TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."record_ready_assignment_activity"() FROM PUBLIC;
@@ -18325,10 +18316,6 @@ GRANT EXECUTE
     integer, private.assignment_scoring_mode, boolean)
   TO "ainigma_publisher";
 
-REVOKE ALL ON FUNCTION "private"."register_course_definition_release"(text, text, text, text) FROM PUBLIC;
-
-GRANT EXECUTE ON FUNCTION "private"."register_course_definition_release"(text, text, text, text) TO "ainigma_maintenance", "ainigma_publisher";
-
 REVOKE ALL ON FUNCTION "private"."register_generated_assignment_verifier"(uuid, uuid, text, text, uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."register_generated_assignment_verifier"(uuid, uuid, text, text, uuid) TO "ainigma_artifact_builder";
@@ -18340,6 +18327,10 @@ GRANT EXECUTE ON FUNCTION "private"."register_ingress_host"(uuid, name, text, bi
 REVOKE ALL ON FUNCTION "private"."register_shared_assignment_verifier"(uuid, text, text, uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."register_shared_assignment_verifier"(uuid, text, text, uuid) TO "ainigma_publisher";
+
+REVOKE ALL ON FUNCTION "private"."register_track_release"(text, text, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."register_track_release"(text, text, text, text) TO "ainigma_maintenance", "ainigma_publisher";
 
 REVOKE ALL ON FUNCTION "private"."register_worker_assignment_support"(uuid, private.assignment_backend, text, private.assignment_capability[], jsonb) FROM PUBLIC;
 
@@ -18387,7 +18378,7 @@ GRANT EXECUTE ON FUNCTION "private"."repository_provisioning_identity"(uuid, uui
 
 REVOKE ALL ON FUNCTION "private"."request_auth_user_id"() FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."require_course"(text, private.course_membership_role[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."require_offering"(text, private.offering_membership_role[]) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."require_worker_host"(private.worker_kind, uuid) FROM PUBLIC;
 
@@ -18395,9 +18386,9 @@ REVOKE ALL ON FUNCTION "private"."revoke_assignment_execution"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."schedule_assignment_instance_cleanup"() FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "private"."schedule_course_repository"() FROM PUBLIC;
-
 REVOKE ALL ON FUNCTION "private"."schedule_external_invitation"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."schedule_offering_repository"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."send_participant_activity_broadcast"(uuid, bigint) FROM PUBLIC;
 
@@ -18413,7 +18404,7 @@ REVOKE ALL ON FUNCTION "private"."set_worker_ingress_endpoint_enabled"(uuid, uui
 
 GRANT EXECUTE ON FUNCTION "private"."set_worker_ingress_endpoint_enabled"(uuid, uuid, boolean) TO "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."start_external_course_access"(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."start_external_offering_access"(uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."start_ingress_process"(uuid) FROM PUBLIC;
 
@@ -18429,14 +18420,14 @@ REVOKE ALL ON FUNCTION "private"."sync_auth_identity"(uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."sync_auth_identity"(uuid) TO "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."transfer_course_ownership"(uuid, uuid, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."transfer_offering_ownership"(uuid, uuid, uuid, text) FROM PUBLIC;
 
-GRANT EXECUTE ON FUNCTION "private"."transfer_course_ownership"(uuid, uuid, uuid, text) TO "ainigma_maintenance";
+GRANT EXECUTE ON FUNCTION "private"."transfer_offering_ownership"(uuid, uuid, uuid, text) TO "ainigma_maintenance";
 
-REVOKE ALL ON FUNCTION "private"."transition_course_membership"(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."transition_offering_membership"(uuid, uuid, private.offering_membership_role, private.offering_membership_status, uuid, text) FROM PUBLIC;
 
 GRANT EXECUTE
-  ON FUNCTION "private"."transition_course_membership"(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text)
+  ON FUNCTION "private"."transition_offering_membership"(uuid, uuid, private.offering_membership_role, private.offering_membership_status, uuid, text)
   TO "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."try_lock_participant"(uuid, uuid) FROM PUBLIC;
@@ -18483,17 +18474,17 @@ REVOKE ALL ON FUNCTION "private"."validate_assignment_subpart_publication"() FRO
 
 REVOKE ALL ON FUNCTION "private"."weighted_points"(numeric, numeric, numeric, numeric, numeric, numeric) FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION "public"."add_course_roster_allowlist_entry"(text, public.course_roster_identifier_kind, text) FROM "ainigma_function_owner";
+REVOKE ALL ON FUNCTION "public"."add_offering_roster_allowlist_entry"(text, public.offering_roster_identifier_kind, text) FROM "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."add_course_roster_allowlist_entry"(text, public.course_roster_identifier_kind, text) TO "ainigma_function_owner";
+GRANT EXECUTE ON FUNCTION "public"."add_offering_roster_allowlist_entry"(text, public.offering_roster_identifier_kind, text) TO "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."add_course_roster_allowlist_entry"(text, public.course_roster_identifier_kind, text) TO "authenticated";
+GRANT EXECUTE ON FUNCTION "public"."add_offering_roster_allowlist_entry"(text, public.offering_roster_identifier_kind, text) TO "authenticated";
 
-REVOKE ALL ON FUNCTION "public"."approve_course_access_requests"(text, uuid[]) FROM "ainigma_function_owner";
+REVOKE ALL ON FUNCTION "public"."approve_offering_access_requests"(text, uuid[]) FROM "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."approve_course_access_requests"(text, uuid[]) TO "ainigma_function_owner";
+GRANT EXECUTE ON FUNCTION "public"."approve_offering_access_requests"(text, uuid[]) TO "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."approve_course_access_requests"(text, uuid[]) TO "authenticated";
+GRANT EXECUTE ON FUNCTION "public"."approve_offering_access_requests"(text, uuid[]) TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."clear_my_activity"(bigint) FROM "ainigma_function_owner";
 
@@ -18506,12 +18497,6 @@ REVOKE ALL ON FUNCTION "public"."extend_assignment_group_deadline"(text, text, t
 GRANT EXECUTE ON FUNCTION "public"."extend_assignment_group_deadline"(text, text, timestamp WITH time zone, text, text, uuid) TO "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."extend_assignment_group_deadline"(text, text, timestamp WITH time zone, text, text, uuid) TO "authenticated";
-
-REVOKE ALL ON FUNCTION "public"."get_course_assignment_submission"(text, uuid) FROM "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."get_course_assignment_submission"(text, uuid) TO "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."get_course_assignment_submission"(text, uuid) TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."get_my_assignment_download"(uuid, uuid) FROM "ainigma_function_owner";
 
@@ -18567,35 +18552,35 @@ GRANT EXECUTE ON FUNCTION "public"."get_my_challenge_ticket"() TO "ainigma_funct
 
 GRANT EXECUTE ON FUNCTION "public"."get_my_challenge_ticket"() TO "authenticated";
 
-REVOKE ALL ON FUNCTION "public"."get_my_course_access_state"(text) FROM "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."get_my_course_access_state"(text) TO "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."get_my_course_access_state"(text) TO "authenticated";
-
-REVOKE ALL ON FUNCTION "public"."get_my_course_membership"(text) FROM "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."get_my_course_membership"(text) TO "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."get_my_course_membership"(text) TO "authenticated";
-
-REVOKE ALL ON FUNCTION "public"."get_my_course_progress"(text) FROM "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."get_my_course_progress"(text) TO "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."get_my_course_progress"(text) TO "authenticated";
-
-REVOKE ALL ON FUNCTION "public"."get_my_course_repository"(text) FROM "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."get_my_course_repository"(text) TO "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."get_my_course_repository"(text) TO "authenticated";
-
 REVOKE ALL ON FUNCTION "public"."get_my_learning_workspace"() FROM "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."get_my_learning_workspace"() TO "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."get_my_learning_workspace"() TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_access_state"(text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_access_state"(text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_access_state"(text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_membership"(text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_membership"(text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_membership"(text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_progress"(text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_progress"(text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_progress"(text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_repository"(text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_repository"(text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_repository"(text) TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."get_my_profile"() FROM "ainigma_function_owner";
 
@@ -18603,35 +18588,17 @@ GRANT EXECUTE ON FUNCTION "public"."get_my_profile"() TO "ainigma_function_owner
 
 GRANT EXECUTE ON FUNCTION "public"."get_my_profile"() TO "authenticated";
 
-REVOKE ALL ON FUNCTION "public"."list_available_courses"() FROM "ainigma_function_owner";
+REVOKE ALL ON FUNCTION "public"."get_offering_assignment_submission"(text, uuid) FROM "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."list_available_courses"() TO "ainigma_function_owner";
+GRANT EXECUTE ON FUNCTION "public"."get_offering_assignment_submission"(text, uuid) TO "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."list_available_courses"() TO "anon", "authenticated";
+GRANT EXECUTE ON FUNCTION "public"."get_offering_assignment_submission"(text, uuid) TO "authenticated";
 
-REVOKE ALL ON FUNCTION "public"."list_course_access_requests"(text, public.course_access_request_status, text) FROM "ainigma_function_owner";
+REVOKE ALL ON FUNCTION "public"."list_available_offerings"() FROM "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."list_course_access_requests"(text, public.course_access_request_status, text) TO "ainigma_function_owner";
+GRANT EXECUTE ON FUNCTION "public"."list_available_offerings"() TO "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."list_course_access_requests"(text, public.course_access_request_status, text) TO "authenticated";
-
-REVOKE ALL ON FUNCTION "public"."list_course_assignment_scores"(text, text, bigint, integer) FROM "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."list_course_assignment_scores"(text, text, bigint, integer) TO "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."list_course_assignment_scores"(text, text, bigint, integer) TO "authenticated";
-
-REVOKE ALL ON FUNCTION "public"."list_course_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) FROM "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."list_course_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) TO "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."list_course_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) TO "authenticated";
-
-REVOKE ALL ON FUNCTION "public"."list_course_roster"(text) FROM "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."list_course_roster"(text) TO "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."list_course_roster"(text) TO "authenticated";
+GRANT EXECUTE ON FUNCTION "public"."list_available_offerings"() TO "anon", "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."list_my_activity"(bigint, integer) FROM "ainigma_function_owner";
 
@@ -18651,17 +18618,41 @@ GRANT EXECUTE ON FUNCTION "public"."list_my_assignment_submissions"(text, text, 
 
 GRANT EXECUTE ON FUNCTION "public"."list_my_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) TO "authenticated";
 
-REVOKE ALL ON FUNCTION "public"."list_my_course_access_requests"() FROM "ainigma_function_owner";
+REVOKE ALL ON FUNCTION "public"."list_my_offering_access_requests"() FROM "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."list_my_course_access_requests"() TO "ainigma_function_owner";
+GRANT EXECUTE ON FUNCTION "public"."list_my_offering_access_requests"() TO "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."list_my_course_access_requests"() TO "authenticated";
+GRANT EXECUTE ON FUNCTION "public"."list_my_offering_access_requests"() TO "authenticated";
 
-REVOKE ALL ON FUNCTION "public"."list_my_courses"() FROM "ainigma_function_owner";
+REVOKE ALL ON FUNCTION "public"."list_my_offerings"() FROM "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."list_my_courses"() TO "ainigma_function_owner";
+GRANT EXECUTE ON FUNCTION "public"."list_my_offerings"() TO "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."list_my_courses"() TO "authenticated";
+GRANT EXECUTE ON FUNCTION "public"."list_my_offerings"() TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."list_offering_access_requests"(text, public.offering_access_request_status, text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_access_requests"(text, public.offering_access_request_status, text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_access_requests"(text, public.offering_access_request_status, text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."list_offering_assignment_scores"(text, text, bigint, integer) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_assignment_scores"(text, text, bigint, integer) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_assignment_scores"(text, text, bigint, integer) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."list_offering_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."list_offering_roster"(text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_roster"(text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_roster"(text) TO "authenticated";
 
 REVOKE ALL
   ON FUNCTION
@@ -18681,11 +18672,11 @@ GRANT EXECUTE
     private.external_webhook_action, jsonb)
   TO "service_role";
 
-REVOKE ALL ON FUNCTION "public"."reject_course_access_requests"(text, uuid[], text) FROM "ainigma_function_owner";
+REVOKE ALL ON FUNCTION "public"."reject_offering_access_requests"(text, uuid[], text) FROM "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."reject_course_access_requests"(text, uuid[], text) TO "ainigma_function_owner";
+GRANT EXECUTE ON FUNCTION "public"."reject_offering_access_requests"(text, uuid[], text) TO "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."reject_course_access_requests"(text, uuid[], text) TO "authenticated";
+GRANT EXECUTE ON FUNCTION "public"."reject_offering_access_requests"(text, uuid[], text) TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."request_assignment_generation"(uuid, text, text) FROM "ainigma_function_owner";
 
@@ -18705,17 +18696,17 @@ GRANT EXECUTE ON FUNCTION "public"."request_assignment_instance_stop"(uuid, text
 
 GRANT EXECUTE ON FUNCTION "public"."request_assignment_instance_stop"(uuid, text) TO "authenticated";
 
-REVOKE ALL ON FUNCTION "public"."request_course_access"(text, text) FROM "ainigma_function_owner";
+REVOKE ALL ON FUNCTION "public"."request_my_offering_repository"(text) FROM "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."request_course_access"(text, text) TO "ainigma_function_owner";
+GRANT EXECUTE ON FUNCTION "public"."request_my_offering_repository"(text) TO "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."request_course_access"(text, text) TO "authenticated";
+GRANT EXECUTE ON FUNCTION "public"."request_my_offering_repository"(text) TO "authenticated";
 
-REVOKE ALL ON FUNCTION "public"."request_my_course_repository"(text) FROM "ainigma_function_owner";
+REVOKE ALL ON FUNCTION "public"."request_offering_access"(text, text) FROM "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."request_my_course_repository"(text) TO "ainigma_function_owner";
+GRANT EXECUTE ON FUNCTION "public"."request_offering_access"(text, text) TO "ainigma_function_owner";
 
-GRANT EXECUTE ON FUNCTION "public"."request_my_course_repository"(text) TO "authenticated";
+GRANT EXECUTE ON FUNCTION "public"."request_offering_access"(text, text) TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."review_assignment_submission"(text, uuid, boolean, integer, integer, text, text) FROM "ainigma_function_owner";
 
@@ -18729,17 +18720,17 @@ GRANT EXECUTE ON FUNCTION "public"."rotate_my_challenge_ticket"(integer) TO "ain
 
 GRANT EXECUTE ON FUNCTION "public"."rotate_my_challenge_ticket"(integer) TO "authenticated";
 
-REVOKE ALL ON FUNCTION "public"."set_course_enrollment_mode"(text, public.course_enrollment_mode) FROM "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."set_course_enrollment_mode"(text, public.course_enrollment_mode) TO "ainigma_function_owner";
-
-GRANT EXECUTE ON FUNCTION "public"."set_course_enrollment_mode"(text, public.course_enrollment_mode) TO "authenticated";
-
 REVOKE ALL ON FUNCTION "public"."set_my_assignment_bookmark"(text, text, text, text, boolean) FROM "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."set_my_assignment_bookmark"(text, text, text, text, boolean) TO "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."set_my_assignment_bookmark"(text, text, text, text, boolean) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."set_offering_enrollment_mode"(text, public.offering_enrollment_mode) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."set_offering_enrollment_mode"(text, public.offering_enrollment_mode) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."set_offering_enrollment_mode"(text, public.offering_enrollment_mode) TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."submit_assignment_answer"(uuid, text, text, text) FROM "ainigma_function_owner";
 
@@ -18789,7 +18780,7 @@ GRANT SELECT, USAGE ON SEQUENCE "private"."assignment_group_deadline_events_id_s
 
 GRANT SELECT, USAGE ON SEQUENCE "private"."assignment_score_events_score_event_id_seq" TO "ainigma_function_owner";
 
-GRANT SELECT, USAGE ON SEQUENCE "private"."course_membership_events_id_seq" TO "ainigma_function_owner";
+GRANT SELECT, USAGE ON SEQUENCE "private"."offering_membership_events_id_seq" TO "ainigma_function_owner";
 
 GRANT SELECT, USAGE ON SEQUENCE "private"."participant_activity_events_event_id_seq" TO "ainigma_function_owner";
 
@@ -18849,33 +18840,7 @@ GRANT INSERT, SELECT, UPDATE ON TABLE "private"."challenge_ingress_sessions" TO 
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."challenge_tickets" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT, UPDATE ON TABLE "private"."course_access_requests" TO "ainigma_function_owner", "ainigma_maintenance";
-
-GRANT SELECT ON TABLE "private"."course_announcements" TO "ainigma_function_owner";
-
-GRANT SELECT ("course_definition_key") ON TABLE "private"."course_definition_external_email_domains" TO "ainigma_external_provisioning_worker";
-
-GRANT SELECT ("domain_suffix") ON TABLE "private"."course_definition_external_email_domains" TO "ainigma_external_provisioning_worker";
-
-GRANT INSERT, SELECT ON TABLE "private"."course_definition_external_email_domains" TO "ainigma_function_owner";
-
-GRANT SELECT ("course_definition_key") ON TABLE "private"."course_definition_external_groups" TO "ainigma_external_provisioning_worker";
-
-GRANT SELECT ("email_domain_enforced") ON TABLE "private"."course_definition_external_groups" TO "ainigma_external_provisioning_worker";
-
-GRANT INSERT, SELECT ON TABLE "private"."course_definition_external_groups" TO "ainigma_function_owner";
-
-GRANT INSERT, SELECT ON TABLE "private"."course_definition_releases" TO "ainigma_function_owner";
-
-GRANT INSERT, SELECT ON TABLE "private"."course_membership_events" TO "ainigma_function_owner";
-
-GRANT INSERT, SELECT ON TABLE "private"."course_release_assignments" TO "ainigma_function_owner";
-
-GRANT INSERT, SELECT, UPDATE ON TABLE "private"."course_repository_provisioning" TO "ainigma_function_owner";
-
-GRANT INSERT, SELECT, UPDATE ON TABLE "private"."course_roster_allowlist" TO "ainigma_function_owner", "ainigma_maintenance";
-
-GRANT INSERT, SELECT, UPDATE ON TABLE "private"."external_course_access" TO "ainigma_function_owner", "ainigma_maintenance";
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."external_offering_access" TO "ainigma_function_owner", "ainigma_maintenance";
 
 GRANT DELETE, INSERT, SELECT, UPDATE ON TABLE "private"."external_platform_webhook_events" TO "ainigma_function_owner";
 
@@ -18885,11 +18850,37 @@ GRANT DELETE, INSERT, SELECT, UPDATE ON TABLE "private"."ingress_allowed_worker_
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."ingress_hosts" TO "ainigma_function_owner";
 
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."offering_access_requests" TO "ainigma_function_owner", "ainigma_maintenance";
+
+GRANT SELECT ON TABLE "private"."offering_announcements" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."offering_membership_events" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."offering_repository_provisioning" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."offering_roster_allowlist" TO "ainigma_function_owner", "ainigma_maintenance";
+
 GRANT INSERT, SELECT ON TABLE "private"."participant_activity_events" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."participant_activity_inbox_states" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."profile_identifiers" TO "ainigma_function_owner";
+
+GRANT SELECT ("domain_suffix") ON TABLE "private"."track_external_email_domains" TO "ainigma_external_provisioning_worker";
+
+GRANT SELECT ("track_key") ON TABLE "private"."track_external_email_domains" TO "ainigma_external_provisioning_worker";
+
+GRANT INSERT, SELECT ON TABLE "private"."track_external_email_domains" TO "ainigma_function_owner";
+
+GRANT SELECT ("email_domain_enforced") ON TABLE "private"."track_external_groups" TO "ainigma_external_provisioning_worker";
+
+GRANT SELECT ("track_key") ON TABLE "private"."track_external_groups" TO "ainigma_external_provisioning_worker";
+
+GRANT INSERT, SELECT ON TABLE "private"."track_external_groups" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."track_release_assignments" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."track_releases" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."worker_assignment_support" TO "ainigma_function_owner";
 
@@ -18897,19 +18888,19 @@ GRANT INSERT, SELECT, UPDATE ON TABLE "private"."worker_hosts" TO "ainigma_funct
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."worker_ingress_endpoints" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT, UPDATE ON TABLE "public"."course_memberships" TO "ainigma_function_owner";
+GRANT INSERT, SELECT, UPDATE ON TABLE "public"."offering_memberships" TO "ainigma_function_owner";
 
-GRANT SELECT ("course_definition_key") ON TABLE "public"."courses" TO "ainigma_external_provisioning_worker";
+GRANT SELECT ("id") ON TABLE "public"."offerings" TO "ainigma_external_provisioning_worker";
 
-GRANT SELECT ("id") ON TABLE "public"."courses" TO "ainigma_external_provisioning_worker";
+GRANT SELECT ("track_key") ON TABLE "public"."offerings" TO "ainigma_external_provisioning_worker";
 
-GRANT INSERT, SELECT, UPDATE ON TABLE "public"."courses" TO "ainigma_function_owner";
+GRANT INSERT, SELECT, UPDATE ON TABLE "public"."offerings" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "public"."profiles" TO "ainigma_function_owner";
 
-REVOKE ALL ON TYPE "public"."course_roster_identifier_kind" FROM PUBLIC;
+REVOKE ALL ON TYPE "public"."offering_roster_identifier_kind" FROM PUBLIC;
 
-GRANT USAGE ON TYPE "public"."course_roster_identifier_kind" TO "authenticated";
+GRANT USAGE ON TYPE "public"."offering_roster_identifier_kind" TO "authenticated";
 
 GRANT SELECT ON TABLE "private"."active_participants" TO "ainigma_function_owner";
 
@@ -19105,7 +19096,7 @@ ALTER FUNCTION "private"."worker_supports_assignment_version"(uuid, uuid) OWNER 
 CREATE VIEW "private"."assignment_submission_details" WITH (security_invoker=true) AS  SELECT submission.submission_id,
     submission.profile_id,
     submission.assignment_id,
-    submission.course_id,
+    submission.offering_id,
     assignment.assignment_key,
     version.assignment_version,
     submission.subpart_key,
@@ -19135,16 +19126,16 @@ CREATE VIEW "private"."assignment_submission_details" WITH (security_invoker=tru
    FROM ((((((((private.assignment_submissions submission
      JOIN private.assignment_versions version ON ((version.id = submission.assignment_version_id)))
      JOIN private.assignment_version_subparts submitted_subpart ON (((submitted_subpart.id = submission.subpart_id) AND (submitted_subpart.assignment_version_id = submission.assignment_version_id) AND ((submitted_subpart.subpart_key)::text = (submission.subpart_key)::text))))
-     JOIN private.assignments assignment ON (((assignment.id = submission.assignment_id) AND (assignment.course_id = submission.course_id))))
+     JOIN private.assignments assignment ON (((assignment.id = submission.assignment_id) AND (assignment.offering_id = submission.offering_id))))
      LEFT JOIN private.assignment_version_subparts current_subpart ON (((current_subpart.assignment_version_id = assignment.assignment_version_id) AND (current_subpart.assignment_definition_id = assignment.assignment_definition_id) AND ((current_subpart.assignment_key)::text = (assignment.assignment_key)::text) AND ((current_subpart.subpart_key)::text = (submission.subpart_key)::text))))
-     LEFT JOIN private.assignment_submission_answers answer ON (((answer.submission_id = submission.submission_id) AND (answer.profile_id = submission.profile_id) AND (answer.assignment_id = submission.assignment_id) AND (answer.course_id = submission.course_id))))
-     LEFT JOIN private.assignment_subpart_progress progress ON (((progress.profile_id = submission.profile_id) AND (progress.assignment_id = submission.assignment_id) AND (progress.course_id = submission.course_id) AND ((progress.subpart_key)::text = (submission.subpart_key)::text))))
+     LEFT JOIN private.assignment_submission_answers answer ON (((answer.submission_id = submission.submission_id) AND (answer.profile_id = submission.profile_id) AND (answer.assignment_id = submission.assignment_id) AND (answer.offering_id = submission.offering_id))))
+     LEFT JOIN private.assignment_subpart_progress progress ON (((progress.profile_id = submission.profile_id) AND (progress.assignment_id = submission.assignment_id) AND (progress.offering_id = submission.offering_id) AND ((progress.subpart_key)::text = (submission.subpart_key)::text))))
      LEFT JOIN LATERAL private.assignment_version_subpart_points(assignment.assignment_version_id, current_subpart.id, COALESCE(progress.credit_numerator, (0)::numeric), COALESCE(progress.credit_denominator, (1)::numeric)) current_points(numerator, denominator) ON (true))
      LEFT JOIN LATERAL ( SELECT event_row.score_event_id,
             event_row.event_kind,
             event_row.profile_id,
             event_row.assignment_id,
-            event_row.course_id,
+            event_row.offering_id,
             event_row.assignment_version_id,
             event_row.generation_id,
             event_row.subpart_id,
@@ -19183,8 +19174,8 @@ ALTER TABLE "private"."assignment_generation_outputs"
 ALTER TABLE "private"."assignment_versions"
   ADD COLUMN "content_digest" private.sha256_hex;
 
-ALTER TABLE "private"."course_definition_releases"
-  ADD COLUMN "course_release_digest" private.sha256_hex NOT NULL;
+ALTER TABLE "private"."track_releases"
+  ADD COLUMN "track_release_digest" private.sha256_hex NOT NULL;
 
 ALTER TABLE "private"."assignment_generation_outputs"
   ADD CONSTRAINT "assignment_generation_outputs_check" CHECK ((((output_kind = 'download'::private.assignment_generation_output_kind) AND (object_ref IS
@@ -19236,8 +19227,8 @@ ALTER TABLE "private"."assignment_versions"
 ALTER TABLE "private"."assignment_versions"
   ADD CONSTRAINT "assignment_versions_points_check" CHECK (private.valid_reduced_fraction((points_numerator)::integer, (points_denominator)::integer));
 
-ALTER TABLE "private"."course_definition_releases"
-  ADD CONSTRAINT "course_definition_releases_definition_digest_unique" UNIQUE (course_definition_key, course_release_digest);
+ALTER TABLE "private"."track_releases"
+  ADD CONSTRAINT "track_releases_definition_digest_unique" UNIQUE (track_key, track_release_digest);
 
 ALTER TABLE "private"."worker_assignment_support"
   ADD CONSTRAINT "worker_assignment_support_range_check" CHECK (private.valid_assignment_semver_range((assignment_version_range)::text));

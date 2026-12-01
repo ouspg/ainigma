@@ -10,7 +10,7 @@ With the current “latest web content” offering:
 
 - New week pages become available when the web app is rebuilt and deployed.
 - Runnable assignments are different: they require database publication and immutable assignment versions.
-- The database currently rejects assignment publication for an offering without a release: `course_offering_release_required_for_assignments` in [12_assignments.sql](/Users/nicce/teaching/ainigma/supabase/schemas/12_assignments.sql:142).
+- The database currently rejects assignment publication for an offering without a release: `offering_release_required_for_assignments` in [12_assignments.sql](/Users/nicce/teaching/ainigma/supabase/schemas/12_assignments.sql:142).
 - The necessary atomic database function already exists in [42_assignment_publication.sql](/Users/nicce/teaching/ainigma/supabase/schemas/42_assignment_publication.sql:4), but `ainigma course publish` remains a stub in [program.ts](/Users/nicce/teaching/ainigma/packages/publisher/src/program.ts:12).
 
 Therefore the next publishing milestone should be:

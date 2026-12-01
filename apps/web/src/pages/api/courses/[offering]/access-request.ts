@@ -15,12 +15,12 @@ export const POST: APIRoute = async (context) => {
   const destination = sameOriginFormDestination(request, routes.course.path({ courseRouteKey }));
   if (!destination) return jsonResponse({ error: "invalid_course_destination" }, 403);
 
-  const { error } = await authenticated.supabase.rpc("request_course_access", {
-    p_course_route_key: courseRouteKey,
+  const { error } = await authenticated.supabase.rpc("request_offering_access", {
+    p_offering_route_key: courseRouteKey,
   });
   if (error) {
     return error.code === "PT404"
-      ? jsonResponse({ error: "course_not_found" }, 404)
+      ? jsonResponse({ error: "offering_not_found" }, 404)
       : mapRpcError(error, context, "course_access_unavailable");
   }
 

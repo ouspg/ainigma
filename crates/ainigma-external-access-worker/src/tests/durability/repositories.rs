@@ -12,43 +12,43 @@ use crate::tests::fake::{fake_repository_id, fake_repository_url};
 #[ignore = "requires a disposable local Supabase database"]
 async fn invitation_acceptance_activates_access_and_provisions_repository() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 5).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 5).await;
     let fake = fixture_platform(OFFERING_KEY);
     let expected_repository_name = repository_name(&fixture_provider_login(OFFERING_KEY, 5));
 
     // 1. The invitation is sent.
-    let summary = invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = invite_pending(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("invitation pass");
     assert_eq!(summary.started, 1);
 
     // 2. The recipient accepts; reconciliation confirms the access.
     fake.accept_all_invitations();
-    let outcome = poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let outcome = poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("reconciliation pass");
-    enqueue_repository_job(&h.admin, course_id, profile_id)
+    enqueue_repository_job(&h.admin, offering_id, profile_id)
         .await
         .expect("explicit repository request");
     assert_eq!(outcome.reconciled, 1);
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "active");
     assert_eq!(
-        membership_status(&h.admin, course_id, profile_id)
+        membership_status(&h.admin, offering_id, profile_id)
             .await
             .as_deref(),
         Some("active"),
-        "course membership is activated"
+        "offering membership is activated"
     );
 
     // 3. Provisioning: the collaborator grant stays pending (the
     // repository invitation is not accepted yet).
     fake.remove_all_members();
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("provisioning pass");
     assert_eq!(summary.failed, 1);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "retry_wait");
     assert_eq!(
         job.last_error.as_deref(),
@@ -61,7 +61,7 @@ async fn invitation_acceptance_activates_access_and_provisions_repository() {
 
     // 4. The backoff elapses; the recipient accepts the repository
     // invitation; the retry completes without recreating the repository.
-    expire_repository_lease(&h.admin, course_id, profile_id).await;
+    expire_repository_lease(&h.admin, offering_id, profile_id).await;
     fake.accept_repository_invitation(
         &expected_repository_name,
         &fixture_provider_login(OFFERING_KEY, 5),
@@ -69,13 +69,13 @@ async fn invitation_acceptance_activates_access_and_provisions_repository() {
     let summary = provision_repositories(
         &h.worker,
         &fake.restart(),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
     .expect("retry provisioning pass");
     assert_eq!(summary.ready, 1);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "ready");
     assert_eq!(
         job.external_repository_id.as_deref(),
@@ -95,25 +95,25 @@ async fn invitation_acceptance_activates_access_and_provisions_repository() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn retryable_repository_failure_uses_bounded_retry_then_succeeds() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 6).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 6).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 6);
     fake.add_user(&external_user_id, &user_handle);
 
     // Invitation by stable user ID, acceptance, confirmation.
-    let summary = invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = invite_pending(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("invitation pass");
     assert_eq!(summary.started, 1);
     assert_eq!(fake.call_count(op::INVITE_BY_USER_ID), 1);
     fake.accept_all_invitations();
-    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("reconciliation pass");
-    enqueue_repository_job(&h.admin, course_id, profile_id)
+    enqueue_repository_job(&h.admin, offering_id, profile_id)
         .await
         .expect("explicit repository request");
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "active");
 
     // The provider is down during provisioning.
@@ -124,11 +124,11 @@ async fn retryable_repository_failure_uses_bounded_retry_then_succeeds() {
             status: 500,
         },
     );
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("provisioning pass");
     assert_eq!(summary.failed, 1);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "retry_wait");
     assert_eq!(
         job.last_error.as_deref(),
@@ -141,17 +141,17 @@ async fn retryable_repository_failure_uses_bounded_retry_then_succeeds() {
     );
 
     // The backoff elapses; the provider has recovered.
-    expire_repository_lease(&h.admin, course_id, profile_id).await;
+    expire_repository_lease(&h.admin, offering_id, profile_id).await;
     let summary = provision_repositories(
         &h.worker,
         &fake.restart(),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
     .expect("retry provisioning pass");
     assert_eq!(summary.ready, 1);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "ready");
     assert_eq!(job.attempt_count, 2);
     assert_eq!(
@@ -167,19 +167,19 @@ async fn retryable_repository_failure_uses_bounded_retry_then_succeeds() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn non_retryable_repository_failure_blocks_the_job() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 7).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 7).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 7);
     fake.add_user(&external_user_id, &user_handle);
 
-    invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
+    invite_pending(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("invitation pass");
     fake.accept_all_invitations();
-    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("reconciliation pass");
-    enqueue_repository_job(&h.admin, course_id, profile_id)
+    enqueue_repository_job(&h.admin, offering_id, profile_id)
         .await
         .expect("explicit repository request");
 
@@ -187,11 +187,11 @@ async fn non_retryable_repository_failure_blocks_the_job() {
         op::FIND_OR_CREATE_REPOSITORY,
         ProviderError::Semantic(SemanticCode::RepositoryNameCollision),
     );
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("provisioning pass");
     assert_eq!(summary.failed, 1);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "blocked");
     assert_eq!(job.last_error.as_deref(), Some("repository_name_collision"));
     assert_eq!(
@@ -204,7 +204,7 @@ async fn non_retryable_repository_failure_blocks_the_job() {
     let summary = provision_repositories(
         &h.worker,
         &fake.restart(),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
@@ -228,8 +228,8 @@ async fn non_retryable_repository_failure_blocks_the_job() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn crashed_job_is_reclaimed_after_lease_expiry() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 8).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 8).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 8);
     fake.add_member(&external_user_id, &user_handle);
@@ -239,7 +239,7 @@ async fn crashed_job_is_reclaimed_after_lease_expiry() {
     let claimed_job = database::claim_repository_job(
         &h.worker,
         &fixture_provider_kind(OFFERING_KEY),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
@@ -247,17 +247,17 @@ async fn crashed_job_is_reclaimed_after_lease_expiry() {
     assert!(claimed_job.is_some(), "the job is claimable");
 
     // The crash outlives the five-minute lease.
-    expire_repository_lease(&h.admin, course_id, profile_id).await;
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    expire_repository_lease(&h.admin, offering_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "provisioning");
     assert_eq!(job.attempt_count, 1);
 
     // A new worker pass re-claims the job and completes it.
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("recovery provisioning pass");
     assert_eq!(summary.ready, 1);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "ready");
     assert_eq!(job.attempt_count, 2, "the crash costs one attempt");
     assert_eq!(
@@ -273,8 +273,8 @@ async fn crashed_job_is_reclaimed_after_lease_expiry() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn rate_limited_platform_stops_claiming_work() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 9).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 9).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 9);
     fake.add_member(&external_user_id, &user_handle);
@@ -283,14 +283,14 @@ async fn rate_limited_platform_stops_claiming_work() {
         ProviderError::rate_limited(None),
     );
 
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("provisioning pass");
     assert_eq!(
         summary.failed, 1,
         "the claimed job is recorded as retryable"
     );
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "retry_wait");
     assert_eq!(job.last_error.as_deref(), Some("rate_limited"));
     assert!(
@@ -303,7 +303,7 @@ async fn rate_limited_platform_stops_claiming_work() {
     let summary = provision_repositories(
         &h.worker,
         &fake.restart(),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
@@ -326,8 +326,8 @@ async fn rate_limited_platform_stops_claiming_work() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn repository_completion_is_idempotent_and_lease_bound() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 10).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 10).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 10);
     fake.add_member(&external_user_id, &user_handle);
@@ -338,14 +338,14 @@ async fn repository_completion_is_idempotent_and_lease_bound() {
     let provider_repository_url = fake_repository_url(&group_handle, &expected_repository_name);
 
     // Provision to ready.
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("provisioning pass");
     assert_eq!(summary.ready, 1);
 
     // A duplicate completion with the same binding is a no-op.
     let completion = database::RepositoryJob {
-        course_id,
+        offering_id,
         profile_id,
         offering_key: OFFERING_KEY.to_owned(),
         provider_kind: fixture_provider_kind(OFFERING_KEY),
@@ -388,7 +388,7 @@ async fn repository_completion_is_idempotent_and_lease_bound() {
     let summary = provision_repositories(
         &h.worker,
         &fake.restart(),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
@@ -418,8 +418,8 @@ async fn repository_completion_is_idempotent_and_lease_bound() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn revoked_membership_after_provider_success_blocks_the_job() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 16).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 16).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 16);
     fake.add_member(&external_user_id, &user_handle);
@@ -429,13 +429,13 @@ async fn revoked_membership_after_provider_success_blocks_the_job() {
     let claimed_job = database::claim_repository_job(
         &h.worker,
         &fixture_provider_kind(OFFERING_KEY),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
     .expect("claim")
     .expect("the fixture job is claimable");
-    transition_membership(&h.admin, course_id, profile_id, "revoked").await;
+    transition_membership(&h.admin, offering_id, profile_id, "revoked").await;
 
     let recorded = provision_repository(&h.worker, &fake, &claimed_job)
         .await
@@ -445,11 +445,11 @@ async fn revoked_membership_after_provider_success_blocks_the_job() {
         fake.has_repository(&expected_repository_name),
         "the provider side effect happened before the local check failed"
     );
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "blocked");
     assert_eq!(
         job.last_error.as_deref(),
-        Some("course_membership_revoked"),
+        Some("offering_membership_revoked"),
         "revocation is a terminal job failure"
     );
     assert_eq!(
@@ -462,18 +462,18 @@ async fn revoked_membership_after_provider_success_blocks_the_job() {
     );
 
     // A later pass cannot claim the blocked job.
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("later provisioning pass");
     assert_eq!(summary.ready + summary.failed, 0);
 
     // Staff restoring the membership lets the participant's next request revive
     // the job the revocation blocked; it completes with the existing repository.
-    transition_membership(&h.admin, course_id, profile_id, "active").await;
-    enqueue_repository_job(&h.admin, course_id, profile_id)
+    transition_membership(&h.admin, offering_id, profile_id, "active").await;
+    enqueue_repository_job(&h.admin, offering_id, profile_id)
         .await
         .expect("the participant requests the repository again");
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("provisioning after restore");
     assert_eq!(summary.ready, 1);
@@ -486,8 +486,8 @@ async fn revoked_membership_after_provider_success_blocks_the_job() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn stale_worker_after_provider_success_cannot_corrupt_or_duplicate_the_job() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 17).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 17).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 17);
     fake.add_member(&external_user_id, &user_handle);
@@ -496,17 +496,17 @@ async fn stale_worker_after_provider_success_cannot_corrupt_or_duplicate_the_job
     let stale_claim = database::claim_repository_job(
         &h.worker,
         &fixture_provider_kind(OFFERING_KEY),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
     .expect("claim")
     .expect("first claim");
-    expire_repository_lease(&h.admin, course_id, profile_id).await;
+    expire_repository_lease(&h.admin, offering_id, profile_id).await;
     let current_claim = database::claim_repository_job(
         &h.worker,
         &fixture_provider_kind(OFFERING_KEY),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
@@ -522,7 +522,7 @@ async fn stale_worker_after_provider_success_cannot_corrupt_or_duplicate_the_job
         error.to_string().contains("repository_lease_invalid"),
         "the current lease fences the stale worker: {error}"
     );
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "provisioning");
     assert_eq!(
         job.external_repository_id, None,
@@ -534,7 +534,7 @@ async fn stale_worker_after_provider_success_cannot_corrupt_or_duplicate_the_job
         .await
         .expect("the current lease completes");
     assert!(recorded);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "ready");
     assert_eq!(
         job.external_repository_id.as_deref(),
@@ -555,8 +555,8 @@ async fn stale_worker_after_provider_success_cannot_corrupt_or_duplicate_the_job
 #[ignore = "requires a disposable local Supabase database"]
 async fn login_lookup_failure_after_repository_creation_retries_without_recreating() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 18).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 18).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 18);
     fake.add_member(&external_user_id, &user_handle);
@@ -568,11 +568,11 @@ async fn login_lookup_failure_after_repository_creation_retries_without_recreati
         },
     );
 
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("provisioning pass");
     assert_eq!(summary.failed, 1);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "retry_wait");
     assert_eq!(
         job.last_error.as_deref(),
@@ -587,17 +587,17 @@ async fn login_lookup_failure_after_repository_creation_retries_without_recreati
     assert_eq!(fake.call_count(op::GRANT_MAINTAIN), 0);
 
     // The backoff elapses; the retry reuses the repository and completes.
-    expire_repository_lease(&h.admin, course_id, profile_id).await;
+    expire_repository_lease(&h.admin, offering_id, profile_id).await;
     let summary = provision_repositories(
         &h.worker,
         &fake.restart(),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
     .expect("retry provisioning pass");
     assert_eq!(summary.ready, 1);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "ready");
     assert_eq!(job.attempt_count, 2);
     assert_eq!(fake.call_count(op::FIND_OR_CREATE_REPOSITORY), 2);
@@ -610,8 +610,8 @@ async fn login_lookup_failure_after_repository_creation_retries_without_recreati
 #[ignore = "requires a disposable local Supabase database"]
 async fn collaborator_grant_failure_after_repository_creation_is_retried() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 19).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 19).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 19);
     fake.add_member(&external_user_id, &user_handle);
@@ -623,11 +623,11 @@ async fn collaborator_grant_failure_after_repository_creation_is_retried() {
         },
     );
 
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("provisioning pass");
     assert_eq!(summary.failed, 1);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "retry_wait");
     assert_eq!(
         job.last_error.as_deref(),
@@ -635,17 +635,17 @@ async fn collaborator_grant_failure_after_repository_creation_is_retried() {
     );
     assert!(fake.has_repository(&expected_repository_name));
 
-    expire_repository_lease(&h.admin, course_id, profile_id).await;
+    expire_repository_lease(&h.admin, offering_id, profile_id).await;
     let summary = provision_repositories(
         &h.worker,
         &fake.restart(),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
     .expect("retry provisioning pass");
     assert_eq!(summary.ready, 1);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "ready");
     assert_eq!(job.attempt_count, 2);
     assert_eq!(fake.call_count(op::FIND_OR_CREATE_REPOSITORY), 2);
@@ -660,8 +660,8 @@ async fn collaborator_grant_failure_after_repository_creation_is_retried() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn completion_name_mismatch_after_provider_success_is_retryable() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 20).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 20).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 20);
     fake.add_member(&external_user_id, &user_handle);
@@ -670,7 +670,7 @@ async fn completion_name_mismatch_after_provider_success_is_retryable() {
     let claimed_job = database::claim_repository_job(
         &h.worker,
         &fixture_provider_kind(OFFERING_KEY),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
@@ -685,7 +685,7 @@ async fn completion_name_mismatch_after_provider_success_is_retryable() {
         .expect("the completion failure must be recorded");
     assert!(!recorded, "the completion is recorded as failed");
     assert!(fake.has_repository(&mismatched_repository_name));
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "retry_wait");
     assert_eq!(
         job.last_error.as_deref(),
@@ -697,12 +697,12 @@ async fn completion_name_mismatch_after_provider_success_is_retryable() {
     );
 
     // The retry uses the durable name and completes.
-    expire_repository_lease(&h.admin, course_id, profile_id).await;
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    expire_repository_lease(&h.admin, offering_id, profile_id).await;
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("retry provisioning pass");
     assert_eq!(summary.ready, 1);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "ready");
     assert_eq!(job.attempt_count, 2);
     assert!(fake.has_repository(&expected_repository_name));
@@ -714,8 +714,8 @@ async fn completion_name_mismatch_after_provider_success_is_retryable() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn unsupported_provider_instance_blocks_repository_jobs() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 21).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 21).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 21);
     let fake = fixture_platform(OFFERING_KEY);
     fake.add_member(&external_user_id, &user_handle);
@@ -723,7 +723,7 @@ async fn unsupported_provider_instance_blocks_repository_jobs() {
     let claimed_job = database::claim_repository_job(
         &h.worker,
         &fixture_provider_kind(OFFERING_KEY),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
@@ -734,7 +734,7 @@ async fn unsupported_provider_instance_blocks_repository_jobs() {
         .await
         .expect("the unsupported provider is recorded");
     assert!(!recorded);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "blocked");
     assert_eq!(
         job.last_error.as_deref(),
@@ -745,7 +745,7 @@ async fn unsupported_provider_instance_blocks_repository_jobs() {
         0,
         "an unsupported provider is never contacted"
     );
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("later provisioning pass");
     assert_eq!(summary.ready + summary.failed, 0);
@@ -759,8 +759,8 @@ async fn unsupported_provider_instance_blocks_repository_jobs() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn identity_rpc_permission_failure_stops_polling_without_losing_provider_work() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 22).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 22).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 22);
     fake.add_member(&external_user_id, &user_handle);
@@ -768,7 +768,7 @@ async fn identity_rpc_permission_failure_stops_polling_without_losing_provider_w
     let claimed_job = database::claim_repository_job(
         &h.worker,
         &fixture_provider_kind(OFFERING_KEY),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
@@ -800,7 +800,7 @@ async fn identity_rpc_permission_failure_stops_polling_without_losing_provider_w
         fake.has_repository(&expected_repository_name),
         "the provider side effect still happened"
     );
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "provisioning");
     assert_eq!(
         job.last_error, None,
@@ -808,12 +808,12 @@ async fn identity_rpc_permission_failure_stops_polling_without_losing_provider_w
     );
 
     // The database works again: the retry reuses the repository and completes.
-    expire_repository_lease(&h.admin, course_id, profile_id).await;
-    let summary = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    expire_repository_lease(&h.admin, offering_id, profile_id).await;
+    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("recovery provisioning pass");
     assert_eq!(summary.ready, 1);
-    let job = job_state(&h.admin, course_id, profile_id).await;
+    let job = job_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(job.state, "ready");
     assert_eq!(fake.repository_count(), 1);
 }

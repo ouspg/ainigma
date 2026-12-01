@@ -14,7 +14,7 @@ import { z } from "zod";
  * that module must be consolidated onto these schemas.
  */
 
-/** Mirrors the private.course_offering_key domain. */
+/** Mirrors the private.offering_key domain. */
 export const courseOfferingKeySchema = z
   .string()
   .regex(/^[a-z][a-z0-9-]{2,127}$/)
@@ -22,7 +22,7 @@ export const courseOfferingKeySchema = z
 
 export type CourseOfferingKey = z.output<typeof courseOfferingKeySchema>;
 
-/** Mirrors the private.course_definition_key domain. */
+/** Mirrors the private.track_key domain. */
 export const courseDefinitionKeySchema = z
   .string()
   .regex(/^[a-z][a-z0-9-]{2,63}$/)
@@ -31,7 +31,7 @@ export const courseDefinitionKeySchema = z
 export type CourseDefinitionKey = z.output<typeof courseDefinitionKeySchema>;
 
 /**
- * `public.courses.id`. Kept distinct from the other UUID identities because
+ * `public.offerings.id`. Kept distinct from the other UUID identities because
  * offering, profile, and Auth user ids are all interchangeable as plain strings.
  */
 export const courseOfferingIdSchema = z.string().guid().brand<"CourseOfferingId">();

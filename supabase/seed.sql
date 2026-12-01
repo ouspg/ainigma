@@ -221,8 +221,8 @@ select private.sync_auth_identity((persona ->> 'identityId')::uuid)
 from jsonb_array_elements(current_setting('ainigma_seed.personas')::jsonb) as data(persona);
 reset role;
 
-insert into private.course_definition_external_groups (
-  course_definition_key,
+insert into private.track_external_groups (
+  track_key,
   provider_kind,
   provider_issuer,
   external_group_id,
@@ -237,11 +237,11 @@ values
 -- software-hardware-security is intentionally not configured here. Use
 -- `ainigma offering create` to configure its real provider target and owner.
 
-insert into private.course_definition_releases (
+insert into private.track_releases (
   id,
-  course_definition_key,
+  track_key,
   source_commit_sha,
-  course_release_digest,
+  track_release_digest,
   artifact_ref
 )
 values
@@ -271,13 +271,13 @@ values
 --   'ainigma-dev:software-hardware-security:release-1'
 -- );
 
-select private.branch_course_offering(
+select private.branch_offering(
   'test-course-a-local',
   '60000000-0000-0000-0000-000000000001',
   'TEST-A',
   (current_setting('ainigma_seed.profile_ids')::jsonb ->> 'owner')::uuid
 );
-select private.branch_course_offering(
+select private.branch_offering(
   'test-course-b-local',
   '60000000-0000-0000-0000-000000000002',
   'TEST-B',
@@ -285,29 +285,29 @@ select private.branch_course_offering(
 );
 -- Create the software-hardware-security offering through the publisher CLI so
 -- local development exercises the same bootstrap path as staging.
--- select private.branch_course_offering(
+-- select private.branch_offering(
 --   'hardware-security-course-local',
 --   '60000000-0000-0000-0000-000000000003',
 --   'IC00AJ74',
 --   (current_setting('ainigma_seed.profile_ids')::jsonb ->> 'owner')::uuid
 -- );
 
-update public.courses
+update public.offerings
 set status = 'published',
     starts_at = '2026-08-24 00:00:00+03'::timestamptz,
     ends_at = '2026-12-13 23:59:59+02'::timestamptz
 where offering_key in ('test-course-a-local', 'test-course-b-local');
 
-insert into private.course_announcements (
+insert into private.offering_announcements (
   id,
-  course_id,
+  offering_id,
   announcement_key,
   title,
   published_at
 )
 select
   announcement.id,
-  course.id,
+  offering.id,
   announcement.announcement_key,
   announcement.title,
   announcement.published_at
@@ -328,13 +328,13 @@ from (
       '2026-08-23 12:00:00+03'::timestamptz
     )
 ) as announcement(id, offering_key, announcement_key, title, published_at)
-join public.courses as course on course.offering_key = announcement.offering_key;
+join public.offerings as offering on offering.offering_key = announcement.offering_key;
 
 select set_config(
   'ainigma_seed.offering_ids',
   (
     select jsonb_object_agg(replace(offering_key, '-', '_'), id::text)::text
-    from public.courses
+    from public.offerings
     where offering_key in ('test-course-a-local', 'test-course-b-local')
   ),
   false
@@ -342,10 +342,10 @@ select set_config(
 
 set role ainigma_maintenance;
 
-select private.add_course_membership(
+select private.add_offering_membership(
   (current_setting('ainigma_seed.offering_ids')::jsonb ->> replace(membership ->> 'offeringKey', '-', '_'))::uuid,
   (current_setting('ainigma_seed.profile_ids')::jsonb ->> (persona ->> 'key'))::uuid,
-  (membership ->> 'role')::private.course_membership_role,
+  (membership ->> 'role')::private.offering_membership_role,
   (current_setting('ainigma_seed.profile_ids')::jsonb ->> 'owner')::uuid,
   'development seed ' || (persona ->> 'key')
 )
@@ -361,9 +361,9 @@ with requests as (
   from jsonb_array_elements(current_setting('ainigma_seed.personas')::jsonb) as people(persona)
   cross join lateral jsonb_array_elements(coalesce(persona -> 'accessRequests', '[]'::jsonb)) as access(request)
 )
-insert into private.course_access_requests (
+insert into private.offering_access_requests (
   id,
-  course_id,
+  offering_id,
   requester_profile_id,
   reason,
   status,

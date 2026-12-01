@@ -146,8 +146,8 @@ describe("endpoint behavior baseline", () => {
     expect(response.status).toBe(303);
     expect(response.headers.get("Location")).toBe(`/courses/${courseRouteKey}/?requested=true`);
     expectPrivate(response);
-    expect(supabase.rpc).toHaveBeenCalledWith("request_course_access", {
-      p_course_route_key: courseRouteKey,
+    expect(supabase.rpc).toHaveBeenCalledWith("request_offering_access", {
+      p_offering_route_key: courseRouteKey,
     });
     expect(supabase.rpc).toHaveBeenCalledOnce();
   });
@@ -200,8 +200,8 @@ describe("endpoint behavior baseline", () => {
       `/courses/${courseRouteKey}/?repository=requested`,
     );
     expectPrivate(response);
-    expect(supabase.rpc).toHaveBeenCalledWith("request_my_course_repository", {
-      p_course_route_key: courseRouteKey,
+    expect(supabase.rpc).toHaveBeenCalledWith("request_my_offering_repository", {
+      p_offering_route_key: courseRouteKey,
     });
   });
 

@@ -26,7 +26,7 @@ pub enum ContractError {
 
 #[derive(Clone, Debug)]
 pub struct AssignmentBuildContract {
-    course_definition_key: String,
+    track_key: String,
     version: String,
     assignments: Vec<AssignmentContract>,
 }
@@ -175,7 +175,7 @@ impl OutputContract {
 #[serde(deny_unknown_fields)]
 struct ContractInput {
     schema_version: u32,
-    course_definition_key: String,
+    track_key: String,
     name: String,
     version: String,
     categories: Vec<CategoryInput>,
@@ -278,8 +278,8 @@ impl AssignmentBuildContract {
                 input.schema_version
             ));
         }
-        validate_course_definition_key(&input.course_definition_key)?;
-        validate_name(&input.name, "course name")?;
+        validate_track_key(&input.track_key)?;
+        validate_name(&input.name, "track name")?;
         validate_version(&input.version)?;
         if input.categories.is_empty() {
             return invalid("at least one category is required".to_owned());
@@ -349,14 +349,14 @@ impl AssignmentBuildContract {
             }
         }
         Ok(Self {
-            course_definition_key: input.course_definition_key,
+            track_key: input.track_key,
             version: input.version,
             assignments,
         })
     }
 
-    pub fn course_definition_key(&self) -> &str {
-        &self.course_definition_key
+    pub fn track_key(&self) -> &str {
+        &self.track_key
     }
 
     pub fn version(&self) -> &str {
@@ -637,14 +637,14 @@ fn validate_assignment_key(value: &str) -> Result<(), ContractError> {
     Ok(())
 }
 
-fn validate_course_definition_key(value: &str) -> Result<(), ContractError> {
+fn validate_track_key(value: &str) -> Result<(), ContractError> {
     if !(3..=64).contains(&value.len())
         || !value.as_bytes()[0].is_ascii_lowercase()
         || !value
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
     {
-        return invalid(format!("invalid course_definition_key '{value}'"));
+        return invalid(format!("invalid track_key '{value}'"));
     }
     Ok(())
 }
@@ -722,8 +722,8 @@ pub(crate) mod tests {
 
     const VALID: &str = r#"
 schema_version = 2
-course_definition_key = "test-course"
-name = "Course"
+track_key = "test-course"
+name = "Track"
 version = "1.0.0"
 [[categories]]
 number = 1
@@ -741,25 +741,22 @@ key = "binary"
 kind = { resource = "task.bin" }
 "#;
 
-    /// The published course contract kept beside its instructions. It is read
+    /// The published track contract kept beside its instructions. It is read
     /// at test time because it lives outside this crate's packaged source.
-    pub(crate) fn repository_course_contract() -> AssignmentBuildContract {
+    pub(crate) fn repository_track_contract() -> AssignmentBuildContract {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../courses/software-hardware-security/course.toml"
+            "/../../courses/software-hardware-security/track.toml"
         );
         AssignmentBuildContract::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
     #[test]
-    fn repository_course_contract_keeps_published_assignments() {
+    fn repository_track_contract_keeps_published_assignments() {
         // Pins only what is already published. Adding an assignment to the
         // TOML must not need a change here.
-        let contract = repository_course_contract();
-        assert_eq!(
-            contract.course_definition_key(),
-            "software-hardware-security"
-        );
+        let contract = repository_track_contract();
+        assert_eq!(contract.track_key(), "software-hardware-security");
         for key in [
             "shellcoding-lab3-task-1",
             "shellcoding-lab3-task-2",
@@ -784,12 +781,12 @@ kind = { resource = "task.bin" }
     }
 
     #[test]
-    fn course_shape_accepts_artifact_instance_and_static() {
+    fn track_shape_accepts_artifact_instance_and_static() {
         let input = format!(
             "{VALID}\n[[categories.assignments]]\nid = \"instance-task\"\nname = \"Instance\"\nbackend = \"instance\"\n[categories.assignments.build]\ndirectory = \"assignments/instance\"\nbuilder = {{ shell = {{ entrypoint = \"setup.sh\" }} }}\n[[categories.assignments.build.output]]\nkind = {{ instance = \"image.txt\" }}\n[[categories.assignments]]\nid = \"static-task\"\nname = \"Static\"\nbackend = \"static\"\n"
         );
         let contract = AssignmentBuildContract::parse(&input).unwrap();
-        assert_eq!(contract.course_definition_key(), "test-course");
+        assert_eq!(contract.track_key(), "test-course");
         assert_eq!(contract.assignments().len(), 3);
         assert_eq!(
             contract.assignment("instance-task").unwrap().backend(),
@@ -825,7 +822,7 @@ kind = { resource = "task.bin" }
     fn rejects_unknown_fields_traversal_and_duplicate_keys() {
         assert!(
             AssignmentBuildContract::parse(
-                &VALID.replace("name = \"Course\"", "name = \"Course\"\nunknown = true")
+                &VALID.replace("name = \"Track\"", "name = \"Track\"\nunknown = true")
             )
             .is_err()
         );
@@ -894,18 +891,16 @@ kind = { resource = "task.bin" }
     }
 
     #[test]
-    fn requires_database_shaped_course_definition_key() {
+    fn requires_database_shaped_track_key() {
         assert!(
-            AssignmentBuildContract::parse(
-                &VALID.replace("course_definition_key = \"test-course\"\n", "")
-            )
-            .is_err()
+            AssignmentBuildContract::parse(&VALID.replace("track_key = \"test-course\"\n", ""))
+                .is_err()
         );
-        for invalid_key in ["ab", "Test-course", "test_course", "test-course-é"] {
+        for invalid_key in ["ab", "Test-course", "test_track", "test-course-é"] {
             assert!(
                 AssignmentBuildContract::parse(&VALID.replace(
-                    "course_definition_key = \"test-course\"",
-                    &format!("course_definition_key = \"{invalid_key}\"")
+                    "track_key = \"test-course\"",
+                    &format!("track_key = \"{invalid_key}\"")
                 ))
                 .is_err()
             );

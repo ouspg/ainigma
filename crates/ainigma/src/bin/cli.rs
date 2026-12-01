@@ -432,12 +432,12 @@ fn parallel_task_build<'a>(
     if number > 1 {
         let failure_occurred = Arc::new(AtomicBool::new(false));
         let mut handles = Vec::with_capacity(number);
-        let course_config = Arc::new(config.clone());
+        let track_config = Arc::new(config.clone());
         let task_config = Arc::new(task_config.clone());
         let output_dir = Arc::new(output_dir.to_path_buf());
 
         for i in 1..=number {
-            let courseconf = Arc::clone(&course_config);
+            let trackconf = Arc::clone(&track_config);
             let taskconf = Arc::clone(&task_config);
             let outputs = Arc::clone(&all_outputs);
             let outdir = Arc::clone(&output_dir);
@@ -455,7 +455,7 @@ fn parallel_task_build<'a>(
                 let uuid = Uuid::now_v7();
                 tracing::info!("Starting building the variant {} with UUID {}", i, uuid);
 
-                match build_sequential(&courseconf, &taskconf, uuid, &outdir, i, false) {
+                match build_sequential(&trackconf, &taskconf, uuid, &outdir, i, false) {
                     Ok(output) => {
                         let uuid_clone = output.uuid;
                         outputs

@@ -30,7 +30,7 @@ pub(crate) struct ReconciliationOutcome {
 pub(crate) async fn poll_with_webhooks<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
-    course_id: Option<Uuid>,
+    offering_id: Option<Uuid>,
     profile_id: Option<Uuid>,
     force_full_reconciliation: bool,
 ) -> Result<ReconciliationOutcome, Box<dyn Error>> {
@@ -39,7 +39,7 @@ pub(crate) async fn poll_with_webhooks<P: ExternalPlatform>(
         ..Default::default()
     };
     let mut remaining = Vec::new();
-    if course_id.is_none() && profile_id.is_none() && !platform.is_rate_limited() {
+    if offering_id.is_none() && profile_id.is_none() && !platform.is_rate_limited() {
         let accesses = database::access_to_reconcile(database, platform.kind()).await?;
         for _ in 0..25 {
             if platform.is_rate_limited() {
@@ -61,7 +61,7 @@ pub(crate) async fn poll_with_webhooks<P: ExternalPlatform>(
         }
     }
     if force_full_reconciliation || !remaining.is_empty() {
-        let full = poll_once(database, platform, course_id, profile_id).await?;
+        let full = poll_once(database, platform, offering_id, profile_id).await?;
         outcome.reconciled += full.reconciled;
         outcome.authoritative = full.authoritative && !platform.is_rate_limited();
         if outcome.authoritative {
@@ -114,7 +114,7 @@ async fn confirm_membership_hint<P: ExternalPlatform>(
     for access in &matches {
         database::confirm_access(
             database,
-            access.course_id,
+            access.offering_id,
             access.profile_id,
             &group_id,
             &access.expected_external_group_handle,
@@ -132,7 +132,7 @@ async fn confirm_membership_hint<P: ExternalPlatform>(
 pub(crate) async fn poll_once<P: ExternalPlatform>(
     database: &PgPool,
     platform: &P,
-    course_id: Option<Uuid>,
+    offering_id: Option<Uuid>,
     profile_id: Option<Uuid>,
 ) -> Result<ReconciliationOutcome, Box<dyn Error>> {
     let records = database::access_to_reconcile(database, platform.kind()).await?;
@@ -143,7 +143,7 @@ pub(crate) async fn poll_once<P: ExternalPlatform>(
         Vec<&database::AccessToReconcile>,
     > = HashMap::new();
     for access in &records {
-        if course_id.is_some_and(|id| id != access.course_id)
+        if offering_id.is_some_and(|id| id != access.offering_id)
             || profile_id.is_some_and(|id| id != access.profile_id)
         {
             continue;
@@ -153,7 +153,7 @@ pub(crate) async fn poll_once<P: ExternalPlatform>(
             if access.state == "active" {
                 database::record_check_failure(
                     database,
-                    access.course_id,
+                    access.offering_id,
                     access.profile_id,
                     failure_code,
                 )
@@ -161,7 +161,7 @@ pub(crate) async fn poll_once<P: ExternalPlatform>(
             } else {
                 database::record_status(
                     database,
-                    access.course_id,
+                    access.offering_id,
                     access.profile_id,
                     "failed",
                     Some(failure_code),
@@ -304,7 +304,7 @@ async fn confirm_membership(
 ) -> Result<(), Box<dyn Error>> {
     database::confirm_access(
         database,
-        access.course_id,
+        access.offering_id,
         access.profile_id,
         &access.expected_external_group_id,
         &access.expected_external_group_handle,
@@ -381,9 +381,12 @@ async fn confirm_absent_member<P: ExternalPlatform>(
             Ok(true)
         }
         Ok(None) => {
-            let revoked =
-                database::record_membership_absence(database, access.course_id, access.profile_id)
-                    .await?;
+            let revoked = database::record_membership_absence(
+                database,
+                access.offering_id,
+                access.profile_id,
+            )
+            .await?;
             if revoked {
                 tracing::info!(offering = %access.offering_key, "external provider membership absence confirmed; offering access revoked");
             } else {
@@ -522,8 +525,13 @@ async fn record_check_failure(
     access: &database::AccessToReconcile,
     failure_code: &str,
 ) -> Result<(), Box<dyn Error>> {
-    database::record_check_failure(database, access.course_id, access.profile_id, failure_code)
-        .await?;
+    database::record_check_failure(
+        database,
+        access.offering_id,
+        access.profile_id,
+        failure_code,
+    )
+    .await?;
     tracing::warn!(
         offering = %access.offering_key,
         failure_code,
@@ -541,14 +549,14 @@ async fn record_status(
 ) -> Result<(), Box<dyn Error>> {
     database::record_status(
         database,
-        access.course_id,
+        access.offering_id,
         access.profile_id,
         state,
         failure_code,
     )
     .await?;
     tracing::info!(
-        course_id = %access.course_id,
+        offering_id = %access.offering_id,
         profile_id = %access.profile_id,
         offering = %access.offering_key,
         state,
@@ -569,7 +577,7 @@ mod tests {
     /// Build an access record for the unit tests.
     fn access(external_user_id: Option<&str>) -> AccessToReconcile {
         AccessToReconcile {
-            course_id: Uuid::nil(),
+            offering_id: Uuid::nil(),
             profile_id: Uuid::nil(),
             offering_key: "offering".to_owned(),
             provider_kind: "forgejo".to_owned(),

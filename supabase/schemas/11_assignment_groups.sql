@@ -3,18 +3,18 @@
 
 create table private.assignment_groups (
   id uuid primary key default gen_random_uuid(),
-  course_id uuid not null references public.courses (id) on delete restrict,
+  offering_id uuid not null references public.offerings (id) on delete restrict,
   group_key private.assignment_group_key not null,
   submission_deadline timestamptz,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
-  constraint assignment_groups_id_course_unique unique (id, course_id),
-  constraint assignment_groups_course_key_unique unique (course_id, group_key)
+  constraint assignment_groups_id_offering_unique unique (id, offering_id),
+  constraint assignment_groups_offering_key_unique unique (offering_id, group_key)
 );
 
 create table private.assignment_group_participant_extensions (
   assignment_group_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   profile_id uuid not null,
   extended_until timestamptz not null,
   created_at timestamptz not null default clock_timestamp(),
@@ -22,15 +22,15 @@ create table private.assignment_group_participant_extensions (
   primary key (assignment_group_id, profile_id),
   constraint assignment_group_participant_extensions_group_fkey foreign key (
     assignment_group_id,
-    course_id
-  ) references private.assignment_groups (id, course_id) on delete restrict,
+    offering_id
+  ) references private.assignment_groups (id, offering_id) on delete restrict,
   constraint assignment_group_participant_extensions_membership_fkey foreign key (
-    course_id,
+    offering_id,
     profile_id
-  ) references public.course_memberships (course_id, profile_id) on delete restrict,
-  constraint assignment_group_participant_extensions_id_course_profile_key unique (
+  ) references public.offering_memberships (offering_id, profile_id) on delete restrict,
+  constraint assignment_group_participant_extensions_id_offering_profile_key unique (
     assignment_group_id,
-    course_id,
+    offering_id,
     profile_id
   )
 );
@@ -38,7 +38,7 @@ create table private.assignment_group_participant_extensions (
 create table private.assignment_group_deadline_events (
   id bigint generated always as identity primary key,
   assignment_group_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   target_profile_id uuid,
   previous_deadline timestamptz,
   new_deadline timestamptz not null,
@@ -49,12 +49,12 @@ create table private.assignment_group_deadline_events (
   created_at timestamptz not null default clock_timestamp(),
   constraint assignment_group_deadline_events_group_fkey foreign key (
     assignment_group_id,
-    course_id
-  ) references private.assignment_groups (id, course_id) on delete restrict,
+    offering_id
+  ) references private.assignment_groups (id, offering_id) on delete restrict,
   constraint assignment_group_deadline_events_target_membership_fkey foreign key (
-    course_id,
+    offering_id,
     target_profile_id
-  ) references public.course_memberships (course_id, profile_id) on delete restrict,
+  ) references public.offering_memberships (offering_id, profile_id) on delete restrict,
   constraint assignment_group_deadline_events_target_check check (
     target_profile_id is null or target_profile_id <> actor_profile_id
   )
@@ -63,19 +63,19 @@ create table private.assignment_group_deadline_events (
 create unique index assignment_group_deadline_events_idempotency_uidx
   on private.assignment_group_deadline_events (
     assignment_group_id,
-    course_id,
+    offering_id,
     actor_profile_id,
     idempotency_key
   );
 
-create index assignment_groups_course_idx
-  on private.assignment_groups (course_id, group_key);
+create index assignment_groups_offering_idx
+  on private.assignment_groups (offering_id, group_key);
 create index assignment_group_extensions_profile_idx
-  on private.assignment_group_participant_extensions (course_id, profile_id, assignment_group_id);
-create index assignment_group_deadline_events_course_idx
-  on private.assignment_group_deadline_events (course_id, created_at desc, id desc);
+  on private.assignment_group_participant_extensions (offering_id, profile_id, assignment_group_id);
+create index assignment_group_deadline_events_offering_idx
+  on private.assignment_group_deadline_events (offering_id, created_at desc, id desc);
 create index assignment_group_deadline_events_target_idx
-  on private.assignment_group_deadline_events (course_id, target_profile_id, created_at desc, id desc);
+  on private.assignment_group_deadline_events (offering_id, target_profile_id, created_at desc, id desc);
 
 create trigger assignment_groups_set_updated_at
 before update on private.assignment_groups
@@ -91,7 +91,7 @@ for each row execute function private.reject_mutation();
 
 create function private.effective_assignment_group_deadline(
   p_assignment_group_id uuid,
-  p_course_id uuid,
+  p_offering_id uuid,
   p_profile_id uuid
 )
 returns timestamptz
@@ -112,10 +112,10 @@ begin
   from private.assignment_groups as group_row
   left join private.assignment_group_participant_extensions as extension_row
     on extension_row.assignment_group_id = group_row.id
-   and extension_row.course_id = group_row.course_id
+   and extension_row.offering_id = group_row.offering_id
    and extension_row.profile_id = p_profile_id
   where group_row.id = p_assignment_group_id
-    and group_row.course_id = p_course_id;
+    and group_row.offering_id = p_offering_id;
 
   return v_effective_deadline;
 end

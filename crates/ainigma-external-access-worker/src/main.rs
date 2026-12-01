@@ -20,7 +20,7 @@ use std::{env, error::Error, time::Duration};
 #[derive(Debug, Parser)]
 #[command(
     name = "ainigma-external-access-worker",
-    about = "Process queued external course access and repository work"
+    about = "Process queued external offering access and repository work"
 )]
 struct Arguments {
     #[command(subcommand)]

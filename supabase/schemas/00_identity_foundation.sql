@@ -323,7 +323,7 @@ $function$;
 -- Project trusted Auth identity facts into provider-neutral identifiers. The
 -- Auth provider's stable subject is authoritative; issuer, handle, and
 -- verified email are optional provider facts. External provider adapters and
--- course configuration decide which identifier namespace is relevant.
+-- offering configuration decide which identifier namespace is relevant.
 create function private.sync_auth_identity(p_identity_id uuid)
 returns uuid
 language plpgsql
@@ -612,7 +612,7 @@ begin
 end
 $function$;
 -- Browser API: every identity is derived from the verified JWT. No function
--- accepts an Auth user ID, profile ID, course UUID, or membership UUID.
+-- accepts an Auth user ID, profile ID, offering UUID, or membership UUID.
 create function public.get_my_profile()
 returns table (
   display_name text,
@@ -651,7 +651,7 @@ create trigger on_auth_user_created
 -- Provider data can be enriched after the first login (for example, when a
 -- user later verifies a university email). Re-sync the identity whenever Auth
 -- updates its provider payload so verified identifiers become available to
--- course access without requiring a new profile.
+-- offering access without requiring a new profile.
 create function private.handle_auth_identity_changed()
 returns trigger
 language plpgsql

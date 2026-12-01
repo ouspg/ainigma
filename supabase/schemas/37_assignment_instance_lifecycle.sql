@@ -6,7 +6,7 @@ create table private.assignment_instance_control_operations (
   generation_id uuid not null,
   profile_id uuid not null,
   assignment_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   instance_id uuid not null,
   instance_incarnation uuid not null,
   control_kind private.assignment_instance_control_kind not null,
@@ -25,9 +25,9 @@ create table private.assignment_instance_control_operations (
   terminal_reason private.reason_text,
   updated_at timestamptz not null default clock_timestamp(),
   constraint assignment_instance_control_instance_fkey foreign key (
-    instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id
+    instance_id, instance_incarnation, generation_id, profile_id, assignment_id, offering_id
   ) references private.assignment_instances (
-    instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id
+    instance_id, instance_incarnation, generation_id, profile_id, assignment_id, offering_id
   ) on delete restrict,
   constraint assignment_instance_control_successor_generation_fkey foreign key (
     successor_generation_id
@@ -192,10 +192,10 @@ begin
     v_instance.instance_id::text || ':' || v_instance.instance_incarnation::text
   ))::private.assignment_idempotency_key;
   insert into private.assignment_instance_control_operations (
-    generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
+    generation_id, profile_id, assignment_id, offering_id, instance_id, instance_incarnation,
     control_kind, status, request_idempotency_key
   ) values (
-    v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
+    v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.offering_id,
     v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'queued', v_key
   ) returning * into v_control;
   perform private.emit_assignment_instance_cleanup(v_control.control_operation_id, p_delay_seconds);
@@ -211,7 +211,7 @@ declare
 begin
   if new.state = 'ready' and old.state is distinct from 'ready' then
     v_effective_deadline := private.effective_assignment_deadline(
-      new.assignment_id, new.course_id, new.profile_id
+      new.assignment_id, new.offering_id, new.profile_id
     );
     v_delay_seconds := greatest(1, ceil(extract(epoch from
       least(new.expires_at, coalesce(v_effective_deadline, new.expires_at))
@@ -256,9 +256,9 @@ begin
     instance.provisioning_deadline_at, instance.expires_at, instance.ready_at, instance.stopped_at,
     instance.connection_protocol, instance.connection_host::text, instance.connection_port::integer
   from private.assignment_instances as instance
-  join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.course_id = instance.course_id
+  join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.offering_id = instance.offering_id
   join private.assignment_versions as version on version.id = assignment.assignment_version_id
-  join private.active_participants as membership on membership.course_id = instance.course_id
+  join private.active_participants as membership on membership.offering_id = instance.offering_id
     and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
@@ -266,7 +266,7 @@ end
 $function$;
 
 create function public.list_my_assignment_instances(
-  p_course_route_key text,
+  p_offering_route_key text,
   p_assignment_key text default null
 )
 returns table (
@@ -277,11 +277,11 @@ returns table (
   connection_protocol text, connection_host text, connection_port integer
 )
 language plpgsql security definer set search_path = '' as $function$
-declare v_profile_id uuid; v_course_id uuid; v_assignment_key private.assignment_key;
+declare v_profile_id uuid; v_offering_id uuid; v_assignment_key private.assignment_key;
 begin
-  if p_course_route_key is null then raise sqlstate 'PT400' using message = 'offering_key_required'; end if;
+  if p_offering_route_key is null then raise sqlstate 'PT400' using message = 'offering_key_required'; end if;
   v_profile_id := private.current_profile_id();
-  v_course_id := private.require_course(p_course_route_key, '{participant}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{participant}');
   if p_assignment_key is not null then v_assignment_key := p_assignment_key::private.assignment_key; end if;
   return query
   select instance.instance_id, instance.assignment_id, assignment.assignment_key::text,
@@ -289,9 +289,9 @@ begin
     instance.provisioning_deadline_at, instance.expires_at, instance.ready_at, instance.stopped_at,
     instance.connection_protocol, instance.connection_host::text, instance.connection_port::integer
   from private.assignment_instances as instance
-  join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.course_id = instance.course_id
+  join private.assignments as assignment on assignment.id = instance.assignment_id and assignment.offering_id = instance.offering_id
   join private.assignment_versions as version on version.id = assignment.assignment_version_id
-  where instance.profile_id = v_profile_id and instance.course_id = v_course_id
+  where instance.profile_id = v_profile_id and instance.offering_id = v_offering_id
     and (v_assignment_key is null or assignment.assignment_key = v_assignment_key)
   order by instance.created_at desc, instance.instance_id;
 end
@@ -319,7 +319,7 @@ declare
   v_existing private.assignment_instance_control_operations%rowtype;
   v_pending_generation_id uuid;
 begin
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   if p_instance_id is null or p_idempotency_key is null then
     raise sqlstate 'PT400' using message = 'instance_stop_request_required';
@@ -327,7 +327,7 @@ begin
   v_profile_id := private.current_profile_id();
   v_key := p_idempotency_key::private.assignment_idempotency_key;
   select instance.* into v_instance from private.assignment_instances as instance
-  join private.active_participants as membership on membership.course_id = instance.course_id
+  join private.active_participants as membership on membership.offering_id = instance.offering_id
     and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
@@ -342,15 +342,15 @@ begin
   end if;
   for v_pending_generation_id in select generation.generation_id from private.assignment_generations as generation
     where generation.profile_id = v_profile_id and generation.assignment_id = v_instance.assignment_id
-      and generation.course_id = v_instance.course_id and generation.backend = 'instance'
+      and generation.offering_id = v_instance.offering_id and generation.backend = 'instance'
       and generation.slot = 'pending' for update
   loop perform private.cancel_assignment_instance_generation(v_pending_generation_id, 'stop requested'); end loop;
   if v_instance.state = 'stopped' then
     insert into private.assignment_instance_control_operations (
-      generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
+      generation_id, profile_id, assignment_id, offering_id, instance_id, instance_incarnation,
       control_kind, status, request_idempotency_key, completed_at
     ) values (
-      v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
+      v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.offering_id,
       v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'completed', v_key, clock_timestamp()
     ) returning * into v_control;
   else
@@ -394,7 +394,7 @@ declare
   v_successor_generation_id uuid;
   v_successor_key private.assignment_idempotency_key;
 begin
-  perform private.lock_active_participant(target.course_id, target.profile_id)
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   if p_instance_id is null or p_idempotency_key is null then
     raise sqlstate 'PT400' using message = 'instance_restart_request_required';
@@ -402,7 +402,7 @@ begin
   v_profile_id := private.current_profile_id();
   v_key := p_idempotency_key::private.assignment_idempotency_key;
   select instance.* into v_instance from private.assignment_instances as instance
-  join private.active_participants as membership on membership.course_id = instance.course_id
+  join private.active_participants as membership on membership.offering_id = instance.offering_id
     and membership.profile_id = instance.profile_id
   where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
   if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
@@ -422,7 +422,7 @@ begin
   end if;
   select state.* into v_state from private.assignment_participant_states as state
   where state.profile_id = v_profile_id and state.assignment_id = v_instance.assignment_id
-    and state.course_id = v_instance.course_id for update;
+    and state.offering_id = v_instance.offering_id for update;
   if not found or v_state.generation_locked_at is not null then
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
   end if;
@@ -440,10 +440,10 @@ begin
   from public.request_assignment_generation(v_instance.assignment_id, v_version, v_successor_key::text) as successor;
   if v_instance.state = 'stopped' then
     insert into private.assignment_instance_control_operations (
-      generation_id, profile_id, assignment_id, course_id, instance_id, instance_incarnation,
+      generation_id, profile_id, assignment_id, offering_id, instance_id, instance_incarnation,
       control_kind, status, successor_generation_id, request_idempotency_key, completed_at
     ) values (
-      v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.course_id,
+      v_instance.generation_id, v_instance.profile_id, v_instance.assignment_id, v_instance.offering_id,
       v_instance.instance_id, v_instance.instance_incarnation, 'restart', 'completed',
       v_successor_generation_id, v_key, clock_timestamp()
     ) returning * into v_control;
@@ -470,7 +470,7 @@ create function private.renew_assignment_instance_cleanup(
 returns timestamptz language plpgsql security definer set search_path = '' as $function$
 declare v_host private.worker_hosts%rowtype; v_expires_at timestamptz;
 begin
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -502,7 +502,7 @@ declare
   v_control private.assignment_instance_control_operations%rowtype;
   v_instance private.assignment_instances%rowtype;
 begin
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
@@ -532,7 +532,7 @@ begin
   if v_instance.state = 'ready'
     and v_instance.expires_at > clock_timestamp()
     and private.challenge_execution_eligible(
-      v_instance.profile_id, v_instance.assignment_id, v_instance.course_id, clock_timestamp()
+      v_instance.profile_id, v_instance.assignment_id, v_instance.offering_id, clock_timestamp()
     )
   then
     perform private.assignment_queue_delivery(
@@ -541,7 +541,7 @@ begin
         least(
           v_instance.expires_at,
           private.effective_assignment_deadline(
-            v_instance.assignment_id, v_instance.course_id, v_instance.profile_id
+            v_instance.assignment_id, v_instance.offering_id, v_instance.profile_id
           )
         ) - clock_timestamp()
       ))::integer))
@@ -586,7 +586,7 @@ declare
   v_control private.assignment_instance_control_operations%rowtype;
   v_instance private.assignment_instances%rowtype;
 begin
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null or p_instance_id is null or p_instance_incarnation is null
   then raise sqlstate 'PT400' using message = 'instance_cleanup_completion_required'; end if;
@@ -643,7 +643,7 @@ declare
 begin
   if p_process_generation is null or p_instance_id is null or p_instance_incarnation is null
   then raise sqlstate 'PT400' using message = 'instance_loss_report_required'; end if;
-  perform private.lock_participant(target.course_id, target.profile_id)
+  perform private.lock_participant(target.offering_id, target.profile_id)
   from private.assignment_instances as target where target.instance_id = p_instance_id;
   v_host := private.require_worker_host('instance_worker', p_process_generation);
   select instance.* into v_instance from private.assignment_instances as instance
@@ -661,7 +661,7 @@ $function$;
 
 -- Revocation is a synchronous domain event. Its cleanup delivery is durable
 -- even when the worker is offline; the PGMQ visibility timeout handles retry.
--- A membership change holds its course exclusively (24_assignment_operations),
+-- A membership change holds its offering exclusively (24_assignment_operations),
 -- so no participant work runs concurrently and none created before it is missed.
 create function private.revoke_assignment_execution()
 returns trigger language plpgsql security definer set search_path = '' as $function$
@@ -673,7 +673,7 @@ begin
       update private.assignment_generations as generation
       set slot = null, status = 'cancelled', cancelled_at = clock_timestamp(),
           terminal_reason = 'assignment membership revoked'
-      where generation.course_id = new.course_id and generation.profile_id = new.profile_id
+      where generation.offering_id = new.offering_id and generation.profile_id = new.profile_id
         and generation.slot = 'pending'
       returning generation.generation_id
     )
@@ -683,15 +683,15 @@ begin
       and operation.status in ('queued', 'claimed');
     update private.assignment_instances as instance
     set state = 'cleanup_pending', failure_reason = 'assignment membership revoked'
-    where instance.course_id = new.course_id and instance.profile_id = new.profile_id
+    where instance.offering_id = new.offering_id and instance.profile_id = new.profile_id
       and instance.state in ('provisioning', 'ready', 'cleanup_pending');
   end if;
   return new;
 end
 $function$;
 
-create trigger course_memberships_revoke_assignment_execution
-after update of role, status on public.course_memberships
+create trigger offering_memberships_revoke_assignment_execution
+after update of role, status on public.offering_memberships
 for each row execute function private.revoke_assignment_execution();
 
 comment on table private.assignment_instance_control_operations is

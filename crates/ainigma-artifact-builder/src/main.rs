@@ -1,7 +1,7 @@
 //! Assignment artifact builder.
 //!
-//! The course contract TOML named by `AINIGMA_COURSE_CONTRACT` declares every
-//! assignment, and each assignment's shell entrypoint owns its build. No course
+//! The track contract TOML named by `AINIGMA_TRACK_CONTRACT` declares every
+//! assignment, and each assignment's shell entrypoint owns its build. No track
 //! is compiled into this executable.
 //!
 //! Without arguments it runs the durable worker. `generate` builds one
@@ -65,12 +65,12 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let command = Command::parse(std::env::args().skip(1))?;
-    let contract_path = std::env::var_os("AINIGMA_COURSE_CONTRACT")
+    let contract_path = std::env::var_os("AINIGMA_TRACK_CONTRACT")
         .map(PathBuf::from)
-        .ok_or("AINIGMA_COURSE_CONTRACT is required")?;
+        .ok_or("AINIGMA_TRACK_CONTRACT is required")?;
     let contract_source = std::fs::read_to_string(&contract_path).map_err(|error| {
         format!(
-            "cannot read course contract '{}': {error}",
+            "cannot read track contract '{}': {error}",
             contract_path.display()
         )
     })?;
@@ -83,9 +83,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Command::Worker => {
             tracing::info!(
                 contract = %contract_path.display(),
-                course = contract.course_definition_key(),
+                track = contract.track_key(),
                 assignments = contract.assignments().len(),
-                "course contract loaded"
+                "track contract loaded"
             );
             let secret = std::env::var("FLAG_SALT")
                 .map_err(|_| "FLAG_SALT is required")?

@@ -52,7 +52,7 @@ declare
   v_submission private.assignment_submissions%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_participant(assignment.course_id, v_actor_profile_id)
+  perform private.lock_participant(assignment.offering_id, v_actor_profile_id)
   from private.assignments as assignment where assignment.id = p_assignment_id;
 
   -- Assignment and active participant membership are resolved before validating
@@ -61,7 +61,7 @@ begin
   into v_assignment
   from private.assignments as assignment
   join private.active_participants as membership
-    on membership.course_id = assignment.course_id
+    on membership.offering_id = assignment.offering_id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id;
 
@@ -84,7 +84,7 @@ begin
   from private.assignment_participant_states as state
   where state.profile_id = v_actor_profile_id
     and state.assignment_id = v_assignment.id
-    and state.course_id = v_assignment.course_id
+    and state.offering_id = v_assignment.offering_id
   for update;
 
   if not found then
@@ -143,7 +143,7 @@ begin
   from private.assignment_generations as generation
   where generation.profile_id = v_actor_profile_id
     and generation.assignment_id = v_assignment.id
-    and generation.course_id = v_assignment.course_id
+    and generation.offering_id = v_assignment.offering_id
     and generation.slot = 'current'
     and generation.status = 'ready'
   for update;
@@ -186,7 +186,7 @@ begin
 
   v_deadline := private.effective_assignment_deadline(
     v_assignment.id,
-    v_assignment.course_id,
+    v_assignment.offering_id,
     v_actor_profile_id
   );
 
@@ -248,7 +248,7 @@ begin
         and verifier.generation_id = v_generation.generation_id
         and verifier.profile_id = v_actor_profile_id
         and verifier.assignment_id = v_assignment.id
-        and verifier.course_id = v_assignment.course_id;
+        and verifier.offering_id = v_assignment.offering_id;
     end if;
 
     if v_submission_verdict = 'invalid_format' then
@@ -340,7 +340,7 @@ begin
   insert into private.assignment_submissions (
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     assignment_version_id,
     generation_id,
     subpart_id,
@@ -360,7 +360,7 @@ begin
   values (
     v_actor_profile_id,
     v_assignment.id,
-    v_assignment.course_id,
+    v_assignment.offering_id,
     v_generation.assignment_version_id,
     v_generation.generation_id,
     v_subpart.id,
@@ -386,7 +386,7 @@ begin
     submission_id,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     submitted_answer,
     normalized_answer
   )
@@ -394,7 +394,7 @@ begin
     v_submission.submission_id,
     v_actor_profile_id,
     v_assignment.id,
-    v_assignment.course_id,
+    v_assignment.offering_id,
     p_answer,
     v_normalized_answer
   );
@@ -409,7 +409,7 @@ begin
       event_kind,
       profile_id,
       assignment_id,
-      course_id,
+      offering_id,
       assignment_version_id,
       generation_id,
       subpart_id,
@@ -425,7 +425,7 @@ begin
       'solve',
       v_actor_profile_id,
       v_assignment.id,
-      v_assignment.course_id,
+      v_assignment.offering_id,
       v_generation.assignment_version_id,
       v_generation.generation_id,
       v_subpart.id,
@@ -453,7 +453,7 @@ begin
     insert into private.assignment_subpart_progress (
       profile_id,
       assignment_id,
-      course_id,
+      offering_id,
       assignment_version_id,
       subpart_id,
       subpart_key,
@@ -465,7 +465,7 @@ begin
     values (
       v_actor_profile_id,
       v_assignment.id,
-      v_assignment.course_id,
+      v_assignment.offering_id,
       v_generation.assignment_version_id,
       v_subpart.id,
       v_subpart.subpart_key,
@@ -481,7 +481,7 @@ begin
       set generation_locked_at = coalesce(state.generation_locked_at, clock_timestamp())
       where state.profile_id = v_actor_profile_id
         and state.assignment_id = v_assignment.id
-        and state.course_id = v_assignment.course_id;
+        and state.offering_id = v_assignment.offering_id;
 
       update private.assignment_generations as generation
       set slot = null,
@@ -508,7 +508,7 @@ end
 $function$;
 
 create function public.get_my_assignment_progress(
-  p_course_route_key text,
+  p_offering_route_key text,
   p_assignment_key text
 )
 returns table (
@@ -543,7 +543,7 @@ set search_path = ''
 as $function$
 declare
   v_actor_profile_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_assignment_id uuid;
   v_assignment_key private.assignment_key;
   v_assignment_version private.assignment_semver;
@@ -551,26 +551,26 @@ declare
 begin
   v_actor_profile_id := private.current_profile_id();
 
-  select course.id,
+  select offering.id,
          assignment.id,
          assignment.assignment_key,
          version.assignment_version
-  into v_course_id,
+  into v_offering_id,
        v_assignment_id,
        v_assignment_key,
        v_assignment_version
-  from public.courses as course
+  from public.offerings as offering
   join private.assignments as assignment
-    on assignment.course_id = course.id
+    on assignment.offering_id = offering.id
    and assignment.assignment_key = p_assignment_key
   join private.assignment_versions as version
     on version.id = assignment.assignment_version_id
    and version.assignment_definition_id = assignment.assignment_definition_id
    and version.assignment_key = assignment.assignment_key
   join private.active_participants as membership
-    on membership.course_id = course.id
+    on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
-  where course.route_key = p_course_route_key;
+  where offering.route_key = p_offering_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
@@ -578,13 +578,13 @@ begin
 
   v_effective_deadline := private.effective_assignment_deadline(
     v_assignment_id,
-    v_course_id,
+    v_offering_id,
     v_actor_profile_id
   );
 
   return query
   with subpart_rows as (
-    select * from private.assignment_subpart_scores(v_actor_profile_id, v_course_id, v_assignment_id)
+    select * from private.assignment_subpart_scores(v_actor_profile_id, v_offering_id, v_assignment_id)
   ),
   activity as (
     select coalesce(state.started_at is not null, false)
@@ -603,7 +603,7 @@ begin
     from private.assignment_participant_states as state
     where state.profile_id = v_actor_profile_id
       and state.assignment_id = v_assignment_id
-      and state.course_id = v_course_id
+      and state.offering_id = v_offering_id
   ),
   summary as (
     select count(*) filter (where rows.is_required)::integer as required_total,
@@ -651,12 +651,12 @@ begin
   left join private.assignment_participant_states as state
     on state.profile_id = v_actor_profile_id
    and state.assignment_id = v_assignment_id
-   and state.course_id = v_course_id;
+   and state.offering_id = v_offering_id;
 end
 $function$;
 
-create function public.get_my_course_progress(
-  p_course_route_key text
+create function public.get_my_offering_progress(
+  p_offering_route_key text
 )
 returns table (
   offering_key text,
@@ -676,15 +676,15 @@ set search_path = ''
 as $function$
 declare
   v_actor_profile_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
 begin
   v_actor_profile_id := private.current_profile_id();
 
-  v_course_id := private.require_course(p_course_route_key, '{participant}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{participant}');
 
   return query
   with subpart_rows as (
-    select * from private.assignment_subpart_scores(v_actor_profile_id, v_course_id)
+    select * from private.assignment_subpart_scores(v_actor_profile_id, v_offering_id)
   ),
   summary as (
     select count(*) filter (where rows.is_required)::integer as required_total,
@@ -701,7 +701,7 @@ begin
            count(distinct rows.assignment_id) filter (where rows.generation_locked)::integer as locked_count
     from subpart_rows as rows
   )
-  select (select course.offering_key::text from public.courses as course where course.id = v_course_id),
+  select (select offering.offering_key::text from public.offerings as offering where offering.id = v_offering_id),
          summary.required_completed,
          summary.required_total,
          (summary.earned_total).numerator::text,
@@ -719,7 +719,7 @@ end
 $function$;
 
 create function public.list_my_assignment_submissions(
-  p_course_route_key text,
+  p_offering_route_key text,
   p_assignment_key text,
   p_cursor_submitted_at timestamptz default null,
   p_cursor_submission_id uuid default null,
@@ -749,7 +749,7 @@ returns table (
   review_points_awarded_numerator text,
   review_points_awarded_denominator text,
   review_feedback text,
-  reviewer_role private.course_membership_role,
+  reviewer_role private.offering_membership_role,
   reviewed_at timestamptz
 )
 language plpgsql
@@ -759,22 +759,22 @@ set search_path = ''
 as $function$
 declare
   v_actor_profile_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_assignment_id uuid;
   v_limit integer;
 begin
   v_actor_profile_id := private.current_profile_id();
 
-  select course.id, assignment.id
-  into v_course_id, v_assignment_id
-  from public.courses as course
+  select offering.id, assignment.id
+  into v_offering_id, v_assignment_id
+  from public.offerings as offering
   join private.assignments as assignment
-    on assignment.course_id = course.id
+    on assignment.offering_id = offering.id
    and assignment.assignment_key = p_assignment_key
   join private.active_participants as membership
-    on membership.course_id = course.id
+    on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
-  where course.route_key = p_course_route_key;
+  where offering.route_key = p_offering_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
@@ -813,7 +813,7 @@ begin
          detail.reviewed_at
   from private.assignment_submission_details as detail
   where detail.profile_id = v_actor_profile_id
-    and detail.course_id = v_course_id
+    and detail.offering_id = v_offering_id
     and detail.assignment_id = v_assignment_id
     and (
       p_cursor_submitted_at is null
@@ -856,7 +856,7 @@ returns table (
   review_points_awarded_numerator text,
   review_points_awarded_denominator text,
   review_feedback text,
-  reviewer_role private.course_membership_role,
+  reviewer_role private.offering_membership_role,
   reviewed_at timestamptz
 )
 language plpgsql
@@ -899,7 +899,7 @@ begin
          detail.reviewed_at
   from private.assignment_submission_details as detail
   join private.active_participants as membership
-    on membership.course_id = detail.course_id
+    on membership.offering_id = detail.offering_id
    and membership.profile_id = detail.profile_id
   where detail.submission_id = p_submission_id
     and detail.profile_id = v_actor_profile_id;
@@ -914,7 +914,7 @@ comment on function public.submit_assignment_answer(uuid, text, text, text) is
   'Participant-only current-generation submission with manual-review routing or Vault-backed HMAC verification, durable attempts, and atomic automatic awards.';
 comment on function public.get_my_assignment_progress(text, text) is
   'Return the assignment identity, current participant subpart completion, points, bookmark state, deadline, and generation-lock summary.';
-comment on function public.get_my_course_progress(text) is
+comment on function public.get_my_offering_progress(text) is
   'Return current offering totals, repricing stable completed subparts using published points without rewriting award history.';
 comment on function public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer) is
   'List the active participant own submission outcomes and latest review metadata without returning answer payloads.';

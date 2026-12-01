@@ -3,7 +3,7 @@
 -- exposes one retained answer only after offering-scoped authorization.
 
 create function public.review_assignment_submission(
-  p_course_route_key text,
+  p_offering_route_key text,
   p_submission_id uuid,
   p_completed boolean,
   p_points_awarded_numerator integer,
@@ -24,7 +24,7 @@ returns table (
   credit_denominator text,
   feedback text,
   reviewer_profile_id uuid,
-  reviewer_role private.course_membership_role,
+  reviewer_role private.offering_membership_role,
   reviewed_at timestamptz
 )
 language plpgsql
@@ -33,9 +33,9 @@ set search_path = ''
 as $function$
 declare
   v_actor_profile_id uuid;
-  v_course_id uuid;
-  v_course_status private.course_offering_status;
-  v_reviewer_role private.course_membership_role;
+  v_offering_id uuid;
+  v_offering_status private.offering_status;
+  v_reviewer_role private.offering_membership_role;
   v_idempotency_key private.assignment_idempotency_key;
   v_feedback text;
   v_submission private.assignment_submissions%rowtype;
@@ -77,31 +77,31 @@ begin
     raise sqlstate 'PT400' using message = 'assignment_review_feedback_too_large';
   end if;
 
-  select course.id
-  into v_course_id
-  from public.courses as course
-  where course.route_key = p_course_route_key;
+  select offering.id
+  into v_offering_id
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key;
 
   if not found then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
   -- Reviews are course-wide: they serialize with each other, so a retried
   -- idempotency key replays, and with the reviewer's own membership changes.
-  perform 1 from public.courses as course where course.id = v_course_id for no key update;
+  perform 1 from public.offerings as offering where offering.id = v_offering_id for no key update;
 
-  select course.status, membership.role
-  into v_course_status, v_reviewer_role
-  from public.courses as course
-  join public.course_memberships as membership
-    on membership.course_id = course.id
+  select offering.status, membership.role
+  into v_offering_status, v_reviewer_role
+  from public.offerings as offering
+  join public.offering_memberships as membership
+    on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
    and membership.status = 'active'
    and membership.role in ('owner', 'instructor')
-  where course.id = v_course_id;
+  where offering.id = v_offering_id;
 
   if not found then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
   -- Matching retries remain stable after archival, but no new review may
@@ -111,7 +111,7 @@ begin
   from private.assignment_score_events as event_row
   where event_row.event_kind = 'review'
     and event_row.reviewer_profile_id = v_actor_profile_id
-    and event_row.course_id = v_course_id
+    and event_row.offering_id = v_offering_id
     and event_row.idempotency_key = v_idempotency_key;
 
   if found then
@@ -142,15 +142,15 @@ begin
     return;
   end if;
 
-  if v_course_status = 'archived' then
-    raise sqlstate 'PT409' using message = 'course_archived_read_only';
+  if v_offering_status = 'archived' then
+    raise sqlstate 'PT409' using message = 'offering_archived_read_only';
   end if;
 
   select submission.*
   into v_submission
   from private.assignment_submissions as submission
   where submission.submission_id = p_submission_id
-    and submission.course_id = v_course_id;
+    and submission.offering_id = v_offering_id;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_submission_not_found';
@@ -167,7 +167,7 @@ begin
    and current_subpart.assignment_key = assignment.assignment_key
    and current_subpart.subpart_key = v_submission.subpart_key
   where assignment.id = v_submission.assignment_id
-    and assignment.course_id = v_submission.course_id;
+    and assignment.offering_id = v_submission.offering_id;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_submission_not_found';
@@ -200,7 +200,7 @@ begin
   from private.assignment_participant_states as state
   where state.profile_id = v_submission.profile_id
     and state.assignment_id = v_submission.assignment_id
-    and state.course_id = v_submission.course_id
+    and state.offering_id = v_submission.offering_id
   for update;
 
   if not found then
@@ -211,7 +211,7 @@ begin
     event_kind,
     profile_id,
     assignment_id,
-    course_id,
+    offering_id,
     assignment_version_id,
     generation_id,
     subpart_id,
@@ -232,7 +232,7 @@ begin
     'review',
     v_submission.profile_id,
     v_submission.assignment_id,
-    v_submission.course_id,
+    v_submission.offering_id,
     v_submission.assignment_version_id,
     v_submission.generation_id,
     v_submission.subpart_id,
@@ -255,7 +255,7 @@ begin
     insert into private.assignment_subpart_progress (
       profile_id,
       assignment_id,
-      course_id,
+      offering_id,
       assignment_version_id,
       subpart_id,
       subpart_key,
@@ -269,7 +269,7 @@ begin
     values (
       v_submission.profile_id,
       v_submission.assignment_id,
-      v_submission.course_id,
+      v_submission.offering_id,
       v_submission.assignment_version_id,
       v_submission.subpart_id,
       v_submission.subpart_key,
@@ -281,7 +281,7 @@ begin
       v_review.created_at
     )
     on conflict on constraint assignment_subpart_progress_pkey do update
-    set course_id = excluded.course_id,
+    set offering_id = excluded.offering_id,
         assignment_version_id = excluded.assignment_version_id,
         subpart_id = excluded.subpart_id,
         source = excluded.source,
@@ -305,7 +305,7 @@ begin
     set generation_locked_at = coalesce(state.generation_locked_at, clock_timestamp())
     where state.profile_id = v_submission.profile_id
       and state.assignment_id = v_submission.assignment_id
-      and state.course_id = v_submission.course_id;
+      and state.offering_id = v_submission.offering_id;
 
     update private.assignment_generations as generation
     set slot = null,
@@ -320,7 +320,7 @@ begin
     set generation_locked_at = null
     where state.profile_id = v_submission.profile_id
       and state.assignment_id = v_submission.assignment_id
-      and state.course_id = v_submission.course_id;
+      and state.offering_id = v_submission.offering_id;
   end if;
 
   return query
@@ -341,8 +341,8 @@ begin
 end
 $function$;
 
-create function public.list_course_assignment_scores(
-  p_course_route_key text,
+create function public.list_offering_assignment_scores(
+  p_offering_route_key text,
   p_assignment_key text default null,
   p_cursor_event_id bigint default null,
   p_limit integer default 50
@@ -376,10 +376,10 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_course_id uuid;
+  v_offering_id uuid;
   v_limit integer;
 begin
-  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
 
   v_limit := coalesce(p_limit, 50);
   if v_limit < 1 or v_limit > 100 then
@@ -408,7 +408,7 @@ begin
          progress.completed_at,
          private.effective_assignment_deadline(
            progress.assignment_id,
-           progress.course_id,
+           progress.offering_id,
            progress.profile_id
          ),
          state.generation_locked_at is not null
@@ -417,7 +417,7 @@ begin
     on profile.id = progress.profile_id
   join private.assignments as assignment
     on assignment.id = progress.assignment_id
-   and assignment.course_id = progress.course_id
+   and assignment.offering_id = progress.offering_id
   join private.assignment_versions as version
     on version.id = assignment.assignment_version_id
   join private.assignment_version_subparts as subpart
@@ -440,8 +440,8 @@ begin
   left join private.assignment_participant_states as state
     on state.profile_id = progress.profile_id
    and state.assignment_id = progress.assignment_id
-   and state.course_id = progress.course_id
-  where progress.course_id = v_course_id
+   and state.offering_id = progress.offering_id
+  where progress.offering_id = v_offering_id
     and (
       p_assignment_key is null
       or assignment.assignment_key::text = p_assignment_key
@@ -455,8 +455,8 @@ begin
 end
 $function$;
 
-create function public.list_course_assignment_submissions(
-  p_course_route_key text,
+create function public.list_offering_assignment_submissions(
+  p_offering_route_key text,
   p_assignment_key text default null,
   p_cursor_submitted_at timestamptz default null,
   p_cursor_submission_id uuid default null,
@@ -495,10 +495,10 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_course_id uuid;
+  v_offering_id uuid;
   v_limit integer;
 begin
-  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
 
   v_limit := coalesce(p_limit, 50);
   if v_limit < 1 or v_limit > 100 then
@@ -533,7 +533,7 @@ begin
          detail.reviewed_at
   from private.assignment_submission_details as detail
   join public.profiles as participant on participant.id = detail.profile_id
-  where detail.course_id = v_course_id
+  where detail.offering_id = v_offering_id
     and (
       p_assignment_key is null
       or detail.assignment_key::text = p_assignment_key
@@ -552,8 +552,8 @@ begin
 end
 $function$;
 
-create function public.get_course_assignment_submission(
-  p_course_route_key text,
+create function public.get_offering_assignment_submission(
+  p_offering_route_key text,
   p_submission_id uuid
 )
 returns table (
@@ -586,7 +586,7 @@ returns table (
   review_feedback text,
   reviewer_profile_id uuid,
   reviewer_display_name text,
-  reviewer_role private.course_membership_role,
+  reviewer_role private.offering_membership_role,
   reviewed_at timestamptz
 )
 language plpgsql
@@ -595,9 +595,9 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_course_id uuid;
+  v_offering_id uuid;
 begin
-  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
 
   return query
   select detail.submission_id,
@@ -635,7 +635,7 @@ begin
   join public.profiles as participant on participant.id = detail.profile_id
   left join public.profiles as reviewer on reviewer.id = detail.reviewer_profile_id
   where detail.submission_id = p_submission_id
-    and detail.course_id = v_course_id;
+    and detail.offering_id = v_offering_id;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_submission_not_found';
@@ -645,9 +645,9 @@ $function$;
 
 comment on function public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text) is
   'Append one offering-scoped owner/instructor review and atomically replace the current score/completion projection.';
-comment on function public.list_course_assignment_scores(text, text, bigint, integer) is
+comment on function public.list_offering_assignment_scores(text, text, bigint, integer) is
   'Owner/instructor offering-scoped progress review with an event-id keyset cursor; no answer or verifier material.';
-comment on function public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer) is
+comment on function public.list_offering_assignment_submissions(text, text, timestamptz, uuid, integer) is
   'Owner/instructor offering-scoped submission verdict review with a timestamp/UUID keyset cursor; no answer payload.';
-comment on function public.get_course_assignment_submission(text, uuid) is
+comment on function public.get_offering_assignment_submission(text, uuid) is
   'Return one retained answer and latest review to an active owner/instructor of the same offering.';

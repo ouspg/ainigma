@@ -13,10 +13,10 @@ use super::*;
 #[ignore = "requires a disposable local Supabase database"]
 async fn webhook_delivery_stays_leased_after_transient_snapshot_failure() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, ORCH_TRANSIENT_OFFERING_KEY, 1).await;
+    let (offering_id, profile_id) = profile(&h.admin, ORCH_TRANSIENT_OFFERING_KEY, 1).await;
     let (external_user_id, user_handle) = fixture_external_identity(ORCH_TRANSIENT_OFFERING_KEY, 1);
     let provider_kind = fixture_provider_kind(ORCH_TRANSIENT_OFFERING_KEY);
-    refresh_check(&h.admin, course_id, profile_id).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     seed_webhook(&h.admin, &provider_kind, "orch-delivery-1").await;
 
     let fake = fixture_platform(ORCH_TRANSIENT_OFFERING_KEY);
@@ -59,12 +59,12 @@ async fn webhook_delivery_stays_leased_after_transient_snapshot_failure() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn webhook_delivery_is_completed_after_authoritative_pass() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, ORCH_AUTHORITATIVE_OFFERING_KEY, 1).await;
+    let (offering_id, profile_id) = profile(&h.admin, ORCH_AUTHORITATIVE_OFFERING_KEY, 1).await;
     let (external_user_id, user_handle) =
         fixture_external_identity(ORCH_AUTHORITATIVE_OFFERING_KEY, 1);
     let provider_kind = fixture_provider_kind(ORCH_AUTHORITATIVE_OFFERING_KEY);
     let (group_id, _) = fixture_group(ORCH_AUTHORITATIVE_OFFERING_KEY);
-    refresh_check(&h.admin, course_id, profile_id).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     seed_member_webhook(
         &h.admin,
         &provider_kind,
@@ -92,21 +92,21 @@ async fn webhook_delivery_is_completed_after_authoritative_pass() {
     let (state, _) = webhook_state(&h.admin, &provider_kind, "orch-delivery-2").await;
     assert_eq!(state, "processed");
     assert_eq!(
-        access_state(&h.admin, course_id, profile_id).await.state,
+        access_state(&h.admin, offering_id, profile_id).await.state,
         "active",
         "the stable-ID membership check confirms pending access"
     );
     assert_eq!(
-        membership_status(&h.admin, course_id, profile_id)
+        membership_status(&h.admin, offering_id, profile_id)
             .await
             .as_deref(),
         Some("active")
     );
     let repository_jobs: i64 = sqlx::query_scalar(
-        "select count(*) from private.course_repository_provisioning
-         where course_id = $1 and profile_id = $2",
+        "select count(*) from private.offering_repository_provisioning
+         where offering_id = $1 and profile_id = $2",
     )
-    .bind(course_id)
+    .bind(offering_id)
     .bind(profile_id)
     .fetch_one(&h.admin)
     .await
@@ -139,11 +139,11 @@ async fn webhook_delivery_is_completed_after_authoritative_pass() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn webhook_delivery_stays_leased_while_rate_limited() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, ORCH_RATE_LIMITED_OFFERING_KEY, 1).await;
+    let (offering_id, profile_id) = profile(&h.admin, ORCH_RATE_LIMITED_OFFERING_KEY, 1).await;
     let (external_user_id, user_handle) =
         fixture_external_identity(ORCH_RATE_LIMITED_OFFERING_KEY, 1);
     let provider_kind = fixture_provider_kind(ORCH_RATE_LIMITED_OFFERING_KEY);
-    refresh_check(&h.admin, course_id, profile_id).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     seed_webhook(&h.admin, &provider_kind, "orch-delivery-3").await;
 
     let fake = fixture_platform(ORCH_RATE_LIMITED_OFFERING_KEY);
@@ -174,12 +174,12 @@ async fn webhook_delivery_stays_leased_while_rate_limited() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn failed_membership_hint_falls_back_to_full_reconciliation() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, ORCH_HINT_FAILURE_OFFERING_KEY, 1).await;
+    let (offering_id, profile_id) = profile(&h.admin, ORCH_HINT_FAILURE_OFFERING_KEY, 1).await;
     let (external_user_id, user_handle) =
         fixture_external_identity(ORCH_HINT_FAILURE_OFFERING_KEY, 1);
     let provider_kind = fixture_provider_kind(ORCH_HINT_FAILURE_OFFERING_KEY);
     let (group_id, _) = fixture_group(ORCH_HINT_FAILURE_OFFERING_KEY);
-    refresh_check(&h.admin, course_id, profile_id).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     seed_member_webhook(
         &h.admin,
         &provider_kind,
@@ -220,29 +220,30 @@ async fn failed_membership_hint_falls_back_to_full_reconciliation() {
     let (state, _) = webhook_state(&h.admin, &provider_kind, "orch-delivery-4").await;
     assert_eq!(state, "processed");
     assert_eq!(
-        access_state(&h.admin, course_id, profile_id).await.state,
+        access_state(&h.admin, offering_id, profile_id).await.state,
         "active"
     );
 }
 
 /// A webhook hint stores stable IDs only, so one member_added delivery can
-/// match and confirm every course access of that identity under the group.
+/// match and confirm every offering access of that identity under the group.
 #[tokio::test]
 #[ignore = "requires a disposable local Supabase database"]
-async fn member_hint_confirms_multiple_course_accesses() {
+async fn member_hint_confirms_multiple_offering_accesses() {
     let h = harness().await;
-    let (first_course_id, first_profile_id) = profile(&h.admin, MULTI_OFFERING_KEY_FIRST, 1).await;
-    let (second_course_id, second_profile_id) =
+    let (first_offering_id, first_profile_id) =
+        profile(&h.admin, MULTI_OFFERING_KEY_FIRST, 1).await;
+    let (second_offering_id, second_profile_id) =
         profile(&h.admin, MULTI_OFFERING_KEY_SECOND, 1).await;
     assert_eq!(
         first_profile_id, second_profile_id,
-        "the multi offering fixture is one student in two courses"
+        "the multi offering fixture is one student in two offerings"
     );
     let (external_user_id, user_handle) = fixture_external_identity(MULTI_OFFERING_KEY_FIRST, 1);
     let provider_kind = fixture_provider_kind(MULTI_OFFERING_KEY_FIRST);
     let (group_id, _) = fixture_group(MULTI_OFFERING_KEY_FIRST);
-    refresh_check(&h.admin, first_course_id, first_profile_id).await;
-    refresh_check(&h.admin, second_course_id, second_profile_id).await;
+    refresh_check(&h.admin, first_offering_id, first_profile_id).await;
+    refresh_check(&h.admin, second_offering_id, second_profile_id).await;
     seed_member_webhook(
         &h.admin,
         &provider_kind,
@@ -258,7 +259,10 @@ async fn member_hint_confirms_multiple_course_accesses() {
     let outcome = poll_with_webhooks(&h.worker, &fake, None, None, false)
         .await
         .expect("pass");
-    assert_eq!(outcome.reconciled, 2, "both course accesses are confirmed");
+    assert_eq!(
+        outcome.reconciled, 2,
+        "both offering accesses are confirmed"
+    );
     assert_eq!(
         (outcome.webhooks_acknowledged, outcome.webhooks_leased),
         (1, 0)
@@ -273,16 +277,16 @@ async fn member_hint_confirms_multiple_course_accesses() {
         0,
         "a stable-ID hint needs no snapshot"
     );
-    for (course_id, profile_id) in [
-        (first_course_id, first_profile_id),
-        (second_course_id, second_profile_id),
+    for (offering_id, profile_id) in [
+        (first_offering_id, first_profile_id),
+        (second_offering_id, second_profile_id),
     ] {
         assert_eq!(
-            access_state(&h.admin, course_id, profile_id).await.state,
+            access_state(&h.admin, offering_id, profile_id).await.state,
             "active"
         );
         assert_eq!(
-            membership_status(&h.admin, course_id, profile_id)
+            membership_status(&h.admin, offering_id, profile_id)
                 .await
                 .as_deref(),
             Some("active")

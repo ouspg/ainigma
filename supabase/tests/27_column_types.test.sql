@@ -32,21 +32,21 @@ select extensions.lives_ok($$select decode(repeat('ab', 32), 'hex')::private.sha
 
 -- State rules: a row cannot claim a state without the evidence that reaches it.
 select t.remember('request', (
-  select request_row.id::text from private.course_access_requests as request_row
-  where request_row.course_id = t.course_id('a') and request_row.requester_profile_id = t.profile('pendingParticipant')
+  select request_row.id::text from private.offering_access_requests as request_row
+  where request_row.offering_id = t.offering_id('a') and request_row.requester_profile_id = t.profile('pendingParticipant')
   order by request_row.requested_at limit 1));
 select extensions.throws_ok(
-  $$update private.course_access_requests set decision_reason = 'not rejected' where id = t.id('request')$$,
-  '23514', 'new row for relation "course_access_requests" violates check constraint "course_access_requests_decision_reason_check"',
+  $$update private.offering_access_requests set decision_reason = 'not rejected' where id = t.id('request')$$,
+  '23514', 'new row for relation "offering_access_requests" violates check constraint "offering_access_requests_decision_reason_check"',
   'only a rejected access request records a decision reason');
 select extensions.throws_ok(
-  $$insert into private.external_course_access
-      (course_id, profile_id, access_request_id, external_group_id, external_group_handle,
+  $$insert into private.external_offering_access
+      (offering_id, profile_id, access_request_id, external_group_id, external_group_handle,
        external_user_id, state)
-    values (t.course_id('a'), t.profile('pendingParticipant'), t.id('request'),
+    values (t.offering_id('a'), t.profile('pendingParticipant'), t.id('request'),
       (t.external_group('a')).external_group_id, (t.external_group('a')).external_group_handle,
       t.external_user_id('pendingParticipant'), 'active')$$,
-  '23514', 'new row for relation "external_course_access" violates check constraint "external_course_access_state_evidence_check"',
+  '23514', 'new row for relation "external_offering_access" violates check constraint "external_offering_access_state_evidence_check"',
   'external access cannot be active without an acceptance time');
 select extensions.throws_ok(
   $$insert into private.external_platform_webhook_events

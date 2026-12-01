@@ -6,21 +6,21 @@
 -- ============================================================================
 -- POLICIES FOR ROLES OTHER THAN THE FUNCTION OWNER
 
-create policy course_definition_external_groups_worker_read
-on private.course_definition_external_groups
+create policy track_external_groups_worker_read
+on private.track_external_groups
 for select to ainigma_external_provisioning_worker
 using (true);
 
-create policy course_definition_external_email_domains_worker_read
-on private.course_definition_external_email_domains
+create policy track_external_email_domains_worker_read
+on private.track_external_email_domains
 for select to ainigma_external_provisioning_worker
 using (true);
 
-create policy course_access_requests_maintenance_access on private.course_access_requests
+create policy offering_access_requests_maintenance_access on private.offering_access_requests
 for all to ainigma_maintenance using (true) with check (true);
-create policy course_roster_allowlist_maintenance_access on private.course_roster_allowlist
+create policy offering_roster_allowlist_maintenance_access on private.offering_roster_allowlist
 for all to ainigma_maintenance using (true) with check (true);
-create policy external_course_access_maintenance_access on private.external_course_access
+create policy external_offering_access_maintenance_access on private.external_offering_access
 for all to ainigma_maintenance using (true) with check (true);
 create policy external_platform_webhook_events_maintenance_access on private.external_platform_webhook_events
 for all to ainigma_maintenance using (true) with check (true);
@@ -47,24 +47,24 @@ grant select on private.active_participants to ainigma_function_owner;
 grant select, insert, update on public.profiles to ainigma_function_owner;
 grant select, insert on private.auth_user_links to ainigma_function_owner;
 grant select, insert, update on private.profile_identifiers to ainigma_function_owner;
-grant select, insert on private.course_definition_releases to ainigma_function_owner;
-grant select, insert on private.course_definition_external_groups to ainigma_function_owner;
-grant select, insert on private.course_definition_external_email_domains to ainigma_function_owner;
-grant select, insert, update on public.courses to ainigma_function_owner;
-grant select, insert, update on public.course_memberships to ainigma_function_owner;
-grant select, insert on private.course_membership_events to ainigma_function_owner;
-grant usage, select on sequence private.course_membership_events_id_seq to ainigma_function_owner;
-grant select, insert, update on private.course_access_requests to ainigma_function_owner, ainigma_maintenance;
-grant select, insert, update on private.course_roster_allowlist to ainigma_function_owner, ainigma_maintenance;
-grant select, insert, update on private.external_course_access to ainigma_function_owner, ainigma_maintenance;
-grant select, insert, update on private.course_repository_provisioning to ainigma_function_owner;
-grant select on private.course_announcements to ainigma_function_owner;
+grant select, insert on private.track_releases to ainigma_function_owner;
+grant select, insert on private.track_external_groups to ainigma_function_owner;
+grant select, insert on private.track_external_email_domains to ainigma_function_owner;
+grant select, insert, update on public.offerings to ainigma_function_owner;
+grant select, insert, update on public.offering_memberships to ainigma_function_owner;
+grant select, insert on private.offering_membership_events to ainigma_function_owner;
+grant usage, select on sequence private.offering_membership_events_id_seq to ainigma_function_owner;
+grant select, insert, update on private.offering_access_requests to ainigma_function_owner, ainigma_maintenance;
+grant select, insert, update on private.offering_roster_allowlist to ainigma_function_owner, ainigma_maintenance;
+grant select, insert, update on private.external_offering_access to ainigma_function_owner, ainigma_maintenance;
+grant select, insert, update on private.offering_repository_provisioning to ainigma_function_owner;
+grant select on private.offering_announcements to ainigma_function_owner;
 grant select, insert, update, delete on private.external_platform_webhook_events to ainigma_function_owner;
 grant select, insert, update on private.external_platform_webhook_events to ainigma_maintenance;
 grant select, insert on private.assignment_definitions to ainigma_function_owner;
 grant select, insert on private.assignment_versions to ainigma_function_owner;
 grant select, insert on private.assignment_version_subparts to ainigma_function_owner;
-grant select, insert on private.course_release_assignments to ainigma_function_owner;
+grant select, insert on private.track_release_assignments to ainigma_function_owner;
 grant select, insert, update on private.assignment_groups to ainigma_function_owner;
 grant select, insert, update on private.assignment_group_participant_extensions to ainigma_function_owner;
 grant select, insert on private.assignment_group_deadline_events to ainigma_function_owner;
@@ -166,7 +166,7 @@ grant execute on function private.request_auth_user_id() to ainigma_function_own
 -- The function owner reaches Realtime only through this installer-owned adapter.
 grant execute on function private.send_participant_activity_broadcast(uuid, bigint)
   to ainigma_function_owner;
-grant execute on function public.add_course_roster_allowlist_entry(text, public.course_roster_identifier_kind, text) to authenticated;
+grant execute on function public.add_offering_roster_allowlist_entry(text, public.offering_roster_identifier_kind, text) to authenticated;
 -- ============================================================================
 -- GENERAL MAINTENANCE API
 grant usage on schema private to ainigma_maintenance;
@@ -175,35 +175,35 @@ grant execute on function private.sync_auth_identity(uuid) to ainigma_maintenanc
 grant execute on function private.reconcile_auth_users() to ainigma_maintenance;
 grant execute on function private.reconcile_auth_identities() to ainigma_maintenance;
 grant execute on function private.report_identity_anomalies() to ainigma_maintenance;
-grant execute on function private.register_course_definition_release(text, text, text, text) to ainigma_maintenance;
-grant execute on function private.advance_open_course_offerings_to_release(uuid) to ainigma_maintenance;
-grant execute on function private.branch_course_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification) to ainigma_maintenance;
-grant execute on function private.add_course_membership(uuid, uuid, private.course_membership_role, uuid, text) to ainigma_maintenance;
-grant execute on function private.transition_course_membership(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text) to ainigma_maintenance;
-grant execute on function private.transfer_course_ownership(uuid, uuid, uuid, text) to ainigma_maintenance;
-grant execute on function private.activate_course_membership_from_request(uuid, text) to ainigma_function_owner, ainigma_maintenance;
-grant execute on function private.enqueue_course_repository_provisioning(uuid, uuid) to ainigma_function_owner, ainigma_maintenance;
-grant execute on function private.list_external_course_access_to_reconcile() to ainigma_maintenance;
-grant execute on function private.record_external_course_access_invitation(uuid, uuid, private.external_invitation_method, text, text) to ainigma_maintenance;
-grant execute on function private.record_external_course_access_status(uuid, uuid, private.external_course_access_state, text) to ainigma_maintenance;
-grant execute on function private.record_external_course_access_check_failure(uuid, uuid, text) to ainigma_maintenance;
-grant execute on function private.record_external_course_access_membership_absence(uuid, uuid) to ainigma_maintenance;
-grant execute on function private.claim_course_repository_provisioning(integer, uuid, uuid, text) to ainigma_maintenance;
-grant execute on function private.complete_course_repository_provisioning(uuid, uuid, uuid, text, text, text) to ainigma_maintenance;
-grant execute on function private.record_course_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) to ainigma_maintenance;
-grant execute on function private.confirm_external_course_access(uuid, uuid, text, text, text, text, text) to ainigma_maintenance;
+grant execute on function private.register_track_release(text, text, text, text) to ainigma_maintenance;
+grant execute on function private.advance_open_offerings_to_release(uuid) to ainigma_maintenance;
+grant execute on function private.branch_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification) to ainigma_maintenance;
+grant execute on function private.add_offering_membership(uuid, uuid, private.offering_membership_role, uuid, text) to ainigma_maintenance;
+grant execute on function private.transition_offering_membership(uuid, uuid, private.offering_membership_role, private.offering_membership_status, uuid, text) to ainigma_maintenance;
+grant execute on function private.transfer_offering_ownership(uuid, uuid, uuid, text) to ainigma_maintenance;
+grant execute on function private.activate_offering_membership_from_request(uuid, text) to ainigma_function_owner, ainigma_maintenance;
+grant execute on function private.enqueue_offering_repository_provisioning(uuid, uuid) to ainigma_function_owner, ainigma_maintenance;
+grant execute on function private.list_external_offering_access_to_reconcile() to ainigma_maintenance;
+grant execute on function private.record_external_offering_access_invitation(uuid, uuid, private.external_invitation_method, text, text) to ainigma_maintenance;
+grant execute on function private.record_external_offering_access_status(uuid, uuid, private.external_offering_access_state, text) to ainigma_maintenance;
+grant execute on function private.record_external_offering_access_check_failure(uuid, uuid, text) to ainigma_maintenance;
+grant execute on function private.record_external_offering_access_membership_absence(uuid, uuid) to ainigma_maintenance;
+grant execute on function private.claim_offering_repository_provisioning(integer, uuid, uuid, text) to ainigma_maintenance;
+grant execute on function private.complete_offering_repository_provisioning(uuid, uuid, uuid, text, text, text) to ainigma_maintenance;
+grant execute on function private.record_offering_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) to ainigma_maintenance;
+grant execute on function private.confirm_external_offering_access(uuid, uuid, text, text, text, text, text) to ainigma_maintenance;
 grant execute on function private.register_assignment_verifier_pepper(uuid) to ainigma_maintenance;
 grant execute on function private.purge_assignment_submission_answers(integer) to ainigma_maintenance;
 grant execute on function private.configure_assignment_instance_capacity(integer, integer, integer, integer, integer) to ainigma_maintenance;
 grant usage on schema private to ainigma_publisher;
-grant execute on function private.configure_github_course_definition(text, text, text, text, text, text) to ainigma_publisher;
-grant execute on function private.provision_live_course_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification, private.course_offering_status) to ainigma_publisher;
-grant execute on function private.register_course_definition_release(text, text, text, text) to ainigma_publisher;
+grant execute on function private.configure_github_track(text, text, text, text, text, text) to ainigma_publisher;
+grant execute on function private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status) to ainigma_publisher;
+grant execute on function private.register_track_release(text, text, text, text) to ainigma_publisher;
 grant execute on function private.register_assignment_definition(text, text) to ainigma_publisher;
 grant execute on function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) to ainigma_publisher;
 grant execute on function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode, boolean) to ainigma_publisher;
-grant execute on function private.publish_course_release_assignments(uuid, jsonb) to ainigma_publisher;
-grant execute on function private.publish_course_offering_assignments(text, jsonb) to ainigma_publisher;
+grant execute on function private.publish_track_release_assignments(uuid, jsonb) to ainigma_publisher;
+grant execute on function private.publish_offering_assignments(text, jsonb) to ainigma_publisher;
 grant execute on function private.register_shared_assignment_verifier(uuid, text, text, uuid) to ainigma_publisher;
 
 grant execute on function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) to ainigma_maintenance;
@@ -265,27 +265,27 @@ to ainigma_instance_worker;
 -- needs only these configuration columns; all workflow state is behind the
 -- SECURITY DEFINER RPCs above.
 grant usage on schema private to ainigma_external_provisioning_worker;
-grant execute on function private.list_external_course_access_to_reconcile() to ainigma_external_provisioning_worker;
-grant execute on function private.record_external_course_access_status(uuid, uuid, private.external_course_access_state, text) to ainigma_external_provisioning_worker;
-grant execute on function private.record_external_course_access_check_failure(uuid, uuid, text) to ainigma_external_provisioning_worker;
-grant execute on function private.record_external_course_access_membership_absence(uuid, uuid) to ainigma_external_provisioning_worker;
-grant execute on function private.confirm_external_course_access(uuid, uuid, text, text, text, text, text) to ainigma_external_provisioning_worker;
-grant execute on function private.claim_course_repository_provisioning(integer, uuid, uuid, text) to ainigma_external_provisioning_worker;
-grant execute on function private.complete_course_repository_provisioning(uuid, uuid, uuid, text, text, text) to ainigma_external_provisioning_worker;
-grant execute on function private.record_course_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) to ainigma_external_provisioning_worker;
+grant execute on function private.list_external_offering_access_to_reconcile() to ainigma_external_provisioning_worker;
+grant execute on function private.record_external_offering_access_status(uuid, uuid, private.external_offering_access_state, text) to ainigma_external_provisioning_worker;
+grant execute on function private.record_external_offering_access_check_failure(uuid, uuid, text) to ainigma_external_provisioning_worker;
+grant execute on function private.record_external_offering_access_membership_absence(uuid, uuid) to ainigma_external_provisioning_worker;
+grant execute on function private.confirm_external_offering_access(uuid, uuid, text, text, text, text, text) to ainigma_external_provisioning_worker;
+grant execute on function private.claim_offering_repository_provisioning(integer, uuid, uuid, text) to ainigma_external_provisioning_worker;
+grant execute on function private.complete_offering_repository_provisioning(uuid, uuid, uuid, text, text, text) to ainigma_external_provisioning_worker;
+grant execute on function private.record_offering_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) to ainigma_external_provisioning_worker;
 grant execute on function private.purge_external_platform_webhook_events(interval) to ainigma_maintenance;
 grant execute on function private.claim_external_platform_webhook(private.external_provider_kind) to ainigma_external_provisioning_worker;
 grant execute on function private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid) to ainigma_external_provisioning_worker;
--- The invitation workflow validates email-domain overrides against the course
+-- The invitation workflow validates email-domain overrides against the offering
 -- configuration before recording an invitation. Keep this as column-level
 -- access so adding a configuration column does not expose it automatically.
-grant select (id, course_definition_key)
-  on table public.courses to ainigma_external_provisioning_worker;
-grant select (course_definition_key, email_domain_enforced)
-  on table private.course_definition_external_groups
+grant select (id, track_key)
+  on table public.offerings to ainigma_external_provisioning_worker;
+grant select (track_key, email_domain_enforced)
+  on table private.track_external_groups
   to ainigma_external_provisioning_worker;
-grant select (course_definition_key, domain_suffix)
-  on table private.course_definition_external_email_domains
+grant select (track_key, domain_suffix)
+  on table private.track_external_email_domains
   to ainigma_external_provisioning_worker;
 
 -- The Edge Function calls this public RPC with the service-role key. It is
@@ -298,18 +298,18 @@ grant execute on function public.receive_external_platform_webhook(private.exter
 grant execute on function
   public.get_my_profile(),
   public.update_my_profile(text),
-  public.list_available_courses(),
-  public.list_my_courses(),
-  public.get_my_course_membership(text),
-  public.get_my_course_access_state(text),
+  public.list_available_offerings(),
+  public.list_my_offerings(),
+  public.get_my_offering_membership(text),
+  public.get_my_offering_access_state(text),
   public.list_my_activity(bigint, integer),
   public.clear_my_activity(bigint),
   public.get_my_learning_workspace(),
-  public.list_course_roster(text),
-  public.request_course_access(text, text),
-  public.get_my_course_repository(text),
-  public.request_my_course_repository(text),
-  public.list_my_course_access_requests()
+  public.list_offering_roster(text),
+  public.request_offering_access(text, text),
+  public.get_my_offering_repository(text),
+  public.request_my_offering_repository(text),
+  public.list_my_offering_access_requests()
 to authenticated;
 grant execute on function public.extend_assignment_group_deadline(text, text, timestamptz, text, text, uuid) to authenticated;
 grant execute on function
@@ -324,36 +324,36 @@ to authenticated;
 grant execute on function
   public.submit_assignment_answer(uuid, text, text, text),
   public.get_my_assignment_progress(text, text),
-  public.get_my_course_progress(text),
+  public.get_my_offering_progress(text),
   public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer),
   public.get_my_assignment_submission(uuid),
   public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text),
-  public.list_course_assignment_scores(text, text, bigint, integer),
-  public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer),
-  public.get_course_assignment_submission(text, uuid)
+  public.list_offering_assignment_scores(text, text, bigint, integer),
+  public.list_offering_assignment_submissions(text, text, timestamptz, uuid, integer),
+  public.get_offering_assignment_submission(text, uuid)
 to authenticated;
-grant execute on function public.list_available_courses() to anon;
+grant execute on function public.list_available_offerings() to anon;
 grant execute on function
-  public.set_course_enrollment_mode(text, public.course_enrollment_mode),
-  public.list_course_access_requests(text, public.course_access_request_status, text),
-  public.approve_course_access_requests(text, uuid[]),
-  public.reject_course_access_requests(text, uuid[], text)
+  public.set_offering_enrollment_mode(text, public.offering_enrollment_mode),
+  public.list_offering_access_requests(text, public.offering_access_request_status, text),
+  public.approve_offering_access_requests(text, uuid[]),
+  public.reject_offering_access_requests(text, uuid[], text)
 to authenticated;
 
 -- ============================================================================
 -- PUBLIC TABLE RLS
 -- The reviewed browser and worker access to public tables.
--- The provisioning worker reads course rows only for courses with a
+-- The provisioning worker reads offering rows only for offerings with a
 -- configured external platform (its direct configuration query).
-create policy courses_select_external_provisioning
-on public.courses
+create policy offerings_select_external_provisioning
+on public.offerings
 for select
 to ainigma_external_provisioning_worker
 using (
   exists (
     select 1
-    from private.course_definition_external_groups as organization
-    where organization.course_definition_key = courses.course_definition_key
+    from private.track_external_groups as organization
+    where organization.track_key = offerings.track_key
   )
 );
 
@@ -366,11 +366,11 @@ grant usage on schema public to authenticated;
 
 -- The roster-kind input is a public contract type for the authenticated RPC;
 -- it is not needed by anonymous or service-role callers.
-revoke all on type public.course_roster_identifier_kind from public, anon, service_role;
-grant usage on type public.course_roster_identifier_kind to authenticated;
+revoke all on type public.offering_roster_identifier_kind from public, anon, service_role;
+grant usage on type public.offering_roster_identifier_kind to authenticated;
 
 -- Identity sequences are not in the generated defaults; deny them explicitly.
-revoke all on sequence private.course_membership_events_id_seq
+revoke all on sequence private.offering_membership_events_id_seq
   from public, anon, authenticated, service_role;
 revoke all on sequence private.assignment_group_deadline_events_id_seq
   from public, anon, authenticated, service_role;

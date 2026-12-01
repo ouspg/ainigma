@@ -75,7 +75,7 @@ These identifiers must remain distinct:
   migration.
 - `offeringKey` identifies an operational course space, term, or cohort.
 - `courseDefinitionReleaseId` identifies the immutable snapshot pinned when an offering is archived.
-- `course_release_digest` identifies the exact safe compiled course artifact.
+- `track_release_digest` identifies the exact safe compiled course artifact.
 - `task_release_digest` identifies a task's interaction contract bound to one runtime digest.
 - `runtime_digest` identifies the immutable task runtime definition and its declared implementation
   inputs, not merely a worker binary's version.
@@ -213,7 +213,7 @@ publisher must not introduce a second assignment schema.
 ### Phase 3 — inspect and build releases
 
 - [ ] Add read-only Supabase target inspection.
-- [ ] Define canonical release bytes and `course_release_digest`.
+- [ ] Define canonical release bytes and `track_release_digest`.
 - [ ] Record source commit, compiler version, and input digests.
 - [ ] Validate worker/TOML references and public/private artifact boundaries.
 - [ ] Keep intended, published, and observed state separate; track live diagnostics in

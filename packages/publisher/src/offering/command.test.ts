@@ -80,8 +80,8 @@ describe("offering create command", () => {
     const report: Record<string, unknown> = JSON.parse(captured.out());
     expect(report).toEqual({
       offering_key: "test-course-a-live",
-      course_definition_key: "test-course-a",
-      course_id: courseId,
+      track_key: "test-course-a",
+      offering_id: courseId,
     });
   });
 
@@ -187,8 +187,8 @@ describe("offering database configuration", () => {
       async connect() {},
       async query<Row>(statement: string) {
         statements.push(statement);
-        const rows = statement.includes("provision_live_course_offering")
-          ? [{ course_id: courseId }]
+        const rows = statement.includes("provision_live_offering")
+          ? [{ offering_id: courseId }]
           : [];
         return { rows: rows as Row[] };
       },
@@ -198,8 +198,8 @@ describe("offering database configuration", () => {
     await expect(database(configuredRequest)).resolves.toEqual(ok({ courseId }));
     expect(statements).toHaveLength(4);
     expect(statements[0]).toBe("begin");
-    expect(statements[1]).toContain("configure_github_course_definition");
-    expect(statements[2]).toContain("provision_live_course_offering");
+    expect(statements[1]).toContain("configure_github_track");
+    expect(statements[2]).toContain("provision_live_offering");
     expect(statements[3]).toBe("commit");
   });
 
@@ -219,10 +219,10 @@ describe("offering database configuration", () => {
       async connect() {},
       async query<Row>(statement: string) {
         statements.push(statement);
-        if (statement.includes("configure_github_course_definition")) {
+        if (statement.includes("configure_github_track")) {
           throw {
             code: "PT409",
-            message: "course_definition_external_configuration_conflict",
+            message: "track_external_configuration_conflict",
           };
         }
         return { rows: [] as Row[] };
@@ -235,7 +235,7 @@ describe("offering database configuration", () => {
     expect(outcome.ok ? "" : outcome.error.code).toBe("offering.external.configuration_conflict");
     expect(statements).toHaveLength(3);
     expect(statements[0]).toBe("begin");
-    expect(statements[1]).toContain("configure_github_course_definition");
+    expect(statements[1]).toContain("configure_github_track");
     expect(statements[2]).toBe("rollback");
   });
 });
@@ -244,8 +244,8 @@ describe("offering bootstrap report", () => {
   it("carries the branded course id through to the report", () => {
     expect(offeringBootstrapReport({ courseId }, accepted)).toEqual({
       offering_key: "test-course-a-live",
-      course_definition_key: "test-course-a",
-      course_id: courseId,
+      track_key: "test-course-a",
+      offering_id: courseId,
     });
   });
 });

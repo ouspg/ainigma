@@ -4,7 +4,7 @@ import type { LearningActivitySnapshot } from "./repository";
 import type { ActivityKind, CourseInfo, ParticipantActivity } from "./types";
 
 function assignmentActivityKind(
-  kind: Exclude<LearningActivitySnapshot["kind"], "repository_ready" | "course_access_granted">,
+  kind: Exclude<LearningActivitySnapshot["kind"], "repository_ready" | "offering_access_granted">,
 ): Exclude<ActivityKind, "repository" | "course-access"> {
   switch (kind) {
     case "artifact_ready":
@@ -28,7 +28,7 @@ export function buildParticipantActivity(
   );
 
   return snapshots.map((snapshot): ParticipantActivity => {
-    if (snapshot.kind === "course_access_granted") {
+    if (snapshot.kind === "offering_access_granted") {
       const course = courseByRouteKey.get(
         buildCourseRouteKey(snapshot.courseDefinitionKey, snapshot.offeringKey),
       );

@@ -36,9 +36,9 @@ begin
          version.assignment_version,
          version.backend
   into v_assignment
-  from public.courses as course
+  from public.offerings as offering
   join private.assignments as assignment
-    on assignment.course_id = course.id
+    on assignment.offering_id = offering.id
    and assignment.availability = 'enabled'
   join private.assignment_versions as version
     on version.id = assignment.assignment_version_id
@@ -46,10 +46,10 @@ begin
    and version.assignment_key = assignment.assignment_key
    and version.backend in ('artifact', 'instance')
   join private.active_participants as membership
-    on membership.course_id = course.id
+    on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id
-    and course.status = 'published';
+    and offering.status = 'published';
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';

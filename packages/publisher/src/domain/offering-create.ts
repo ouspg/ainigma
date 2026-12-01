@@ -10,7 +10,7 @@ import {
 import { err, ok, type Result } from "./result.ts";
 
 type ProvisionLiveCourseOffering =
-  PrivateDatabase["private"]["Functions"]["provision_live_course_offering"];
+  PrivateDatabase["private"]["Functions"]["provision_live_offering"];
 type ProvisionLiveCourseOfferingArgs = ProvisionLiveCourseOffering["Args"];
 
 /**
@@ -18,14 +18,14 @@ type ProvisionLiveCourseOfferingArgs = ProvisionLiveCourseOffering["Args"];
  * only reject input that a round trip would reject more expensively.
  */
 
-/** Mirrors public.courses_code_check. */
+/** Mirrors public.offerings_code_check. */
 export const offeringCodeSchema = z.string().trim().min(1).max(32) satisfies z.ZodType<
   ProvisionLiveCourseOfferingArgs["p_code"]
 >;
 
 export type OfferingCode = z.output<typeof offeringCodeSchema>;
 
-/** Mirrors public.courses_external_url_check. */
+/** Mirrors public.offerings_external_url_check. */
 export const offeringExternalUrlSchema = z
   .string()
   .max(2048)
@@ -35,7 +35,7 @@ export const offeringExternalUrlSchema = z
 
 export type OfferingExternalUrl = z.output<typeof offeringExternalUrlSchema>;
 
-/** Mirrors the timestamp form accepted by public.courses_time_window_check. */
+/** Mirrors the timestamp form accepted by public.offerings_time_window_check. */
 export const offeringTimestampSchema = z.iso.datetime({ offset: true }) satisfies z.ZodType<
   NonNullable<ProvisionLiveCourseOfferingArgs["p_starts_at"]>
 >;
@@ -43,7 +43,7 @@ export const offeringTimestampSchema = z.iso.datetime({ offset: true }) satisfie
 export type OfferingTimestamp = z.output<typeof offeringTimestampSchema>;
 
 /**
- * The subset of private.course_offering_status a new offering may start in.
+ * The subset of private.offering_status a new offering may start in.
  * `archived` is reachable through the lifecycle, never through creation.
  */
 type OfferingCreateStatusContract = Extract<
@@ -58,7 +58,7 @@ export const offeringCreateStatusSchema = z.enum([
 
 export type OfferingCreateStatus = z.output<typeof offeringCreateStatusSchema>;
 
-/** Mirrors private.course_membership_verification. */
+/** Mirrors private.offering_membership_verification. */
 export const membershipVerificationSchema = z.enum([
   "external_membership",
   "approval_only",
@@ -138,7 +138,7 @@ export type OfferingCreateFailure = Readonly<{
 }>;
 
 /**
- * `public.courses_time_window_check` expressed as a domain rule. An offering
+ * `public.offerings_time_window_check` expressed as a domain rule. An offering
  * with an inverted window is a value, not an exception, so this returns a
  * `Result` that the CLI maps to a usage diagnostic.
  */

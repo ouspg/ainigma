@@ -17,10 +17,10 @@ import type {
 } from "../domain/offering-create.ts";
 
 type ProvisionLiveCourseOffering =
-  PrivateDatabase["private"]["Functions"]["provision_live_course_offering"];
+  PrivateDatabase["private"]["Functions"]["provision_live_offering"];
 type ProvisionLiveCourseOfferingArgs = ProvisionLiveCourseOffering["Args"];
 type ConfigureGithubCourseDefinition =
-  PrivateDatabase["private"]["Functions"]["configure_github_course_definition"];
+  PrivateDatabase["private"]["Functions"]["configure_github_track"];
 type ConfigureGithubCourseDefinitionArgs = ConfigureGithubCourseDefinition["Args"];
 
 /**
@@ -29,7 +29,7 @@ type ConfigureGithubCourseDefinitionArgs = ConfigureGithubCourseDefinition["Args
  */
 const bootstrapParameterPosition = {
   p_offering_key: 1,
-  p_course_definition_key: 2,
+  p_track_key: 2,
   p_code: 3,
   p_owner_auth_user_id: 4,
   p_starts_at: 5,
@@ -40,7 +40,7 @@ const bootstrapParameterPosition = {
 } as const satisfies Readonly<Record<keyof ProvisionLiveCourseOfferingArgs, number>>;
 
 const githubConfigurationParameterPosition = {
-  p_course_definition_key: 1,
+  p_track_key: 1,
   p_external_group_id: 2,
   p_external_group_handle: 3,
   p_repository_template_owner: 4,
@@ -52,10 +52,10 @@ const githubConfigurationParameterPosition = {
  * The single column {@link bootstrapStatement} returns. Shared so the statement
  * and the row parser cannot disagree about the name.
  */
-export const bootstrapResultColumn = "course_id";
+export const bootstrapResultColumn = "offering_id";
 
 /**
- * `private.provision_live_course_offering` resolves the Auth user to a profile,
+ * `private.provision_live_offering` resolves the Auth user to a profile,
  * creates the rolling offering plus its initial owner membership and audit
  * event, and serializes retries so re-running is a no-op rather than a duplicate.
  *
@@ -63,24 +63,24 @@ export const bootstrapResultColumn = "course_id";
  * compiler release is published, the same offering advances while this retry-safe
  * registration call continues to resolve it.
  */
-export const bootstrapStatement = `select private.provision_live_course_offering(
+export const bootstrapStatement = `select private.provision_live_offering(
   p_offering_key => $${bootstrapParameterPosition.p_offering_key}::text,
-  p_course_definition_key => $${bootstrapParameterPosition.p_course_definition_key}::text,
+  p_track_key => $${bootstrapParameterPosition.p_track_key}::text,
   p_code => $${bootstrapParameterPosition.p_code}::text,
   p_owner_auth_user_id => $${bootstrapParameterPosition.p_owner_auth_user_id}::uuid,
   p_starts_at => $${bootstrapParameterPosition.p_starts_at}::timestamptz,
   p_ends_at => $${bootstrapParameterPosition.p_ends_at}::timestamptz,
   p_external_url => $${bootstrapParameterPosition.p_external_url}::text,
-  p_membership_verification => $${bootstrapParameterPosition.p_membership_verification}::private.course_membership_verification,
-  p_status => $${bootstrapParameterPosition.p_status}::private.course_offering_status
+  p_membership_verification => $${bootstrapParameterPosition.p_membership_verification}::private.offering_membership_verification,
+  p_status => $${bootstrapParameterPosition.p_status}::private.offering_status
 ) as ${bootstrapResultColumn}`;
 
 /**
  * GitHub is explicit at the adapter boundary, while the persisted arguments use
  * the same provider-neutral identifiers consumed by the external-access worker.
  */
-export const githubConfigurationStatement = `select private.configure_github_course_definition(
-  p_course_definition_key => $${githubConfigurationParameterPosition.p_course_definition_key}::text,
+export const githubConfigurationStatement = `select private.configure_github_track(
+  p_track_key => $${githubConfigurationParameterPosition.p_track_key}::text,
   p_external_group_id => $${githubConfigurationParameterPosition.p_external_group_id}::text,
   p_external_group_handle => $${githubConfigurationParameterPosition.p_external_group_handle}::text,
   p_repository_template_owner => $${githubConfigurationParameterPosition.p_repository_template_owner}::text,
@@ -172,7 +172,7 @@ export type OfferingBootstrapFailure = Readonly<{
 const bootstrapRejections = [
   {
     sqlState: "PT409",
-    token: "course_definition_external_configuration_conflict",
+    token: "track_external_configuration_conflict",
     code: "offering.external.configuration_conflict",
     message:
       "That course definition already has different external-provider configuration. Offering creation never retargets it.",
@@ -186,21 +186,21 @@ const bootstrapRejections = [
   },
   {
     sqlState: "PT404",
-    token: "course_definition_not_found",
+    token: "track_not_found",
     code: "offering.definition.unknown",
     message:
       "No admitted course definition matches that key. Admit the definition before creating an offering for it.",
   },
   {
     sqlState: "PT409",
-    token: "course_offering_owner_missing",
+    token: "offering_owner_missing",
     code: "offering.owner.missing",
     message:
       "That offering already exists without an active owner. Repair the membership instead of re-provisioning.",
   },
   {
     sqlState: "PT409",
-    token: "course_offering_owner_conflict",
+    token: "offering_owner_conflict",
     code: "offering.owner.conflict",
     message:
       "That offering already exists with a different owner. Ownership is transferred, never reassigned silently.",

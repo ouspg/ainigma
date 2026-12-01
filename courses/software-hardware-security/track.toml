@@ -2,7 +2,7 @@
 # submission policy is managed there.
 # A new assignment needs a published DB definition, this TOML entry and task files.
 schema_version = 2
-course_definition_key = "software-hardware-security"
+track_key = "software-hardware-security"
 name = "Software and Hardware Security"
 version = "1.0.1"
 

@@ -15,7 +15,7 @@ import {
 } from "./publish-assignments.ts";
 
 const contractFile = fileURLToPath(
-  new URL("../../../../courses/software-hardware-security/course.toml", import.meta.url),
+  new URL("../../../../courses/software-hardware-security/track.toml", import.meta.url),
 );
 const contract = parseAssignmentContract(readFileSync(contractFile, "utf8"));
 if (!contract.ok) throw new Error(contract.error.message);
@@ -53,7 +53,7 @@ describe("course publish-assignments", () => {
   });
 
   it("sends one atomic release statement containing all generated verifier contracts", () => {
-    expect(publishAssignmentsStatement).toContain("private.register_course_definition_release");
+    expect(publishAssignmentsStatement).toContain("private.register_track_release");
     expect(publishAssignmentsStatement).toContain("private.publish_assignment_release");
     const parameters = publishAssignmentsParameters(request, contract.value);
     expect(parameters.slice(0, 5)).toEqual([
@@ -101,7 +101,7 @@ describe("course publish-assignments", () => {
           expect(parsed.assignments).toHaveLength(6);
           return ok(
             bootstrapAssignmentResultSchema.parse({
-              course_definition_release_id: "60000000-0000-0000-0000-000000000001",
+              track_release_id: "60000000-0000-0000-0000-000000000001",
               published_assignment_count: 0,
             }),
           );

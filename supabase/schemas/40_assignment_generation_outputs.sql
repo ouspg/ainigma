@@ -18,7 +18,7 @@ create table private.assignment_generation_outputs (
   generation_id uuid not null,
   profile_id uuid not null,
   assignment_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   operation_id uuid not null,
   operation_kind private.assignment_generation_operation_kind not null default 'build_assignment_artifact',
   output_key text not null check (output_key ~ '^[a-z][a-z0-9_-]{0,63}$'),
@@ -50,9 +50,9 @@ create table private.assignment_generation_outputs (
       and instruction_data is not null
       and jsonb_typeof(instruction_data) = 'object' and octet_length(instruction_data::text) <= 65536)
   ),
-  foreign key (operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind)
+  foreign key (operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind)
     references private.assignment_generation_operations
-      (operation_id, generation_id, profile_id, assignment_id, course_id, operation_kind) on delete restrict
+      (operation_id, generation_id, profile_id, assignment_id, offering_id, operation_kind) on delete restrict
 );
 create unique index assignment_generation_outputs_download_object_ref_key
 on private.assignment_generation_outputs (object_ref)
@@ -169,11 +169,11 @@ begin
   end if;
 
   insert into private.assignment_generation_outputs (
-    generation_id, profile_id, assignment_id, course_id, operation_id,
+    generation_id, profile_id, assignment_id, offering_id, operation_id,
     output_key, output_kind, download_name, media_type, object_ref, object_digest,
     size_bytes, instruction_data
   ) values (v_operation.generation_id, v_operation.profile_id, v_operation.assignment_id,
-    v_operation.course_id, v_operation.operation_id, p_output_key, v_output_kind,
+    v_operation.offering_id, v_operation.operation_id, p_output_key, v_output_kind,
     v_download_name, v_media_type, p_object_ref, p_object_digest, p_size_bytes,
     p_instruction_data)
   returning * into v_output;
@@ -199,7 +199,7 @@ declare v_profile_id uuid := private.current_profile_id();
 begin
   if not exists (
     select 1 from private.assignments as assignment
-    join private.active_participants as membership on membership.course_id = assignment.course_id
+    join private.active_participants as membership on membership.offering_id = assignment.offering_id
       and membership.profile_id = v_profile_id
     where assignment.id = p_assignment_id
   ) then raise sqlstate 'PT404' using message = 'assignment_not_found'; end if;
@@ -219,9 +219,9 @@ begin
     on assignment.id = output.assignment_id
    and assignment.assignment_version_id = generation.assignment_version_id
    and assignment.availability = 'enabled'
-  join public.courses as course
-    on course.id = output.course_id
-   and course.status = 'published'
+  join public.offerings as offering
+    on offering.id = output.offering_id
+   and offering.status = 'published'
   where output.profile_id = v_profile_id and output.assignment_id = p_assignment_id
     and generation.slot = 'current' and generation.status = 'ready'
   order by output.output_key;
@@ -260,11 +260,11 @@ begin
     on assignment.id = output.assignment_id
    and assignment.assignment_version_id = generation.assignment_version_id
    and assignment.availability = 'enabled'
-  join public.courses as course
-    on course.id = output.course_id
-   and course.status = 'published'
+  join public.offerings as offering
+    on offering.id = output.offering_id
+   and offering.status = 'published'
   join private.active_participants as membership
-    on membership.course_id = output.course_id
+    on membership.offering_id = output.offering_id
    and membership.profile_id = v_profile_id
   where output.output_id = p_output_id
     and output.assignment_id = p_assignment_id

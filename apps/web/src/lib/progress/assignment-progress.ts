@@ -123,7 +123,7 @@ export async function loadAssignmentProgress(
   assignmentKey: string,
 ): Promise<AssignmentProgress> {
   const { data, error } = await supabase.rpc("get_my_assignment_progress", {
-    p_course_route_key: courseRouteKey,
+    p_offering_route_key: courseRouteKey,
     p_assignment_key: assignmentKey,
   });
   if (error) throwRpcError("The assignment service is unavailable.", error);

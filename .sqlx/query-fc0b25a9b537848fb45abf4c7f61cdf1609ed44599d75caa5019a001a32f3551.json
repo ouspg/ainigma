@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select private.record_external_offering_access_check_failure($1, $2, $3)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "record_external_offering_access_check_failure",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fc0b25a9b537848fb45abf4c7f61cdf1609ed44599d75caa5019a001a32f3551"
+}

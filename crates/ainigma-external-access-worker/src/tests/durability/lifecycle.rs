@@ -9,7 +9,7 @@ use crate::platform::ExternalPlatform;
 #[ignore = "requires a disposable local Supabase database"]
 async fn id_enrollment_recovers_an_unrecorded_send_and_requires_a_repository_request() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = participant(&h).await;
+    let (auth_id, offering_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let provider_kind = fixture_provider_kind(OFFERING_KEY);
@@ -17,8 +17,18 @@ async fn id_enrollment_recovers_an_unrecorded_send_and_requires_a_repository_req
     let external_user_id = auth_id.to_string();
     fake.add_user(&external_user_id, "lifecycle-student");
     let (first_claim, second_claim) = tokio::join!(
-        database::claim_invitation(&h.worker, &provider_kind, Some(course_id), Some(profile_id)),
-        database::claim_invitation(&h.worker, &provider_kind, Some(course_id), Some(profile_id)),
+        database::claim_invitation(
+            &h.worker,
+            &provider_kind,
+            Some(offering_id),
+            Some(profile_id)
+        ),
+        database::claim_invitation(
+            &h.worker,
+            &provider_kind,
+            Some(offering_id),
+            Some(profile_id)
+        ),
     );
     let (first_claim, second_claim) = (first_claim.unwrap(), second_claim.unwrap());
     assert_ne!(
@@ -32,12 +42,16 @@ async fn id_enrollment_recovers_an_unrecorded_send_and_requires_a_repository_req
         .await
         .unwrap();
     // Provider committed; the process died before recording its result.
-    expire_invitation(&h, course_id, profile_id).await;
-    let current_claim =
-        database::claim_invitation(&h.worker, &provider_kind, Some(course_id), Some(profile_id))
-            .await
-            .unwrap()
-            .unwrap();
+    expire_invitation(&h, offering_id, profile_id).await;
+    let current_claim = database::claim_invitation(
+        &h.worker,
+        &provider_kind,
+        Some(offering_id),
+        Some(profile_id),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert!(current_claim.receipt > stale_claim.receipt);
     database::complete_invitation(
         &h.worker,
@@ -49,14 +63,14 @@ async fn id_enrollment_recovers_an_unrecorded_send_and_requires_a_repository_req
     .await
     .unwrap();
     assert_eq!(
-        access_state(&h.admin, course_id, profile_id).await.state,
+        access_state(&h.admin, offering_id, profile_id).await.state,
         "not_started"
     );
-    expire_invitation(&h, course_id, profile_id).await;
+    expire_invitation(&h, offering_id, profile_id).await;
     invite_pending(
         &h.worker,
         &fake.restart(),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
@@ -91,21 +105,21 @@ async fn id_enrollment_recovers_an_unrecorded_send_and_requires_a_repository_req
     );
     assert_eq!(fake.call_count(op::ORGANIZATION_SNAPSHOT), 0);
     assert_eq!(
-        membership_status(&h.admin, course_id, profile_id)
+        membership_status(&h.admin, offering_id, profile_id)
             .await
             .as_deref(),
         Some("active")
     );
-    let jobs: i64 = sqlx::query_scalar("select count(*) from private.course_repository_provisioning where course_id=$1 and profile_id=$2")
-        .bind(course_id).bind(profile_id).fetch_one(&h.admin).await.unwrap();
+    let jobs: i64 = sqlx::query_scalar("select count(*) from private.offering_repository_provisioning where offering_id=$1 and profile_id=$2")
+        .bind(offering_id).bind(profile_id).fetch_one(&h.admin).await.unwrap();
     assert_eq!(jobs, 0, "acceptance must not enqueue a repository");
-    enqueue_repository_job(&h.admin, course_id, profile_id)
+    enqueue_repository_job(&h.admin, offering_id, profile_id)
         .await
         .unwrap();
-    enqueue_repository_job(&h.admin, course_id, profile_id)
+    enqueue_repository_job(&h.admin, offering_id, profile_id)
         .await
         .unwrap();
-    let result = provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let result = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .unwrap();
     assert_eq!(result.ready, 1);
@@ -120,7 +134,7 @@ async fn id_enrollment_recovers_an_unrecorded_send_and_requires_a_repository_req
 #[ignore = "requires a disposable local Supabase database"]
 async fn independent_id_membership_confirms_without_invitation_audit() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = participant(&h).await;
+    let (auth_id, offering_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let external_user_id = auth_id.to_string();
     let fake = fixture_platform(OFFERING_KEY);
@@ -130,17 +144,17 @@ async fn independent_id_membership_confirms_without_invitation_audit() {
 
     // The worker sends and records one invitation, but the student joins by
     // another route. This leaves no provider-side acceptance for that ID.
-    invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
+    invite_pending(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .unwrap();
     let active_member_checks_before_webhook = fake.call_count(op::ACTIVE_MEMBER);
     fake.add_member(&external_user_id, "independently-joined-student");
     sqlx::query(
-        "update private.external_course_access
+        "update private.external_offering_access
          set invited_at = clock_timestamp() - interval '8 days'
-         where course_id = $1 and profile_id = $2",
+         where offering_id = $1 and profile_id = $2",
     )
-    .bind(course_id)
+    .bind(offering_id)
     .bind(profile_id)
     .execute(&h.admin)
     .await
@@ -172,11 +186,11 @@ async fn independent_id_membership_confirms_without_invitation_audit() {
         0,
         "stable-ID membership confirmation does not require invitation audit correlation"
     );
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "active");
     assert_eq!(access.failure_code, None);
     assert_eq!(
-        membership_status(&h.admin, course_id, profile_id)
+        membership_status(&h.admin, offering_id, profile_id)
             .await
             .as_deref(),
         Some("active")
@@ -191,32 +205,32 @@ async fn independent_id_membership_confirms_without_invitation_audit() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn existing_member_revocation_and_staff_restore() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = participant(&h).await;
+    let (auth_id, offering_id, profile_id) = participant(&h).await;
     let external_user_id = auth_id.to_string();
     let fake = fixture_platform(OFFERING_KEY);
     fake.add_member(&external_user_id, "existing-student");
     request_and_approve(&h, auth_id).await;
-    invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
+    invite_pending(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .unwrap();
     assert_eq!(fake.call_count(op::INVITE_BY_USER_ID), 0);
-    enqueue_repository_job(&h.admin, course_id, profile_id)
+    enqueue_repository_job(&h.admin, offering_id, profile_id)
         .await
         .unwrap();
     let job = database::claim_repository_job(
         &h.worker,
         &fixture_provider_kind(OFFERING_KEY),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
     .unwrap()
     .unwrap();
-    transition_membership(&h.admin, course_id, profile_id, "revoked").await;
+    transition_membership(&h.admin, offering_id, profile_id, "revoked").await;
     let (group_id, group_handle) = fixture_group(OFFERING_KEY);
     database::confirm_access(
         &h.worker,
-        course_id,
+        offering_id,
         profile_id,
         &group_id,
         &group_handle,
@@ -227,7 +241,7 @@ async fn existing_member_revocation_and_staff_restore() {
     .await
     .unwrap();
     assert_eq!(
-        membership_status(&h.admin, course_id, profile_id)
+        membership_status(&h.admin, offering_id, profile_id)
             .await
             .as_deref(),
         Some("revoked")
@@ -245,20 +259,20 @@ async fn existing_member_revocation_and_staff_restore() {
     );
     assert_eq!(
         request_refusal(&h, auth_id).await,
-        "course_membership_revoked"
+        "offering_membership_revoked"
     );
-    transition_membership(&h.admin, course_id, profile_id, "active").await;
+    transition_membership(&h.admin, offering_id, profile_id, "active").await;
     assert_eq!(
-        membership_status(&h.admin, course_id, profile_id)
+        membership_status(&h.admin, offering_id, profile_id)
             .await
             .as_deref(),
         Some("active")
     );
     // The job whose completion the revocation refused is retried once its
     // lease expires, now for an active membership.
-    expire_repository_lease(&h.admin, course_id, profile_id).await;
+    expire_repository_lease(&h.admin, offering_id, profile_id).await;
     assert_eq!(
-        provision_repositories(&h.worker, &fake, Some(course_id), Some(profile_id))
+        provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
             .await
             .unwrap()
             .ready,
@@ -273,29 +287,29 @@ async fn existing_member_revocation_and_staff_restore() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn cancelled_id_invitation_expires_after_configured_days() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = participant(&h).await;
+    let (auth_id, offering_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let sender = fixture_platform(OFFERING_KEY);
     sender.add_user(&auth_id.to_string(), "expiry-student");
-    invite_pending(&h.worker, &sender, Some(course_id), Some(profile_id))
+    invite_pending(&h.worker, &sender, Some(offering_id), Some(profile_id))
         .await
         .unwrap();
     // A fresh provider snapshot with no invitation simulates cancellation.
     let fake = fixture_platform(OFFERING_KEY);
-    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .unwrap();
     assert_eq!(
-        access_state(&h.admin, course_id, profile_id).await.state,
+        access_state(&h.admin, offering_id, profile_id).await.state,
         "invitation_pending"
     );
-    sqlx::query("update private.external_course_access set invited_at = clock_timestamp() - interval '8 days' where course_id=$1 and profile_id=$2")
-        .bind(course_id).bind(profile_id).execute(&h.admin).await.unwrap();
-    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    sqlx::query("update private.external_offering_access set invited_at = clock_timestamp() - interval '8 days' where offering_id=$1 and profile_id=$2")
+        .bind(offering_id).bind(profile_id).execute(&h.admin).await.unwrap();
+    poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .unwrap();
     assert_eq!(
-        access_state(&h.admin, course_id, profile_id)
+        access_state(&h.admin, offering_id, profile_id)
             .await
             .failure_code
             .as_deref(),

@@ -195,7 +195,7 @@ create table private.challenge_ingress_sessions (
   session_id uuid primary key,
   profile_id uuid not null references public.profiles (id) on delete restrict,
   assignment_id uuid not null,
-  course_id uuid not null,
+  offering_id uuid not null,
   ticket_generation private.positive_integer not null,
   instance_id uuid not null,
   instance_incarnation uuid not null,
@@ -228,12 +228,12 @@ create table private.challenge_ingress_sessions (
   closed_at timestamptz,
   updated_at timestamptz not null default clock_timestamp(),
   constraint challenge_ingress_sessions_assignment_fkey foreign key (
-    assignment_id, course_id
-  ) references private.assignments (id, course_id) on delete restrict,
+    assignment_id, offering_id
+  ) references private.assignments (id, offering_id) on delete restrict,
   constraint challenge_ingress_sessions_instance_fkey foreign key (
-    instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id
+    instance_id, instance_incarnation, generation_id, profile_id, assignment_id, offering_id
   ) references private.assignment_instances (
-    instance_id, instance_incarnation, generation_id, profile_id, assignment_id, course_id
+    instance_id, instance_incarnation, generation_id, profile_id, assignment_id, offering_id
   ) on delete restrict,
   constraint challenge_ingress_sessions_policy_fkey foreign key (
     assignment_id, policy_revision
@@ -363,8 +363,8 @@ begin
 end
 $function$;
 
-create trigger course_memberships_ensure_challenge_ticket
-after insert or update of role, status on public.course_memberships
+create trigger offering_memberships_ensure_challenge_ticket
+after insert or update of role, status on public.offering_memberships
 for each row execute function private.ensure_membership_challenge_ticket();
 
 create function private.backfill_challenge_tickets(
@@ -423,23 +423,23 @@ declare
   v_profile_id uuid := private.current_profile_id();
   v_challenge_ticket private.challenge_tickets%rowtype;
   v_ticket record;
-  v_course_id uuid;
+  v_offering_id uuid;
 begin
   if p_expected_generation is null or p_expected_generation < 1 then
     raise sqlstate 'PT400' using message = 'invalid_challenge_ticket_generation';
   end if;
-  -- Rotation closes the profile's live sessions in every course, so it locks
+  -- Rotation closes the profile's live sessions in every offering, so it locks
   -- those participants first, in lock order (24_assignment_operations), and the
   -- ticket after them, as admission does. An admission that then waits
   -- for the ticket sees it rotated.
-  for v_course_id in
-    select distinct session.course_id
+  for v_offering_id in
+    select distinct session.offering_id
     from private.challenge_ingress_sessions as session
     where session.profile_id = v_profile_id
       and session.state in ('reserved', 'active')
-    order by session.course_id
+    order by session.offering_id
   loop
-    perform private.lock_participant(v_course_id, v_profile_id);
+    perform private.lock_participant(v_offering_id, v_profile_id);
   end loop;
   select challenge_ticket.* into v_challenge_ticket
   from private.challenge_tickets as challenge_ticket
@@ -558,13 +558,13 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_ingress_policy';
   end if;
 
-  -- A policy is course configuration: publishing it waits for, and then
-  -- excludes, the course's admissions and renewals.
+  -- A policy is offering configuration: publishing it waits for, and then
+  -- excludes, the offering's admissions and renewals.
   perform 1
-  from public.courses as course
-  join private.assignments as assignment on assignment.course_id = course.id
+  from public.offerings as offering
+  join private.assignments as assignment on assignment.offering_id = offering.id
   where assignment.id = p_assignment_id
-  for no key update of course;
+  for no key update of offering;
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
   end if;
@@ -649,15 +649,15 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_backfill_limit';
   end if;
   -- The page is the next assignments by ID. Publishing locks each one's
-  -- course, so the page is processed in lock order (24_assignment_operations).
+  -- offering, so the page is processed in lock order (24_assignment_operations).
   for v_assignment_id in
     select page.id from (
-      select assignment.id, assignment.course_id from private.assignments as assignment
+      select assignment.id, assignment.offering_id from private.assignments as assignment
       where assignment.ingress_policy_revision is null
         and (p_after_assignment_id is null or assignment.id > p_after_assignment_id)
       order by assignment.id limit p_limit
     ) as page
-    order by page.course_id, page.id
+    order by page.offering_id, page.id
   loop
     perform private.publish_assignment_ingress_policy(v_assignment_id, '{}'::jsonb);
     v_processed := v_processed + 1;
@@ -787,7 +787,7 @@ begin
     select 1 from private.worker_hosts as host
     where host.worker_host_id = p_worker_host_id
       and host.worker_kind = 'instance_worker'
-      and host.course_id is not null
+      and host.offering_id is not null
       and host.status <> 'disabled'
   ) then
     raise sqlstate 'PT404' using message = 'instance_worker_not_found';
@@ -881,7 +881,7 @@ $function$;
 create function private.challenge_execution_eligible(
   p_profile_id uuid,
   p_assignment_id uuid,
-  p_course_id uuid,
+  p_offering_id uuid,
   p_now timestamptz default clock_timestamp()
 )
 returns boolean
@@ -893,17 +893,17 @@ as $function$
   select exists (
     select 1
     from private.assignments as assignment
-    join public.courses as course
-      on course.id = assignment.course_id
+    join public.offerings as offering
+      on offering.id = assignment.offering_id
     join private.active_participants as membership
-      on membership.course_id = assignment.course_id
+      on membership.offering_id = assignment.offering_id
      and membership.profile_id = p_profile_id
     where assignment.id = p_assignment_id
-      and assignment.course_id = p_course_id
+      and assignment.offering_id = p_offering_id
       and assignment.availability = 'enabled'
-      and course.status = 'published'
+      and offering.status = 'published'
       and private.effective_assignment_deadline(
-        assignment.id, assignment.course_id, p_profile_id
+        assignment.id, assignment.offering_id, p_profile_id
       ) > p_now
       and not private.assignment_required_answers_complete(
         assignment.id, p_profile_id
@@ -1034,12 +1034,12 @@ as $function$
   from private.assignment_instances as instance
   join private.assignments as assignment
     on assignment.id = instance.assignment_id
-   and assignment.course_id = instance.course_id
+   and assignment.offering_id = instance.offering_id
   join private.assignment_ingress_policies as policy
     on policy.assignment_id = assignment.id
    and policy.revision = assignment.ingress_policy_revision
   join private.active_participants as membership
-    on membership.course_id = instance.course_id
+    on membership.offering_id = instance.offering_id
    and membership.profile_id = instance.profile_id
   left join private.assignment_ingress_accounting as accounting
     on accounting.profile_id = instance.profile_id
@@ -1109,15 +1109,15 @@ begin
     set state = 'closing', outcome = coalesce(session.outcome, 'membership_revoked'),
         close_reason = coalesce(session.close_reason, 'active participant membership ended')
     where session.profile_id = new.profile_id
-      and session.course_id = new.course_id
+      and session.offering_id = new.offering_id
       and session.state in ('reserved', 'active');
   end if;
   return new;
 end
 $function$;
 
-create trigger course_memberships_close_challenge_sessions
-after update of role, status on public.course_memberships
+create trigger offering_memberships_close_challenge_sessions
+after update of role, status on public.offering_memberships
 for each row execute function private.close_membership_challenge_sessions();
 
 create function private.close_completed_challenge_execution()
@@ -1150,20 +1150,20 @@ begin
   if old.status <> 'archived' and new.status = 'archived' then
     update private.challenge_ingress_sessions as session
     set state = 'closing', outcome = coalesce(session.outcome, 'offering_archived'),
-        close_reason = coalesce(session.close_reason, 'course offering archived')
-    where session.course_id = new.id
+        close_reason = coalesce(session.close_reason, 'offering archived')
+    where session.offering_id = new.id
       and session.state in ('reserved', 'active');
     update private.assignment_instances as instance
-    set state = 'cleanup_pending', failure_reason = 'course offering archived'
-    where instance.course_id = new.id
+    set state = 'cleanup_pending', failure_reason = 'offering archived'
+    where instance.offering_id = new.id
       and instance.state in ('provisioning', 'ready');
   end if;
   return new;
 end
 $function$;
 
-create trigger courses_close_archived_challenge_execution
-after update of status on public.courses
+create trigger offerings_close_archived_challenge_execution
+after update of status on public.offerings
 for each row execute function private.close_archived_offering_execution();
 
 comment on table private.challenge_tickets is
@@ -1241,7 +1241,7 @@ declare
   v_worker_id uuid;
   v_current_generation uuid;
   v_session_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_profile_id uuid;
   v_input_bytes bigint;
   v_output_bytes bigint;
@@ -1283,21 +1283,21 @@ begin
   -- Participants are locked in lock order (24_assignment_operations), whatever
   -- order the relay sent, so concurrent batches never wait on each other in a
   -- cycle. Each result row names its session and comes back in that order.
-  for v_session_id, v_course_id, v_profile_id, v_input_bytes, v_output_bytes in
-    select report.session_id, session.course_id, session.profile_id,
+  for v_session_id, v_offering_id, v_profile_id, v_input_bytes, v_output_bytes in
+    select report.session_id, session.offering_id, session.profile_id,
       report.input_bytes, report.output_bytes
     from pg_catalog.jsonb_to_recordset(p_reports)
       as report(session_id uuid, input_bytes bigint, output_bytes bigint)
     left join private.challenge_ingress_sessions as session
       on session.session_id = report.session_id
-    order by session.course_id, session.profile_id, report.session_id
+    order by session.offering_id, session.profile_id, report.session_id
   loop
-    if v_course_id is null then
+    if v_offering_id is null then
       return query select v_session_id, false, 'session_not_found'::text,
         null::timestamptz, null::timestamptz, null::integer, null::bigint, null::bigint;
       continue;
     end if;
-    perform private.lock_participant(v_course_id, v_profile_id);
+    perform private.lock_participant(v_offering_id, v_profile_id);
     select session.* into strict v_session
     from private.challenge_ingress_sessions as session
     where session.session_id = v_session_id for update;
@@ -1340,7 +1340,7 @@ begin
       or not found
       or not v_policy.enabled
       or not private.challenge_execution_eligible(
-        v_session.profile_id, v_session.assignment_id, v_session.course_id, v_now
+        v_session.profile_id, v_session.assignment_id, v_session.offering_id, v_now
       )
       or not exists (
         select 1 from private.challenge_tickets as challenge_ticket
@@ -1417,7 +1417,7 @@ begin
         v_instance.expires_at + interval '15 minutes',
         v_instance.authorized_at + pg_catalog.make_interval(secs => capacity.max_absolute_lifetime_seconds),
         private.effective_assignment_deadline(
-          v_instance.assignment_id, v_instance.course_id, v_instance.profile_id
+          v_instance.assignment_id, v_instance.offering_id, v_instance.profile_id
         )
       ) into v_extended_expiry
       from private.assignment_instance_capacity as capacity
@@ -1479,7 +1479,7 @@ declare
   v_worker_id uuid;
   v_current_generation uuid;
   v_session_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_profile_id uuid;
   v_input_bytes bigint;
   v_output_bytes bigint;
@@ -1525,19 +1525,19 @@ begin
   end if;
 
   -- Participants are locked in lock order, as in renew_challenge_sessions.
-  for v_session_id, v_course_id, v_profile_id, v_input_bytes, v_output_bytes, v_outcome, v_reason in
-    select report.session_id, session.course_id, session.profile_id,
+  for v_session_id, v_offering_id, v_profile_id, v_input_bytes, v_output_bytes, v_outcome, v_reason in
+    select report.session_id, session.offering_id, session.profile_id,
       report.input_bytes, report.output_bytes, report.outcome, report.reason
     from pg_catalog.jsonb_to_recordset(p_reports)
       as report(session_id uuid, input_bytes bigint, output_bytes bigint, outcome text, reason text)
     left join private.challenge_ingress_sessions as session
       on session.session_id = report.session_id
-    order by session.course_id, session.profile_id, report.session_id
+    order by session.offering_id, session.profile_id, report.session_id
   loop
-    if v_course_id is null then
+    if v_offering_id is null then
       continue;
     end if;
-    perform private.lock_participant(v_course_id, v_profile_id);
+    perform private.lock_participant(v_offering_id, v_profile_id);
     select session.* into v_session
     from private.challenge_ingress_sessions as session
     where session.session_id = v_session_id for update;
@@ -1688,7 +1688,7 @@ begin
     admitted := false; result_code := 'backend_unavailable'; return next; return;
   end if;
 
-  perform private.lock_participant(v_instance.course_id, v_challenge_ticket.profile_id);
+  perform private.lock_participant(v_instance.offering_id, v_challenge_ticket.profile_id);
   v_now := clock_timestamp();
   select challenge_ticket.* into v_challenge_ticket
   from private.challenge_tickets as challenge_ticket
@@ -1702,7 +1702,7 @@ begin
   select instance.* into v_instance
   from private.assignment_instances as instance
   where instance.profile_id = v_challenge_ticket.profile_id
-    and instance.course_id = v_instance.course_id
+    and instance.offering_id = v_instance.offering_id
     and instance.state = 'ready'
   for update;
   if not found or v_instance.expires_at <= v_now then
@@ -1712,9 +1712,9 @@ begin
   select assignment.* into strict v_assignment
   from private.assignments as assignment
   where assignment.id = v_instance.assignment_id
-    and assignment.course_id = v_instance.course_id;
+    and assignment.offering_id = v_instance.offering_id;
   if not private.challenge_execution_eligible(
-    v_challenge_ticket.profile_id, v_assignment.id, v_assignment.course_id, v_now
+    v_challenge_ticket.profile_id, v_assignment.id, v_assignment.offering_id, v_now
   ) then
     admitted := false; result_code := 'access_closed'; return next; return;
   end if;
@@ -1739,7 +1739,7 @@ begin
     and endpoint.transport = 'local_unix'
     and worker.worker_kind = 'instance_worker'
     and worker.status = 'active'
-    and worker.course_id = v_instance.course_id;
+    and worker.offering_id = v_instance.offering_id;
   if not found then
     admitted := false; result_code := 'route_unavailable'; return next; return;
   end if;
@@ -1906,13 +1906,13 @@ begin
   -- a deadline moved earlier ends them at their next renewal, within one lease.
   v_hard_deadline := v_now + pg_catalog.make_interval(secs => v_policy.session_duration_seconds);
   insert into private.challenge_ingress_sessions (
-    session_id, profile_id, assignment_id, course_id, ticket_generation,
+    session_id, profile_id, assignment_id, offering_id, ticket_generation,
     instance_id, instance_incarnation, generation_id, ingress_host_id, ingress_process_generation,
     worker_host_id, endpoint_id, endpoint_generation, policy_revision,
     admitted_at, hard_deadline_at, idle_timeout_seconds,
     max_input_bytes, max_output_bytes, ingress_lease_expires_at
   ) values (
-    p_session_id, v_challenge_ticket.profile_id, v_assignment.id, v_assignment.course_id,
+    p_session_id, v_challenge_ticket.profile_id, v_assignment.id, v_assignment.offering_id,
     v_challenge_ticket.generation, v_instance.instance_id, v_instance.instance_incarnation,
     v_instance.generation_id,
     v_ingress.ingress_host_id, p_process_generation, v_instance.worker_host_id,
@@ -1975,7 +1975,7 @@ begin
   if not found then
     raise sqlstate 'PT404' using message = 'challenge_session_not_found';
   end if;
-  perform private.lock_participant(v_session.course_id, v_session.profile_id);
+  perform private.lock_participant(v_session.offering_id, v_session.profile_id);
   select instance.* into v_instance
   from private.assignment_instances as instance
   where instance.instance_id = v_session.instance_id
@@ -1988,7 +1988,7 @@ begin
   where session.session_id = p_session_id for update;
 
   if v_session.worker_host_id <> v_worker.worker_host_id
-    or v_session.course_id <> v_worker.course_id
+    or v_session.offering_id <> v_worker.offering_id
   then
     raise sqlstate 'PT403' using message = 'challenge_session_worker_mismatch';
   end if;
@@ -2000,7 +2000,7 @@ begin
   end if;
   if v_session.ingress_lease_expires_at <= v_now or v_session.hard_deadline_at <= v_now
     or not private.challenge_execution_eligible(
-      v_session.profile_id, v_session.assignment_id, v_session.course_id, v_now
+      v_session.profile_id, v_session.assignment_id, v_session.offering_id, v_now
     )
     or not exists (
       select 1 from private.challenge_tickets as challenge_ticket

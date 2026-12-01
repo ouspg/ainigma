@@ -119,10 +119,10 @@ endpoint also only responds on loopback hosts.
 
 After a first login, `/desk/` verifies the session and should open. Published course MDX routes are
 publicly readable. Authenticated pages use `public.get_my_learning_workspace()` for one validated
-enrollment/progress/announcement projection and `public.list_my_course_access_requests()` for
-pending enrollment state. Narrow challenge endpoints use `public.list_my_courses()` when they need
-membership without the full workspace. The returned `course_definition_key` selects the shared MDX
-definition and `course_definition_release_id` identifies its exact compiler release for accepted
+enrollment/progress/announcement projection and `public.list_my_offering_access_requests()` for
+pending enrollment state. Narrow challenge endpoints use `public.list_my_offerings()` when they need
+membership without the full workspace. The returned `track_key` selects the shared MDX
+definition and `track_release_id` identifies its exact compiler release for accepted
 members. Login by itself intentionally grants no course access.
 
 `vp run supabase:reset_db` regenerates the development fixtures, recreates the local database, applies
@@ -258,7 +258,7 @@ Do not pass `--include-seed` for production. `seed.sql` is for local/test data.
 
 The staging path can publish a rolling offering that follows the authored content bundled in the
 latest web deployment. A new offering has no synthetic compiler release. When a real release is
-registered, `private.advance_open_course_offerings_to_release` advances it from `NULL`; later
+registered, `private.advance_open_offerings_to_release` advances it from `NULL`; later
 releases continue advancing it until it is archived. Assignment publication and scoring remain
 unavailable before that first release.
 

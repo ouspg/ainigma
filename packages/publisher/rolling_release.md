@@ -19,7 +19,7 @@ A release is a content-addressed snapshot, not a Git branch. You can keep one li
 - Web pages always come from the latest deployed bundle, selected by `courseDefinitionKey`. That is effectively how the web works already in [catalog.ts](/Users/nicce/teaching/ainigma/apps/web/src/lib/learning/catalog.ts:69).
 - Every deployment generates one small release manifest from the same source.
 - The manifest contains assignment/runtime contracts and digests; prose remains in the web bundle, not Supabase.
-- The offering gets a concrete `course_definition_release_id`, allowing assignments and challenge generation to work.
+- The offering gets a concrete `track_release_id`, allowing assignments and challenge generation to work.
 - Publishing another deployment advances the offering to the new immutable release.
 - Existing generations and grading evidence remain pinned to their original release.
 
@@ -58,9 +58,9 @@ The web build and publisher should consume the same generated manifest, as alrea
 
 I would add one constrained publisher RPC that combines release registration and assignment publication atomically. The existing building blocks are already present:
 
-- Release registration: [24_course_offering_operations.sql](/Users/nicce/teaching/ainigma/supabase/schemas/24_course_offering_operations.sql:4)
+- Release registration: [24_offering_operations.sql](/Users/nicce/teaching/ainigma/supabase/schemas/24_offering_operations.sql:4)
 - Assignment publication: [42_assignment_publication.sql](/Users/nicce/teaching/ainigma/supabase/schemas/42_assignment_publication.sql:4)
-- Advancing open offerings: [24_course_offering_operations.sql](/Users/nicce/teaching/ainigma/supabase/schemas/24_course_offering_operations.sql:55)
+- Advancing open offerings: [24_offering_operations.sql](/Users/nicce/teaching/ainigma/supabase/schemas/24_offering_operations.sql:55)
 
 The new operation should explicitly support:
 

@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select private.record_offering_repository_provisioning_failure($1, $2, $3, $4, $5)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "record_offering_repository_provisioning_failure",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "077f370dc84fd7e3110aa8e1e727428a69bdaaad91225f39fd15e1c08fa2bdec"
+}

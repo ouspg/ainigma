@@ -12,26 +12,26 @@ alter table private.auth_user_links enable row level security, force row level s
 create policy auth_user_links_function_access on private.auth_user_links for all to ainigma_function_owner using (true) with check (true);
 alter table private.profile_identifiers enable row level security, force row level security;
 create policy profile_identifiers_function_access on private.profile_identifiers for all to ainigma_function_owner using (true) with check (true);
-alter table private.course_definition_external_groups enable row level security, force row level security;
-create policy course_definition_external_groups_function_access on private.course_definition_external_groups for all to ainigma_function_owner using (true) with check (true);
-alter table private.course_definition_external_email_domains enable row level security, force row level security;
-create policy course_definition_external_email_domains_function_access on private.course_definition_external_email_domains for all to ainigma_function_owner using (true) with check (true);
-alter table private.course_definition_releases enable row level security, force row level security;
-create policy course_definition_releases_function_access on private.course_definition_releases for all to ainigma_function_owner using (true) with check (true);
+alter table private.track_external_groups enable row level security, force row level security;
+create policy track_external_groups_function_access on private.track_external_groups for all to ainigma_function_owner using (true) with check (true);
+alter table private.track_external_email_domains enable row level security, force row level security;
+create policy track_external_email_domains_function_access on private.track_external_email_domains for all to ainigma_function_owner using (true) with check (true);
+alter table private.track_releases enable row level security, force row level security;
+create policy track_releases_function_access on private.track_releases for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_definitions enable row level security, force row level security;
 create policy assignment_definitions_function_access on private.assignment_definitions for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_versions enable row level security, force row level security;
 create policy assignment_versions_function_access on private.assignment_versions for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_version_subparts enable row level security, force row level security;
 create policy assignment_version_subparts_function_access on private.assignment_version_subparts for all to ainigma_function_owner using (true) with check (true);
-alter table private.course_release_assignments enable row level security, force row level security;
-create policy course_release_assignments_function_access on private.course_release_assignments for all to ainigma_function_owner using (true) with check (true);
+alter table private.track_release_assignments enable row level security, force row level security;
+create policy track_release_assignments_function_access on private.track_release_assignments for all to ainigma_function_owner using (true) with check (true);
 alter table private.worker_hosts enable row level security, force row level security;
 create policy worker_hosts_function_access on private.worker_hosts for all to ainigma_function_owner using (true) with check (true);
 alter table private.worker_assignment_support enable row level security, force row level security;
 create policy worker_assignment_support_function_access on private.worker_assignment_support for all to ainigma_function_owner using (true) with check (true);
-alter table public.courses enable row level security, force row level security;
-create policy courses_function_access on public.courses for all to ainigma_function_owner using (true) with check (true);
+alter table public.offerings enable row level security, force row level security;
+create policy offerings_function_access on public.offerings for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_groups enable row level security, force row level security;
 create policy assignment_groups_function_access on private.assignment_groups for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_group_participant_extensions enable row level security, force row level security;
@@ -40,30 +40,30 @@ alter table private.assignment_group_deadline_events enable row level security, 
 create policy assignment_group_deadline_events_function_access on private.assignment_group_deadline_events for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignments enable row level security, force row level security;
 create policy assignments_function_access on private.assignments for all to ainigma_function_owner using (true) with check (true);
-alter table public.course_memberships enable row level security, force row level security;
-create policy course_memberships_function_access on public.course_memberships for all to ainigma_function_owner using (true) with check (true);
-alter table private.course_membership_events enable row level security, force row level security;
-create policy course_membership_events_function_access on private.course_membership_events for all to ainigma_function_owner using (true) with check (true);
-alter table private.course_access_requests enable row level security, force row level security;
-create policy course_access_requests_function_access on private.course_access_requests for all to ainigma_function_owner using (true) with check (true);
-alter table private.course_roster_allowlist enable row level security, force row level security;
-create policy course_roster_allowlist_function_access on private.course_roster_allowlist for all to ainigma_function_owner using (true) with check (true);
-alter table private.external_course_access enable row level security, force row level security;
-create policy external_course_access_function_access on private.external_course_access for all to ainigma_function_owner using (true) with check (true);
+alter table public.offering_memberships enable row level security, force row level security;
+create policy offering_memberships_function_access on public.offering_memberships for all to ainigma_function_owner using (true) with check (true);
+alter table private.offering_membership_events enable row level security, force row level security;
+create policy offering_membership_events_function_access on private.offering_membership_events for all to ainigma_function_owner using (true) with check (true);
+alter table private.offering_access_requests enable row level security, force row level security;
+create policy offering_access_requests_function_access on private.offering_access_requests for all to ainigma_function_owner using (true) with check (true);
+alter table private.offering_roster_allowlist enable row level security, force row level security;
+create policy offering_roster_allowlist_function_access on private.offering_roster_allowlist for all to ainigma_function_owner using (true) with check (true);
+alter table private.external_offering_access enable row level security, force row level security;
+create policy external_offering_access_function_access on private.external_offering_access for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_participant_states enable row level security, force row level security;
 create policy assignment_participant_states_function_access on private.assignment_participant_states for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_generations enable row level security, force row level security;
 create policy assignment_generations_function_access on private.assignment_generations for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_bookmarks enable row level security, force row level security;
 create policy assignment_bookmarks_function_access on private.assignment_bookmarks for all to ainigma_function_owner using (true) with check (true);
-alter table private.course_repository_provisioning enable row level security, force row level security;
-create policy course_repository_provisioning_function_access on private.course_repository_provisioning for all to ainigma_function_owner using (true) with check (true);
+alter table private.offering_repository_provisioning enable row level security, force row level security;
+create policy offering_repository_provisioning_function_access on private.offering_repository_provisioning for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_generation_operations enable row level security, force row level security;
 create policy assignment_generation_operations_function_access on private.assignment_generation_operations for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_generation_artifacts enable row level security, force row level security;
 create policy assignment_generation_artifacts_function_access on private.assignment_generation_artifacts for all to ainigma_function_owner using (true) with check (true);
-alter table private.course_announcements enable row level security, force row level security;
-create policy course_announcements_function_access on private.course_announcements for all to ainigma_function_owner using (true) with check (true);
+alter table private.offering_announcements enable row level security, force row level security;
+create policy offering_announcements_function_access on private.offering_announcements for all to ainigma_function_owner using (true) with check (true);
 alter table private.external_platform_webhook_events enable row level security, force row level security;
 create policy external_platform_webhook_events_function_access on private.external_platform_webhook_events for all to ainigma_function_owner using (true) with check (true);
 alter table private.assignment_request_limits enable row level security, force row level security;
@@ -111,32 +111,32 @@ revoke all on
   public.profiles,
   private.auth_user_links,
   private.profile_identifiers,
-  private.course_definition_external_groups,
-  private.course_definition_external_email_domains,
-  private.course_definition_releases,
+  private.track_external_groups,
+  private.track_external_email_domains,
+  private.track_releases,
   private.assignment_definitions,
   private.assignment_versions,
   private.assignment_version_subparts,
-  private.course_release_assignments,
+  private.track_release_assignments,
   private.worker_hosts,
   private.worker_assignment_support,
-  public.courses,
+  public.offerings,
   private.assignment_groups,
   private.assignment_group_participant_extensions,
   private.assignment_group_deadline_events,
   private.assignments,
-  public.course_memberships,
-  private.course_membership_events,
-  private.course_access_requests,
-  private.course_roster_allowlist,
-  private.external_course_access,
+  public.offering_memberships,
+  private.offering_membership_events,
+  private.offering_access_requests,
+  private.offering_roster_allowlist,
+  private.external_offering_access,
   private.assignment_participant_states,
   private.assignment_generations,
   private.assignment_bookmarks,
-  private.course_repository_provisioning,
+  private.offering_repository_provisioning,
   private.assignment_generation_operations,
   private.assignment_generation_artifacts,
-  private.course_announcements,
+  private.offering_announcements,
   private.external_platform_webhook_events,
   private.assignment_request_limits,
   private.assignment_verifier_peppers,
@@ -201,7 +201,7 @@ alter function private.valid_assignment_semver_range(text) owner to ainigma_func
 alter function private.register_assignment_definition(text, text) owner to ainigma_function_owner;
 alter function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) owner to ainigma_function_owner;
 alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode, boolean) owner to ainigma_function_owner;
-alter function private.publish_course_release_assignments(uuid, jsonb) owner to ainigma_function_owner;
+alter function private.publish_track_release_assignments(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.validate_assignment_subpart_publication() owner to ainigma_function_owner;
 alter function private.validate_assignment_release_publication() owner to ainigma_function_owner;
 alter function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) owner to ainigma_function_owner;
@@ -212,35 +212,35 @@ alter function private.require_worker_host(private.worker_kind, uuid) owner to a
 alter function private.start_worker_process(uuid) owner to ainigma_function_owner;
 alter function private.effective_assignment_group_deadline(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.effective_assignment_deadline(uuid, uuid, uuid) owner to ainigma_function_owner;
-alter function private.publish_course_offering_assignments(text, jsonb) owner to ainigma_function_owner;
+alter function private.publish_offering_assignments(text, jsonb) owner to ainigma_function_owner;
 alter function private.assert_instance_assignment_deadline() owner to ainigma_function_owner;
 alter function private.advance_offering_assignment_contracts() owner to ainigma_function_owner;
 alter function private.reject_mutation() owner to ainigma_function_owner;
-alter function private.record_course_membership_event(uuid, uuid, private.course_membership_role, private.course_membership_status, private.course_membership_role, private.course_membership_status, uuid, text) owner to ainigma_function_owner;
-alter function private.has_course_role(uuid, private.course_membership_role[]) owner to ainigma_function_owner;
-alter function private.require_course(text, private.course_membership_role[]) owner to ainigma_function_owner;
-alter function private.add_course_membership(uuid, uuid, private.course_membership_role, uuid, text) owner to ainigma_function_owner;
-alter function private.transition_course_membership(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text) owner to ainigma_function_owner;
-alter function private.transfer_course_ownership(uuid, uuid, uuid, text) owner to ainigma_function_owner;
-alter function private.activate_course_membership_from_request(uuid, text) owner to ainigma_function_owner;
-alter function private.start_external_course_access(uuid) owner to ainigma_function_owner;
+alter function private.record_offering_membership_event(uuid, uuid, private.offering_membership_role, private.offering_membership_status, private.offering_membership_role, private.offering_membership_status, uuid, text) owner to ainigma_function_owner;
+alter function private.has_offering_role(uuid, private.offering_membership_role[]) owner to ainigma_function_owner;
+alter function private.require_offering(text, private.offering_membership_role[]) owner to ainigma_function_owner;
+alter function private.add_offering_membership(uuid, uuid, private.offering_membership_role, uuid, text) owner to ainigma_function_owner;
+alter function private.transition_offering_membership(uuid, uuid, private.offering_membership_role, private.offering_membership_status, uuid, text) owner to ainigma_function_owner;
+alter function private.transfer_offering_ownership(uuid, uuid, uuid, text) owner to ainigma_function_owner;
+alter function private.activate_offering_membership_from_request(uuid, text) owner to ainigma_function_owner;
+alter function private.start_external_offering_access(uuid) owner to ainigma_function_owner;
 alter function private.schedule_external_invitation() owner to ainigma_function_owner;
 alter function private.claim_external_invitation(text, uuid, uuid) owner to ainigma_function_owner;
 alter function private.complete_external_invitation(uuid, uuid, bigint, integer, text, text, text, boolean) owner to ainigma_function_owner;
-alter function private.list_external_course_access_to_reconcile() owner to ainigma_function_owner;
-alter function private.record_external_course_access_invitation(uuid, uuid, private.external_invitation_method, text, text) owner to ainigma_function_owner;
-alter function private.record_external_course_access_status(uuid, uuid, private.external_course_access_state, text) owner to ainigma_function_owner;
-alter function private.record_external_course_access_check_failure(uuid, uuid, text) owner to ainigma_function_owner;
-alter function private.record_external_course_access_membership_absence(uuid, uuid) owner to ainigma_function_owner;
-alter function private.confirm_external_course_access(uuid, uuid, text, text, text, text, text) owner to ainigma_function_owner;
+alter function private.list_external_offering_access_to_reconcile() owner to ainigma_function_owner;
+alter function private.record_external_offering_access_invitation(uuid, uuid, private.external_invitation_method, text, text) owner to ainigma_function_owner;
+alter function private.record_external_offering_access_status(uuid, uuid, private.external_offering_access_state, text) owner to ainigma_function_owner;
+alter function private.record_external_offering_access_check_failure(uuid, uuid, text) owner to ainigma_function_owner;
+alter function private.record_external_offering_access_membership_absence(uuid, uuid) owner to ainigma_function_owner;
+alter function private.confirm_external_offering_access(uuid, uuid, text, text, text, text, text) owner to ainigma_function_owner;
 alter function private.validate_assignment_bookmark_subpart() owner to ainigma_function_owner;
-alter function private.schedule_course_repository() owner to ainigma_function_owner;
-alter function private.enqueue_course_repository_provisioning(uuid, uuid) owner to ainigma_function_owner;
-alter function private.build_course_repository_name(text, text) owner to ainigma_function_owner;
-alter function private.claim_course_repository_provisioning(integer, uuid, uuid, text) owner to ainigma_function_owner;
+alter function private.schedule_offering_repository() owner to ainigma_function_owner;
+alter function private.enqueue_offering_repository_provisioning(uuid, uuid) owner to ainigma_function_owner;
+alter function private.build_offering_repository_name(text, text) owner to ainigma_function_owner;
+alter function private.claim_offering_repository_provisioning(integer, uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.repository_provisioning_identity(uuid, uuid, uuid) owner to ainigma_function_owner;
-alter function private.complete_course_repository_provisioning(uuid, uuid, uuid, text, text, text) owner to ainigma_function_owner;
-alter function private.record_course_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) owner to ainigma_function_owner;
+alter function private.complete_offering_repository_provisioning(uuid, uuid, uuid, text, text, text) owner to ainigma_function_owner;
+alter function private.record_offering_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) owner to ainigma_function_owner;
 alter function private.lock_participant(uuid, uuid) owner to ainigma_function_owner;
 alter function private.lock_active_participant(uuid, uuid) owner to ainigma_function_owner;
 alter function private.try_lock_participant(uuid, uuid) owner to ainigma_function_owner;
@@ -249,26 +249,26 @@ alter function private.enqueue_assignment_generation_operation(uuid) owner to ai
 alter function private.holds_worker_lease(private.worker_hosts, private.assignment_generation_operations, uuid) owner to ainigma_function_owner;
 alter function private.lock_assignment_operation(uuid) owner to ainigma_function_owner;
 alter function private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind) owner to ainigma_function_owner;
-alter function private.register_course_definition_release(text, text, text, text) owner to ainigma_function_owner;
-alter function private.advance_open_course_offerings_to_release(uuid) owner to ainigma_function_owner;
-alter function private.configure_github_course_definition(text, text, text, text, text, text) owner to ainigma_function_owner;
-alter function private.provision_live_course_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification, private.course_offering_status) owner to ainigma_function_owner;
-alter function private.branch_course_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification) owner to ainigma_function_owner;
-alter function public.list_available_courses() owner to ainigma_function_owner;
-alter function public.list_my_courses() owner to ainigma_function_owner;
-alter function public.get_my_course_membership(text) owner to ainigma_function_owner;
-alter function public.list_course_roster(text) owner to ainigma_function_owner;
-alter function private.course_access_state(uuid, uuid) owner to ainigma_function_owner;
-alter function public.get_my_course_access_state(text) owner to ainigma_function_owner;
-alter function public.request_course_access(text, text) owner to ainigma_function_owner;
-alter function public.get_my_course_repository(text) owner to ainigma_function_owner;
-alter function public.request_my_course_repository(text) owner to ainigma_function_owner;
-alter function public.list_my_course_access_requests() owner to ainigma_function_owner;
-alter function public.set_course_enrollment_mode(text, public.course_enrollment_mode) owner to ainigma_function_owner;
-alter function public.list_course_access_requests(text, public.course_access_request_status, text) owner to ainigma_function_owner;
-alter function public.add_course_roster_allowlist_entry(text, public.course_roster_identifier_kind, text) owner to ainigma_function_owner;
-alter function public.approve_course_access_requests(text, uuid[]) owner to ainigma_function_owner;
-alter function public.reject_course_access_requests(text, uuid[], text) owner to ainigma_function_owner;
+alter function private.register_track_release(text, text, text, text) owner to ainigma_function_owner;
+alter function private.advance_open_offerings_to_release(uuid) owner to ainigma_function_owner;
+alter function private.configure_github_track(text, text, text, text, text, text) owner to ainigma_function_owner;
+alter function private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status) owner to ainigma_function_owner;
+alter function private.branch_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification) owner to ainigma_function_owner;
+alter function public.list_available_offerings() owner to ainigma_function_owner;
+alter function public.list_my_offerings() owner to ainigma_function_owner;
+alter function public.get_my_offering_membership(text) owner to ainigma_function_owner;
+alter function public.list_offering_roster(text) owner to ainigma_function_owner;
+alter function private.offering_access_state(uuid, uuid) owner to ainigma_function_owner;
+alter function public.get_my_offering_access_state(text) owner to ainigma_function_owner;
+alter function public.request_offering_access(text, text) owner to ainigma_function_owner;
+alter function public.get_my_offering_repository(text) owner to ainigma_function_owner;
+alter function public.request_my_offering_repository(text) owner to ainigma_function_owner;
+alter function public.list_my_offering_access_requests() owner to ainigma_function_owner;
+alter function public.set_offering_enrollment_mode(text, public.offering_enrollment_mode) owner to ainigma_function_owner;
+alter function public.list_offering_access_requests(text, public.offering_access_request_status, text) owner to ainigma_function_owner;
+alter function public.add_offering_roster_allowlist_entry(text, public.offering_roster_identifier_kind, text) owner to ainigma_function_owner;
+alter function public.approve_offering_access_requests(text, uuid[]) owner to ainigma_function_owner;
+alter function public.reject_offering_access_requests(text, uuid[], text) owner to ainigma_function_owner;
 alter function public.receive_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name, private.external_webhook_action, jsonb) owner to ainigma_function_owner;
 alter function private.claim_external_platform_webhook(private.external_provider_kind) owner to ainigma_function_owner;
 alter function private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid) owner to ainigma_function_owner;
@@ -290,14 +290,14 @@ alter function private.assignment_subpart_scores(uuid, uuid, uuid) owner to aini
 alter function private.assignment_required_answers_complete(uuid, uuid) owner to ainigma_function_owner;
 alter function public.submit_assignment_answer(uuid, text, text, text) owner to ainigma_function_owner;
 alter function public.get_my_assignment_progress(text, text) owner to ainigma_function_owner;
-alter function public.get_my_course_progress(text) owner to ainigma_function_owner;
+alter function public.get_my_offering_progress(text) owner to ainigma_function_owner;
 alter function public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer) owner to ainigma_function_owner;
 alter function public.get_my_assignment_submission(uuid) owner to ainigma_function_owner;
 alter function private.refresh_assignment_generation_locks() owner to ainigma_function_owner;
 alter function public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text) owner to ainigma_function_owner;
-alter function public.list_course_assignment_scores(text, text, bigint, integer) owner to ainigma_function_owner;
-alter function public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer) owner to ainigma_function_owner;
-alter function public.get_course_assignment_submission(text, uuid) owner to ainigma_function_owner;
+alter function public.list_offering_assignment_scores(text, text, bigint, integer) owner to ainigma_function_owner;
+alter function public.list_offering_assignment_submissions(text, text, timestamptz, uuid, integer) owner to ainigma_function_owner;
+alter function public.get_offering_assignment_submission(text, uuid) owner to ainigma_function_owner;
 alter function private.purge_assignment_submission_answers(integer) owner to ainigma_function_owner;
 alter function private.claim_assignment_artifact_build(uuid, uuid, integer) owner to ainigma_function_owner;
 alter function private.renew_assignment_artifact_build(uuid, uuid, integer) owner to ainigma_function_owner;
@@ -366,7 +366,7 @@ alter function private.can_download_assignment_object(text, text) owner to ainig
 alter function private.record_ready_assignment_activity() owner to ainigma_function_owner;
 alter function private.record_completed_assignment_activity() owner to ainigma_function_owner;
 alter function private.record_ready_repository_activity() owner to ainigma_function_owner;
-alter function private.record_course_access_granted_activity() owner to ainigma_function_owner;
+alter function private.record_offering_access_granted_activity() owner to ainigma_function_owner;
 alter function public.list_my_activity(bigint, integer) owner to ainigma_function_owner;
 alter function public.clear_my_activity(bigint) owner to ainigma_function_owner;
 alter function private.publish_assignment_release(text, uuid, jsonb, uuid) owner to ainigma_function_owner;
@@ -415,7 +415,7 @@ revoke all on function
   private.register_assignment_definition(text, text),
   private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text),
   private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode, boolean),
-  private.publish_course_release_assignments(uuid, jsonb),
+  private.publish_track_release_assignments(uuid, jsonb),
   private.validate_assignment_subpart_publication(),
   private.validate_assignment_release_publication(),
   private.register_worker_host(uuid, name, private.worker_kind, text, uuid),
@@ -426,35 +426,35 @@ revoke all on function
   private.start_worker_process(uuid),
   private.effective_assignment_group_deadline(uuid, uuid, uuid),
   private.effective_assignment_deadline(uuid, uuid, uuid),
-  private.publish_course_offering_assignments(text, jsonb),
+  private.publish_offering_assignments(text, jsonb),
   private.assert_instance_assignment_deadline(),
   private.advance_offering_assignment_contracts(),
   private.reject_mutation(),
-  private.record_course_membership_event(uuid, uuid, private.course_membership_role, private.course_membership_status, private.course_membership_role, private.course_membership_status, uuid, text),
-  private.has_course_role(uuid, private.course_membership_role[]),
-  private.require_course(text, private.course_membership_role[]),
-  private.add_course_membership(uuid, uuid, private.course_membership_role, uuid, text),
-  private.transition_course_membership(uuid, uuid, private.course_membership_role, private.course_membership_status, uuid, text),
-  private.transfer_course_ownership(uuid, uuid, uuid, text),
-  private.activate_course_membership_from_request(uuid, text),
-  private.start_external_course_access(uuid),
+  private.record_offering_membership_event(uuid, uuid, private.offering_membership_role, private.offering_membership_status, private.offering_membership_role, private.offering_membership_status, uuid, text),
+  private.has_offering_role(uuid, private.offering_membership_role[]),
+  private.require_offering(text, private.offering_membership_role[]),
+  private.add_offering_membership(uuid, uuid, private.offering_membership_role, uuid, text),
+  private.transition_offering_membership(uuid, uuid, private.offering_membership_role, private.offering_membership_status, uuid, text),
+  private.transfer_offering_ownership(uuid, uuid, uuid, text),
+  private.activate_offering_membership_from_request(uuid, text),
+  private.start_external_offering_access(uuid),
   private.schedule_external_invitation(),
   private.claim_external_invitation(text, uuid, uuid),
   private.complete_external_invitation(uuid, uuid, bigint, integer, text, text, text, boolean),
-  private.list_external_course_access_to_reconcile(),
-  private.record_external_course_access_invitation(uuid, uuid, private.external_invitation_method, text, text),
-  private.record_external_course_access_status(uuid, uuid, private.external_course_access_state, text),
-  private.record_external_course_access_check_failure(uuid, uuid, text),
-  private.record_external_course_access_membership_absence(uuid, uuid),
-  private.confirm_external_course_access(uuid, uuid, text, text, text, text, text),
+  private.list_external_offering_access_to_reconcile(),
+  private.record_external_offering_access_invitation(uuid, uuid, private.external_invitation_method, text, text),
+  private.record_external_offering_access_status(uuid, uuid, private.external_offering_access_state, text),
+  private.record_external_offering_access_check_failure(uuid, uuid, text),
+  private.record_external_offering_access_membership_absence(uuid, uuid),
+  private.confirm_external_offering_access(uuid, uuid, text, text, text, text, text),
   private.validate_assignment_bookmark_subpart(),
-  private.schedule_course_repository(),
-  private.enqueue_course_repository_provisioning(uuid, uuid),
-  private.build_course_repository_name(text, text),
-  private.claim_course_repository_provisioning(integer, uuid, uuid, text),
+  private.schedule_offering_repository(),
+  private.enqueue_offering_repository_provisioning(uuid, uuid),
+  private.build_offering_repository_name(text, text),
+  private.claim_offering_repository_provisioning(integer, uuid, uuid, text),
   private.repository_provisioning_identity(uuid, uuid, uuid),
-  private.complete_course_repository_provisioning(uuid, uuid, uuid, text, text, text),
-  private.record_course_repository_provisioning_failure(uuid, uuid, uuid, text, boolean),
+  private.complete_offering_repository_provisioning(uuid, uuid, uuid, text, text, text),
+  private.record_offering_repository_provisioning_failure(uuid, uuid, uuid, text, boolean),
   private.lock_participant(uuid, uuid),
   private.lock_active_participant(uuid, uuid),
   private.try_lock_participant(uuid, uuid),
@@ -463,26 +463,26 @@ revoke all on function
   private.holds_worker_lease(private.worker_hosts, private.assignment_generation_operations, uuid),
   private.lock_assignment_operation(uuid),
   private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind),
-  private.register_course_definition_release(text, text, text, text),
-  private.advance_open_course_offerings_to_release(uuid),
-  private.configure_github_course_definition(text, text, text, text, text, text),
-  private.provision_live_course_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification, private.course_offering_status),
-  private.branch_course_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.course_membership_verification),
-  public.list_available_courses(),
-  public.list_my_courses(),
-  public.get_my_course_membership(text),
-  public.list_course_roster(text),
-  private.course_access_state(uuid, uuid),
-  public.get_my_course_access_state(text),
-  public.request_course_access(text, text),
-  public.get_my_course_repository(text),
-  public.request_my_course_repository(text),
-  public.list_my_course_access_requests(),
-  public.set_course_enrollment_mode(text, public.course_enrollment_mode),
-  public.list_course_access_requests(text, public.course_access_request_status, text),
-  public.add_course_roster_allowlist_entry(text, public.course_roster_identifier_kind, text),
-  public.approve_course_access_requests(text, uuid[]),
-  public.reject_course_access_requests(text, uuid[], text),
+  private.register_track_release(text, text, text, text),
+  private.advance_open_offerings_to_release(uuid),
+  private.configure_github_track(text, text, text, text, text, text),
+  private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status),
+  private.branch_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification),
+  public.list_available_offerings(),
+  public.list_my_offerings(),
+  public.get_my_offering_membership(text),
+  public.list_offering_roster(text),
+  private.offering_access_state(uuid, uuid),
+  public.get_my_offering_access_state(text),
+  public.request_offering_access(text, text),
+  public.get_my_offering_repository(text),
+  public.request_my_offering_repository(text),
+  public.list_my_offering_access_requests(),
+  public.set_offering_enrollment_mode(text, public.offering_enrollment_mode),
+  public.list_offering_access_requests(text, public.offering_access_request_status, text),
+  public.add_offering_roster_allowlist_entry(text, public.offering_roster_identifier_kind, text),
+  public.approve_offering_access_requests(text, uuid[]),
+  public.reject_offering_access_requests(text, uuid[], text),
   public.receive_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name, private.external_webhook_action, jsonb),
   private.claim_external_platform_webhook(private.external_provider_kind),
   private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid),
@@ -504,14 +504,14 @@ revoke all on function
   private.assignment_required_answers_complete(uuid, uuid),
   public.submit_assignment_answer(uuid, text, text, text),
   public.get_my_assignment_progress(text, text),
-  public.get_my_course_progress(text),
+  public.get_my_offering_progress(text),
   public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer),
   public.get_my_assignment_submission(uuid),
   private.refresh_assignment_generation_locks(),
   public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text),
-  public.list_course_assignment_scores(text, text, bigint, integer),
-  public.list_course_assignment_submissions(text, text, timestamptz, uuid, integer),
-  public.get_course_assignment_submission(text, uuid),
+  public.list_offering_assignment_scores(text, text, bigint, integer),
+  public.list_offering_assignment_submissions(text, text, timestamptz, uuid, integer),
+  public.get_offering_assignment_submission(text, uuid),
   private.purge_assignment_submission_answers(integer),
   private.claim_assignment_artifact_build(uuid, uuid, integer),
   private.renew_assignment_artifact_build(uuid, uuid, integer),
@@ -581,7 +581,7 @@ revoke all on function
   private.record_ready_assignment_activity(),
   private.record_completed_assignment_activity(),
   private.record_ready_repository_activity(),
-  private.record_course_access_granted_activity(),
+  private.record_offering_access_granted_activity(),
   public.list_my_activity(bigint, integer),
   public.clear_my_activity(bigint),
   private.publish_assignment_release(text, uuid, jsonb, uuid),

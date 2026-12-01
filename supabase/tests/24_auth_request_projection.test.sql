@@ -4,10 +4,10 @@ select extensions.plan(10);
 
 select t.new_person('projectionParticipant', 'projection@auth-refactor.example.test');
 select t.remember('projection_profile', t.profile('projectionParticipant')::text);
-select t.remember('projection_course',
-  (select id::text from public.courses where course_definition_key = (t.course('a')).definition_key and offering_key = (t.course('a')).offering_key));
+select t.remember('projection_offering',
+  (select id::text from public.offerings where track_key = (t.offering_row('a')).definition_key and offering_key = (t.offering_row('a')).offering_key));
 select t.remember('projection_owner',
-  (select profile_id::text from public.course_memberships where course_id = t.id('projection_course') and role = 'owner'));
+  (select profile_id::text from public.offering_memberships where offering_id = t.id('projection_offering') and role = 'owner'));
 select t.is('projectionParticipant',
   $$select jsonb_array_length(public.get_my_learning_workspace()->'activity')$$, 0,
   'an empty workspace has no activity');
@@ -15,17 +15,17 @@ select t.is('projectionParticipant',
   $$select (public.get_my_learning_workspace()->>'activity_has_more')::boolean$$, false,
   'an empty workspace has no older activity');
 select t.act('ainigma_maintenance',
-  $$select private.add_course_membership(t.id('projection_course'),
+  $$select private.add_offering_membership(t.id('projection_offering'),
   t.id('projection_profile'), 'participant',
   t.id('projection_owner'), 'projection test membership')$$);
 select t.act('ainigma_maintenance',
   $sql$do $events$
   begin
     for event_number in 1..49 loop
-      perform private.transition_course_membership(t.id('projection_course'),
+      perform private.transition_offering_membership(t.id('projection_offering'),
         t.id('projection_profile'), 'participant', 'suspended',
         t.id('projection_owner'), 'projection test suspension');
-      perform private.transition_course_membership(t.id('projection_course'),
+      perform private.transition_offering_membership(t.id('projection_offering'),
         t.id('projection_profile'), 'participant', 'active',
         t.id('projection_owner'), 'projection test reactivation');
     end loop;
@@ -41,11 +41,11 @@ select t.is('projectionParticipant',
   $$select (public.get_my_learning_workspace()->'activity') is not distinct from ((select jsonb_agg(to_jsonb(activity) order by event_id desc) from public.list_my_activity(null, 50) as activity))$$,
   true, 'workspace activity preserves the existing activity RPC fields and ordering');
 select t.act('ainigma_maintenance',
-  $$select private.transition_course_membership(t.id('projection_course'),
+  $$select private.transition_offering_membership(t.id('projection_offering'),
   t.id('projection_profile'), 'participant', 'suspended',
   t.id('projection_owner'), 'projection test suspension')$$);
 select t.act('ainigma_maintenance',
-  $$select private.transition_course_membership(t.id('projection_course'),
+  $$select private.transition_offering_membership(t.id('projection_offering'),
   t.id('projection_profile'), 'participant', 'active',
   t.id('projection_owner'), 'projection test reactivation')$$);
 select t.remember('projection_events',
@@ -65,7 +65,7 @@ select t.is('memberCourseA',
     select 1 from public.list_my_activity(null, 100)
     where event_id = any(t.ref('projection_events')::bigint[])
   )$$,
-  true, 'another participant in the same course cannot see these activity events');
+  true, 'another participant in the same offering cannot see these activity events');
 select t.denied('authenticated_without_subject',
   $$select public.get_my_learning_workspace()$$, 'PT401', 'authentication_required',
   'workspace reads verify identity independently of web middleware');

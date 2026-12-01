@@ -215,7 +215,7 @@ select t.row_count('private.profile_identifiers',
   1, 'an email added after profile creation becomes an active verified identifier');
 
 update auth.users
-set raw_user_meta_data = '{"user_name":"attacker-controlled","course_role":"owner"}'
+set raw_user_meta_data = '{"user_name":"attacker-controlled","offering_role":"owner"}'
 where id = t.user_id('first');
 select t.act('ainigma_maintenance', $$select private.sync_auth_identity(t.id('first_identity'))$$);
 
@@ -324,10 +324,10 @@ select extensions.ok(
       and function_row.proname in (
         'get_my_profile',
         'update_my_profile',
-        'list_my_courses',
-        'list_course_roster',
-        'get_my_course_repository',
-        'request_my_course_repository'
+        'list_my_offerings',
+        'list_offering_roster',
+        'get_my_offering_repository',
+        'request_my_offering_repository'
       )
       and pg_catalog.oidvectortypes(function_row.proargtypes) like '%uuid%'
   ),

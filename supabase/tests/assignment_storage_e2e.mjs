@@ -155,13 +155,13 @@ try {
     "supabase_admin",
   );
 
-  // Give the seed its own unpublished course in the clone. The developer may
+  // Give the seed its own unpublished offering in the clone. The developer may
   // have an older sealed contract locally; this test must not rewrite it.
-  const seedCourseKey = "storage-course-e2e";
+  const seedTrackKey = "storage-course-e2e";
   const bootstrapReleaseId = randomUUID();
   const week4ReleaseId = randomUUID();
-  const courseSeed = sqlFile("../course-seeds/software-hardware-security.sql")
-    .replaceAll("software-hardware-security", seedCourseKey)
+  const offeringSeed = sqlFile("../course-seeds/software-hardware-security.sql")
+    .replaceAll("software-hardware-security", seedTrackKey)
     .replaceAll("60000000-0000-0000-0000-000000000003", bootstrapReleaseId)
     .replaceAll("60000000-0000-0000-0000-000000000004", week4ReleaseId)
     .replaceAll("88000103", "88000903");
@@ -172,7 +172,7 @@ try {
       select coalesce(jsonb_agg(jsonb_build_object(
         'id', assignment.id,
         'version_id', assignment.assignment_version_id,
-        'release_id', assignment.course_definition_release_id,
+        'release_id', assignment.track_release_id,
         'updated_at', assignment.updated_at,
         'generations', (select coalesce(jsonb_agg(generation.generation_id order by generation.generation_id), '[]'::jsonb)
           from private.assignment_generations as generation
@@ -182,9 +182,9 @@ try {
           where submission.assignment_id = assignment.id)
       ) order by assignment.assignment_key), '[]'::jsonb)
       from private.assignments as assignment
-      join public.courses as course on course.id = assignment.course_id
-      where course.course_definition_key = '${seedCourseKey}'
-        and course.offering_key = 'local'
+      join public.offerings as offering on offering.id = assignment.offering_id
+      where offering.track_key = '${seedTrackKey}'
+        and offering.offering_key = 'local'
         and assignment.assignment_key::text like 'shellcoding-lab3-task-%';
     `).trim();
   const personas = JSON.parse(
@@ -206,27 +206,27 @@ try {
     "-v",
     `dev_personas_json=${JSON.stringify(personas)}`,
   ];
-  const week4Boundary = courseSeed.indexOf("-- Publish only Week 4");
-  assert(week4Boundary > 0, "course seed must separate bootstrap and Week 4 publication");
+  const week4Boundary = offeringSeed.indexOf("-- Publish only Week 4");
+  assert(week4Boundary > 0, "offering seed must separate bootstrap and Week 4 publication");
   docker(
     seedArgs,
-    `${courseSeed.slice(0, week4Boundary)}\nrevoke ainigma_maintenance from postgres;\ncommit;`,
+    `${offeringSeed.slice(0, week4Boundary)}\nrevoke ainigma_maintenance from postgres;\ncommit;`,
   );
   const week3Before = week3Snapshot();
   assert.equal(JSON.parse(week3Before).length, 4, "bootstrap must create all four Week 3 tasks");
-  docker(seedArgs, courseSeed);
+  docker(seedArgs, offeringSeed);
   assert.equal(week3Snapshot(), week3Before, "Week 4 publication changed existing Week 3 state");
-  docker(seedArgs, courseSeed);
+  docker(seedArgs, offeringSeed);
   assert.equal(week3Snapshot(), week3Before, "idempotent seed retry changed Week 3 state");
   assert.equal(
     psql(`select count(*) from private.assignments as assignment
-      join public.courses as course on course.id = assignment.course_id
+      join public.offerings as offering on offering.id = assignment.offering_id
       join private.assignment_versions as version on version.id = assignment.assignment_version_id
-      where course.course_definition_key = '${seedCourseKey}'
-        and course.offering_key = 'local'
+      where offering.track_key = '${seedTrackKey}'
+        and offering.offering_key = 'local'
         and assignment.assignment_key in ('week4-malware-task-1', 'week4-malware-task-2')
         and version.assignment_version = '1.0.2'
-        and assignment.course_definition_release_id = '${week4ReleaseId}';`).trim(),
+        and assignment.track_release_id = '${week4ReleaseId}';`).trim(),
     "2",
   );
   console.log("PASS: Week 4 seed and retry preserve all existing Week 3 assignment state");
@@ -272,7 +272,7 @@ try {
         'lease_token', operation.lease_token,
         'profile_id', generation.profile_id,
         'assignment_id', generation.assignment_id,
-        'course_id', generation.course_id,
+        'offering_id', generation.offering_id,
         'pepper_id', (
           select pepper_key_id from private.assignment_verifier_peppers
           where status='active' order by created_at desc limit 1
@@ -538,10 +538,10 @@ try {
     set database_login_role='storage-e2e-builder-finished'
     where host_label='delivery-builder';
     insert into private.worker_hosts (
-      worker_host_id, database_login_role, worker_kind, course_id, host_label
+      worker_host_id, database_login_role, worker_kind, offering_id, host_label
     ) values (
       '${instanceHost}', 'postgres', 'instance_worker',
-      '${context.course_id}', 'storage-e2e-instance-worker'
+      '${context.offering_id}', 'storage-e2e-instance-worker'
     );
     select private.register_worker_assignment_support(
       '${instanceHost}', 'instance', '1.0.0'
@@ -714,26 +714,30 @@ try {
   });
   const projectRoot = new URL("../../", import.meta.url).pathname;
   // The private build repository cloned into this checkout; see the builder README.
-  const courseBuildRoot = join(projectRoot, "course-builds/software-hardware-security");
+  const trackBuildRoot = join(projectRoot, "course-builds/software-hardware-security");
   const workdir = mkdtempSync(join(tmpdir(), "ainigma-week4-artifact-e2e-"));
   try {
     const bundledContract = readFileSync(
-      join(projectRoot, "courses/software-hardware-security/course.toml"),
+      join(projectRoot, "courses/software-hardware-security/track.toml"),
       "utf8",
     );
     const testContract = bundledContract.replace(
-      'course_definition_key = "software-hardware-security"',
-      'course_definition_key = "test-course-a"',
+      'track_key = "software-hardware-security"',
+      'track_key = "test-course-a"',
     );
-    assert.notEqual(testContract, bundledContract, "test contract must change only the course key");
+    assert.notEqual(
+      testContract,
+      bundledContract,
+      "test contract must change only the offering key",
+    );
     const contractPath = join(workdir, "test-course-contract.toml");
     writeFileSync(contractPath, testContract, { mode: 0o600 });
 
     const workerEnv = {
       ...process.env,
       AINIGMA_ARTIFACT_BUILDER_ONCE: "1",
-      AINIGMA_COURSE_CONTRACT: contractPath,
-      AINIGMA_PROJECT_ROOT: courseBuildRoot,
+      AINIGMA_TRACK_CONTRACT: contractPath,
+      AINIGMA_PROJECT_ROOT: trackBuildRoot,
       DATABASE_URL: workerDatabaseUrl.toString(),
       PEPPER_KEY_ID: week4.pepper_id,
       FLAG_SALT: randomBytes(32).toString("hex"),

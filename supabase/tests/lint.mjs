@@ -56,7 +56,7 @@ const rules = [
   },
   {
     pattern: /(?<!')'test-course-[ab](-local|-test-course-[ab]-local)?'(?!')/,
-    use: "t.course(name), t.offering(name) or t.course_id(name) from the test world",
+    use: "t.offering_row(name), t.offering(name) or t.offering_id(name) from the test world",
   },
 ];
 

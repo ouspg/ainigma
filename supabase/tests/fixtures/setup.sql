@@ -13,7 +13,7 @@ begin
   from t.assignment_fixtures as fixture
   where fixture.assignment_key = p_assignment_key;
   definition_id := private.register_assignment_definition(
-    (t.course(v_fixture.course)).definition_key, v_fixture.assignment_key
+    (t.offering_row(v_fixture.offering)).definition_key, v_fixture.assignment_key
   );
   version_id := private.register_assignment_version(
     definition_id, v_fixture.assignment_version, v_fixture.backend,
@@ -114,10 +114,10 @@ begin
 end;
 $function$;
 
--- Publishes catalog fixtures into a course as the publisher, in one release
+-- Publishes catalog fixtures into a offering as the publisher, in one release
 -- and one offering manifest: definition, version, every subpart, each shared
 -- verifier, then the mappings. Anything but exactly these assignments raises.
-create function t.publish_assignments(p_assignment_keys text[], p_course text default 'a')
+create function t.publish_assignments(p_assignment_keys text[], p_offering text default 'a')
 returns void language plpgsql security invoker set search_path = ''
 as $function$
 declare
@@ -143,8 +143,8 @@ begin
       end if;
     end loop;
   end loop;
-  if private.publish_course_release_assignments(t.release_id(p_course), v_manifests.release) <> v_count
-    or private.publish_course_offering_assignments(t.offering(p_course), v_manifests.offering) <> v_count
+  if private.publish_track_release_assignments(t.release_id(p_offering), v_manifests.release) <> v_count
+    or private.publish_offering_assignments(t.offering(p_offering), v_manifests.offering) <> v_count
   then
     raise exception 'publishing % did not create exactly those assignments', p_assignment_keys;
   end if;
@@ -152,10 +152,10 @@ begin
 end;
 $function$;
 
-create function t.publish_assignment(p_assignment_key text, p_course text default 'a')
+create function t.publish_assignment(p_assignment_key text, p_offering text default 'a')
 returns void language sql security invoker set search_path = ''
 as $function$
-  select t.publish_assignments(array[p_assignment_key], p_course);
+  select t.publish_assignments(array[p_assignment_key], p_offering);
 $function$;
 
 -- Clears only the submission limiter ledger, so scoring scenarios do not

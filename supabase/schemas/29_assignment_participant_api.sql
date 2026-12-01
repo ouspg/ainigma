@@ -37,7 +37,7 @@ declare
   v_generation private.assignment_generations%rowtype;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_participant(assignment.course_id, v_actor_profile_id)
+  perform private.lock_participant(assignment.offering_id, v_actor_profile_id)
   from private.assignments as assignment where assignment.id = p_assignment_id;
 
   -- Resolve membership before validating caller-supplied version/key domains.
@@ -46,7 +46,7 @@ begin
   into v_assignment
   from private.assignments as assignment
   join private.active_participants as membership
-    on membership.course_id = assignment.course_id
+    on membership.offering_id = assignment.offering_id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id;
 
@@ -73,12 +73,12 @@ begin
   insert into private.assignment_participant_states (
     profile_id,
     assignment_id,
-    course_id
+    offering_id
   )
   values (
     v_actor_profile_id,
     v_assignment.id,
-    v_assignment.course_id
+    v_assignment.offering_id
   )
   on conflict on constraint assignment_participant_states_pkey do nothing;
 
@@ -139,7 +139,7 @@ begin
 
   v_deadline := private.effective_assignment_deadline(
     v_assignment.id,
-    v_assignment.course_id,
+    v_assignment.offering_id,
     v_actor_profile_id
   );
 
@@ -209,8 +209,8 @@ begin
   insert into private.assignment_generations (
     profile_id,
     assignment_id,
-    course_id,
-    course_definition_release_id,
+    offering_id,
+    track_release_id,
     assignment_definition_id,
     assignment_version_id,
     backend,
@@ -221,8 +221,8 @@ begin
   values (
     v_actor_profile_id,
     v_assignment.id,
-    v_assignment.course_id,
-    v_assignment.course_definition_release_id,
+    v_assignment.offering_id,
+    v_assignment.track_release_id,
     v_assignment.assignment_definition_id,
     v_assignment.assignment_version_id,
     v_backend,
@@ -290,18 +290,18 @@ set search_path = ''
 as $function$
 declare
   v_actor_profile_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_assignment_key private.assignment_key;
 begin
   v_actor_profile_id := private.current_profile_id();
 
-  select assignment.course_id, assignment.assignment_key
-  into v_course_id, v_assignment_key
-  from public.courses as course
+  select assignment.offering_id, assignment.assignment_key
+  into v_offering_id, v_assignment_key
+  from public.offerings as offering
   join private.assignments as assignment
-    on assignment.course_id = course.id
+    on assignment.offering_id = offering.id
   join private.active_participants as membership
-    on membership.course_id = course.id
+    on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
   where assignment.id = p_assignment_id;
 
@@ -326,7 +326,7 @@ begin
   left join private.assignment_participant_states as state
     on state.profile_id = v_actor_profile_id
    and state.assignment_id = p_assignment_id
-   and state.course_id = v_course_id
+   and state.offering_id = v_offering_id
   left join private.assignment_generations as current_generation
     on current_generation.profile_id = v_actor_profile_id
    and current_generation.assignment_id = p_assignment_id
@@ -345,7 +345,7 @@ end
 $function$;
 
 create function public.set_my_assignment_bookmark(
-  p_course_route_key text,
+  p_offering_route_key text,
   p_assignment_key text,
   p_assignment_version text,
   p_subpart_key text,
@@ -365,9 +365,9 @@ set search_path = ''
 as $function$
 declare
   v_actor_profile_id uuid;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_assignment_id uuid;
-  v_course_definition_release_id uuid;
+  v_track_release_id uuid;
   v_assignment_definition_id uuid;
   v_assignment_version_id uuid;
   v_assignment_key private.assignment_key;
@@ -377,8 +377,8 @@ declare
   v_updated_at timestamptz;
 begin
   v_actor_profile_id := private.current_profile_id();
-  perform private.lock_participant(course.id, v_actor_profile_id)
-  from public.courses as course where course.route_key = p_course_route_key;
+  perform private.lock_participant(offering.id, v_actor_profile_id)
+  from public.offerings as offering where offering.route_key = p_offering_route_key;
 
   if p_completed is null then
     raise sqlstate 'PT400' using message = 'bookmark_completion_required';
@@ -387,27 +387,27 @@ begin
   -- Assignment/version/subpart resolution and participant membership are one
   -- predicate, so staff, revoked participants, stale versions, and answer
   -- subparts receive the same not-found response.
-  select course.id,
+  select offering.id,
          assignment.id,
-         assignment.course_definition_release_id,
+         assignment.track_release_id,
          assignment.assignment_definition_id,
          assignment.assignment_version_id,
          assignment.assignment_key,
          version.assignment_version,
          subpart.id,
          subpart.subpart_key
-  into v_course_id,
+  into v_offering_id,
        v_assignment_id,
-       v_course_definition_release_id,
+       v_track_release_id,
        v_assignment_definition_id,
        v_assignment_version_id,
        v_assignment_key,
        v_assignment_version,
        v_subpart_id,
        v_subpart_key
-  from public.courses as course
+  from public.offerings as offering
   join private.assignments as assignment
-    on assignment.course_id = course.id
+    on assignment.offering_id = offering.id
    and assignment.assignment_key = p_assignment_key
    and assignment.availability = 'enabled'
   join private.assignment_versions as version
@@ -422,9 +422,9 @@ begin
    and subpart.subpart_key = p_subpart_key
    and subpart.subpart_type = 'bookmark'
   join private.active_participants as membership
-    on membership.course_id = course.id
+    on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
-  where course.route_key = p_course_route_key;
+  where offering.route_key = p_offering_route_key;
 
   if not found then
     raise sqlstate 'PT404' using message = 'assignment_not_found';
@@ -433,8 +433,8 @@ begin
   insert into private.assignment_bookmarks (
     profile_id,
     assignment_id,
-    course_id,
-    course_definition_release_id,
+    offering_id,
+    track_release_id,
     assignment_definition_id,
     assignment_version_id,
     subpart_id,
@@ -444,8 +444,8 @@ begin
   values (
     v_actor_profile_id,
     v_assignment_id,
-    v_course_id,
-    v_course_definition_release_id,
+    v_offering_id,
+    v_track_release_id,
     v_assignment_definition_id,
     v_assignment_version_id,
     v_subpart_id,
@@ -457,7 +457,7 @@ begin
   returning assignment_bookmarks.updated_at into v_updated_at;
 
   return query
-  select (select course.offering_key::text from public.courses as course where course.id = v_course_id),
+  select (select offering.offering_key::text from public.offerings as offering where offering.id = v_offering_id),
          v_assignment_key::text,
          v_assignment_version::text,
          v_subpart_key::text,

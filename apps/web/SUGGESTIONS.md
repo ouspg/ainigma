@@ -144,7 +144,7 @@ has no test-course-A assignments.
 the status code (`403 | 404 | 500 | 503`, so `routes.status.path({ status })` is typed) and the
 week content location, and pages read them with `requirePageParams` instead of `Astro.params`.
 The download endpoint still parses its `output` UUID and query in the handler, because an
-invalid endpoint parameter currently answers `course_not_found`.
+invalid endpoint parameter currently answers `offering_not_found`.
 
 ### 11. One logger — done
 

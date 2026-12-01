@@ -250,7 +250,7 @@ async function main() {
     SUPABASE_PUBLISHABLE_KEY: supabase.publishableKey,
     AINIGMA_ARTIFACT_STORAGE_TOKEN: artifactStorageToken(supabase.jwtSecret, login),
     AINIGMA_PROJECT_ROOT: join(root, "course-builds/software-hardware-security"),
-    AINIGMA_COURSE_CONTRACT: join(root, "courses/software-hardware-security/course.toml"),
+    AINIGMA_TRACK_CONTRACT: join(root, "courses/software-hardware-security/track.toml"),
   };
   if (options.includes("--once")) env.AINIGMA_ARTIFACT_BUILDER_ONCE = "1";
   else delete env.AINIGMA_ARTIFACT_BUILDER_ONCE;

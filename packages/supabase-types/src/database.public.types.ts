@@ -5,42 +5,42 @@ export type Database = {
   
   "public": {
           Tables: {
-            "course_memberships": {
+            "offering_memberships": {
                   Row: {
-                    "course_id": string,"created_at": string,"created_from_access_request_id": string | null,"profile_id": string,"revocation_source": "course_staff"|"external_provider" | null,"revoked_at": string | null,"role": "owner"|"instructor"|"participant","status": "active"|"suspended"|"revoked","suspended_at": string | null
+                    "created_at": string,"created_from_access_request_id": string | null,"offering_id": string,"profile_id": string,"revocation_source": "offering_staff"|"external_provider" | null,"revoked_at": string | null,"role": "owner"|"instructor"|"participant","status": "active"|"suspended"|"revoked","suspended_at": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "course_id": string,"created_at"?: string,"created_from_access_request_id"?: string | null,"profile_id": string,"revocation_source"?: "course_staff"|"external_provider" | null,"revoked_at"?: string | null,"role": "owner"|"instructor"|"participant","status"?: "active"|"suspended"|"revoked","suspended_at"?: string | null
+                    "created_at"?: string,"created_from_access_request_id"?: string | null,"offering_id": string,"profile_id": string,"revocation_source"?: "offering_staff"|"external_provider" | null,"revoked_at"?: string | null,"role": "owner"|"instructor"|"participant","status"?: "active"|"suspended"|"revoked","suspended_at"?: string | null
                   }
                   Update: {
-                    "course_id"?: string,"created_at"?: string,"created_from_access_request_id"?: string | null,"profile_id"?: string,"revocation_source"?: "course_staff"|"external_provider" | null,"revoked_at"?: string | null,"role"?: "owner"|"instructor"|"participant","status"?: "active"|"suspended"|"revoked","suspended_at"?: string | null
+                    "created_at"?: string,"created_from_access_request_id"?: string | null,"offering_id"?: string,"profile_id"?: string,"revocation_source"?: "offering_staff"|"external_provider" | null,"revoked_at"?: string | null,"role"?: "owner"|"instructor"|"participant","status"?: "active"|"suspended"|"revoked","suspended_at"?: string | null
                   }
                   Relationships: [
                     {
-      foreignKeyName: "course_memberships_course_id_fkey"
-      columns: ["course_id"]
+      foreignKeyName: "offering_memberships_offering_id_fkey"
+      columns: ["offering_id"]
 isOneToOne: false
-      referencedRelation: "courses"
+      referencedRelation: "offerings"
       referencedColumns: ["id"]
     },{
-      foreignKeyName: "course_memberships_profile_id_fkey"
+      foreignKeyName: "offering_memberships_profile_id_fkey"
       columns: ["profile_id"]
 isOneToOne: false
       referencedRelation: "profiles"
       referencedColumns: ["id"]
     }
                   ]
-                },"courses": {
+                },"offerings": {
                   Row: {
-                    "code": string,"course_definition_key": string,"course_definition_release_id": string | null,"created_at": string,"ends_at": string | null,"enrollment_mode": Database["public"]['Enums']["course_enrollment_mode"],"external_url": string | null,"id": string,"membership_verification": "external_membership"|"approval_only","offering_key": string,"route_key": string,"starts_at": string | null,"status": "draft"|"published"|"archived","updated_at": string
+                    "code": string,"created_at": string,"ends_at": string | null,"enrollment_mode": Database["public"]['Enums']["offering_enrollment_mode"],"external_url": string | null,"id": string,"membership_verification": "external_membership"|"approval_only","offering_key": string,"route_key": string,"starts_at": string | null,"status": "draft"|"published"|"archived","track_key": string,"track_release_id": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "code": string,"course_definition_key": string,"course_definition_release_id"?: string | null,"created_at"?: string,"ends_at"?: string | null,"enrollment_mode"?: Database["public"]['Enums']["course_enrollment_mode"],"external_url"?: string | null,"id"?: string,"membership_verification"?: "external_membership"|"approval_only","offering_key": string,"route_key"?: never,"starts_at"?: string | null,"status"?: "draft"|"published"|"archived","updated_at"?: string
+                    "code": string,"created_at"?: string,"ends_at"?: string | null,"enrollment_mode"?: Database["public"]['Enums']["offering_enrollment_mode"],"external_url"?: string | null,"id"?: string,"membership_verification"?: "external_membership"|"approval_only","offering_key": string,"route_key"?: never,"starts_at"?: string | null,"status"?: "draft"|"published"|"archived","track_key": string,"track_release_id"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "code"?: string,"course_definition_key"?: string,"course_definition_release_id"?: string | null,"created_at"?: string,"ends_at"?: string | null,"enrollment_mode"?: Database["public"]['Enums']["course_enrollment_mode"],"external_url"?: string | null,"id"?: string,"membership_verification"?: "external_membership"|"approval_only","offering_key"?: string,"route_key"?: never,"starts_at"?: string | null,"status"?: "draft"|"published"|"archived","updated_at"?: string
+                    "code"?: string,"created_at"?: string,"ends_at"?: string | null,"enrollment_mode"?: Database["public"]['Enums']["offering_enrollment_mode"],"external_url"?: string | null,"id"?: string,"membership_verification"?: "external_membership"|"approval_only","offering_key"?: string,"route_key"?: never,"starts_at"?: string | null,"status"?: "draft"|"published"|"archived","track_key"?: string,"track_release_id"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     
@@ -65,23 +65,18 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "add_course_roster_allowlist_entry":
-{ Args: { "p_course_route_key": string,"p_identifier_kind": Database["public"]['Enums']["course_roster_identifier_kind"],"p_identifier_value": string }; Returns: Json
+            "add_offering_roster_allowlist_entry":
+{ Args: { "p_identifier_kind": Database["public"]['Enums']["offering_roster_identifier_kind"],"p_identifier_value": string,"p_offering_route_key": string }; Returns: Json
                            },
-"approve_course_access_requests":
-{ Args: { "p_course_route_key": string,"p_request_ids"?: (string)[] }; Returns: number
+"approve_offering_access_requests":
+{ Args: { "p_offering_route_key": string,"p_request_ids"?: (string)[] }; Returns: number
                            },
 "clear_my_activity":
 { Args: { "p_through_event_id": number }; Returns: number
                            },
 "extend_assignment_group_deadline":
-{ Args: { "p_course_route_key": string,"p_group_key": string,"p_idempotency_key": string,"p_new_deadline": string,"p_reason": string,"p_target_profile_id"?: string }; Returns: {
+{ Args: { "p_group_key": string,"p_idempotency_key": string,"p_new_deadline": string,"p_offering_route_key": string,"p_reason": string,"p_target_profile_id"?: string }; Returns: {
               "effective_deadline": string,"event_id": number,"extended_at": string,"group_key": string,"offering_key": string,"target_profile_id": string
-            }[]
-                           },
-"get_course_assignment_submission":
-{ Args: { "p_course_route_key": string,"p_submission_id": string }; Returns: {
-              "answer_available": boolean,"assignment_id": string,"assignment_key": string,"assignment_version": string,"attempt_number": number,"automatic_points_awarded_denominator": string,"automatic_points_awarded_numerator": string,"completion_source": "bookmark"|"solve"|"review","current_completed": boolean,"current_points_awarded_denominator": string,"current_points_awarded_numerator": string,"generation_id": string,"participant_display_name": string,"profile_id": string,"review_completed": boolean,"review_credit_denominator": string,"review_credit_numerator": string,"review_event_id": number,"review_feedback": string,"review_points_awarded_denominator": string,"review_points_awarded_numerator": string,"reviewed_at": string,"reviewer_display_name": string,"reviewer_profile_id": string,"reviewer_role": "owner"|"instructor"|"participant","scoring_mode": "automatic"|"manual","submission_id": string,"submitted_answer": string,"submitted_at": string,"subpart_key": string,"verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review"
             }[]
                            },
 "get_my_assignment_download":
@@ -105,7 +100,7 @@ isOneToOne: false
             }[]
                            },
 "get_my_assignment_progress":
-{ Args: { "p_assignment_key": string,"p_course_route_key": string }; Returns: {
+{ Args: { "p_assignment_key": string,"p_offering_route_key": string }; Returns: {
               "assignment_id": string,"assignment_key": string,"assignment_version": string,"available_points_denominator": string,"available_points_numerator": string,"available_points_total_denominator": string,"available_points_total_numerator": string,"bookmarked": boolean,"completed": boolean,"completion_source": "bookmark"|"solve"|"review","earned_points_denominator": string,"earned_points_numerator": string,"earned_points_total_denominator": string,"earned_points_total_numerator": string,"effective_deadline": string,"generation_locked": boolean,"progress_status": "not_started"|"in_progress"|"completed","required": boolean,"required_progress_percent": number,"required_subparts_completed": number,"required_subparts_total": number,"subpart_key": string,"subpart_type": "generated_answer"|"shared_answer"|"bookmark","weight": number
             }[]
                            },
@@ -129,83 +124,88 @@ isOneToOne: false
               "created_at": string,"generation": number,"rotated_at": string,"ticket": string
             }[]
                            },
-"get_my_course_access_state":
-{ Args: { "p_course_route_key": string }; Returns: Database["public"]['Enums']["course_access_state"]
+"get_my_learning_workspace":
+{ Args: Record<PropertyKey, never>; Returns: Json
                            },
-"get_my_course_membership":
-{ Args: { "p_course_route_key": string }; Returns: {
-              "course_definition_key": string,"course_definition_release_id": string,"offering_key": string
+"get_my_offering_access_state":
+{ Args: { "p_offering_route_key": string }; Returns: Database["public"]['Enums']["offering_access_state"]
+                           },
+"get_my_offering_membership":
+{ Args: { "p_offering_route_key": string }; Returns: {
+              "offering_key": string,"track_key": string,"track_release_id": string
             }[]
                            },
-"get_my_course_progress":
-{ Args: { "p_course_route_key": string }; Returns: {
+"get_my_offering_progress":
+{ Args: { "p_offering_route_key": string }; Returns: {
               "available_points_denominator": string,"available_points_numerator": string,"earned_points_denominator": string,"earned_points_numerator": string,"locked_assignments": number,"offering_key": string,"progress_percent": number,"progress_status": "not_started"|"in_progress"|"completed","required_subparts_completed": number,"required_subparts_total": number
             }[]
                            },
-"get_my_course_repository":
-{ Args: { "p_course_route_key": string }; Returns: Json
-                           },
-"get_my_learning_workspace":
-{ Args: Record<PropertyKey, never>; Returns: Json
+"get_my_offering_repository":
+{ Args: { "p_offering_route_key": string }; Returns: Json
                            },
 "get_my_profile":
 { Args: Record<PropertyKey, never>; Returns: {
               "created_at": string,"display_name": string,"updated_at": string
             }[]
                            },
-"list_available_courses":
+"get_offering_assignment_submission":
+{ Args: { "p_offering_route_key": string,"p_submission_id": string }; Returns: {
+              "answer_available": boolean,"assignment_id": string,"assignment_key": string,"assignment_version": string,"attempt_number": number,"automatic_points_awarded_denominator": string,"automatic_points_awarded_numerator": string,"completion_source": "bookmark"|"solve"|"review","current_completed": boolean,"current_points_awarded_denominator": string,"current_points_awarded_numerator": string,"generation_id": string,"participant_display_name": string,"profile_id": string,"review_completed": boolean,"review_credit_denominator": string,"review_credit_numerator": string,"review_event_id": number,"review_feedback": string,"review_points_awarded_denominator": string,"review_points_awarded_numerator": string,"reviewed_at": string,"reviewer_display_name": string,"reviewer_profile_id": string,"reviewer_role": "owner"|"instructor"|"participant","scoring_mode": "automatic"|"manual","submission_id": string,"submitted_answer": string,"submitted_at": string,"subpart_key": string,"verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review"
+            }[]
+                           },
+"list_available_offerings":
 { Args: Record<PropertyKey, never>; Returns: {
-              "code": string,"course_definition_key": string,"course_definition_release_id": string,"ends_at": string,"enrollment_mode": Database["public"]['Enums']["course_enrollment_mode"],"external_url": string,"offering_key": string,"starts_at": string
-            }[]
-                           },
-"list_course_access_requests":
-{ Args: { "p_authorization_filter"?: string,"p_course_route_key": string,"p_status"?: Database["public"]['Enums']["course_access_request_status"] }; Returns: {
-              "authorization_status": "preauthorized"|"not_preauthorized"|"unverified","decided_at": string,"display_name": string,"external_access_state": "not_started"|"invitation_pending"|"sso_required"|"active"|"failed"|"revoked","external_user_handle": string,"external_user_id": string,"offering_key": string,"reason": string,"request_id": string,"requested_at": string,"status": Database["public"]['Enums']["course_access_request_status"],"verified_email": string
-            }[]
-                           },
-"list_course_assignment_scores":
-{ Args: { "p_assignment_key"?: string,"p_course_route_key": string,"p_cursor_event_id"?: number,"p_limit"?: number }; Returns: {
-              "assignment_id": string,"assignment_key": string,"assignment_version": string,"attempt_number": number,"available_points_denominator": string,"available_points_numerator": string,"completed_at": string,"completion_source": "bookmark"|"solve"|"review","credit_denominator": string,"credit_numerator": string,"earned_points_denominator": string,"earned_points_numerator": string,"effective_deadline": string,"generation_id": string,"generation_locked": boolean,"participant_display_name": string,"profile_id": string,"required": boolean,"score_event_id": number,"subpart_key": string,"weight": number
-            }[]
-                           },
-"list_course_assignment_submissions":
-{ Args: { "p_assignment_key"?: string,"p_course_route_key": string,"p_cursor_submission_id"?: string,"p_cursor_submitted_at"?: string,"p_limit"?: number }; Returns: {
-              "assignment_id": string,"assignment_key": string,"assignment_version": string,"attempt_number": number,"automatic_points_awarded_denominator": string,"automatic_points_awarded_numerator": string,"completion_source": "bookmark"|"solve"|"review","current_completed": boolean,"current_points_awarded_denominator": string,"current_points_awarded_numerator": string,"generation_id": string,"participant_display_name": string,"profile_id": string,"review_completed": boolean,"review_credit_denominator": string,"review_credit_numerator": string,"review_event_id": number,"review_points_awarded_denominator": string,"review_points_awarded_numerator": string,"reviewed_at": string,"scoring_mode": "automatic"|"manual","submission_id": string,"submitted_at": string,"subpart_key": string,"verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review"
-            }[]
-                           },
-"list_course_roster":
-{ Args: { "p_course_route_key": string }; Returns: {
-              "created_at": string,"display_name": string,"revoked_at": string,"role": "owner"|"instructor"|"participant","status": "active"|"suspended"|"revoked","suspended_at": string
+              "code": string,"ends_at": string,"enrollment_mode": Database["public"]['Enums']["offering_enrollment_mode"],"external_url": string,"offering_key": string,"starts_at": string,"track_key": string,"track_release_id": string
             }[]
                            },
 "list_my_activity":
 { Args: { "p_before_event_id"?: number,"p_limit"?: number }; Returns: {
-              "activity_kind": "artifact_ready"|"instance_ready"|"repository_ready"|"course_access_granted"|"assignment_completed","assignment_id": string,"assignment_key": string,"course_definition_key": string,"event_id": number,"is_cleared": boolean,"occurred_at": string,"offering_key": string
+              "activity_kind": "artifact_ready"|"instance_ready"|"repository_ready"|"offering_access_granted"|"assignment_completed","assignment_id": string,"assignment_key": string,"event_id": number,"is_cleared": boolean,"occurred_at": string,"offering_key": string,"track_key": string
             }[]
                            },
 "list_my_assignment_instances":
-{ Args: { "p_assignment_key"?: string,"p_course_route_key": string }; Returns: {
+{ Args: { "p_assignment_key"?: string,"p_offering_route_key": string }; Returns: {
               "assignment_id": string,"assignment_key": string,"assignment_version": string,"authorized_at": string,"connection_host": string,"connection_port": number,"connection_protocol": string,"expires_at": string,"instance_id": string,"provisioning_deadline_at": string,"ready_at": string,"state": "provisioning"|"ready"|"cleanup_pending"|"stopped","stopped_at": string
             }[]
                            },
 "list_my_assignment_submissions":
-{ Args: { "p_assignment_key": string,"p_course_route_key": string,"p_cursor_submission_id"?: string,"p_cursor_submitted_at"?: string,"p_limit"?: number }; Returns: {
+{ Args: { "p_assignment_key": string,"p_cursor_submission_id"?: string,"p_cursor_submitted_at"?: string,"p_limit"?: number,"p_offering_route_key": string }; Returns: {
               "assignment_id": string,"assignment_key": string,"assignment_version": string,"attempt_number": number,"automatic_points_awarded_denominator": string,"automatic_points_awarded_numerator": string,"completion_source": "bookmark"|"solve"|"review","current_completed": boolean,"current_points_awarded_denominator": string,"current_points_awarded_numerator": string,"generation_id": string,"review_completed": boolean,"review_credit_denominator": string,"review_credit_numerator": string,"review_event_id": number,"review_feedback": string,"review_points_awarded_denominator": string,"review_points_awarded_numerator": string,"reviewed_at": string,"reviewer_role": "owner"|"instructor"|"participant","scoring_mode": "automatic"|"manual","submission_id": string,"submitted_at": string,"subpart_key": string,"verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review"
             }[]
                            },
-"list_my_course_access_requests":
+"list_my_offering_access_requests":
 { Args: Record<PropertyKey, never>; Returns: {
-              "course_definition_key": string,"decided_at": string,"external_access_state": "not_started"|"invitation_pending"|"sso_required"|"active"|"failed"|"revoked","offering_key": string,"reason": string,"request_id": string,"requested_at": string,"status": Database["public"]['Enums']["course_access_request_status"]
+              "decided_at": string,"external_access_state": "not_started"|"invitation_pending"|"sso_required"|"active"|"failed"|"revoked","offering_key": string,"reason": string,"request_id": string,"requested_at": string,"status": Database["public"]['Enums']["offering_access_request_status"],"track_key": string
             }[]
                            },
-"list_my_courses":
+"list_my_offerings":
 { Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"list_offering_access_requests":
+{ Args: { "p_authorization_filter"?: string,"p_offering_route_key": string,"p_status"?: Database["public"]['Enums']["offering_access_request_status"] }; Returns: {
+              "authorization_status": "preauthorized"|"not_preauthorized"|"unverified","decided_at": string,"display_name": string,"external_access_state": "not_started"|"invitation_pending"|"sso_required"|"active"|"failed"|"revoked","external_user_handle": string,"external_user_id": string,"offering_key": string,"reason": string,"request_id": string,"requested_at": string,"status": Database["public"]['Enums']["offering_access_request_status"],"verified_email": string
+            }[]
+                           },
+"list_offering_assignment_scores":
+{ Args: { "p_assignment_key"?: string,"p_cursor_event_id"?: number,"p_limit"?: number,"p_offering_route_key": string }; Returns: {
+              "assignment_id": string,"assignment_key": string,"assignment_version": string,"attempt_number": number,"available_points_denominator": string,"available_points_numerator": string,"completed_at": string,"completion_source": "bookmark"|"solve"|"review","credit_denominator": string,"credit_numerator": string,"earned_points_denominator": string,"earned_points_numerator": string,"effective_deadline": string,"generation_id": string,"generation_locked": boolean,"participant_display_name": string,"profile_id": string,"required": boolean,"score_event_id": number,"subpart_key": string,"weight": number
+            }[]
+                           },
+"list_offering_assignment_submissions":
+{ Args: { "p_assignment_key"?: string,"p_cursor_submission_id"?: string,"p_cursor_submitted_at"?: string,"p_limit"?: number,"p_offering_route_key": string }; Returns: {
+              "assignment_id": string,"assignment_key": string,"assignment_version": string,"attempt_number": number,"automatic_points_awarded_denominator": string,"automatic_points_awarded_numerator": string,"completion_source": "bookmark"|"solve"|"review","current_completed": boolean,"current_points_awarded_denominator": string,"current_points_awarded_numerator": string,"generation_id": string,"participant_display_name": string,"profile_id": string,"review_completed": boolean,"review_credit_denominator": string,"review_credit_numerator": string,"review_event_id": number,"review_points_awarded_denominator": string,"review_points_awarded_numerator": string,"reviewed_at": string,"scoring_mode": "automatic"|"manual","submission_id": string,"submitted_at": string,"subpart_key": string,"verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review"
+            }[]
+                           },
+"list_offering_roster":
+{ Args: { "p_offering_route_key": string }; Returns: {
+              "created_at": string,"display_name": string,"revoked_at": string,"role": "owner"|"instructor"|"participant","status": "active"|"suspended"|"revoked","suspended_at": string
+            }[]
                            },
 "receive_external_platform_webhook":
 { Args: { "p_action": unknown,"p_delivery_id": unknown,"p_event_name": unknown,"p_payload": Json,"p_provider_kind": unknown }; Returns: boolean
                            },
-"reject_course_access_requests":
-{ Args: { "p_course_route_key": string,"p_decision_reason"?: string,"p_request_ids"?: (string)[] }; Returns: number
+"reject_offering_access_requests":
+{ Args: { "p_decision_reason"?: string,"p_offering_route_key": string,"p_request_ids"?: (string)[] }; Returns: number
                            },
 "request_assignment_generation":
 { Args: { "p_assignment_id": string,"p_assignment_version": string,"p_idempotency_key": string }; Returns: {
@@ -222,14 +222,14 @@ isOneToOne: false
               "completed_at": string,"control_kind": "stop"|"restart","control_operation_id": string,"control_status": "queued"|"claimed"|"completed"|"cancelled","generation_id": string,"instance_id": string,"instance_state": "provisioning"|"ready"|"cleanup_pending"|"stopped","requested_at": string,"successor_generation_id": string,"successor_generation_status": "pending"|"ready"|"failed"|"cancelled"|"superseded"
             }[]
                            },
-"request_course_access":
-{ Args: { "p_course_route_key": string,"p_reason"?: string }; Returns: Json
+"request_my_offering_repository":
+{ Args: { "p_offering_route_key": string }; Returns: Json
                            },
-"request_my_course_repository":
-{ Args: { "p_course_route_key": string }; Returns: Json
+"request_offering_access":
+{ Args: { "p_offering_route_key": string,"p_reason"?: string }; Returns: Json
                            },
 "review_assignment_submission":
-{ Args: { "p_completed": boolean,"p_course_route_key": string,"p_feedback": string,"p_idempotency_key": string,"p_points_awarded_denominator": number,"p_points_awarded_numerator": number,"p_submission_id": string }; Returns: {
+{ Args: { "p_completed": boolean,"p_feedback": string,"p_idempotency_key": string,"p_offering_route_key": string,"p_points_awarded_denominator": number,"p_points_awarded_numerator": number,"p_submission_id": string }; Returns: {
               "assignment_id": string,"completed": boolean,"credit_denominator": string,"credit_numerator": string,"feedback": string,"points_awarded_denominator": string,"points_awarded_numerator": string,"profile_id": string,"reviewed_at": string,"reviewer_profile_id": string,"reviewer_role": "owner"|"instructor"|"participant","score_event_id": number,"submission_id": string,"subpart_key": string
             }[]
                            },
@@ -238,13 +238,13 @@ isOneToOne: false
               "created_at": string,"generation": number,"rotated_at": string,"ticket": string
             }[]
                            },
-"set_course_enrollment_mode":
-{ Args: { "p_course_route_key": string,"p_enrollment_mode": Database["public"]['Enums']["course_enrollment_mode"] }; Returns: Database["public"]['Enums']["course_enrollment_mode"]
-                           },
 "set_my_assignment_bookmark":
-{ Args: { "p_assignment_key": string,"p_assignment_version": string,"p_completed": boolean,"p_course_route_key": string,"p_subpart_key": string }; Returns: {
+{ Args: { "p_assignment_key": string,"p_assignment_version": string,"p_completed": boolean,"p_offering_route_key": string,"p_subpart_key": string }; Returns: {
               "assignment_key": string,"assignment_version": string,"completed": boolean,"offering_key": string,"subpart_key": string,"updated_at": string
             }[]
+                           },
+"set_offering_enrollment_mode":
+{ Args: { "p_enrollment_mode": Database["public"]['Enums']["offering_enrollment_mode"],"p_offering_route_key": string }; Returns: Database["public"]['Enums']["offering_enrollment_mode"]
                            },
 "submit_assignment_answer":
 { Args: { "p_answer": string,"p_assignment_id": string,"p_idempotency_key": string,"p_subpart_key"?: string }; Returns: {
@@ -258,7 +258,7 @@ isOneToOne: false
                            }
           }
           Enums: {
-            "assignment_workspace_state": "not_started"|"building"|"waiting_for_capacity"|"provisioning"|"ready"|"stopping"|"stopped"|"failed","course_access_request_status": "pending"|"approved"|"rejected"|"cancelled","course_access_state": "requestable"|"enrollment_closed"|"pending"|"awaiting_external_access"|"active"|"suspended"|"revoked","course_enrollment_mode": "approval_required"|"allowlist_auto"|"closed","course_roster_identifier_kind": "email"|"external_user_id"|"student_identifier"
+            "assignment_workspace_state": "not_started"|"building"|"waiting_for_capacity"|"provisioning"|"ready"|"stopping"|"stopped"|"failed","offering_access_request_status": "pending"|"approved"|"rejected"|"cancelled","offering_access_state": "requestable"|"enrollment_closed"|"pending"|"awaiting_external_access"|"active"|"suspended"|"revoked","offering_enrollment_mode": "approval_required"|"allowlist_auto"|"closed","offering_roster_identifier_kind": "email"|"external_user_id"|"student_identifier"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -374,7 +374,7 @@ export type CompositeTypes<
 export const Constants = {
   "public": {
           Enums: {
-            "assignment_workspace_state": ["not_started", "building", "waiting_for_capacity", "provisioning", "ready", "stopping", "stopped", "failed"],"course_access_request_status": ["pending", "approved", "rejected", "cancelled"],"course_access_state": ["requestable", "enrollment_closed", "pending", "awaiting_external_access", "active", "suspended", "revoked"],"course_enrollment_mode": ["approval_required", "allowlist_auto", "closed"],"course_roster_identifier_kind": ["email", "external_user_id", "student_identifier"]
+            "assignment_workspace_state": ["not_started", "building", "waiting_for_capacity", "provisioning", "ready", "stopping", "stopped", "failed"],"offering_access_request_status": ["pending", "approved", "rejected", "cancelled"],"offering_access_state": ["requestable", "enrollment_closed", "pending", "awaiting_external_access", "active", "suspended", "revoked"],"offering_enrollment_mode": ["approval_required", "allowlist_auto", "closed"],"offering_roster_identifier_kind": ["email", "external_user_id", "student_identifier"]
           }
         }
 } as const

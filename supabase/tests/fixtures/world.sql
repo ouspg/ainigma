@@ -1,18 +1,18 @@
 -- The test world: the one place where suites name who and what exists.
 --
--- It only declares names. People and courses are resolved from the seeded
+-- It only declares names. People and offerings are resolved from the seeded
 -- development data by key, never copied, and application rows are created
 -- through the real RPCs by the setup helpers in toolkit.sql. Loaded by
 -- toolkit.sql after it creates the transaction-local schema `t`.
 
--- Seeded courses by short name. `t.offering(name)` is the route key the public
--- API takes; `t.course_id(name)` is the row identity.
-create table t.courses (
+-- Seeded offerings by short name. `t.offering(name)` is the route key the public
+-- API takes; `t.offering_id(name)` is the row identity.
+create table t.offerings (
   name text primary key,
   definition_key text not null,
   offering_key text not null
 );
-insert into t.courses values
+insert into t.offerings values
   ('a', 'test-course-a', 'test-course-a-local'),
   ('b', 'test-course-b', 'test-course-b-local');
 
@@ -21,7 +21,7 @@ insert into t.courses values
 -- expected results stay in the suite that exercises them.
 create table t.assignment_fixtures (
   assignment_key private.assignment_key primary key,
-  course text not null default 'a' references t.courses,
+  offering text not null default 'a' references t.offerings,
   assignment_version private.assignment_semver not null default '1.0.0',
   backend private.assignment_backend not null,
   points_numerator private.exact_fraction_numerator not null,
@@ -62,8 +62,8 @@ insert into t.assignment_fixtures (assignment_key, backend, points_numerator, gr
   ('ingress-contract', 'instance', 1, 'ingress'),
   ('manual-review-one', 'static', 10, 'manual-week');
 
--- Course B copies, for attacks that cross from one offering to another.
-insert into t.assignment_fixtures (assignment_key, course, backend, points_numerator, group_key) values
+-- Offering B copies, for attacks that cross from one offering to another.
+insert into t.assignment_fixtures (assignment_key, offering, backend, points_numerator, group_key) values
   ('scoring-b', 'b', 'static', 7, 'scoring-week-b'),
   ('manual-review-b', 'b', 'static', 10, 'manual-week-b');
 

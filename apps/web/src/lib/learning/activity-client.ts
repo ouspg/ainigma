@@ -60,7 +60,7 @@ function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
   }
   const base = { eventId, offeringKey, courseDefinitionKey, occurredAt, isCleared };
 
-  if (kind === "repository_ready" || kind === "course_access_granted") {
+  if (kind === "repository_ready" || kind === "offering_access_granted") {
     if (assignmentId !== null || assignmentKey !== null) return invalid();
     return { ...base, assignmentId: null, assignmentKey: null, kind };
   }

@@ -1,5 +1,5 @@
 -- Immutable assignment contracts and operator-managed worker compatibility.
--- Course presentation remains in Git; these relations are the trusted scoring
+-- Offering presentation remains in Git; these relations are the trusted scoring
 -- and execution contract used by later participant and worker RPCs.
 
 create function private.valid_assignment_capabilities(
@@ -77,20 +77,20 @@ check (private.valid_assignment_labels(value));
 
 create table private.assignment_definitions (
   id uuid primary key default gen_random_uuid(),
-  course_definition_key private.course_definition_key not null,
+  track_key private.track_key not null,
   assignment_key private.assignment_key not null,
   created_at timestamptz not null default clock_timestamp(),
   constraint assignment_definitions_external_group_fkey foreign key (
-    course_definition_key
-  ) references private.course_definition_external_groups (course_definition_key) on delete restrict,
-  constraint assignment_definitions_key_unique unique (course_definition_key, assignment_key),
-  constraint assignment_definitions_id_tuple_unique unique (id, course_definition_key, assignment_key)
+    track_key
+  ) references private.track_external_groups (track_key) on delete restrict,
+  constraint assignment_definitions_key_unique unique (track_key, assignment_key),
+  constraint assignment_definitions_id_tuple_unique unique (id, track_key, assignment_key)
 );
 
 create table private.assignment_versions (
   id uuid primary key default gen_random_uuid(),
   assignment_definition_id uuid not null,
-  course_definition_key private.course_definition_key not null,
+  track_key private.track_key not null,
   assignment_key private.assignment_key not null,
   assignment_version private.assignment_semver not null,
   backend private.assignment_backend not null,
@@ -102,9 +102,9 @@ create table private.assignment_versions (
   created_at timestamptz not null default clock_timestamp(),
   constraint assignment_versions_definition_fkey foreign key (
     assignment_definition_id,
-    course_definition_key,
+    track_key,
     assignment_key
-  ) references private.assignment_definitions (id, course_definition_key, assignment_key) on delete restrict,
+  ) references private.assignment_definitions (id, track_key, assignment_key) on delete restrict,
   constraint assignment_versions_points_check check (
     private.valid_reduced_fraction(points_numerator, points_denominator)
   ),
@@ -159,44 +159,44 @@ create table private.assignment_version_subparts (
   constraint assignment_version_subparts_version_key_unique unique (id, assignment_version_id, subpart_key)
 );
 
-create table private.course_release_assignments (
-  course_definition_release_id uuid not null,
-  course_definition_key private.course_definition_key not null,
+create table private.track_release_assignments (
+  track_release_id uuid not null,
+  track_key private.track_key not null,
   assignment_definition_id uuid not null,
   assignment_version_id uuid not null,
   assignment_key private.assignment_key not null,
   created_at timestamptz not null default clock_timestamp(),
-  primary key (course_definition_release_id, assignment_definition_id),
-  constraint course_release_assignments_release_fkey foreign key (
-    course_definition_release_id,
-    course_definition_key
-  ) references private.course_definition_releases (id, course_definition_key) on delete restrict,
-  constraint course_release_assignments_definition_fkey foreign key (
+  primary key (track_release_id, assignment_definition_id),
+  constraint track_release_assignments_release_fkey foreign key (
+    track_release_id,
+    track_key
+  ) references private.track_releases (id, track_key) on delete restrict,
+  constraint track_release_assignments_definition_fkey foreign key (
     assignment_definition_id,
-    course_definition_key,
+    track_key,
     assignment_key
-  ) references private.assignment_definitions (id, course_definition_key, assignment_key) on delete restrict,
-  constraint course_release_assignments_version_fkey foreign key (
+  ) references private.assignment_definitions (id, track_key, assignment_key) on delete restrict,
+  constraint track_release_assignments_version_fkey foreign key (
     assignment_version_id,
     assignment_definition_id,
     assignment_key
   ) references private.assignment_versions (id, assignment_definition_id, assignment_key) on delete restrict,
-  constraint course_release_assignments_key_unique unique (
-    course_definition_release_id,
+  constraint track_release_assignments_key_unique unique (
+    track_release_id,
     assignment_key
   ),
-  constraint course_release_assignments_tuple_unique unique (
-    course_definition_release_id,
-    course_definition_key,
+  constraint track_release_assignments_tuple_unique unique (
+    track_release_id,
+    track_key,
     assignment_definition_id,
     assignment_version_id,
     assignment_key
   ),
-  constraint course_release_assignments_version_unique unique (course_definition_release_id, assignment_definition_id, assignment_version_id)
+  constraint track_release_assignments_version_unique unique (track_release_id, assignment_definition_id, assignment_version_id)
 );
 
-create index course_release_assignments_definition_idx
-  on private.course_release_assignments (assignment_definition_id, course_definition_release_id);
+create index track_release_assignments_definition_idx
+  on private.track_release_assignments (assignment_definition_id, track_release_id);
 
 -- Contract rows are publication evidence. Corrections require a new key or
 -- version so old generations can keep resolving their immutable context.
@@ -212,12 +212,12 @@ create trigger assignment_version_subparts_reject_mutation
 before update or delete on private.assignment_version_subparts
 for each row execute function private.reject_mutation();
 
-create trigger course_release_assignments_reject_mutation
-before update or delete on private.course_release_assignments
+create trigger track_release_assignments_reject_mutation
+before update or delete on private.track_release_assignments
 for each row execute function private.reject_mutation();
 
 create function private.register_assignment_definition(
-  p_course_definition_key text,
+  p_track_key text,
   p_assignment_key text
 )
 returns uuid
@@ -232,21 +232,21 @@ begin
   v_key := p_assignment_key::private.assignment_key;
 
   insert into private.assignment_definitions (
-    course_definition_key,
+    track_key,
     assignment_key
   )
   values (
-    p_course_definition_key,
+    p_track_key,
     v_key
   )
-  on conflict (course_definition_key, assignment_key) do nothing
+  on conflict (track_key, assignment_key) do nothing
   returning id into v_definition_id;
 
   if v_definition_id is null then
     select definition.id
     into strict v_definition_id
     from private.assignment_definitions as definition
-    where definition.course_definition_key = p_course_definition_key
+    where definition.track_key = p_track_key
       and definition.assignment_key = v_key;
   end if;
 
@@ -300,7 +300,7 @@ begin
 
   insert into private.assignment_versions (
     assignment_definition_id,
-    course_definition_key,
+    track_key,
     assignment_key,
     assignment_version,
     backend,
@@ -312,7 +312,7 @@ begin
   )
   values (
     v_definition.id,
-    v_definition.course_definition_key,
+    v_definition.track_key,
     v_definition.assignment_key,
     v_version,
     p_backend,
@@ -440,8 +440,8 @@ begin
 end
 $function$;
 
-create function private.publish_course_release_assignments(
-  p_course_definition_release_id uuid,
+create function private.publish_track_release_assignments(
+  p_track_release_id uuid,
   p_assignments jsonb
 )
 returns integer
@@ -450,7 +450,7 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_course_definition_key text;
+  v_track_key text;
   v_item jsonb;
   v_assignment_key private.assignment_key;
   v_assignment_version private.assignment_semver;
@@ -462,7 +462,7 @@ declare
   v_inserted integer := 0;
   v_already_published boolean;
 begin
-  if p_course_definition_release_id is null or p_assignments is null
+  if p_track_release_id is null or p_assignments is null
     or pg_catalog.jsonb_typeof(p_assignments) <> 'array'
   then
     raise sqlstate 'PT400' using message = 'invalid_release_assignment_publication';
@@ -470,20 +470,20 @@ begin
 
   -- One atomic mapping set per release; identical/subset retries are safe.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
-    'assignment-release:' || p_course_definition_release_id::text, 0
+    'assignment-release:' || p_track_release_id::text, 0
   ));
   select exists (
-    select 1 from private.course_release_assignments
-    where course_definition_release_id = p_course_definition_release_id
+    select 1 from private.track_release_assignments
+    where track_release_id = p_track_release_id
   ) into v_already_published;
 
-  select release.course_definition_key
-  into v_course_definition_key
-  from private.course_definition_releases as release
-  where release.id = p_course_definition_release_id;
+  select release.track_key
+  into v_track_key
+  from private.track_releases as release
+  where release.id = p_track_release_id;
 
-  if v_course_definition_key is null then
-    raise sqlstate 'PT404' using message = 'course_definition_release_not_found';
+  if v_track_key is null then
+    raise sqlstate 'PT404' using message = 'track_release_not_found';
   end if;
 
   for v_item in
@@ -501,7 +501,7 @@ begin
     select definition.id
     into v_definition_id
     from private.assignment_definitions as definition
-    where definition.course_definition_key = v_course_definition_key
+    where definition.track_key = v_track_key
       and definition.assignment_key = v_assignment_key;
 
     select version.id, version.points_numerator
@@ -524,35 +524,35 @@ begin
     end if;
 
     if v_already_published and not exists (
-      select 1 from private.course_release_assignments
-      where course_definition_release_id = p_course_definition_release_id
+      select 1 from private.track_release_assignments
+      where track_release_id = p_track_release_id
         and assignment_key = v_assignment_key
     ) then
       raise sqlstate 'PT409' using message = 'release_assignment_set_published';
     end if;
 
-    insert into private.course_release_assignments (
-      course_definition_release_id,
-      course_definition_key,
+    insert into private.track_release_assignments (
+      track_release_id,
+      track_key,
       assignment_definition_id,
       assignment_version_id,
       assignment_key
     )
     values (
-      p_course_definition_release_id,
-      v_course_definition_key,
+      p_track_release_id,
+      v_track_key,
       v_definition_id,
       v_version_id,
       v_assignment_key
     )
-    on conflict (course_definition_release_id, assignment_key) do nothing
+    on conflict (track_release_id, assignment_key) do nothing
     returning assignment_version_id into v_existing_version_id;
 
     if v_existing_version_id is null then
       select release_assignment.assignment_version_id
       into strict v_existing_version_id
-      from private.course_release_assignments as release_assignment
-      where release_assignment.course_definition_release_id = p_course_definition_release_id
+      from private.track_release_assignments as release_assignment
+      where release_assignment.track_release_id = p_track_release_id
         and release_assignment.assignment_key = v_assignment_key;
 
       if v_existing_version_id <> v_version_id then
@@ -587,7 +587,7 @@ begin
     return new; -- Registration retries still validate all metadata in the RPC.
   end if;
   if exists (
-    select 1 from private.course_release_assignments
+    select 1 from private.track_release_assignments
     where assignment_version_id = new.assignment_version_id
   ) then
     raise sqlstate 'PT409' using message = 'assignment_version_published';
@@ -626,14 +626,14 @@ end
 $function$;
 
 create trigger assignment_releases_validate_publication
-before insert on private.course_release_assignments
+before insert on private.track_release_assignments
 for each row execute function private.validate_assignment_release_publication();
 
 create table private.worker_hosts (
   worker_host_id uuid primary key,
   database_login_role private.database_login_role not null unique,
   worker_kind private.worker_kind not null,
-  course_id uuid references public.courses (id) on delete restrict,
+  offering_id uuid references public.offerings (id) on delete restrict,
   host_label private.host_label not null,
   status private.worker_host_status not null default 'active',
   current_process_generation uuid,
@@ -642,7 +642,7 @@ create table private.worker_hosts (
   updated_at timestamptz not null default clock_timestamp(),
   constraint worker_hosts_offering_scope_check check (
     worker_kind = 'instance_worker'
-    or (worker_kind = 'artifact_builder' and course_id is null)
+    or (worker_kind = 'artifact_builder' and offering_id is null)
   )
 );
 
@@ -663,8 +663,8 @@ create index worker_assignment_support_backend_idx
   on private.worker_assignment_support (assignment_backend, worker_host_id);
 create index worker_hosts_status_idx
   on private.worker_hosts (status, worker_host_id);
-create index worker_hosts_course_status_idx
-  on private.worker_hosts (course_id, status, worker_host_id)
+create index worker_hosts_offering_status_idx
+  on private.worker_hosts (offering_id, status, worker_host_id)
   where worker_kind = 'instance_worker';
 
 create trigger worker_hosts_set_updated_at
@@ -678,7 +678,7 @@ create function private.register_worker_host(
   p_database_login_role name,
   p_worker_kind private.worker_kind,
   p_host_label text,
-  p_course_id uuid default null
+  p_offering_id uuid default null
 )
 returns uuid
 language plpgsql
@@ -694,14 +694,14 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_worker_registration';
   end if;
 
-  if (p_worker_kind = 'instance_worker' and p_course_id is null)
-    or (p_worker_kind = 'artifact_builder' and p_course_id is not null)
+  if (p_worker_kind = 'instance_worker' and p_offering_id is null)
+    or (p_worker_kind = 'artifact_builder' and p_offering_id is not null)
   then
     raise sqlstate 'PT400' using message = 'invalid_worker_offering_scope';
   end if;
 
-  if p_course_id is not null
-    and not exists (select 1 from public.courses as course where course.id = p_course_id)
+  if p_offering_id is not null
+    and not exists (select 1 from public.offerings as offering where offering.id = p_offering_id)
   then
     raise sqlstate 'PT404' using message = 'worker_offering_not_found';
   end if;
@@ -741,14 +741,14 @@ begin
     worker_host_id,
     database_login_role,
     worker_kind,
-    course_id,
+    offering_id,
     host_label
   )
   values (
     p_worker_host_id,
     p_database_login_role,
     p_worker_kind,
-    p_course_id,
+    p_offering_id,
     p_host_label
   )
   on conflict (worker_host_id) do nothing
@@ -767,7 +767,7 @@ begin
         and (
           host.database_login_role <> p_database_login_role
           or host.worker_kind <> p_worker_kind
-          or host.course_id is distinct from p_course_id
+          or host.offering_id is distinct from p_offering_id
           or host.host_label <> p_host_label
         )
     ) then
@@ -781,11 +781,11 @@ $function$;
 
 -- Existing instance workers predate offering-scoped routing. They may remain
 -- unbound while an operator audits their owned instances, but all new
--- registrations require a course and every instance admission/claim path rejects an
+-- registrations require a offering and every instance admission/claim path rejects an
 -- unbound worker. This idempotent transition RPC refuses ambiguous ownership.
 create function private.bind_instance_worker_offering(
   p_worker_host_id uuid,
-  p_course_id uuid
+  p_offering_id uuid
 )
 returns uuid
 language plpgsql
@@ -795,11 +795,11 @@ as $function$
 declare
   v_worker private.worker_hosts%rowtype;
 begin
-  if p_worker_host_id is null or p_course_id is null then
+  if p_worker_host_id is null or p_offering_id is null then
     raise sqlstate 'PT400' using message = 'invalid_worker_offering_scope';
   end if;
 
-  if not exists (select 1 from public.courses as course where course.id = p_course_id) then
+  if not exists (select 1 from public.offerings as offering where offering.id = p_offering_id) then
     raise sqlstate 'PT404' using message = 'worker_offering_not_found';
   end if;
 
@@ -813,11 +813,11 @@ begin
     raise sqlstate 'PT404' using message = 'instance_worker_not_found';
   end if;
 
-  if v_worker.course_id = p_course_id then
+  if v_worker.offering_id = p_offering_id then
     return v_worker.worker_host_id;
   end if;
 
-  if v_worker.course_id is not null then
+  if v_worker.offering_id is not null then
     raise sqlstate 'PT409' using message = 'worker_offering_binding_conflict';
   end if;
 
@@ -825,13 +825,13 @@ begin
     select 1
     from private.assignment_instances as instance
     where instance.worker_host_id = p_worker_host_id
-      and instance.course_id <> p_course_id
+      and instance.offering_id <> p_offering_id
   ) then
     raise sqlstate 'PT409' using message = 'worker_owned_instance_scope_conflict';
   end if;
 
   update private.worker_hosts as host
-  set course_id = p_course_id
+  set offering_id = p_offering_id
   where host.worker_host_id = p_worker_host_id;
 
   return p_worker_host_id;
@@ -970,12 +970,12 @@ comment on function private.start_worker_process(uuid) is
   'Install a host-local process fencing epoch. This is not a health lease: a newer epoch fences and may recover only that host''s in-flight work; per-operation leases remain authoritative.';
 
 comment on table private.assignment_definitions is
-  'Stable authored assignment identities within a reusable course definition.';
+  'Stable authored assignment identities within a reusable track.';
 comment on table private.assignment_versions is
   'Immutable exact-SemVer assignment contracts. A version is not a content digest.';
 comment on table private.assignment_version_subparts is
   'Immutable version-scoped interaction and scoring contracts.';
-comment on table private.course_release_assignments is
+comment on table private.track_release_assignments is
   'Exact assignment-version mappings included in one compiler release.';
 comment on table private.worker_hosts is
   'Operator-managed bindings between worker hosts, dedicated database login roles, and one offering per active instance worker; legacy unbound instance workers are denied new work until bound.';

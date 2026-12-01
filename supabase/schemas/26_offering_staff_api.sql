@@ -1,51 +1,51 @@
--- Authenticated course offering administration RPCs.
+-- Authenticated offering administration RPCs.
 
--- Enrollment policy is mutable offering state, not compiler-authored course
+-- Enrollment policy is mutable offering state, not compiler-authored offering
 -- content. Owner and instructor membership is checked inside the RPC so the
 -- internet-facing client never needs direct table access.
-create function public.set_course_enrollment_mode(
-  p_course_route_key text,
-  p_enrollment_mode public.course_enrollment_mode
+create function public.set_offering_enrollment_mode(
+  p_offering_route_key text,
+  p_enrollment_mode public.offering_enrollment_mode
 )
-returns public.course_enrollment_mode
+returns public.offering_enrollment_mode
 language plpgsql
 security definer
 set search_path = ''
 as $function$
 declare
-  v_course_id uuid;
+  v_offering_id uuid;
 begin
   if p_enrollment_mode is null then
     raise sqlstate 'PT400' using message = 'enrollment_mode_required';
   end if;
 
-  select course.id
-  into v_course_id
-  from public.courses as course
-  where course.route_key = p_course_route_key
+  select offering.id
+  into v_offering_id
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key
   for no key update;
 
-  if v_course_id is null
-    or not private.has_course_role(
-      v_course_id,
-      array['owner', 'instructor']::private.course_membership_role[]
+  if v_offering_id is null
+    or not private.has_offering_role(
+      v_offering_id,
+      array['owner', 'instructor']::private.offering_membership_role[]
     )
   then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
-  update public.courses as course
+  update public.offerings as offering
   set enrollment_mode = p_enrollment_mode
-  where course.id = v_course_id;
+  where offering.id = v_offering_id;
 
   return p_enrollment_mode;
 end
 $function$;
 
 -- Staff request review is scoped to one offering and reveals no caller-controlled profile identifiers.
-create function public.list_course_access_requests(
-  p_course_route_key text,
-  p_status public.course_access_request_status default 'pending',
+create function public.list_offering_access_requests(
+  p_offering_route_key text,
+  p_status public.offering_access_request_status default 'pending',
   p_authorization_filter text default null
 )
 returns table (
@@ -56,11 +56,11 @@ returns table (
   external_user_handle text,
   verified_email text,
   reason text,
-  status public.course_access_request_status,
-  authorization_status private.course_access_authorization_status,
+  status public.offering_access_request_status,
+  authorization_status private.offering_access_authorization_status,
   requested_at timestamptz,
   decided_at timestamptz,
-  external_access_state private.external_course_access_state
+  external_access_state private.external_offering_access_state
 )
 language plpgsql
 stable
@@ -68,24 +68,24 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_course_id uuid;
+  v_offering_id uuid;
   v_provider_issuer text;
-  v_authorization_filter private.course_access_authorization_status;
+  v_authorization_filter private.offering_access_authorization_status;
 begin
-  select course.id, organization.provider_issuer
-  into v_course_id, v_provider_issuer
-  from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.route_key = p_course_route_key;
+  select offering.id, organization.provider_issuer
+  into v_offering_id, v_provider_issuer
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.route_key = p_offering_route_key;
 
-  if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+  if v_offering_id is null or not private.has_offering_role(v_offering_id, array['owner', 'instructor']::private.offering_membership_role[]) then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
   if p_authorization_filter is not null then
     begin
-      v_authorization_filter := p_authorization_filter::private.course_access_authorization_status;
+      v_authorization_filter := p_authorization_filter::private.offering_access_authorization_status;
     exception
       when invalid_text_representation then
         raise sqlstate 'PT400' using message = 'invalid_authorization_filter';
@@ -95,7 +95,7 @@ begin
   return query
   select
     request_row.id,
-    course.offering_key::text,
+    offering.offering_key::text,
     profile.display_name,
     private.unique_active_profile_identifier(
       request_row.requester_profile_id,
@@ -118,15 +118,15 @@ begin
     request_row.requested_at,
     request_row.decided_at,
     access_row.state
-  from private.course_access_requests as request_row
-  join public.courses as course on course.id = request_row.course_id
+  from private.offering_access_requests as request_row
+  join public.offerings as offering on offering.id = request_row.offering_id
   join public.profiles as profile on profile.id = request_row.requester_profile_id
-  left join private.external_course_access as access_row on access_row.access_request_id = request_row.id
+  left join private.external_offering_access as access_row on access_row.access_request_id = request_row.id
   cross join lateral (
     select case
       when exists (
         select 1
-        from private.course_roster_allowlist as allowlist
+        from private.offering_roster_allowlist as allowlist
         join private.profile_identifiers as identifier
           on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
          and identifier.issuer = allowlist.identifier_issuer
@@ -134,7 +134,7 @@ begin
          and identifier.normalized_value = allowlist.normalized_identifier_value
          and identifier.profile_id = request_row.requester_profile_id
          and identifier.revoked_at is null
-        where allowlist.course_id = v_course_id
+        where allowlist.offering_id = v_offering_id
           and allowlist.status = 'active'
       ) then 'preauthorized'
       when exists (
@@ -143,9 +143,9 @@ begin
           and identifier.revoked_at is null
       ) then 'not_preauthorized'
       else 'unverified'
-    end::private.course_access_authorization_status as status
+    end::private.offering_access_authorization_status as status
   ) as authz
-  where request_row.course_id = v_course_id
+  where request_row.offering_id = v_offering_id
     and request_row.requested_role = 'participant'
     and (p_status is null or request_row.status = p_status)
     and (
@@ -161,9 +161,9 @@ $function$;
 -- cannot add an identifier from another provider namespace. When allowlist
 -- auto-enrollment is enabled, matching pending participant requests are approved
 -- in the same transaction and enter the normal access workflow.
-create function public.add_course_roster_allowlist_entry(
-  p_course_route_key text,
-  p_identifier_kind public.course_roster_identifier_kind,
+create function public.add_offering_roster_allowlist_entry(
+  p_offering_route_key text,
+  p_identifier_kind public.offering_roster_identifier_kind,
   p_identifier_value text
 )
 returns jsonb
@@ -173,11 +173,11 @@ set search_path = ''
 as $function$
 declare
   v_actor_profile_id uuid := private.current_profile_id();
-  v_course_id uuid;
+  v_offering_id uuid;
   v_provider_issuer private.external_provider_issuer;
-  v_enrollment_mode public.course_enrollment_mode;
-  v_membership_verification private.course_membership_verification;
-  v_identifier_kind private.course_roster_identifier_kind;
+  v_enrollment_mode public.offering_enrollment_mode;
+  v_membership_verification private.offering_membership_verification;
+  v_identifier_kind private.offering_roster_identifier_kind;
   v_identifier_value private.normalized_identifier_value;
   v_allowlist_id uuid;
   v_auto_approved_request_ids uuid[] := '{}'::uuid[];
@@ -192,7 +192,7 @@ begin
     raise sqlstate 'PT400' using message = 'allowlist_identifier_required';
   end if;
 
-  v_identifier_kind := p_identifier_kind::text::private.course_roster_identifier_kind;
+  v_identifier_kind := p_identifier_kind::text::private.offering_roster_identifier_kind;
   v_identifier_value := (
     case when v_identifier_kind::text = 'email'
       then lower(btrim(p_identifier_value))
@@ -200,31 +200,31 @@ begin
     end
   )::private.normalized_identifier_value;
 
-  select course.id,
+  select offering.id,
          organization.provider_issuer,
-         course.enrollment_mode,
-         course.membership_verification
-  into v_course_id,
+         offering.enrollment_mode,
+         offering.membership_verification
+  into v_offering_id,
        v_provider_issuer,
        v_enrollment_mode,
        v_membership_verification
-  from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.route_key = p_course_route_key
-  for no key update of course;
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.route_key = p_offering_route_key
+  for no key update of offering;
 
-  if v_course_id is null
-    or not private.has_course_role(
-      v_course_id,
-      array['owner', 'instructor']::private.course_membership_role[]
+  if v_offering_id is null
+    or not private.has_offering_role(
+      v_offering_id,
+      array['owner', 'instructor']::private.offering_membership_role[]
     )
   then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
-  insert into private.course_roster_allowlist (
-    course_id,
+  insert into private.offering_roster_allowlist (
+    offering_id,
     identifier_kind,
     identifier_issuer,
     identifier_scheme_version,
@@ -233,7 +233,7 @@ begin
     imported_by
   )
   values (
-    v_course_id,
+    v_offering_id,
     v_identifier_kind,
     v_provider_issuer,
     1,
@@ -242,7 +242,7 @@ begin
     v_actor_profile_id
   )
   on conflict (
-    course_id,
+    offering_id,
     identifier_kind,
     identifier_issuer,
     identifier_scheme_version,
@@ -253,8 +253,8 @@ begin
   if v_allowlist_id is null then
     select allowlist.id
     into v_allowlist_id
-    from private.course_roster_allowlist as allowlist
-    where allowlist.course_id = v_course_id
+    from private.offering_roster_allowlist as allowlist
+    where allowlist.offering_id = v_offering_id
       and allowlist.identifier_kind::private.profile_identifier_kind = v_identifier_kind::private.profile_identifier_kind
       and allowlist.identifier_issuer = v_provider_issuer
       and allowlist.identifier_scheme_version = 1
@@ -265,7 +265,7 @@ begin
   if v_enrollment_mode = 'allowlist_auto' then
     for v_pending in
       select request_row.id, request_row.requester_profile_id
-      from private.course_access_requests as request_row
+      from private.offering_access_requests as request_row
       join private.profile_identifiers as identifier
         on identifier.profile_id = request_row.requester_profile_id
        and identifier.kind = v_identifier_kind::private.profile_identifier_kind
@@ -273,7 +273,7 @@ begin
        and identifier.scheme_version = 1
        and identifier.normalized_value = v_identifier_value
        and identifier.revoked_at is null
-      where request_row.course_id = v_course_id
+      where request_row.offering_id = v_offering_id
         and request_row.status = 'pending'
         and request_row.requested_role = 'participant'
       order by request_row.requested_at, request_row.id
@@ -294,7 +294,7 @@ begin
         continue;
       end if;
 
-      update private.course_access_requests as request_row
+      update private.offering_access_requests as request_row
       set status = 'approved',
           decision_source = 'allowlist',
           decided_at = clock_timestamp(),
@@ -303,12 +303,12 @@ begin
         and request_row.status = 'pending';
 
       if v_membership_verification = 'approval_only' then
-        perform private.activate_course_membership_from_request(
+        perform private.activate_offering_membership_from_request(
           v_pending.id,
-          'Course access request approved from staff-managed allowlist'
+          'Offering access request approved from staff-managed allowlist'
         );
       else
-        perform private.start_external_course_access(v_pending.id);
+        perform private.start_external_offering_access(v_pending.id);
       end if;
 
       v_auto_approved_request_ids := array_append(
@@ -320,7 +320,7 @@ begin
 
   return jsonb_build_object(
     'allowlist_entry_id', v_allowlist_id,
-    'offering_key', (select course.offering_key from public.courses as course where course.id = v_course_id),
+    'offering_key', (select offering.offering_key from public.offerings as offering where offering.id = v_offering_id),
     'identifier_kind', v_identifier_kind::text,
     'identifier_issuer', v_provider_issuer::text,
     'identifier_scheme_version', 1,
@@ -334,8 +334,8 @@ $function$;
 -- Approval is staff-controlled and repeat-safe: only this offering's still-pending
 -- requests can transition. Ids of other offerings' requests are ignored, as in
 -- rejection, so neither call reveals whether such an id exists.
-create function public.approve_course_access_requests(
-  p_course_route_key text,
+create function public.approve_offering_access_requests(
+  p_offering_route_key text,
   p_request_ids uuid[] default null
 )
 returns integer
@@ -344,30 +344,30 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_course_id uuid;
+  v_offering_id uuid;
   v_actor_profile_id uuid := private.current_profile_id();
   v_count integer;
   v_provider_issuer text;
-  v_membership_verification private.course_membership_verification;
+  v_membership_verification private.offering_membership_verification;
   v_changed_request_ids uuid[];
   v_request_id uuid;
 begin
-  select course.id, organization.provider_issuer, course.membership_verification
-  into v_course_id, v_provider_issuer, v_membership_verification
-  from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.route_key = p_course_route_key
-  for no key update of course;
-  if v_course_id is null or not private.has_course_role(v_course_id, array['owner', 'instructor']::private.course_membership_role[]) then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+  select offering.id, organization.provider_issuer, offering.membership_verification
+  into v_offering_id, v_provider_issuer, v_membership_verification
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.route_key = p_offering_route_key
+  for no key update of offering;
+  if v_offering_id is null or not private.has_offering_role(v_offering_id, array['owner', 'instructor']::private.offering_membership_role[]) then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
   if p_request_ids is not null and exists (
     select 1
-    from private.course_access_requests as request_row
+    from private.offering_access_requests as request_row
     where request_row.id = any (p_request_ids)
-      and request_row.course_id = v_course_id
+      and request_row.offering_id = v_offering_id
       and request_row.status = 'pending'
       and request_row.requested_role <> 'participant'
   ) then
@@ -377,8 +377,8 @@ begin
   if v_membership_verification = 'external_membership'
     and exists (
     select 1
-    from private.course_access_requests as request_row
-    where request_row.course_id = v_course_id
+    from private.offering_access_requests as request_row
+    where request_row.offering_id = v_offering_id
       and request_row.status = 'pending'
       and request_row.requested_role = 'participant'
       and (p_request_ids is null or request_row.id = any (p_request_ids))
@@ -395,14 +395,14 @@ begin
 
   with selected as (
     select request_row.id
-    from private.course_access_requests as request_row
-    where request_row.course_id = v_course_id
+    from private.offering_access_requests as request_row
+    where request_row.offering_id = v_offering_id
       and request_row.status = 'pending'
       and request_row.requested_role = 'participant'
       and (p_request_ids is null or request_row.id = any (p_request_ids))
     for update
   ), changed as (
-    update private.course_access_requests as request_row
+    update private.offering_access_requests as request_row
     set status = 'approved', decided_at = clock_timestamp(), decided_by = v_actor_profile_id
     from selected
     where request_row.id = selected.id
@@ -416,14 +416,14 @@ begin
 
   if v_membership_verification = 'approval_only' then
     foreach v_request_id in array v_changed_request_ids loop
-      perform private.activate_course_membership_from_request(
+      perform private.activate_offering_membership_from_request(
         v_request_id,
-        'Course access request approved by course staff'
+        'Offering access request approved by offering staff'
       );
     end loop;
   else
     foreach v_request_id in array v_changed_request_ids loop
-      perform private.start_external_course_access(v_request_id);
+      perform private.start_external_offering_access(v_request_id);
     end loop;
   end if;
 
@@ -432,8 +432,8 @@ end
 $function$;
 
 -- Rejection shares the same staff-only, pending-only transition boundary as approval.
-create function public.reject_course_access_requests(
-  p_course_route_key text,
+create function public.reject_offering_access_requests(
+  p_offering_route_key text,
   p_request_ids uuid[] default null,
   p_decision_reason text default null
 )
@@ -443,17 +443,17 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_course_id uuid;
+  v_offering_id uuid;
   v_actor_profile_id uuid := private.current_profile_id();
   v_count integer;
 begin
-  v_course_id := private.require_course(p_course_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
 
   if p_request_ids is not null and exists (
     select 1
-    from private.course_access_requests as request_row
+    from private.offering_access_requests as request_row
     where request_row.id = any (p_request_ids)
-      and request_row.course_id = v_course_id
+      and request_row.offering_id = v_offering_id
       and request_row.status = 'pending'
       and request_row.requested_role <> 'participant'
   ) then
@@ -464,10 +464,10 @@ begin
     raise sqlstate 'PT400' using message = 'decision_reason_too_long';
   end if;
 
-  update private.course_access_requests as request_row
+  update private.offering_access_requests as request_row
   set status = 'rejected', decided_at = clock_timestamp(), decided_by = v_actor_profile_id,
       decision_reason = nullif(btrim(p_decision_reason), '')
-  where request_row.course_id = v_course_id
+  where request_row.offering_id = v_offering_id
     and request_row.status = 'pending'
     and request_row.requested_role = 'participant'
     and (p_request_ids is null or request_row.id = any (p_request_ids));

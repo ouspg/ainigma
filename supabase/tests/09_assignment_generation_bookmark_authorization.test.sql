@@ -39,13 +39,13 @@ select t.act('ainigma_publisher',
   $$select t.register_subpart_fixture('expired-one', 'answer', t.id('expired_version_id'))$$);
 
 select t.is('ainigma_publisher',
-  $$select private.publish_course_release_assignments(
+  $$select private.publish_track_release_assignments(
     t.release_id('a'),
     (t.fixture_manifests(array['static-one', 'artifact-one', 'instance-one', 'expired-one'])).release
   )$$,
   4, 'publisher maps every generation backend fixture into the release');
 select t.is('ainigma_publisher',
-  $$select private.publish_course_offering_assignments(
+  $$select private.publish_offering_assignments(
     t.offering('a'),
     (t.fixture_manifests(array['static-one', 'artifact-one', 'instance-one', 'expired-one'])).offering
   )$$,
@@ -57,7 +57,7 @@ select t.remember('expired_assignment_id', t.assignment_id('expired-one')::text)
 select t.remember('member_a_profile_id', t.profile('memberCourseA')::text);
 select t.remember('member_b_profile_id', t.profile('memberCourseB')::text);
 select t.remember('owner_profile_id', t.profile('owner')::text);
-select t.remember('course_id', t.course_id('a')::text);
+select t.remember('offering_id', t.offering_id('a')::text);
 select t.remember('static_generation_id',
   t.value('memberCourseA', $$select generation_id::text
   from public.request_assignment_generation(
@@ -178,8 +178,8 @@ select t.denied('ainigma_function_owner',
   $$insert into private.assignment_bookmarks (
     profile_id,
     assignment_id,
-    course_id,
-    course_definition_release_id,
+    offering_id,
+    track_release_id,
     assignment_definition_id,
     assignment_version_id,
     subpart_id,
@@ -188,7 +188,7 @@ select t.denied('ainigma_function_owner',
   ) values (
     t.id('member_a_profile_id'),
     t.id('static_assignment_id'),
-    t.id('course_id'),
+    t.id('offering_id'),
     t.release_id('a'),
     t.id('static_definition_id'),
     t.id('static_version_id'),
@@ -231,8 +231,8 @@ select t.denied('memberCourseB',
   $$select * from public.get_my_assignment_generation(t.id('static_assignment_id'))$$, 'PT404',
   'assignment_not_found', 'a participant in another offering cannot read this generation');
 select t.act('ainigma_maintenance',
-  $$select private.transition_course_membership(
-    t.id('course_id'), t.id('member_a_profile_id'), 'participant', 'revoked', t.id('owner_profile_id'),
+  $$select private.transition_offering_membership(
+    t.id('offering_id'), t.id('member_a_profile_id'), 'participant', 'revoked', t.id('owner_profile_id'),
     'generation authorization test'
   )$$);
 select t.denied('memberCourseA',

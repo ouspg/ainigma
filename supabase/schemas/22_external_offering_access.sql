@@ -1,7 +1,7 @@
 -- Offering-scoped external invitations, group membership reconciliation, and activation.
 
-create table private.external_course_access (
-  course_id uuid not null references public.courses (id) on delete restrict,
+create table private.external_offering_access (
+  offering_id uuid not null references public.offerings (id) on delete restrict,
   profile_id uuid not null references public.profiles (id) on delete restrict,
   access_request_id uuid not null,
   external_group_id private.external_provider_opaque_id,
@@ -15,23 +15,23 @@ create table private.external_course_access (
   external_invitation_id private.external_provider_opaque_id,
   invitation_method private.external_invitation_method not null default 'external_user_id',
   invitation_target private.normalized_identifier_value,
-  state private.external_course_access_state not null default 'not_started',
+  state private.external_offering_access_state not null default 'not_started',
   invited_at timestamptz,
   accepted_at timestamptz,
   last_checked_at timestamptz,
   failure_code text,
   consecutive_membership_absences private.nonnegative_integer not null default 0,
   work_message_id private.queue_message_id,
-  primary key (course_id, profile_id),
-  constraint external_course_access_group_shape_check check (
+  primary key (offering_id, profile_id),
+  constraint external_offering_access_group_shape_check check (
     (state = 'not_started' and external_group_id is null and external_group_handle is null)
     or (state <> 'not_started' and external_group_id is not null and external_group_handle is not null)
   ),
-  constraint external_course_access_identity_shape_check check (
+  constraint external_offering_access_identity_shape_check check (
     external_user_id is not null
     or (invitation_method = 'email' and state <> 'active')
   ),
-  constraint external_course_access_user_handle_check check (
+  constraint external_offering_access_user_handle_check check (
     external_user_handle is null
     or (external_user_handle = btrim(external_user_handle)
       and char_length(external_user_handle) between 1 and 255
@@ -39,26 +39,26 @@ create table private.external_course_access (
   ),
   -- Each state keeps the evidence that reached it: an invitation is dated, an
   -- active row was accepted, and a failure says why.
-  constraint external_course_access_state_evidence_check check (
+  constraint external_offering_access_state_evidence_check check (
     (state not in ('invitation_pending', 'sso_required') or invited_at is not null)
     and (state <> 'active' or accepted_at is not null)
     and (state <> 'failed' or failure_code is not null)
     and (external_invitation_id is null or invited_at is not null)
   ),
-  constraint external_course_access_failure_check check (
+  constraint external_offering_access_failure_check check (
     failure_code is null or (failure_code = btrim(failure_code) and char_length(failure_code) between 1 and 255)
   ),
-  constraint external_course_access_request_course_profile_fk foreign key (
+  constraint external_offering_access_request_offering_profile_fk foreign key (
     access_request_id,
-    course_id,
+    offering_id,
     profile_id
-  ) references private.course_access_requests (
+  ) references private.offering_access_requests (
     id,
-    course_id,
+    offering_id,
     requester_profile_id
   ) on delete restrict,
-  constraint external_course_access_repository_identity_unique unique (
-    course_id,
+  constraint external_offering_access_repository_identity_unique unique (
+    offering_id,
     profile_id,
     access_request_id,
     external_group_id,
@@ -66,41 +66,41 @@ create table private.external_course_access (
   )
 );
 
-comment on column private.external_course_access.external_user_id is
+comment on column private.external_offering_access.external_user_id is
   'Stable external provider account ID. It is bound after the invitation is accepted and is the identity key thereafter.';
-comment on column private.external_course_access.external_user_handle is
+comment on column private.external_offering_access.external_user_handle is
   'Current provider login or handle cached from verified membership (e.g. GitHub username). It may change and is not an identity key.';
-comment on column private.external_course_access.external_invitation_id is
+comment on column private.external_offering_access.external_invitation_id is
   'Provider invitation ID for the current invitation attempt; acceptance must match this ID.';
 
-create unique index external_course_access_request_uidx
-  on private.external_course_access (access_request_id);
-create unique index external_course_access_work_uidx
-  on private.external_course_access (work_message_id);
+create unique index external_offering_access_request_uidx
+  on private.external_offering_access (access_request_id);
+create unique index external_offering_access_work_uidx
+  on private.external_offering_access (work_message_id);
 
 -- Ordinary approval requires the configured platform's verified stable ID.
 -- Email enrollment is explicitly provisioned through the separate manual flow.
-create function private.start_external_course_access(p_request_id uuid)
+create function private.start_external_offering_access(p_request_id uuid)
 returns void language plpgsql security definer set search_path = '' as $$
-declare v_request private.course_access_requests%rowtype; v_user_id text;
+declare v_request private.offering_access_requests%rowtype; v_user_id text;
 begin
-  select * into strict v_request from private.course_access_requests where id = p_request_id and status = 'approved';
+  select * into strict v_request from private.offering_access_requests where id = p_request_id and status = 'approved';
   if v_request.requested_role <> 'participant' then
     raise invalid_parameter_value using message = 'requested_role_not_supported';
   end if;
   select private.unique_active_profile_identifier(v_request.requester_profile_id, 'external_user_id', g.provider_issuer)
-    into v_user_id from public.courses c join private.course_definition_external_groups g
-    on g.course_definition_key = c.course_definition_key where c.id = v_request.course_id;
+    into v_user_id from public.offerings c join private.track_external_groups g
+    on g.track_key = c.track_key where c.id = v_request.offering_id;
   if v_user_id is null then raise sqlstate 'PT403' using message = 'external_identity_not_provisioned'; end if;
-  insert into private.external_course_access(course_id, profile_id, access_request_id, external_user_id)
-  values(v_request.course_id, v_request.requester_profile_id, v_request.id, v_user_id)
-  on conflict(course_id, profile_id) do update set access_request_id = excluded.access_request_id,
+  insert into private.external_offering_access(offering_id, profile_id, access_request_id, external_user_id)
+  values(v_request.offering_id, v_request.requester_profile_id, v_request.id, v_user_id)
+  on conflict(offering_id, profile_id) do update set access_request_id = excluded.access_request_id,
     external_user_id = excluded.external_user_id, external_user_handle = null,
     invitation_method = 'external_user_id', invitation_target = null, external_invitation_id = null,
     external_group_id = null, external_group_handle = null, state = 'not_started',
     invited_at = null, accepted_at = null, last_checked_at = null, failure_code = null,
     consecutive_membership_absences = 0
-  where external_course_access.access_request_id <> excluded.access_request_id;
+  where external_offering_access.access_request_id <> excluded.access_request_id;
 end
 $$;
 
@@ -110,49 +110,49 @@ create function private.schedule_external_invitation()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   if new.state = 'not_started' then
-    update private.external_course_access set work_message_id = private.send_work('course_invitations', jsonb_build_object(
-      'course_id', new.course_id, 'profile_id', new.profile_id,
-      'provider_kind', (select g.provider_kind from public.courses c
-        join private.course_definition_external_groups g on g.course_definition_key = c.course_definition_key
-        where c.id = new.course_id)))
-      where course_id = new.course_id and profile_id = new.profile_id;
+    update private.external_offering_access set work_message_id = private.send_work('offering_invitations', jsonb_build_object(
+      'offering_id', new.offering_id, 'profile_id', new.profile_id,
+      'provider_kind', (select g.provider_kind from public.offerings c
+        join private.track_external_groups g on g.track_key = c.track_key
+        where c.id = new.offering_id)))
+      where offering_id = new.offering_id and profile_id = new.profile_id;
   end if;
   return new;
 end
 $$;
 create trigger external_invitation_enqueue after insert or update of access_request_id
-on private.external_course_access for each row execute function private.schedule_external_invitation();
+on private.external_offering_access for each row execute function private.schedule_external_invitation();
 
-create function private.claim_external_invitation(p_provider_kind text, p_course_id uuid default null, p_profile_id uuid default null)
-returns table (course_id uuid, profile_id uuid, invitation_method text, message_id bigint, receipt integer)
+create function private.claim_external_invitation(p_provider_kind text, p_offering_id uuid default null, p_profile_id uuid default null)
+returns table (offering_id uuid, profile_id uuid, invitation_method text, message_id bigint, receipt integer)
 language plpgsql security definer set search_path = '' as $$
-declare v_work record; v_access private.external_course_access%rowtype;
+declare v_work record; v_access private.external_offering_access%rowtype;
 begin
   for i in 1..25 loop
-    select * into v_work from private.read_work('course_invitations', jsonb_strip_nulls(jsonb_build_object(
-      'provider_kind', p_provider_kind, 'course_id', p_course_id, 'profile_id', p_profile_id)));
+    select * into v_work from private.read_work('offering_invitations', jsonb_strip_nulls(jsonb_build_object(
+      'provider_kind', p_provider_kind, 'offering_id', p_offering_id, 'profile_id', p_profile_id)));
     if not found then return; end if;
-    -- Match the outcome RPC's queue -> course -> access lock order.
-    perform 1 from public.courses where id = (v_work.payload->>'course_id')::uuid for no key update;
-    select a.* into v_access from private.external_course_access a
-      join private.course_access_requests r on r.id = a.access_request_id and r.status = 'approved'
-      join public.courses c on c.id = a.course_id and c.status = 'published' and c.membership_verification = 'external_membership'
+    -- Match the outcome RPC's queue -> offering -> access lock order.
+    perform 1 from public.offerings where id = (v_work.payload->>'offering_id')::uuid for no key update;
+    select a.* into v_access from private.external_offering_access a
+      join private.offering_access_requests r on r.id = a.access_request_id and r.status = 'approved'
+      join public.offerings c on c.id = a.offering_id and c.status = 'published' and c.membership_verification = 'external_membership'
       where a.work_message_id = v_work.message_id
         and a.state in ('not_started', 'failed') and a.external_invitation_id is null
-        and not exists (select 1 from public.course_memberships m where m.course_id = a.course_id
+        and not exists (select 1 from public.offering_memberships m where m.offering_id = a.offering_id
           and m.profile_id = a.profile_id and m.status <> 'active'
           and m.created_from_access_request_id = a.access_request_id)
       for update of a;
     if not found then
-      perform private.finish_work('course_invitations', v_work.message_id, v_work.receipt);
+      perform private.finish_work('offering_invitations', v_work.message_id, v_work.receipt);
       continue;
     end if;
     if v_work.receipt > 8 then
-      perform private.record_external_course_access_status(v_access.course_id, v_access.profile_id, 'failed', 'invitation_attempts_exhausted');
-      perform private.finish_work('course_invitations', v_work.message_id, v_work.receipt);
+      perform private.record_external_offering_access_status(v_access.offering_id, v_access.profile_id, 'failed', 'invitation_attempts_exhausted');
+      perform private.finish_work('offering_invitations', v_work.message_id, v_work.receipt);
       continue;
     end if;
-    return query select v_access.course_id, v_access.profile_id, v_access.invitation_method::text, v_work.message_id, v_work.receipt;
+    return query select v_access.offering_id, v_access.profile_id, v_access.invitation_method::text, v_work.message_id, v_work.receipt;
     return;
   end loop;
 end
@@ -161,38 +161,38 @@ $$;
 -- Apply the provider result and acknowledge/defer the delivery atomically.
 -- Checking the row's message ID also fences an obsolete approval attempt.
 create function private.complete_external_invitation(
-  p_course_id uuid, p_profile_id uuid, p_message_id bigint, p_receipt integer,
+  p_offering_id uuid, p_profile_id uuid, p_message_id bigint, p_receipt integer,
   p_invitation_id text, p_member_login text, p_error text, p_retryable boolean
 )
 returns void language plpgsql security definer set search_path = '' as $$
-declare v_access private.external_course_access%rowtype; v_group record;
+declare v_access private.external_offering_access%rowtype; v_group record;
 begin
-  if not private.lock_work('course_invitations', p_message_id, p_receipt) then return; end if;
-  perform 1 from public.courses where id = p_course_id for no key update;
-  select * into v_access from private.external_course_access
-    where course_id = p_course_id and profile_id = p_profile_id for update;
+  if not private.lock_work('offering_invitations', p_message_id, p_receipt) then return; end if;
+  perform 1 from public.offerings where id = p_offering_id for no key update;
+  select * into v_access from private.external_offering_access
+    where offering_id = p_offering_id and profile_id = p_profile_id for update;
   if not found or v_access.work_message_id is distinct from p_message_id
-    or not private.lock_work('course_invitations', p_message_id, p_receipt) then return; end if;
+    or not private.lock_work('offering_invitations', p_message_id, p_receipt) then return; end if;
   if v_access.state in ('active', 'revoked') or exists (
-    select 1 from public.course_memberships where course_id = p_course_id and profile_id = p_profile_id and status <> 'active'
+    select 1 from public.offering_memberships where offering_id = p_offering_id and profile_id = p_profile_id and status <> 'active'
       and created_from_access_request_id = v_access.access_request_id
   ) then
-    perform private.finish_work('course_invitations', p_message_id, p_receipt);
+    perform private.finish_work('offering_invitations', p_message_id, p_receipt);
     return;
   end if;
-  select g.* into strict v_group from public.courses c
-    join private.course_definition_external_groups g on g.course_definition_key = c.course_definition_key where c.id = p_course_id;
+  select g.* into strict v_group from public.offerings c
+    join private.track_external_groups g on g.track_key = c.track_key where c.id = p_offering_id;
   if p_error is not null then
-    perform private.record_external_course_access_status(p_course_id, p_profile_id, 'failed', p_error);
+    perform private.record_external_offering_access_status(p_offering_id, p_profile_id, 'failed', p_error);
   elsif p_member_login is not null then
-    perform private.confirm_external_course_access(p_course_id, p_profile_id, v_group.external_group_id,
+    perform private.confirm_external_offering_access(p_offering_id, p_profile_id, v_group.external_group_id,
       v_group.external_group_handle, v_access.external_invitation_id, v_access.external_user_id, p_member_login);
   else
-    perform private.record_external_course_access_invitation(p_course_id, p_profile_id, v_access.invitation_method,
+    perform private.record_external_offering_access_invitation(p_offering_id, p_profile_id, v_access.invitation_method,
       case when v_access.invitation_method = 'external_user_id' then v_access.external_user_id else v_access.invitation_target end,
       p_invitation_id);
   end if;
-  perform private.finish_work('course_invitations', p_message_id, p_receipt,
+  perform private.finish_work('offering_invitations', p_message_id, p_receipt,
     case when p_error is not null and p_retryable and p_receipt < 8 then least(3600, 30 * (2 ^ (p_receipt - 1))::integer) else null end);
 end
 $$;
@@ -200,9 +200,9 @@ $$;
 -- Return only approved external-access records that a trusted provider worker may
 -- reconcile. The stable external user ID is authoritative when present; an
 -- email invitation may be reconciled before the provider identity is bound.
-create function private.list_external_course_access_to_reconcile()
+create function private.list_external_offering_access_to_reconcile()
 returns table (
-  course_id uuid,
+  offering_id uuid,
   profile_id uuid,
   access_request_id uuid,
   offering_key text,
@@ -216,7 +216,7 @@ returns table (
   external_email private.normalized_identifier_value,
   invitation_method private.external_invitation_method,
   invitation_target private.normalized_identifier_value,
-  state private.external_course_access_state,
+  state private.external_offering_access_state,
   invitation_expired boolean
 )
 language sql
@@ -225,10 +225,10 @@ security definer
 set search_path = ''
 begin atomic
   select
-    access_row.course_id,
+    access_row.offering_id,
     access_row.profile_id,
     access_row.access_request_id,
-    course.offering_key,
+    offering.offering_key,
     organization.provider_kind,
     organization.provider_issuer,
     organization.external_group_id,
@@ -241,14 +241,14 @@ begin atomic
     access_row.invitation_target,
     access_row.state,
     coalesce(access_row.invited_at + make_interval(days => organization.invitation_retention_days) <= clock_timestamp(), false)
-  from private.external_course_access as access_row
-  join private.course_access_requests as request_row
+  from private.external_offering_access as access_row
+  join private.offering_access_requests as request_row
     on request_row.id = access_row.access_request_id
-   and request_row.course_id = access_row.course_id
+   and request_row.offering_id = access_row.offering_id
    and request_row.requester_profile_id = access_row.profile_id
-  join public.courses as course on course.id = access_row.course_id
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
+  join public.offerings as offering on offering.id = access_row.offering_id
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
   left join lateral (
     select private.unique_active_profile_identifier(
       access_row.profile_id,
@@ -257,12 +257,12 @@ begin atomic
     ) as normalized_value
   ) as email on true
   where request_row.status = 'approved'
-    and course.status = 'published'
-    and course.membership_verification = 'external_membership'
+    and offering.status = 'published'
+    and offering.membership_verification = 'external_membership'
     and access_row.state <> 'revoked'
     and access_row.failure_code is distinct from 'invitation_expired'
-    and not exists (select 1 from public.course_memberships m
-      where m.course_id = access_row.course_id and m.profile_id = access_row.profile_id
+    and not exists (select 1 from public.offering_memberships m
+      where m.offering_id = access_row.offering_id and m.profile_id = access_row.profile_id
         and m.status <> 'active' and m.created_from_access_request_id = access_row.access_request_id);
 end;
 
@@ -270,8 +270,8 @@ end;
 -- restricted to the institution's approved domains and may be supplied when a
 -- profile's verified email is not available yet. Stable external IDs remain
 -- tied to the approved profile.
-create function private.record_external_course_access_invitation(
-  p_course_id uuid,
+create function private.record_external_offering_access_invitation(
+  p_offering_id uuid,
   p_profile_id uuid,
   p_invitation_method private.external_invitation_method,
   p_invitation_target text,
@@ -283,14 +283,14 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_access private.external_course_access%rowtype;
+  v_access private.external_offering_access%rowtype;
   v_expected_target text;
   v_expected_external_group_id text;
   v_expected_external_group_handle text;
   v_email_domain text;
   v_email_domain_enforced boolean;
   v_email_domain_allowed boolean;
-  v_membership_verification private.course_membership_verification;
+  v_membership_verification private.offering_membership_verification;
 begin
   if p_invitation_method not in ('email', 'external_user_id')
     or p_invitation_target is null
@@ -314,16 +314,16 @@ begin
     select organization.email_domain_enforced,
            exists (
              select 1
-             from private.course_definition_external_email_domains as domain
-             where domain.course_definition_key = organization.course_definition_key
+             from private.track_external_email_domains as domain
+             where domain.track_key = organization.track_key
                and (v_email_domain = domain.domain_suffix
                  or v_email_domain like '%.' || domain.domain_suffix)
            )
     into v_email_domain_enforced, v_email_domain_allowed
-    from public.courses as course
-    join private.course_definition_external_groups as organization
-      on organization.course_definition_key = course.course_definition_key
-    where course.id = p_course_id;
+    from public.offerings as offering
+    join private.track_external_groups as organization
+      on organization.track_key = offering.track_key
+    where offering.id = p_offering_id;
 
     if coalesce(v_email_domain_enforced, true)
       and not coalesce(v_email_domain_allowed, false) then
@@ -331,14 +331,14 @@ begin
     end if;
   end if;
 
-  select course.membership_verification
+  select offering.membership_verification
   into v_membership_verification
-  from public.courses as course
-  where course.id = p_course_id
+  from public.offerings as offering
+  where offering.id = p_offering_id
   for no key update;
 
   if not found then
-    raise no_data_found using message = 'course_not_found';
+    raise no_data_found using message = 'offering_not_found';
   end if;
 
   if v_membership_verification <> 'external_membership' then
@@ -347,8 +347,8 @@ begin
 
   select access_row.*
   into v_access
-  from private.external_course_access as access_row
-  where access_row.course_id = p_course_id
+  from private.external_offering_access as access_row
+  where access_row.offering_id = p_offering_id
     and access_row.profile_id = p_profile_id
   for update;
 
@@ -357,14 +357,14 @@ begin
   end if;
 
   perform 1
-  from private.course_access_requests as request_row
+  from private.offering_access_requests as request_row
   where request_row.id = v_access.access_request_id
-    and request_row.course_id = p_course_id
+    and request_row.offering_id = p_offering_id
     and request_row.requester_profile_id = p_profile_id
     and request_row.status = 'approved';
 
   if not found then
-    raise object_not_in_prerequisite_state using message = 'course_access_not_approved';
+    raise object_not_in_prerequisite_state using message = 'offering_access_not_approved';
   end if;
 
   if p_invitation_method <> 'email' then
@@ -376,10 +376,10 @@ begin
 
   select organization.external_group_id, organization.external_group_handle
   into v_expected_external_group_id, v_expected_external_group_handle
-  from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.id = p_course_id;
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.id = p_offering_id;
 
   if not found then
     raise no_data_found using message = 'external_group_not_configured';
@@ -397,7 +397,7 @@ begin
     return;
   end if;
 
-  update private.external_course_access
+  update private.external_offering_access
   set external_group_id = v_expected_external_group_id,
       external_group_handle = v_expected_external_group_handle,
       external_invitation_id = p_external_invitation_id,
@@ -413,17 +413,17 @@ begin
       last_checked_at = clock_timestamp(),
       failure_code = null,
       consecutive_membership_absences = 0
-  where course_id = p_course_id and profile_id = p_profile_id;
+  where offering_id = p_offering_id and profile_id = p_profile_id;
 end
 $function$;
 
 
 -- Record that an external invitation was sent or that polling observed a
--- non-active provider state. This never creates local course membership.
-create function private.record_external_course_access_status(
-  p_course_id uuid,
+-- non-active provider state. This never creates local offering membership.
+create function private.record_external_offering_access_status(
+  p_offering_id uuid,
   p_profile_id uuid,
-  p_state private.external_course_access_state,
+  p_state private.external_offering_access_state,
   p_failure_code text default null
 )
 returns void
@@ -432,15 +432,15 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_access private.external_course_access%rowtype;
-  v_request private.course_access_requests%rowtype;
+  v_access private.external_offering_access%rowtype;
+  v_request private.offering_access_requests%rowtype;
   v_expected_external_group_id text;
   v_expected_external_group_handle text;
   v_failure_code text := nullif(btrim(p_failure_code), '');
-  v_revoked_role private.course_membership_role;
+  v_revoked_role private.offering_membership_role;
 begin
   if p_state not in ('invitation_pending', 'sso_required', 'failed', 'revoked') then
-    raise invalid_parameter_value using message = 'invalid_external_course_access_state';
+    raise invalid_parameter_value using message = 'invalid_external_offering_access_state';
   end if;
 
   if p_state = 'failed' and v_failure_code is null then
@@ -448,18 +448,18 @@ begin
   end if;
 
   perform 1
-  from public.courses as course
-  where course.id = p_course_id
+  from public.offerings as offering
+  where offering.id = p_offering_id
   for no key update;
 
   if not found then
-    raise no_data_found using message = 'course_not_found';
+    raise no_data_found using message = 'offering_not_found';
   end if;
 
   select access_row.*
   into v_access
-  from private.external_course_access as access_row
-  where access_row.course_id = p_course_id
+  from private.external_offering_access as access_row
+  where access_row.offering_id = p_offering_id
     and access_row.profile_id = p_profile_id
   for update;
 
@@ -469,22 +469,22 @@ begin
 
   select request_row.*
   into v_request
-  from private.course_access_requests as request_row
+  from private.offering_access_requests as request_row
   where request_row.id = v_access.access_request_id
-    and request_row.course_id = p_course_id
+    and request_row.offering_id = p_offering_id
     and request_row.requester_profile_id = p_profile_id
     and request_row.status = 'approved';
 
   if not found then
-    raise object_not_in_prerequisite_state using message = 'course_access_not_approved';
+    raise object_not_in_prerequisite_state using message = 'offering_access_not_approved';
   end if;
 
   select organization.external_group_id, organization.external_group_handle
   into v_expected_external_group_id, v_expected_external_group_handle
-  from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.id = p_course_id;
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.id = p_offering_id;
 
   if not found then
     raise no_data_found using message = 'external_group_not_configured';
@@ -495,13 +495,13 @@ begin
   end if;
 
   if v_access.state = p_state and v_access.failure_code is not distinct from v_failure_code then
-    update private.external_course_access
+    update private.external_offering_access
     set last_checked_at = clock_timestamp()
-    where course_id = p_course_id and profile_id = p_profile_id;
+    where offering_id = p_offering_id and profile_id = p_profile_id;
     return;
   end if;
 
-  update private.external_course_access
+  update private.external_offering_access
   set external_group_id = v_expected_external_group_id,
       external_group_handle = v_expected_external_group_handle,
       state = p_state,
@@ -511,25 +511,25 @@ begin
       end,
       last_checked_at = clock_timestamp(),
       failure_code = v_failure_code
-  where course_id = p_course_id and profile_id = p_profile_id;
+  where offering_id = p_offering_id and profile_id = p_profile_id;
 
   -- Each revocation is recorded exactly when it happens, so a participant who
   -- returns and lapses again gets a second event.
   if p_state = 'revoked' then
-    update public.course_memberships
+    update public.offering_memberships
     set status = 'revoked',
         revoked_at = clock_timestamp(),
         suspended_at = null,
         revocation_source = 'external_provider'
-    where course_id = p_course_id
+    where offering_id = p_offering_id
       and profile_id = p_profile_id
       and created_from_access_request_id = v_request.id
       and status = 'active'
     returning role into v_revoked_role;
 
     if found then
-      perform private.record_course_membership_event(
-        p_course_id, p_profile_id, v_revoked_role, 'active', v_revoked_role, 'revoked', null,
+      perform private.record_offering_membership_event(
+        p_offering_id, p_profile_id, v_revoked_role, 'active', v_revoked_role, 'revoked', null,
         'External provider group membership no longer active'
       );
     end if;
@@ -539,8 +539,8 @@ $function$;
 
 -- Preserve the last confirmed access state when the provider cannot be checked.
 -- A transient provider or SSO error must not revoke or downgrade active access.
-create function private.record_external_course_access_check_failure(
-  p_course_id uuid,
+create function private.record_external_offering_access_check_failure(
+  p_offering_id uuid,
   p_profile_id uuid,
   p_failure_code text
 )
@@ -556,19 +556,19 @@ begin
     raise invalid_parameter_value using message = 'invalid_external_access_failure_code';
   end if;
 
-  update private.external_course_access as access_row
+  update private.external_offering_access as access_row
   set last_checked_at = clock_timestamp(),
       failure_code = v_failure_code
-  from private.course_access_requests as request_row,
-       public.courses as course
-  where access_row.course_id = p_course_id
+  from private.offering_access_requests as request_row,
+       public.offerings as offering
+  where access_row.offering_id = p_offering_id
     and access_row.profile_id = p_profile_id
     and request_row.id = access_row.access_request_id
-    and request_row.course_id = access_row.course_id
+    and request_row.offering_id = access_row.offering_id
     and request_row.requester_profile_id = access_row.profile_id
     and request_row.status = 'approved'
-    and course.id = access_row.course_id
-    and course.status = 'published'
+    and offering.id = access_row.offering_id
+    and offering.status = 'published'
     and access_row.state <> 'revoked';
 
   if not found then
@@ -580,8 +580,8 @@ $function$;
 -- Treat absence from one organization snapshot as inconclusive. Three
 -- consecutive complete snapshots must omit an active member before local
 -- offering access is revoked.
-create function private.record_external_course_access_membership_absence(
-  p_course_id uuid,
+create function private.record_external_offering_access_membership_absence(
+  p_offering_id uuid,
   p_profile_id uuid
 )
 returns boolean
@@ -593,25 +593,25 @@ declare
   v_absence_count integer;
 begin
   perform 1
-  from public.courses as course
-  where course.id = p_course_id
-    and course.status = 'published'
+  from public.offerings as offering
+  where offering.id = p_offering_id
+    and offering.status = 'published'
   for no key update;
 
   if not found then
-    raise no_data_found using message = 'published_course_not_found';
+    raise no_data_found using message = 'published_offering_not_found';
   end if;
 
-  update private.external_course_access as access_row
+  update private.external_offering_access as access_row
   set consecutive_membership_absences = access_row.consecutive_membership_absences + 1,
       last_checked_at = clock_timestamp(),
       failure_code = 'external_membership_temporarily_missing'
-  from private.course_access_requests as request_row
-  where access_row.course_id = p_course_id
+  from private.offering_access_requests as request_row
+  where access_row.offering_id = p_offering_id
     and access_row.profile_id = p_profile_id
     and access_row.state = 'active'
     and request_row.id = access_row.access_request_id
-    and request_row.course_id = access_row.course_id
+    and request_row.offering_id = access_row.offering_id
     and request_row.requester_profile_id = access_row.profile_id
     and request_row.status = 'approved'
   returning access_row.consecutive_membership_absences into v_absence_count;
@@ -624,8 +624,8 @@ begin
     return false;
   end if;
 
-  perform private.record_external_course_access_status(
-    p_course_id,
+  perform private.record_external_offering_access_status(
+    p_offering_id,
     p_profile_id,
     'revoked',
     null
@@ -636,12 +636,12 @@ $function$;
 
 
 -- Called only by the trusted provider integration after it has confirmed the
--- stable user ID is an active membership in the course organization. An
+-- stable user ID is an active membership in the offering organization. An
 -- invitation ID is required for invitation-based access, but is null when
 -- confirming a student who was already a member. The username is a current
 -- provider API handle, not the identity key.
-create function private.confirm_external_course_access(
-  p_course_id uuid,
+create function private.confirm_external_offering_access(
+  p_offering_id uuid,
   p_profile_id uuid,
   p_external_group_id text,
   p_external_group_handle text,
@@ -655,12 +655,12 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_access private.external_course_access%rowtype;
-  v_request private.course_access_requests%rowtype;
+  v_access private.external_offering_access%rowtype;
+  v_request private.offering_access_requests%rowtype;
   v_expected_external_group_id text;
   v_expected_external_group_handle text;
   v_provider_issuer text;
-  v_membership_verification private.course_membership_verification;
+  v_membership_verification private.offering_membership_verification;
 begin
   if p_external_group_id is null
     or p_external_group_id <> btrim(p_external_group_id)
@@ -686,20 +686,20 @@ begin
   select organization.external_group_id,
          organization.external_group_handle,
          organization.provider_issuer,
-         course.membership_verification
+         offering.membership_verification
   into v_expected_external_group_id,
        v_expected_external_group_handle,
        v_provider_issuer,
        v_membership_verification
-  from public.courses as course
-  join private.course_definition_external_groups as organization
-    on organization.course_definition_key = course.course_definition_key
-  where course.id = p_course_id
-    and course.status = 'published'
-  for no key update of course;
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.id = p_offering_id
+    and offering.status = 'published'
+  for no key update of offering;
 
   if not found then
-    raise object_not_in_prerequisite_state using message = 'course_offering_not_reconcilable';
+    raise object_not_in_prerequisite_state using message = 'offering_not_reconcilable';
   end if;
 
   if v_membership_verification <> 'external_membership' then
@@ -707,8 +707,8 @@ begin
   end if;
 
   select access_row.* into v_access
-  from private.external_course_access as access_row
-  where access_row.course_id = p_course_id and access_row.profile_id = p_profile_id
+  from private.external_offering_access as access_row
+  where access_row.offering_id = p_offering_id and access_row.profile_id = p_profile_id
   for update;
 
   if not found then raise no_data_found using message = 'external_access_not_started'; end if;
@@ -716,9 +716,9 @@ begin
   if v_access.state = 'revoked' then return; end if;
 
   select request_row.* into v_request
-  from private.course_access_requests as request_row
+  from private.offering_access_requests as request_row
   where request_row.id = v_access.access_request_id and request_row.status = 'approved';
-  if not found then raise object_not_in_prerequisite_state using message = 'course_access_not_approved'; end if;
+  if not found then raise object_not_in_prerequisite_state using message = 'offering_access_not_approved'; end if;
 
   if p_external_group_id is distinct from v_expected_external_group_id
     or p_external_group_handle is distinct from v_expected_external_group_handle
@@ -765,11 +765,11 @@ begin
         and identifier.normalized_value <> p_external_user_id
         and identifier.revoked_at is null
     ) then
-      update private.external_course_access
+      update private.external_offering_access
       set state = 'failed',
           last_checked_at = clock_timestamp(),
           failure_code = 'external_identity_conflict'
-      where course_id = p_course_id and profile_id = p_profile_id;
+      where offering_id = p_offering_id and profile_id = p_profile_id;
       return;
     end if;
 
@@ -809,7 +809,7 @@ begin
     null
   );
 
-  update private.external_course_access
+  update private.external_offering_access
   set external_group_id = p_external_group_id,
       external_group_handle = v_expected_external_group_handle,
       external_user_id = p_external_user_id,
@@ -819,9 +819,9 @@ begin
       last_checked_at = clock_timestamp(),
       failure_code = null,
       consecutive_membership_absences = 0
-  where course_id = p_course_id and profile_id = p_profile_id;
+  where offering_id = p_offering_id and profile_id = p_profile_id;
 
-  perform private.activate_course_membership_from_request(
+  perform private.activate_offering_membership_from_request(
     v_request.id,
     case when p_external_invitation_id is null
       then 'Existing platform organization membership confirmed'

@@ -125,8 +125,8 @@ for v_offering in
            email_domain, template_owner, template_name
   order by offering_key
 loop
-  insert into private.course_definition_external_groups (
-    course_definition_key,
+  insert into private.track_external_groups (
+    track_key,
     provider_kind,
     provider_issuer,
     external_group_id,
@@ -143,29 +143,29 @@ loop
     v_offering.template_owner,
     v_offering.template_name,
     true
-  ) on conflict (course_definition_key) do nothing;
+  ) on conflict (track_key) do nothing;
 
-  insert into private.course_definition_external_email_domains (
-    course_definition_key, domain_suffix
+  insert into private.track_external_email_domains (
+    track_key, domain_suffix
   ) values (
     v_offering.offering_key || '-definition', v_offering.email_domain
-  ) on conflict (course_definition_key, domain_suffix) do nothing;
+  ) on conflict (track_key, domain_suffix) do nothing;
 
-  v_release_id := private.register_course_definition_release(
+  v_release_id := private.register_track_release(
     v_offering.offering_key || '-definition',
     left(encode(extensions.digest(v_offering.offering_key, 'sha256'), 'hex'), 40),
     encode(extensions.digest(v_offering.offering_key || ':digest', 'sha256'), 'hex'),
     v_offering.offering_key
   );
 
-  perform private.branch_course_offering(
+  perform private.branch_offering(
     v_offering.offering_key,
     v_release_id,
     'F' || upper(substr(encode(extensions.digest(v_offering.offering_key, 'sha256'), 'hex'), 1, 8)),
     (select profile_id from fake_owner)
   );
 
-  update public.courses
+  update public.offerings
   set status = 'published'
   where offering_key = v_offering.offering_key;
 end loop;
@@ -201,12 +201,12 @@ perform private.ensure_auth_user_profile(auth.auth_user_id::uuid)
 from fake_student_auth as auth;
 
 -- Approved access requests for every scenario.
-insert into private.course_access_requests (
-  course_id, requester_profile_id, requested_role, reason,
+insert into private.offering_access_requests (
+  offering_id, requester_profile_id, requested_role, reason,
   status, decision_source, decided_at, decided_by
 )
 select
-  course.id,
+  offering.id,
   link.profile_id,
   'participant',
   'fake platform durability test',
@@ -215,28 +215,28 @@ select
   clock_timestamp(),
   owner.profile_id
 from fake_scenarios as s
-join public.courses as course on course.offering_key = s.offering_key
+join public.offerings as offering on offering.offering_key = s.offering_key
 join private.auth_user_links as link on link.auth_user_id = substr(encode(extensions.digest(s.email, 'sha256'), 'hex'), 1, 32)::uuid
 cross join fake_owner as owner
 where not exists (
   select 1
-  from private.course_access_requests as existing
-  where existing.course_id = course.id
+  from private.offering_access_requests as existing
+  where existing.offering_id = offering.id
     and existing.requester_profile_id = link.profile_id
 );
 
 -- External access records in their starting states. A not_started record has
 -- no group values yet, because the database constraint requires null group
 -- values before the invitation workflow starts.
-insert into private.external_course_access (
-  course_id, profile_id, access_request_id,
+insert into private.external_offering_access (
+  offering_id, profile_id, access_request_id,
   external_group_id, external_group_handle,
   external_user_id, external_user_handle,
   external_invitation_id, invitation_method, invitation_target,
   state, invited_at, accepted_at, failure_code, last_checked_at
 )
 select
-  course.id,
+  offering.id,
   link.profile_id,
   request.id,
   case when s.state = 'not_started' then null else s.group_id end,
@@ -246,7 +246,7 @@ select
   s.external_invitation_id,
   s.method::private.external_invitation_method,
   s.email,
-  s.state::private.external_course_access_state,
+  s.state::private.external_offering_access_state,
   -- Each state carries the evidence the database requires of it.
   case when s.external_invitation_id is not null
     or s.state in ('invitation_pending', 'sso_required') then clock_timestamp() end,
@@ -254,13 +254,13 @@ select
   case when s.state = 'failed' then 'fixture_failure' end,
   clock_timestamp()
 from fake_scenarios as s
-join public.courses as course on course.offering_key = s.offering_key
+join public.offerings as offering on offering.offering_key = s.offering_key
 join private.auth_user_links as link on link.auth_user_id = substr(encode(extensions.digest(s.email, 'sha256'), 'hex'), 1, 32)::uuid
-join private.course_access_requests as request
-  on request.course_id = course.id
+join private.offering_access_requests as request
+  on request.offering_id = offering.id
  and request.requester_profile_id = link.profile_id
  and request.status = 'approved'
-on conflict (course_id, profile_id) do nothing;
+on conflict (offering_id, profile_id) do nothing;
 
 -- Verified stable identities. The confirmation RPC requires the identifier
 -- before it can bind the handle. A profile can have one active external ID
@@ -291,51 +291,51 @@ where s.external_user_id is not null
   );
 
 -- Active participant memberships for the already-active scenarios.
-insert into public.course_memberships (
-  course_id, profile_id, role, status, created_from_access_request_id
+insert into public.offering_memberships (
+  offering_id, profile_id, role, status, created_from_access_request_id
 )
 select
-  course.id,
+  offering.id,
   link.profile_id,
   'participant',
   'active',
   request.id
 from fake_scenarios as s
-join public.courses as course on course.offering_key = s.offering_key
+join public.offerings as offering on offering.offering_key = s.offering_key
 join private.auth_user_links as link on link.auth_user_id = substr(encode(extensions.digest(s.email, 'sha256'), 'hex'), 1, 32)::uuid
-join private.course_access_requests as request
-  on request.course_id = course.id
+join private.offering_access_requests as request
+  on request.offering_id = offering.id
  and request.requester_profile_id = link.profile_id
  and request.status = 'approved'
 where s.state = 'active'
-on conflict (course_id, profile_id) do nothing;
+on conflict (offering_id, profile_id) do nothing;
 
 -- Durable repository jobs for the offerings that request them, queued before
 -- access is active. The worker cannot claim them until the access record is
 -- active.
-insert into private.course_repository_provisioning (
-  course_id, profile_id, course_definition_key, access_request_id,
+insert into private.offering_repository_provisioning (
+  offering_id, profile_id, track_key, access_request_id,
   external_group_id, external_group_handle,
   repository_template_owner, repository_template_name
 )
 select
-  course.id,
+  offering.id,
   link.profile_id,
-  course.course_definition_key,
+  offering.track_key,
   request.id,
   s.group_id,
   s.group_handle,
   s.template_owner,
   s.template_name
 from fake_scenarios as s
-join public.courses as course on course.offering_key = s.offering_key
+join public.offerings as offering on offering.offering_key = s.offering_key
 join private.auth_user_links as link on link.auth_user_id = substr(encode(extensions.digest(s.email, 'sha256'), 'hex'), 1, 32)::uuid
-join private.course_access_requests as request
-  on request.course_id = course.id
+join private.offering_access_requests as request
+  on request.offering_id = offering.id
  and request.requester_profile_id = link.profile_id
  and request.status = 'approved'
 where s.repository_jobs
-on conflict (course_id, profile_id) do nothing;
+on conflict (offering_id, profile_id) do nothing;
 
 end
 $fixture$;

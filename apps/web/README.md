@@ -36,8 +36,8 @@ vp run check
   is only its mutable definition slug: renaming a directory must leave `courseDefinitionKey`
   unchanged.
 - Course URLs carry the immutable `courseDefinitionKey-offeringKey` pair. The route guard resolves that exact public
-  offering, then uses its `course_definition_key` to select the shared MDX definition and its
-  nullable `course_definition_release_id` to carry the latest compiler release reached by that
+  offering, then uses its `track_key` to select the shared MDX definition and its
+  nullable `track_release_id` to carry the latest compiler release reached by that
   rolling offering. Before its first release, the offering still renders the deployed definition
   by key. Signed-in viewers receive membership state separately; multiple offerings can therefore
   render one definition without sharing members or release pointers.

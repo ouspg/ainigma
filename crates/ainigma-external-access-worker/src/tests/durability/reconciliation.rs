@@ -9,8 +9,8 @@ use super::*;
 #[ignore = "requires a disposable local Supabase database"]
 async fn transient_snapshot_failure_preserves_active_access() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 11).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 11).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 11);
     fake.add_member(&external_user_id, &user_handle);
@@ -22,7 +22,7 @@ async fn transient_snapshot_failure_preserves_active_access() {
         },
     );
 
-    let outcome = poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let outcome = poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("reconciliation pass");
     assert_eq!(outcome.reconciled, 1);
@@ -30,7 +30,7 @@ async fn transient_snapshot_failure_preserves_active_access() {
         !outcome.authoritative,
         "a failed snapshot is not authoritative"
     );
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(
         access.state, "active",
         "the active state is preserved during the outage"
@@ -40,18 +40,18 @@ async fn transient_snapshot_failure_preserves_active_access() {
         Some("organization_snapshot_http_500")
     );
     assert_eq!(
-        membership_status(&h.admin, course_id, profile_id)
+        membership_status(&h.admin, offering_id, profile_id)
             .await
             .as_deref(),
         Some("active"),
-        "course membership is not revoked"
+        "offering membership is not revoked"
     );
 
     // The provider recovers: the check failure clears.
     let outcome = poll_once(
         &h.worker,
         &fake.restart(),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
@@ -60,7 +60,7 @@ async fn transient_snapshot_failure_preserves_active_access() {
         outcome.authoritative,
         "a successful snapshot is authoritative"
     );
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "active");
     assert_eq!(access.failure_code, None, "the check failure is cleared");
 }
@@ -72,8 +72,8 @@ async fn transient_snapshot_failure_preserves_active_access() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn member_absence_requires_three_consecutive_snapshots_before_revocation() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 12).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 12).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY); // the member is absent from every snapshot
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 12);
     // Register the account without a membership: the direct check reports an
@@ -81,22 +81,22 @@ async fn member_absence_requires_three_consecutive_snapshots_before_revocation()
     fake.add_user(&external_user_id, &user_handle);
 
     // First and second consecutive absences: the access is preserved.
-    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("first absence pass");
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "active");
     assert_eq!(access.consecutive_membership_absences, 1);
 
     poll_once(
         &h.worker,
         &fake.restart(),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
     .expect("second absence pass");
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "active");
     assert_eq!(access.consecutive_membership_absences, 2);
 
@@ -104,19 +104,19 @@ async fn member_absence_requires_three_consecutive_snapshots_before_revocation()
     poll_once(
         &h.worker,
         &fake.restart(),
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
     .expect("third absence pass");
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "revoked");
     assert_eq!(
-        membership_status(&h.admin, course_id, profile_id)
+        membership_status(&h.admin, offering_id, profile_id)
             .await
             .as_deref(),
         Some("revoked"),
-        "course membership is revoked"
+        "offering membership is revoked"
     );
     assert_eq!(
         fake.call_count(op::ACTIVE_MEMBER),
@@ -132,27 +132,27 @@ async fn member_absence_requires_three_consecutive_snapshots_before_revocation()
 #[ignore = "requires a disposable local Supabase database"]
 async fn pagination_drift_does_not_count_as_absence() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = participant(&h).await;
+    let (auth_id, offering_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let external_user_id = auth_id.to_string();
     let fake = fixture_platform(OFFERING_KEY);
     fake.add_member(&external_user_id, "drift-student");
 
-    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("activation pass");
     assert_eq!(
-        access_state(&h.admin, course_id, profile_id).await.state,
+        access_state(&h.admin, offering_id, profile_id).await.state,
         "active"
     );
 
     // The next sweep omits the member, but the direct check confirms it.
     fake.omit_from_snapshot(&external_user_id);
     let active_member_checks_before = fake.call_count(op::ACTIVE_MEMBER);
-    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("drift pass");
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "active");
     assert_eq!(
         access.consecutive_membership_absences, 0,
@@ -176,19 +176,19 @@ async fn sso_required_snapshot_is_recorded_without_state_loss() {
     let sso_error = || ProviderError::Semantic(SemanticCode::SingleSignOnRequired);
 
     // Active access: the SSO error is a check failure, not a revocation.
-    let (active_course_id, active_profile_id) = profile(&h.admin, OFFERING_KEY, 13).await;
-    refresh_check(&h.admin, active_course_id, active_profile_id).await;
+    let (active_offering_id, active_profile_id) = profile(&h.admin, OFFERING_KEY, 13).await;
+    refresh_check(&h.admin, active_offering_id, active_profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     fake.fail_always(op::ORGANIZATION_SNAPSHOT, sso_error());
     poll_once(
         &h.worker,
         &fake,
-        Some(active_course_id),
+        Some(active_offering_id),
         Some(active_profile_id),
     )
     .await
     .expect("reconciliation pass");
-    let access = access_state(&h.admin, active_course_id, active_profile_id).await;
+    let access = access_state(&h.admin, active_offering_id, active_profile_id).await;
     assert_eq!(access.state, "active");
     assert_eq!(
         access.failure_code.as_deref(),
@@ -196,18 +196,18 @@ async fn sso_required_snapshot_is_recorded_without_state_loss() {
     );
 
     // A pending invitation: the SSO error records the sso_required state.
-    let (pending_course_id, pending_profile_id) = profile(&h.admin, OFFERING_KEY, 14).await;
+    let (pending_offering_id, pending_profile_id) = profile(&h.admin, OFFERING_KEY, 14).await;
     let fake = fixture_platform(OFFERING_KEY);
     fake.fail_always(op::ORGANIZATION_SNAPSHOT, sso_error());
     poll_once(
         &h.worker,
         &fake,
-        Some(pending_course_id),
+        Some(pending_offering_id),
         Some(pending_profile_id),
     )
     .await
     .expect("reconciliation pass");
-    let access = access_state(&h.admin, pending_course_id, pending_profile_id).await;
+    let access = access_state(&h.admin, pending_offering_id, pending_profile_id).await;
     assert_eq!(access.state, "sso_required");
 }
 
@@ -215,7 +215,7 @@ async fn sso_required_snapshot_is_recorded_without_state_loss() {
 /// stable external ID is kept only when the test needs a bound identity.
 async fn make_email_invitation(
     h: &Harness,
-    course_id: Uuid,
+    offering_id: Uuid,
     profile_id: Uuid,
     external_user_id: Option<&str>,
     invitation_target: &str,
@@ -223,7 +223,7 @@ async fn make_email_invitation(
 ) {
     let (group_id, group_handle) = fixture_group(OFFERING_KEY);
     sqlx::query(
-        "update private.external_course_access
+        "update private.external_offering_access
          set external_group_id = $6,
              external_group_handle = $7,
              external_user_id = $3,
@@ -236,9 +236,9 @@ async fn make_email_invitation(
              accepted_at = null,
              failure_code = null,
              consecutive_membership_absences = 0
-         where course_id = $1 and profile_id = $2",
+         where offering_id = $1 and profile_id = $2",
     )
-    .bind(course_id)
+    .bind(offering_id)
     .bind(profile_id)
     .bind(external_user_id)
     .bind(invitation_id)
@@ -256,7 +256,7 @@ async fn make_email_invitation(
 #[ignore = "requires a disposable local Supabase database"]
 async fn accepted_invitation_for_another_identity_fails_the_access() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = participant(&h).await;
+    let (auth_id, offering_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (_group_id, group_handle) = fixture_group(OFFERING_KEY);
@@ -268,7 +268,7 @@ async fn accepted_invitation_for_another_identity_fails_the_access() {
     fake.accept_all_invitations();
     make_email_invitation(
         &h,
-        course_id,
+        offering_id,
         profile_id,
         Some(&approved_external_user_id),
         &format!("student@{}", fixture_email_domain(OFFERING_KEY)),
@@ -276,20 +276,20 @@ async fn accepted_invitation_for_another_identity_fails_the_access() {
     )
     .await;
 
-    let outcome = poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    let outcome = poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("reconciliation pass");
     assert_eq!(outcome.reconciled, 1);
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "failed");
     assert_eq!(
         access.failure_code.as_deref(),
         Some("external_invitation_identity_mismatch")
     );
     assert_eq!(
-        membership_status(&h.admin, course_id, profile_id).await,
+        membership_status(&h.admin, offering_id, profile_id).await,
         None,
-        "a mismatched identity never creates course membership"
+        "a mismatched identity never creates offering membership"
     );
 }
 
@@ -300,7 +300,7 @@ async fn accepted_invitation_for_another_identity_fails_the_access() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn accepted_invitation_without_active_membership_fails_the_access() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = participant(&h).await;
+    let (auth_id, offering_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (_group_id, group_handle) = fixture_group(OFFERING_KEY);
@@ -312,7 +312,7 @@ async fn accepted_invitation_without_active_membership_fails_the_access() {
     fake.remove_all_members();
     make_email_invitation(
         &h,
-        course_id,
+        offering_id,
         profile_id,
         None,
         &format!("student@{}", fixture_email_domain(OFFERING_KEY)),
@@ -320,10 +320,10 @@ async fn accepted_invitation_without_active_membership_fails_the_access() {
     )
     .await;
 
-    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("reconciliation pass");
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "failed");
     assert_eq!(
         access.failure_code.as_deref(),
@@ -337,12 +337,12 @@ async fn accepted_invitation_without_active_membership_fails_the_access() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn unconfirmed_email_invitation_is_recorded_failed() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = participant(&h).await;
+    let (auth_id, offering_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     make_email_invitation(
         &h,
-        course_id,
+        offering_id,
         profile_id,
         None,
         &format!("student@{}", fixture_email_domain(OFFERING_KEY)),
@@ -350,10 +350,10 @@ async fn unconfirmed_email_invitation_is_recorded_failed() {
     )
     .await;
 
-    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("reconciliation pass");
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "failed");
     assert_eq!(
         access.failure_code.as_deref(),
@@ -367,20 +367,20 @@ async fn unconfirmed_email_invitation_is_recorded_failed() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn existing_membership_confirms_without_an_invitation() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = participant(&h).await;
+    let (auth_id, offering_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let external_user_id = auth_id.to_string();
     fake.add_member(&external_user_id, "already-a-member");
 
-    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("reconciliation pass");
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "active");
     assert_eq!(access.failure_code, None);
     assert_eq!(
-        membership_status(&h.admin, course_id, profile_id)
+        membership_status(&h.admin, offering_id, profile_id)
             .await
             .as_deref(),
         Some("active")
@@ -395,7 +395,7 @@ async fn existing_membership_confirms_without_an_invitation() {
 
     // Polling the queued invitation after confirmation makes no provider call.
     let calls_after_confirmation = fake.calls().len();
-    invite_pending(&h.worker, &fake, Some(course_id), Some(profile_id))
+    invite_pending(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("active access invite is a no-op");
     assert_eq!(fake.calls().len(), calls_after_confirmation);
@@ -408,15 +408,15 @@ async fn existing_membership_confirms_without_an_invitation() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn unsupported_provider_instance_is_recorded_without_losing_state() {
     let h = harness().await;
-    let (auth_id, course_id, profile_id) = participant(&h).await;
+    let (auth_id, offering_id, profile_id) = participant(&h).await;
     request_and_approve(&h, auth_id).await;
 
     let rejecting = fixture_platform(OFFERING_KEY);
     rejecting.reject_issuer(&fixture_issuer(OFFERING_KEY));
-    poll_once(&h.worker, &rejecting, Some(course_id), Some(profile_id))
+    poll_once(&h.worker, &rejecting, Some(offering_id), Some(profile_id))
         .await
         .expect("reconciliation pass");
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "failed");
     assert_eq!(
         access.failure_code.as_deref(),
@@ -432,10 +432,10 @@ async fn unsupported_provider_instance_is_recorded_without_losing_state() {
     let external_user_id = auth_id.to_string();
     let accepting = fixture_platform(OFFERING_KEY);
     accepting.add_member(&external_user_id, "supported-again");
-    poll_once(&h.worker, &accepting, Some(course_id), Some(profile_id))
+    poll_once(&h.worker, &accepting, Some(offering_id), Some(profile_id))
         .await
         .expect("reconciliation pass");
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "active");
     assert_eq!(access.failure_code, None);
 
@@ -445,19 +445,19 @@ async fn unsupported_provider_instance_is_recorded_without_losing_state() {
     poll_once(
         &h.worker,
         &rejecting_again,
-        Some(course_id),
+        Some(offering_id),
         Some(profile_id),
     )
     .await
     .expect("reconciliation pass");
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "active");
     assert_eq!(
         access.failure_code.as_deref(),
         Some("unsupported_external_provider")
     );
     assert_eq!(
-        membership_status(&h.admin, course_id, profile_id)
+        membership_status(&h.admin, offering_id, profile_id)
             .await
             .as_deref(),
         Some("active"),
@@ -471,17 +471,17 @@ async fn unsupported_provider_instance_is_recorded_without_losing_state() {
 #[ignore = "requires a disposable local Supabase database"]
 async fn group_id_mismatch_is_recorded_without_state_loss() {
     let h = harness().await;
-    let (course_id, profile_id) = profile(&h.admin, OFFERING_KEY, 15).await;
-    refresh_check(&h.admin, course_id, profile_id).await;
+    let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 15).await;
+    refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 15);
     fake.add_member(&external_user_id, &user_handle);
     fake.set_group_id("other-group-id");
 
-    poll_once(&h.worker, &fake, Some(course_id), Some(profile_id))
+    poll_once(&h.worker, &fake, Some(offering_id), Some(profile_id))
         .await
         .expect("reconciliation pass");
-    let access = access_state(&h.admin, course_id, profile_id).await;
+    let access = access_state(&h.admin, offering_id, profile_id).await;
     assert_eq!(access.state, "active");
     assert_eq!(
         access.failure_code.as_deref(),

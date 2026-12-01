@@ -54,7 +54,7 @@ describe("offering bootstrap statement", () => {
   });
 
   it("binds the GitHub adapter configuration separately using neutral identifiers", () => {
-    expect(githubConfigurationStatement).toContain("private.configure_github_course_definition");
+    expect(githubConfigurationStatement).toContain("private.configure_github_track");
     expect(githubConfigurationStatement).toContain("p_external_group_id");
     expect(githubConfigurationStatement).toContain("p_repository_template_name");
     expect(new Set(githubConfigurationStatement.match(/\$\d+/gu) ?? [])).toEqual(
@@ -63,8 +63,8 @@ describe("offering bootstrap statement", () => {
   });
 
   it("calls only the rolling bootstrap and never the release-backed branch", () => {
-    expect(bootstrapStatement).toContain("private.provision_live_course_offering");
-    expect(bootstrapStatement).not.toContain("branch_course_offering");
+    expect(bootstrapStatement).toContain("private.provision_live_offering");
+    expect(bootstrapStatement).not.toContain("branch_offering");
   });
 
   it("aliases the result column the database boundary parses", () => {
@@ -140,15 +140,15 @@ describe("offering bootstrap failures", () => {
   });
 
   it("names the missing prerequisite for an unadmitted definition", () => {
-    expect(
-      describeBootstrapFailure({ code: "PT404", message: "course_definition_not_found" }).code,
-    ).toBe("offering.definition.unknown");
+    expect(describeBootstrapFailure({ code: "PT404", message: "track_not_found" }).code).toBe(
+      "offering.definition.unknown",
+    );
   });
 
   it("refuses to reassign an offering that already has an owner", () => {
     const failure = describeBootstrapFailure({
       code: "PT409",
-      message: "course_offering_owner_conflict",
+      message: "offering_owner_conflict",
     });
     expect(failure.code).toBe("offering.owner.conflict");
     expect(failure.message).toContain("never reassigned silently");
@@ -157,7 +157,7 @@ describe("offering bootstrap failures", () => {
   it("explains that offering creation cannot retarget an external provider", () => {
     const failure = describeBootstrapFailure({
       code: "PT409",
-      message: "course_definition_external_configuration_conflict",
+      message: "track_external_configuration_conflict",
     });
     expect(failure.code).toBe("offering.external.configuration_conflict");
     expect(failure.message).toContain("never retargets");

@@ -84,7 +84,7 @@ begin
   end if;
 
   for v_candidate in
-    select operation.operation_id as id, operation.course_id, operation.profile_id,
+    select operation.operation_id as id, operation.offering_id, operation.profile_id,
       operation.requested_at
     from private.assignment_generation_operations as operation
     join private.assignment_generations as generation using (generation_id)
@@ -102,11 +102,11 @@ begin
       and generation.slot = 'pending' and generation.status = 'pending'
       and (
         p_operation_kind <> 'provision_instance'
-        or generation.course_id = v_host.course_id
+        or generation.offering_id = v_host.offering_id
       )
       and private.worker_supports_assignment_version(v_host.worker_host_id, generation.assignment_version_id)
     union all
-    select control.control_operation_id, control.course_id, control.profile_id,
+    select control.control_operation_id, control.offering_id, control.profile_id,
       control.requested_at
     from private.assignment_instance_control_operations as control
     join private.assignment_instances as instance
@@ -126,7 +126,7 @@ begin
       -- A busy participant is skipped, not waited for: the loop takes participants in
       -- delivery order, not lock order, so it never waits for one while it
       -- may hold another.
-      if not private.try_lock_participant(v_candidate.course_id, v_candidate.profile_id) then
+      if not private.try_lock_participant(v_candidate.offering_id, v_candidate.profile_id) then
         continue;
       end if;
       -- A new process generation has already fenced its predecessor in the
@@ -188,7 +188,7 @@ create function private.get_assignment_work_input(p_operation_id uuid, p_lease_t
 returns table (
   input_schema_version integer, generation_id uuid, assignment_key text,
   assignment_version text, backend text, source_ref text, source_digest text,
-  image_ref text, image_digest text, course_definition_key text
+  image_ref text, image_digest text, track_key text
 )
 language plpgsql security definer set search_path = ''
 as $function$
@@ -196,7 +196,7 @@ declare
   v_operation private.assignment_generation_operations%rowtype;
   v_host private.worker_hosts%rowtype;
 begin
-  perform private.lock_active_participant(operation.course_id, operation.profile_id)
+  perform private.lock_active_participant(operation.offering_id, operation.profile_id)
   from private.assignment_generation_operations as operation where operation.operation_id = p_operation_id;
   select * into v_host from private.worker_hosts
   where worker_host_id = private.current_worker_host_id();
@@ -211,20 +211,20 @@ begin
   select 1, generation.generation_id, assignment.assignment_key::text,
     version.assignment_version::text, generation.backend::text,
     case when v_host.worker_kind = 'artifact_builder' then release.artifact_ref end,
-    case when v_host.worker_kind = 'artifact_builder' then release.course_release_digest end,
+    case when v_host.worker_kind = 'artifact_builder' then release.track_release_digest end,
     case when v_host.worker_kind = 'instance_worker' then artifact.artifact_ref end,
     case when v_host.worker_kind = 'instance_worker' then artifact.artifact_digest end,
-    assignment.course_definition_key::text
+    assignment.track_key::text
   from private.assignment_generations as generation
   join private.assignments as assignment on assignment.id = generation.assignment_id
   join private.assignment_versions as version on version.id = generation.assignment_version_id
-  join private.course_definition_releases as release on release.id = generation.course_definition_release_id
+  join private.track_releases as release on release.id = generation.track_release_id
   left join private.assignment_generation_artifacts as artifact on artifact.generation_id = generation.generation_id
   where generation.generation_id = v_operation.generation_id
     and generation.slot = 'pending' and generation.status = 'pending'
     and (
       v_host.worker_kind <> 'instance_worker'
-      or generation.course_id = v_host.course_id
+      or generation.offering_id = v_host.offering_id
     )
     and private.worker_supports_assignment_version(v_host.worker_host_id, version.id);
   if not found then raise sqlstate 'PT404' using message = 'assignment_work_not_found'; end if;

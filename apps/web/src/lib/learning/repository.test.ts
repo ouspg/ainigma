@@ -5,11 +5,11 @@ import { loadParticipantActivityPage, parseLearningSnapshot } from "./repository
 
 const response = {
   as_of: "2026-09-18T12:00:00+00:00",
-  courses: [
+  offerings: [
     {
       offering_key: "test-course-a-local",
-      course_definition_key: "test-course-a",
-      course_definition_release_id: "60000000-0000-0000-0000-000000000001",
+      track_key: "test-course-a",
+      track_release_id: "60000000-0000-0000-0000-000000000001",
       starts_at: "2026-08-24T00:00:00+00:00",
       ends_at: "2026-12-13T00:00:00+00:00",
       required_activities_completed: 1,
@@ -26,7 +26,7 @@ const response = {
     {
       id: "70000000-0000-4000-8000-000000000001",
       offering_key: "test-course-a-local",
-      course_definition_key: "test-course-a",
+      track_key: "test-course-a",
       title: "Welcome",
       published_at: "2026-08-24T08:00:00+00:00",
     },
@@ -36,7 +36,7 @@ const response = {
     {
       event_id: 42,
       offering_key: "test-course-a-local",
-      course_definition_key: "test-course-a",
+      track_key: "test-course-a",
       assignment_id: "90000000-0000-4000-8000-000000000001",
       assignment_key: "investigation-flag",
       activity_kind: "artifact_ready",
@@ -46,7 +46,7 @@ const response = {
     {
       event_id: 43,
       offering_key: "test-course-a-local",
-      course_definition_key: "test-course-a",
+      track_key: "test-course-a",
       assignment_id: null,
       assignment_key: null,
       activity_kind: "repository_ready",
@@ -56,17 +56,17 @@ const response = {
     {
       event_id: 44,
       offering_key: "test-course-a-local",
-      course_definition_key: "test-course-a",
+      track_key: "test-course-a",
       assignment_id: null,
       assignment_key: null,
-      activity_kind: "course_access_granted",
+      activity_kind: "offering_access_granted",
       occurred_at: "2026-09-18T11:57:00+00:00",
       is_cleared: false,
     },
     {
       event_id: 45,
       offering_key: "test-course-a-local",
-      course_definition_key: "test-course-a",
+      track_key: "test-course-a",
       assignment_id: "90000000-0000-4000-8000-000000000001",
       assignment_key: "investigation-flag",
       activity_kind: "assignment_completed",
@@ -157,7 +157,7 @@ describe("learning workspace repository", () => {
       courseDefinitionKey: "test-course-a",
       assignmentId: null,
       assignmentKey: null,
-      kind: "course_access_granted",
+      kind: "offering_access_granted",
       occurredAt: "2026-09-18T11:57:00+00:00",
       isCleared: false,
     });
@@ -172,7 +172,7 @@ describe("learning workspace repository", () => {
     expect(() =>
       parseLearningSnapshot({
         ...response,
-        courses: [{ ...response.courses[0], earned_points_denominator: "0" }],
+        offerings: [{ ...response.offerings[0], earned_points_denominator: "0" }],
       }),
     ).toThrow();
   });
@@ -180,7 +180,7 @@ describe("learning workspace repository", () => {
   it("accepts a rolling offering awaiting its first compiler release", () => {
     const snapshot = parseLearningSnapshot({
       ...response,
-      courses: [{ ...response.courses[0], course_definition_release_id: null }],
+      offerings: [{ ...response.offerings[0], track_release_id: null }],
     });
 
     expect(snapshot.courseOfferings[0]?.courseDefinitionReleaseId).toBeNull();

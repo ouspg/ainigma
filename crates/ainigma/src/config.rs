@@ -667,11 +667,11 @@ impl Default for Shell {
 pub fn check_toml(module: ModuleConfiguration) -> Result<ModuleConfiguration, ConfigError> {
     let module_name = &module.name;
     if module_name.is_empty() {
-        return Err(ConfigError::CourseNameError);
+        return Err(ConfigError::TrackNameError);
     }
     let module_version = &module.version;
     if module_version.is_empty() {
-        return Err(ConfigError::CourseVersionError);
+        return Err(ConfigError::TrackVersionError);
     }
 
     // check number uniques

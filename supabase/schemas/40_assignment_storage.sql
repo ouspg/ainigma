@@ -24,7 +24,7 @@ begin atomic
         on generation.generation_id = operation.generation_id
        and generation.profile_id = operation.profile_id
        and generation.assignment_id = operation.assignment_id
-       and generation.course_id = operation.course_id
+       and generation.offering_id = operation.offering_id
       join private.worker_hosts as host
         on host.worker_host_id = operation.worker_host_id
       where operation.operation_kind = 'build_assignment_artifact'
@@ -62,24 +62,24 @@ begin atomic
         on generation.generation_id = output.generation_id
        and generation.profile_id = output.profile_id
        and generation.assignment_id = output.assignment_id
-       and generation.course_id = output.course_id
+       and generation.offering_id = output.offering_id
       join private.assignment_generation_artifacts as artifact
         on artifact.generation_id = output.generation_id
        and artifact.profile_id = output.profile_id
        and artifact.assignment_id = output.assignment_id
-       and artifact.course_id = output.course_id
+       and artifact.offering_id = output.offering_id
       join private.assignments as assignment
         on assignment.id = output.assignment_id
        and assignment.assignment_version_id = generation.assignment_version_id
        and assignment.availability = 'enabled'
-      join public.courses as course
-        on course.id = output.course_id
-       and course.status = 'published'
+      join public.offerings as offering
+        on offering.id = output.offering_id
+       and offering.status = 'published'
       join private.auth_user_links as auth_link
         on auth_link.profile_id = output.profile_id
        and auth_link.auth_user_id = private.request_auth_user_id()
       join private.active_participants as membership
-        on membership.course_id = output.course_id
+        on membership.offering_id = output.offering_id
        and membership.profile_id = output.profile_id
       where output.output_kind = 'download'
         and output.object_ref = p_object_name

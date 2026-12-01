@@ -12,21 +12,21 @@ create table t.reviewed_policies (
   check_expression text, primary key (table_name, policy_name)
 );
 insert into t.reviewed_policies values
-  ('private.course_access_requests', 'course_access_requests_maintenance_access', 'ALL', '{ainigma_maintenance}', $q$true$q$,
+  ('private.offering_access_requests', 'offering_access_requests_maintenance_access', 'ALL', '{ainigma_maintenance}', $q$true$q$,
     $q$true$q$),
-  ('private.course_definition_external_email_domains', 'course_definition_external_email_domains_worker_read', 'SELECT', '{ainigma_external_provisioning_worker}', $q$true$q$,
+  ('private.track_external_email_domains', 'track_external_email_domains_worker_read', 'SELECT', '{ainigma_external_provisioning_worker}', $q$true$q$,
     null),
-  ('private.course_definition_external_groups', 'course_definition_external_groups_worker_read', 'SELECT', '{ainigma_external_provisioning_worker}', $q$true$q$,
+  ('private.track_external_groups', 'track_external_groups_worker_read', 'SELECT', '{ainigma_external_provisioning_worker}', $q$true$q$,
     null),
-  ('private.course_roster_allowlist', 'course_roster_allowlist_maintenance_access', 'ALL', '{ainigma_maintenance}', $q$true$q$,
+  ('private.offering_roster_allowlist', 'offering_roster_allowlist_maintenance_access', 'ALL', '{ainigma_maintenance}', $q$true$q$,
     $q$true$q$),
-  ('private.external_course_access', 'external_course_access_maintenance_access', 'ALL', '{ainigma_maintenance}', $q$true$q$,
+  ('private.external_offering_access', 'external_offering_access_maintenance_access', 'ALL', '{ainigma_maintenance}', $q$true$q$,
     $q$true$q$),
   ('private.external_platform_webhook_events', 'external_platform_webhook_events_maintenance_access', 'ALL', '{ainigma_maintenance}', $q$true$q$,
     $q$true$q$),
-  ('public.courses', 'courses_select_external_provisioning', 'SELECT', '{ainigma_external_provisioning_worker}', $q$(EXISTS ( SELECT 1
-   FROM private.course_definition_external_groups organization
-  WHERE ((organization.course_definition_key)::text = (courses.course_definition_key)::text)))$q$,
+  ('public.offerings', 'offerings_select_external_provisioning', 'SELECT', '{ainigma_external_provisioning_worker}', $q$(EXISTS ( SELECT 1
+   FROM private.track_external_groups organization
+  WHERE ((organization.track_key)::text = (offerings.track_key)::text)))$q$,
     null),
   ('realtime.messages', 'participant_activity_broadcast_receive', 'SELECT', '{authenticated}', $q$((extension = 'broadcast'::text) AND (topic = ( SELECT realtime.topic() AS topic)) AND (( SELECT realtime.topic() AS topic) = ('user:'::text || (( SELECT auth.uid() AS uid))::text)))$q$,
     null),

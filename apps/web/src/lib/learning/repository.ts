@@ -13,7 +13,7 @@ import {
 } from "./identifier-schemas";
 import type { CourseStatus } from "./types";
 
-type DatabaseProgressStatus = PublicRpcRow<"get_my_course_progress">["progress_status"];
+type DatabaseProgressStatus = PublicRpcRow<"get_my_offering_progress">["progress_status"];
 type ActivityEventRow = PrivateTables<{ schema: "private" }, "participant_activity_events">;
 type DatabaseActivityKind = ActivityEventRow["event_kind"];
 const ACTIVITY_PAGE_SIZE = 50;
@@ -28,7 +28,7 @@ const databaseActivityKindSchema = exhaustiveStringEnumSchema<DatabaseActivityKi
   "artifact_ready",
   "instance_ready",
   "repository_ready",
-  "course_access_granted",
+  "offering_access_granted",
   "assignment_completed",
 ]);
 const fractionPartSchema = z.string().regex(/^(0|[1-9]\d*)$/);
@@ -38,7 +38,7 @@ const activityPageSizeSchema = z.number().int().min(1).max(100);
 const activityBaseSchema = {
   event_id: eventIdSchema,
   offering_key: courseOfferingKeySchema,
-  course_definition_key: courseDefinitionKeySchema,
+  track_key: courseDefinitionKeySchema,
   occurred_at: z.iso.datetime({ offset: true }),
   is_cleared: z.boolean(),
 } as const;
@@ -46,7 +46,10 @@ const assignmentActivitySchema = z.strictObject({
   ...activityBaseSchema,
   assignment_id: z.uuid(),
   assignment_key: z.string().regex(/^[a-z][a-z0-9_-]{2,127}$/),
-  activity_kind: databaseActivityKindSchema.exclude(["repository_ready", "course_access_granted"]),
+  activity_kind: databaseActivityKindSchema.exclude([
+    "repository_ready",
+    "offering_access_granted",
+  ]),
 });
 const repositoryActivitySchema = z.strictObject({
   ...activityBaseSchema,
@@ -58,7 +61,7 @@ const courseAccessActivitySchema = z.strictObject({
   ...activityBaseSchema,
   assignment_id: z.null(),
   assignment_key: z.null(),
-  activity_kind: z.literal("course_access_granted"),
+  activity_kind: z.literal("offering_access_granted"),
 });
 const activitySchema = z.discriminatedUnion("activity_kind", [
   assignmentActivitySchema,
@@ -69,12 +72,12 @@ const activitySchema = z.discriminatedUnion("activity_kind", [
 const workspaceResponseSchema = z
   .strictObject({
     as_of: z.iso.datetime({ offset: true }),
-    courses: z.array(
+    offerings: z.array(
       z.strictObject({
         offering_key: courseOfferingKeySchema,
-        course_definition_key: courseDefinitionKeySchema,
+        track_key: courseDefinitionKeySchema,
         // A rolling offering awaiting its first release follows web content by key.
-        course_definition_release_id: courseDefinitionReleaseIdSchema.nullable(),
+        track_release_id: courseDefinitionReleaseIdSchema.nullable(),
         starts_at: z.iso.datetime({ offset: true }).nullable(),
         ends_at: z.iso.datetime({ offset: true }).nullable(),
         required_activities_completed: z.number().int().nonnegative(),
@@ -91,7 +94,7 @@ const workspaceResponseSchema = z
       z.strictObject({
         id: z.uuid(),
         offering_key: courseOfferingKeySchema,
-        course_definition_key: courseDefinitionKeySchema,
+        track_key: courseDefinitionKeySchema,
         title: z.string().trim().min(1).max(240),
         published_at: z.iso.datetime({ offset: true }),
       }),
@@ -101,7 +104,7 @@ const workspaceResponseSchema = z
         z.strictObject({
           id: z.uuid(),
           offering_key: courseOfferingKeySchema,
-          course_definition_key: courseDefinitionKeySchema,
+          track_key: courseDefinitionKeySchema,
           assignment_key: z.string().regex(/^[a-z][a-z0-9_-]{2,127}$/),
           effective_deadline: z.iso.datetime({ offset: true }).nullable(),
           progress_status: databaseProgressStatusSchema,
@@ -159,7 +162,10 @@ export type LearningActivitySnapshot = LearningActivitySnapshotBase &
     | {
         readonly assignmentId: string;
         readonly assignmentKey: string;
-        readonly kind: Exclude<DatabaseActivityKind, "repository_ready" | "course_access_granted">;
+        readonly kind: Exclude<
+          DatabaseActivityKind,
+          "repository_ready" | "offering_access_granted"
+        >;
       }
     | {
         readonly assignmentId: null;
@@ -169,7 +175,7 @@ export type LearningActivitySnapshot = LearningActivitySnapshotBase &
     | {
         readonly assignmentId: null;
         readonly assignmentKey: null;
-        readonly kind: Extract<DatabaseActivityKind, "course_access_granted">;
+        readonly kind: Extract<DatabaseActivityKind, "offering_access_granted">;
       }
   );
 
@@ -203,12 +209,12 @@ function activitySnapshot(row: z.output<typeof activitySchema>): LearningActivit
   const base = {
     eventId: row.event_id,
     offeringKey: row.offering_key,
-    courseDefinitionKey: row.course_definition_key,
+    courseDefinitionKey: row.track_key,
     occurredAt: row.occurred_at,
     isCleared: row.is_cleared,
   };
 
-  if (row.activity_kind === "repository_ready" || row.activity_kind === "course_access_granted") {
+  if (row.activity_kind === "repository_ready" || row.activity_kind === "offering_access_granted") {
     return {
       ...base,
       assignmentId: null,
@@ -229,10 +235,10 @@ export function parseLearningSnapshot(data: unknown): LearningSnapshot {
   const result = workspaceResponseSchema.parse(data);
   return {
     asOf: result.as_of,
-    courseOfferings: result.courses.map((course) => ({
+    courseOfferings: result.offerings.map((course) => ({
       offeringKey: course.offering_key,
-      courseDefinitionKey: course.course_definition_key,
-      courseDefinitionReleaseId: course.course_definition_release_id,
+      courseDefinitionKey: course.track_key,
+      courseDefinitionReleaseId: course.track_release_id,
       startDate: course.starts_at,
       endDate: course.ends_at,
       progress: course.progress_percent ?? 0,
@@ -248,14 +254,14 @@ export function parseLearningSnapshot(data: unknown): LearningSnapshot {
     announcements: result.announcements.map((announcement) => ({
       id: announcement.id,
       offeringKey: announcement.offering_key,
-      courseDefinitionKey: announcement.course_definition_key,
+      courseDefinitionKey: announcement.track_key,
       title: announcement.title,
       publishedAt: announcement.published_at,
     })),
     assignments: (result.assignments ?? []).map((assignment) => ({
       id: assignment.id,
       offeringKey: assignment.offering_key,
-      courseDefinitionKey: assignment.course_definition_key,
+      courseDefinitionKey: assignment.track_key,
       assignmentKey: assignment.assignment_key,
       effectiveDeadline: assignment.effective_deadline,
       status: courseStatus(assignment.progress_status),

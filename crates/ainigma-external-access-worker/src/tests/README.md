@@ -318,7 +318,7 @@ failure that the test simulates and the result that the worker must record.
 
 The tests assert these stable codes.
 
-Repository jobs (`private.course_repository_provisioning.last_error`):
+Repository jobs (`private.offering_repository_provisioning.last_error`):
 
 | Code                                         | Meaning                                   | Retry |
 | -------------------------------------------- | ----------------------------------------- | ----- |
@@ -328,14 +328,14 @@ Repository jobs (`private.course_repository_provisioning.last_error`):
 | `repository_collaborator_transport`          | Grant transport failure                   | Yes   |
 | `repository_completion_failed`               | Database failure after provider success   | Yes   |
 | `repository_name_collision`                  | The repository exists but is not ours     | No    |
-| `course_membership_revoked`                  | Local access was revoked before recording | No¹   |
+| `offering_membership_revoked`                  | Local access was revoked before recording | No¹   |
 | `unsupported_external_provider`              | No adapter supports the provider instance | No    |
 | `rate_limited`                               | Provider rate limit                       | Yes   |
 
 ¹ Not retried automatically. After staff restore the membership, the
 learner's next repository request revives the job.
 
-Access records (`private.external_course_access.failure_code`):
+Access records (`private.external_offering_access.failure_code`):
 
 | Code                                           | Meaning                                                            |
 | ---------------------------------------------- | ------------------------------------------------------------------ |
@@ -375,9 +375,9 @@ The tests currently do not reach these branches.
 - The durability tests and the SQL contract tests do not run in CI. The CI
   workflow runs `cargo test` only, and that command skips the ignored tests.
 - The SQL contract tests do not cover every error branch of the worker RPCs.
-  Examples: the invalid-state checks in `record_external_course_access_status`
-  and the error branches in `record_external_course_access_check_failure` and
-  `record_external_course_access_membership_absence`.
+  Examples: the invalid-state checks in `record_external_offering_access_status`
+  and the error branches in `record_external_offering_access_check_failure` and
+  `record_external_offering_access_membership_absence`.
 - The unit tests for `validate_email` do not cover the length limits, the
   control characters, and the empty local part.
 - The fake models provider state. If the GitHub adapter changes, you must

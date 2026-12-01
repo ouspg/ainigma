@@ -183,8 +183,8 @@
         ingressWorkerPackage = crateWorkerOutputs.${system}.ingress-worker;
         sandboxWorkerPackage = crateWorkerOutputs.${system}.sandbox-worker;
         artifactBuilderPackage = crateWorkerOutputs.${system}.artifact-builder;
-        artifactBuilderContract = ./courses/software-hardware-security/course.toml;
-        # The course's build files live in a private repository. Add it as a
+        artifactBuilderContract = ./courses/software-hardware-security/track.toml;
+        # The track's build files live in a private repository. Add it as a
         # `flake = false` input and pass it here; until then the artifact
         # builder module refuses to evaluate.
         artifactBuilderSource = null;

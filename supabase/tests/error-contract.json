@@ -14,17 +14,17 @@
     {
       "client": "packages/publisher/src/course/bootstrap-assignment.ts",
       "sqlstate": "PT404",
-      "message": "course_not_found"
+      "message": "offering_not_found"
     },
     {
       "client": "packages/publisher/src/course/bootstrap-assignment.ts",
       "sqlstate": "PT409",
-      "message": "course_offering_archived"
+      "message": "offering_archived"
     },
     {
       "client": "packages/publisher/src/course/bootstrap-assignment.ts",
       "sqlstate": "PT409",
-      "message": "course_release_changed"
+      "message": "track_release_changed"
     },
     {
       "client": "packages/publisher/src/course/bootstrap-assignment.ts",
@@ -68,12 +68,12 @@
     },
     {
       "client": "packages/publisher/src/course/bootstrap-assignment.ts",
-      "message": "course_definition_release_metadata_mismatch"
+      "message": "track_release_metadata_mismatch"
     },
     {
       "client": "packages/publisher/src/offering/bootstrap.ts",
       "sqlstate": "PT409",
-      "message": "course_definition_external_configuration_conflict"
+      "message": "track_external_configuration_conflict"
     },
     {
       "client": "packages/publisher/src/offering/bootstrap.ts",
@@ -83,17 +83,17 @@
     {
       "client": "packages/publisher/src/offering/bootstrap.ts",
       "sqlstate": "PT404",
-      "message": "course_definition_not_found"
+      "message": "track_not_found"
     },
     {
       "client": "packages/publisher/src/offering/bootstrap.ts",
       "sqlstate": "PT409",
-      "message": "course_offering_owner_missing"
+      "message": "offering_owner_missing"
     },
     {
       "client": "packages/publisher/src/offering/bootstrap.ts",
       "sqlstate": "PT409",
-      "message": "course_offering_owner_conflict"
+      "message": "offering_owner_conflict"
     },
     {
       "client": "crates/ainigma-sandbox-worker/src/database_worker.rs",
@@ -125,7 +125,7 @@
     },
     {
       "client": "crates/ainigma-external-access-worker/src/repositories.rs",
-      "message": "course_membership_revoked",
+      "message": "offering_membership_revoked",
       "recorded": true
     }
   ]

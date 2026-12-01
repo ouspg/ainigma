@@ -51,8 +51,8 @@ export function offeringBootstrapReport(
   const { request } = command;
   return {
     offering_key: request.offeringKey,
-    course_definition_key: request.courseDefinitionKey,
-    course_id: outcome.courseId,
+    track_key: request.courseDefinitionKey,
+    offering_id: outcome.courseId,
   };
 }
 

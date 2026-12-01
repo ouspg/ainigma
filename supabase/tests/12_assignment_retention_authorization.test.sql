@@ -46,12 +46,12 @@ select t.act('ainigma_publisher',
     'retention-one', 'answer', t.id('version_id'), t.id('pepper_key_id')
   )$$);
 select t.is('ainigma_publisher',
-  $$select private.publish_course_release_assignments(
+  $$select private.publish_track_release_assignments(
     t.release_id('a'), (t.fixture_manifests(array['retention-one'])).release
   )$$,
-  1, 'retention fixture is pinned to the current course release');
+  1, 'retention fixture is pinned to the current track release');
 select t.act('ainigma_publisher',
-  $$select private.publish_course_offering_assignments(
+  $$select private.publish_offering_assignments(
     t.offering('a'), (t.fixture_manifests(array['retention-one'])).offering
   )$$);
 

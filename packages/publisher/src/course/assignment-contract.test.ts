@@ -6,7 +6,7 @@ import { parseAssignmentContract } from "./assignment-contract.ts";
 
 const source = readFileSync(
   fileURLToPath(
-    new URL("../../../../courses/software-hardware-security/course.toml", import.meta.url),
+    new URL("../../../../courses/software-hardware-security/track.toml", import.meta.url),
   ),
   "utf8",
 );
@@ -239,7 +239,7 @@ describe("TOML assignment publication", () => {
 
   it("publishes zero-point static and read-only artifact assignments without flag stages", () => {
     const standalone = `schema_version = 2
-course_definition_key = "test-course"
+track_key = "test-course"
 name = "Test course"
 version = "1.0.0"
 [[categories]]

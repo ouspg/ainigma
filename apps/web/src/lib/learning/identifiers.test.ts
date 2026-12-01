@@ -26,13 +26,13 @@ describe("course identifier grammar", () => {
   });
 
   it("keeps frontend identifier patterns aligned with the database domains", () => {
-    const workflowTypes = readFileSync(schemaPath("01_course_workflow_types.sql"), "utf8");
+    const workflowTypes = readFileSync(schemaPath("01_offering_workflow_types.sql"), "utf8");
     const domainPattern = (domain: string) =>
       new RegExp(
         `create domain private\\.${domain} as text\\s+check \\(\\s+value ~ '([^']+)'`,
       ).exec(workflowTypes)?.[1];
 
-    expect(domainPattern("course_definition_key")).toBe(COURSE_DEFINITION_KEY_PATTERN_SOURCE);
-    expect(domainPattern("course_offering_key")).toBe(COURSE_OFFERING_KEY_PATTERN_SOURCE);
+    expect(domainPattern("track_key")).toBe(COURSE_DEFINITION_KEY_PATTERN_SOURCE);
+    expect(domainPattern("offering_key")).toBe(COURSE_OFFERING_KEY_PATTERN_SOURCE);
   });
 });

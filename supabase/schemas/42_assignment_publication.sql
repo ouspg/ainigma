@@ -4,7 +4,7 @@
 -- Expected-release fencing prevents a delayed retry from rolling an offering back. NULL is the
 -- explicit expected value for a rolling offering that has not reached its first release yet.
 create function private.publish_assignment_release(
-  p_course_route_key text,
+  p_offering_route_key text,
   p_release_id uuid,
   p_assignments jsonb,
   p_expected_release_id uuid
@@ -13,7 +13,7 @@ returns integer
 language plpgsql security definer set search_path = ''
 as $function$
 declare
-  v_course public.courses%rowtype;
+  v_offering public.offerings%rowtype;
   v_item jsonb;
   v_part_json jsonb;
   v_part private.assignment_subpart_input;
@@ -22,7 +22,7 @@ declare
   v_version_id uuid;
   v_capabilities private.assignment_capability[];
   v_mapping jsonb := '[]'::jsonb;
-  v_offering jsonb := '[]'::jsonb;
+  v_offering_assignments jsonb := '[]'::jsonb;
   v_count integer;
 begin
   if p_assignments is null or jsonb_typeof(p_assignments) <> 'array'
@@ -39,25 +39,25 @@ begin
     or (select count(*) <> count(distinct value->>'assignment_key') from jsonb_array_elements(p_assignments)) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_publication';
   end if;
-  select * into v_course from public.courses where route_key = p_course_route_key for no key update;
-  if not found then raise sqlstate 'PT404' using message = 'course_not_found'; end if;
-  if v_course.status = 'archived' then
-    raise sqlstate 'PT409' using message = 'course_offering_archived';
+  select * into v_offering from public.offerings where route_key = p_offering_route_key for no key update;
+  if not found then raise sqlstate 'PT404' using message = 'offering_not_found'; end if;
+  if v_offering.status = 'archived' then
+    raise sqlstate 'PT409' using message = 'offering_archived';
   end if;
-  if v_course.course_definition_release_id is distinct from p_expected_release_id
-    and v_course.course_definition_release_id is distinct from p_release_id then
-    raise sqlstate 'PT409' using message = 'course_release_changed';
+  if v_offering.track_release_id is distinct from p_expected_release_id
+    and v_offering.track_release_id is distinct from p_release_id then
+    raise sqlstate 'PT409' using message = 'track_release_changed';
   end if;
-  if not exists (select 1 from private.course_definition_releases
-    where id = p_release_id and course_definition_key = v_course.course_definition_key) then
-    raise sqlstate 'PT404' using message = 'course_definition_release_not_found';
+  if not exists (select 1 from private.track_releases
+    where id = p_release_id and track_key = v_offering.track_key) then
+    raise sqlstate 'PT404' using message = 'track_release_not_found';
   end if;
   -- Match the lower-level release publisher's lock order before registering
   -- subparts. Sort natural keys so multi-assignment publications also agree.
   perform pg_advisory_xact_lock(hashtextextended('assignment-release:' || p_release_id::text, 0));
   for v_item in select value from jsonb_array_elements(p_assignments) order by value->>'assignment_key'
   loop
-    v_definition_id := private.register_assignment_definition(v_course.course_definition_key, v_item->>'assignment_key');
+    v_definition_id := private.register_assignment_definition(v_offering.track_key, v_item->>'assignment_key');
     v_points := private.parse_exact_fraction_input(v_item->'points');
     if exists (select 1 from jsonb_array_elements(coalesce(nullif(v_item->'required_capabilities', 'null'), '[]')) as capability(value)
       where jsonb_typeof(value) <> 'string') then
@@ -98,18 +98,18 @@ begin
     end if;
     v_mapping := v_mapping || jsonb_build_object('assignment_key', v_item->>'assignment_key',
       'assignment_version', v_item->>'assignment_version');
-    v_offering := v_offering || jsonb_build_object('assignment_key', v_item->>'assignment_key',
+    v_offering_assignments := v_offering_assignments || jsonb_build_object('assignment_key', v_item->>'assignment_key',
       'group_key', v_item->>'group_key', 'submission_deadline', v_item->>'submission_deadline',
       'ingress_policy', coalesce(nullif(v_item->'ingress_policy', 'null'::jsonb), '{}'::jsonb));
   end loop;
-  perform private.publish_course_release_assignments(p_release_id, v_mapping);
-  if (select count(*) from private.course_release_assignments where course_definition_release_id = p_release_id)
+  perform private.publish_track_release_assignments(p_release_id, v_mapping);
+  if (select count(*) from private.track_release_assignments where track_release_id = p_release_id)
     <> jsonb_array_length(p_assignments) then
     raise sqlstate 'PT409' using message = 'release_assignment_set_mismatch';
   end if;
-  update public.courses set course_definition_release_id = p_release_id
-  where id = v_course.id and course_definition_release_id is distinct from p_release_id;
-  v_count := private.publish_course_offering_assignments(p_course_route_key, v_offering);
+  update public.offerings set track_release_id = p_release_id
+  where id = v_offering.id and track_release_id is distinct from p_release_id;
+  v_count := private.publish_offering_assignments(p_offering_route_key, v_offering_assignments);
   return v_count;
 end
 $function$;

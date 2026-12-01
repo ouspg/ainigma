@@ -12,7 +12,7 @@ import {
 } from "../publisher-database.ts";
 
 export const bootstrapAssignmentResultSchema = z.strictObject({
-  course_definition_release_id: courseDefinitionReleaseIdSchema,
+  track_release_id: courseDefinitionReleaseIdSchema,
   published_assignment_count: z.number().int().nonnegative(),
 });
 
@@ -38,7 +38,7 @@ export type BootstrapAssignmentDatabase = (
 ) => Promise<Result<BootstrapAssignmentOutcome, BootstrapAssignmentFailure>>;
 
 export const bootstrapAssignmentStatement = `with registered_release as materialized (
-  select private.register_course_definition_release(
+  select private.register_track_release(
     $2::text,
     $7::text,
     $8::text,
@@ -69,7 +69,7 @@ export const bootstrapAssignmentStatement = `with registered_release as material
   ) as assignment_count
   from registered_release
 )
-select registered_release.id as course_definition_release_id,
+select registered_release.id as track_release_id,
        publication.assignment_count::integer as published_assignment_count
 from registered_release
 cross join publication`;
@@ -119,13 +119,13 @@ export function assignmentPublicationFailure(error: {
         "The connection role may not publish assignments. Connect with a role that inherits ainigma_publisher.",
     };
   }
-  if (error.code === "PT404" && error.message === "course_not_found") {
+  if (error.code === "PT404" && error.message === "offering_not_found") {
     return {
       code: "assignment.offering.unknown",
       message: "No course offering matches --offering.",
     };
   }
-  if (error.code === "PT409" && error.message === "course_offering_archived") {
+  if (error.code === "PT409" && error.message === "offering_archived") {
     return {
       code: "assignment.offering.archived",
       message: "Archived offerings cannot publish assignments.",
@@ -133,7 +133,7 @@ export function assignmentPublicationFailure(error: {
   }
   if (
     error.code === "PT409" &&
-    ["course_release_changed", "release_assignment_set_published"].includes(error.message)
+    ["track_release_changed", "release_assignment_set_published"].includes(error.message)
   ) {
     return {
       code: "assignment.release.conflict",
@@ -151,7 +151,7 @@ export function assignmentPublicationFailure(error: {
         "release_assignment_mapping_conflict",
         "assignment_version_published",
       ].includes(error.message)) ||
-    error.message === "course_definition_release_metadata_mismatch"
+    error.message === "track_release_metadata_mismatch"
   ) {
     return {
       code: "assignment.contract.conflict",

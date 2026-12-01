@@ -1,13 +1,13 @@
 # Base Configuration
 # This file configures a module, which can be:
-# - A course
-# - Part of a course
+# - A track
+# - Part of a track
 # - A CTF competition
 # - Other similar content
 
 identifier = "01908498-ac98-708d-b886-b6f2747ef785" # Required: Module's unique ID (UUIDv7)
 name = "Cybersecurity" # Required: Module name
-description = "A comprehensive course covering various aspects of cybersecurity"
+description = "A comprehensive track covering various aspects of cybersecurity"
 version = "0.0.1" # Required: Update when tasks change
 
 # Categories

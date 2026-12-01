@@ -106,7 +106,7 @@ const assignmentSchema = z.strictObject({
 });
 const contractSchema = z.strictObject({
   schema_version: z.literal(2),
-  course_definition_key: courseDefinitionKeySchema,
+  track_key: courseDefinitionKeySchema,
   name: nameSchema,
   version: assignmentVersionSchema,
   categories: z
@@ -324,5 +324,5 @@ export function parseAssignmentContract(
       });
     }
   }
-  return ok({ courseDefinitionKey: parsed.data.course_definition_key, assignments });
+  return ok({ courseDefinitionKey: parsed.data.track_key, assignments });
 }

@@ -76,73 +76,73 @@ begin
 end;
 $function$;
 
-create function t.course(p_name text)
-returns t.courses language plpgsql stable security definer set search_path = ''
+create function t.offering_row(p_name text)
+returns t.offerings language plpgsql stable security definer set search_path = ''
 as $function$
 declare
-  v_course t.courses;
+  v_offering t.offerings;
 begin
-  select course.* into strict v_course from t.courses as course where course.name = p_name;
-  return v_course;
+  select offering.* into strict v_offering from t.offerings as offering where offering.name = p_name;
+  return v_offering;
 end;
 $function$;
 
-create function t.offering(p_course text)
+create function t.offering(p_offering text)
 returns text language sql stable security invoker set search_path = ''
 as $function$
-  select (t.course(p_course)).definition_key || '-' || (t.course(p_course)).offering_key;
+  select (t.offering_row(p_offering)).definition_key || '-' || (t.offering_row(p_offering)).offering_key;
 $function$;
 
-create function t.course_id(p_course text)
+create function t.offering_id(p_offering text)
 returns uuid language plpgsql stable security definer set search_path = ''
 as $function$
 declare
-  v_course_id uuid;
+  v_offering_id uuid;
 begin
-  select course.id into strict v_course_id
-  from public.courses as course
-  where course.course_definition_key = (t.course(p_course)).definition_key
-    and course.offering_key = (t.course(p_course)).offering_key;
-  return v_course_id;
+  select offering.id into strict v_offering_id
+  from public.offerings as offering
+  where offering.track_key = (t.offering_row(p_offering)).definition_key
+    and offering.offering_key = (t.offering_row(p_offering)).offering_key;
+  return v_offering_id;
 end;
 $function$;
 
 -- Seeded releases are snapshotted before any suite changes an offering.
 create table t.seed_releases as
-select course.name, live.course_definition_release_id as release_id
-from t.courses as course
-join public.courses as live
-  on live.course_definition_key = course.definition_key
-  and live.offering_key = course.offering_key;
+select offering.name, live.track_release_id as release_id
+from t.offerings as offering
+join public.offerings as live
+  on live.track_key = offering.definition_key
+  and live.offering_key = offering.offering_key;
 
-create function t.release_id(p_course text)
+create function t.release_id(p_offering text)
 returns uuid language plpgsql stable security definer set search_path = ''
 as $function$
 declare
   v_release_id uuid;
 begin
   select release.release_id into strict v_release_id
-  from t.seed_releases as release where release.name = p_course;
+  from t.seed_releases as release where release.name = p_offering;
   -- NULL is a valid release pointer for an unpublished rolling offering.
   return v_release_id;
 end;
 $function$;
 
-create function t.external_group(p_course text)
-returns private.course_definition_external_groups
+create function t.external_group(p_offering text)
+returns private.track_external_groups
 language plpgsql stable security definer set search_path = ''
 as $function$
 declare
-  v_group private.course_definition_external_groups;
+  v_group private.track_external_groups;
 begin
   select external_group.* into strict v_group
-  from private.course_definition_external_groups as external_group
-  where external_group.course_definition_key = (t.course(p_course)).definition_key;
+  from private.track_external_groups as external_group
+  where external_group.track_key = (t.offering_row(p_offering)).definition_key;
   return v_group;
 end;
 $function$;
 
-create function t.assignment_id(p_assignment_key text, p_course text default 'a')
+create function t.assignment_id(p_assignment_key text, p_offering text default 'a')
 returns uuid language plpgsql stable security definer set search_path = ''
 as $function$
 declare
@@ -150,7 +150,7 @@ declare
 begin
   select assignment.id into strict v_assignment_id
   from private.assignments as assignment
-  where assignment.course_id = t.course_id(p_course)
+  where assignment.offering_id = t.offering_id(p_offering)
     and assignment.assignment_key = p_assignment_key;
   return v_assignment_id;
 end;

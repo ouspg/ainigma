@@ -2,7 +2,7 @@
 -- Participant-facing APIs never receive a target profile or a mutable deadline.
 
 create function public.extend_assignment_group_deadline(
-  p_course_route_key text,
+  p_offering_route_key text,
   p_group_key text,
   p_new_deadline timestamptz,
   p_reason text,
@@ -25,15 +25,15 @@ declare
   v_actor_profile_id uuid := private.current_profile_id();
   v_group_key private.assignment_group_key;
   v_idempotency_key private.assignment_idempotency_key;
-  v_course_id uuid;
+  v_offering_id uuid;
   v_group_id uuid;
   v_group_deadline timestamptz;
   v_old_extension timestamptz;
   v_previous_deadline timestamptz;
   v_effective_deadline timestamptz;
   v_event private.assignment_group_deadline_events%rowtype;
-  v_membership_role private.course_membership_role;
-  v_membership_status private.course_membership_status;
+  v_membership_role private.offering_membership_role;
+  v_membership_status private.offering_membership_status;
   v_instance record;
   v_cleanup_delay integer;
 begin
@@ -51,48 +51,48 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_deadline_extension_reason';
   end if;
 
-  -- Lock in course -> group order, matching membership and publication paths.
-  select course.id,
+  -- Lock in offering -> group order, matching membership and publication paths.
+  select offering.id,
          group_row.id,
          group_row.submission_deadline
-  into v_course_id,
+  into v_offering_id,
        v_group_id,
        v_group_deadline
-  from public.courses as course
+  from public.offerings as offering
   join private.assignment_groups as group_row
-    on group_row.course_id = course.id
+    on group_row.offering_id = offering.id
    and group_row.group_key = v_group_key
-  where course.route_key = p_course_route_key
-  for no key update of course, group_row;
+  where offering.route_key = p_offering_route_key
+  for no key update of offering, group_row;
 
-  if v_course_id is null
-    or not private.has_course_role(
-      v_course_id,
-      array['owner', 'instructor']::private.course_membership_role[]
+  if v_offering_id is null
+    or not private.has_offering_role(
+      v_offering_id,
+      array['owner', 'instructor']::private.offering_membership_role[]
     )
   then
-    raise sqlstate 'PT404' using message = 'course_not_found';
+    raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
   if p_target_profile_id is not null then
     select membership.role, membership.status
     into v_membership_role, v_membership_status
-    from public.course_memberships as membership
-    where membership.course_id = v_course_id
+    from public.offering_memberships as membership
+    where membership.offering_id = v_offering_id
       and membership.profile_id = p_target_profile_id
     for share;
 
     if v_membership_role is distinct from 'participant'
       or v_membership_status is distinct from 'active'
     then
-      raise sqlstate 'PT404' using message = 'course_not_found';
+      raise sqlstate 'PT404' using message = 'offering_not_found';
     end if;
 
     select extension_row.extended_until
     into v_old_extension
     from private.assignment_group_participant_extensions as extension_row
     where extension_row.assignment_group_id = v_group_id
-      and extension_row.course_id = v_course_id
+      and extension_row.offering_id = v_offering_id
       and extension_row.profile_id = p_target_profile_id
     for update;
   end if;
@@ -101,7 +101,7 @@ begin
   into v_event
   from private.assignment_group_deadline_events as event_row
   where event_row.assignment_group_id = v_group_id
-    and event_row.course_id = v_course_id
+    and event_row.offering_id = v_offering_id
     and event_row.actor_profile_id = v_actor_profile_id
     and event_row.idempotency_key = v_idempotency_key;
 
@@ -114,7 +114,7 @@ begin
     end if;
 
     return query
-    select (select course.offering_key::text from public.courses as course where course.id = v_course_id),
+    select (select offering.offering_key::text from public.offerings as offering where offering.id = v_offering_id),
            v_group_key::text,
            v_event.target_profile_id,
            v_event.effective_deadline,
@@ -132,7 +132,7 @@ begin
     update private.assignment_groups as group_row
     set submission_deadline = p_new_deadline
     where group_row.id = v_group_id
-      and group_row.course_id = v_course_id;
+      and group_row.offering_id = v_offering_id;
   else
     v_previous_deadline := case
       when v_group_deadline is null then v_old_extension
@@ -146,13 +146,13 @@ begin
 
     insert into private.assignment_group_participant_extensions (
       assignment_group_id,
-      course_id,
+      offering_id,
       profile_id,
       extended_until
     )
     values (
       v_group_id,
-      v_course_id,
+      v_offering_id,
       p_target_profile_id,
       p_new_deadline
     )
@@ -162,13 +162,13 @@ begin
 
   v_effective_deadline := private.effective_assignment_group_deadline(
     v_group_id,
-    v_course_id,
+    v_offering_id,
     p_target_profile_id
   );
 
   insert into private.assignment_group_deadline_events (
     assignment_group_id,
-    course_id,
+    offering_id,
     target_profile_id,
     previous_deadline,
     new_deadline,
@@ -179,7 +179,7 @@ begin
   )
   values (
     v_group_id,
-    v_course_id,
+    v_offering_id,
     p_target_profile_id,
     v_previous_deadline,
     p_new_deadline,
@@ -198,9 +198,9 @@ begin
     from private.assignment_instances as instance
     join private.assignments as assignment
       on assignment.id = instance.assignment_id
-     and assignment.course_id = instance.course_id
+     and assignment.offering_id = instance.offering_id
     where assignment.assignment_group_id = v_group_id
-      and instance.course_id = v_course_id
+      and instance.offering_id = v_offering_id
       and instance.state = 'ready'
       and (p_target_profile_id is null or instance.profile_id = p_target_profile_id)
   loop
@@ -208,7 +208,7 @@ begin
       least(
         v_instance.expires_at,
         private.effective_assignment_deadline(
-          v_instance.assignment_id, v_course_id, v_instance.profile_id
+          v_instance.assignment_id, v_offering_id, v_instance.profile_id
         )
       ) - clock_timestamp()
     ))::integer);
@@ -216,7 +216,7 @@ begin
   end loop;
 
   return query
-  select (select course.offering_key::text from public.courses as course where course.id = v_course_id),
+  select (select offering.offering_key::text from public.offerings as offering where offering.id = v_offering_id),
          v_group_key::text,
          v_event.target_profile_id,
          v_event.effective_deadline,

@@ -177,7 +177,7 @@ pub(crate) struct AccessToReconcile {
     /// The recorded invitation retention result. The database sets the flag
     /// when the retention window has passed.
     pub invitation_expired: bool,
-    pub course_id: Uuid,
+    pub offering_id: Uuid,
     pub profile_id: Uuid,
     pub offering_key: String,
     pub provider_kind: String,
@@ -196,7 +196,7 @@ pub(crate) struct AccessToReconcile {
 /// A claimed invitation delivery from the PGMQ queue.
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct InvitationJob {
-    pub course_id: Uuid,
+    pub offering_id: Uuid,
     pub profile_id: Uuid,
     pub invitation_method: String,
     /// The queue message ID. The worker sends it back with the result.
@@ -208,7 +208,7 @@ pub(crate) struct InvitationJob {
 /// A claimed repository provisioning job with its lease.
 #[derive(Clone, Debug)]
 pub(crate) struct RepositoryJob {
-    pub course_id: Uuid,
+    pub offering_id: Uuid,
     pub profile_id: Uuid,
     pub offering_key: String,
     pub provider_kind: String,
@@ -239,7 +239,7 @@ pub(crate) struct WebhookEvent {
 /// when no approved record exists.
 pub(crate) async fn invitation_data(
     database: &PgPool,
-    course_id: Uuid,
+    offering_id: Uuid,
     profile_id: Uuid,
 ) -> Result<InvitationData, Box<dyn Error>> {
     Ok(sqlx::query_as::<_, InvitationData>(
@@ -248,14 +248,18 @@ pub(crate) async fn invitation_data(
                   a.expected_external_group_id as external_group_id,
                   a.external_user_id, a.invitation_target,
                   g.email_domain_enforced,
-                  array(select d.domain_suffix from private.course_definition_external_email_domains d
-                    where d.course_definition_key = g.course_definition_key) as email_domain_suffixes
-           from private.list_external_course_access_to_reconcile() a
-           join public.courses c on c.id = a.course_id
-           join private.course_definition_external_groups g on g.course_definition_key = c.course_definition_key
-           where a.course_id = $1 and a.profile_id = $2"#
-    ).bind(course_id).bind(profile_id).fetch_optional(database).await?
-        .ok_or("approved external access record not found")?)
+                  array(select d.domain_suffix from private.track_external_email_domains d
+                    where d.track_key = g.track_key) as email_domain_suffixes
+           from private.list_external_offering_access_to_reconcile() a
+           join public.offerings c on c.id = a.offering_id
+           join private.track_external_groups g on g.track_key = c.track_key
+           where a.offering_id = $1 and a.profile_id = $2"#,
+    )
+    .bind(offering_id)
+    .bind(profile_id)
+    .fetch_optional(database)
+    .await?
+    .ok_or("approved external access record not found")?)
 }
 
 /// List the access records for one provider kind. Revoked records are
@@ -265,11 +269,11 @@ pub(crate) async fn access_to_reconcile(
     provider_kind: &str,
 ) -> Result<Vec<AccessToReconcile>, Box<dyn Error>> {
     Ok(sqlx::query_as::<_, AccessToReconcile>(
-        r#"select course_id, profile_id, offering_key, provider_kind, provider_issuer,
+        r#"select offering_id, profile_id, offering_key, provider_kind, provider_issuer,
                   expected_external_group_id, expected_external_group_handle,
                   external_user_id, external_user_handle, external_invitation_id,
                   invitation_method::text, state::text, invitation_expired
-           from private.list_external_course_access_to_reconcile()
+           from private.list_external_offering_access_to_reconcile()
            where state <> 'revoked' and provider_kind = $1"#,
     )
     .bind(provider_kind)
@@ -282,14 +286,14 @@ pub(crate) async fn access_to_reconcile(
 pub(crate) async fn claim_invitation(
     database: &PgPool,
     provider_kind: &str,
-    course_id: Option<Uuid>,
+    offering_id: Option<Uuid>,
     profile_id: Option<Uuid>,
 ) -> Result<Option<InvitationJob>, Box<dyn Error>> {
     Ok(sqlx::query_as::<_, InvitationJob>(
         "select * from private.claim_external_invitation($1, $2, $3)",
     )
     .bind(provider_kind)
-    .bind(course_id)
+    .bind(offering_id)
     .bind(profile_id)
     .fetch_optional(database)
     .await?)
@@ -305,7 +309,7 @@ pub(crate) async fn complete_invitation(
     error: Option<&crate::platform::ProviderError>,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query("select private.complete_external_invitation($1, $2, $3, $4, $5, $6, $7, $8)")
-        .bind(job.course_id)
+        .bind(job.offering_id)
         .bind(job.profile_id)
         .bind(job.message_id)
         .bind(job.receipt)
@@ -321,14 +325,14 @@ pub(crate) async fn complete_invitation(
 /// Record a non-active access state and an optional failure code.
 pub(crate) async fn record_status(
     database: &PgPool,
-    course_id: Uuid,
+    offering_id: Uuid,
     profile_id: Uuid,
     state: &str,
     failure_code: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query!(
-        "select private.record_external_course_access_status($1, $2, $3::text::private.external_course_access_state, $4)",
-        course_id,
+        "select private.record_external_offering_access_status($1, $2, $3::text::private.external_offering_access_state, $4)",
+        offering_id,
         profile_id,
         state,
         failure_code
@@ -342,13 +346,13 @@ pub(crate) async fn record_status(
 /// is preserved.
 pub(crate) async fn record_check_failure(
     database: &PgPool,
-    course_id: Uuid,
+    offering_id: Uuid,
     profile_id: Uuid,
     failure_code: &str,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query!(
-        "select private.record_external_course_access_check_failure($1, $2, $3)",
-        course_id,
+        "select private.record_external_offering_access_check_failure($1, $2, $3)",
+        offering_id,
         profile_id,
         failure_code
     )
@@ -361,12 +365,12 @@ pub(crate) async fn record_check_failure(
 /// the revocation threshold.
 pub(crate) async fn record_membership_absence(
     database: &PgPool,
-    course_id: Uuid,
+    offering_id: Uuid,
     profile_id: Uuid,
 ) -> Result<bool, Box<dyn Error>> {
     let row = sqlx::query!(
-        "select private.record_external_course_access_membership_absence($1, $2) as revoked",
-        course_id,
+        "select private.record_external_offering_access_membership_absence($1, $2) as revoked",
+        offering_id,
         profile_id
     )
     .fetch_one(database)
@@ -374,12 +378,12 @@ pub(crate) async fn record_membership_absence(
     Ok(row.revoked.unwrap_or(false))
 }
 
-/// Record a confirmed active membership and activate the course membership.
+/// Record a confirmed active membership and activate the offering membership.
 /// The database fences the group ID and the identity values.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn confirm_access(
     database: &PgPool,
-    course_id: Uuid,
+    offering_id: Uuid,
     profile_id: Uuid,
     external_group_id: &str,
     external_group_handle: &str,
@@ -388,8 +392,8 @@ pub(crate) async fn confirm_access(
     external_user_handle: &str,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query!(
-        "select private.confirm_external_course_access($1, $2, $3, $4, $5, $6, $7)",
-        course_id,
+        "select private.confirm_external_offering_access($1, $2, $3, $4, $5, $6, $7)",
+        offering_id,
         profile_id,
         external_group_id,
         external_group_handle,
@@ -408,17 +412,17 @@ pub(crate) async fn confirm_access(
 pub(crate) async fn claim_repository_job(
     database: &PgPool,
     provider_kind: &str,
-    course_id: Option<Uuid>,
+    offering_id: Option<Uuid>,
     profile_id: Option<Uuid>,
 ) -> Result<Option<RepositoryJob>, Box<dyn Error>> {
     let row = sqlx::query!(
-        r#"select course_id, profile_id, offering_key, provider_kind, provider_issuer,
+        r#"select offering_id, profile_id, offering_key, provider_kind, provider_issuer,
                   external_group_handle,
                   repository_template_owner, repository_template_name,
                   repository_name, external_user_handle, external_user_id, lease_token
-           from private.claim_course_repository_provisioning($1, $2, $3, $4)"#,
+           from private.claim_offering_repository_provisioning($1, $2, $3, $4)"#,
         1_i32,
-        course_id,
+        offering_id,
         profile_id,
         provider_kind
     )
@@ -427,9 +431,9 @@ pub(crate) async fn claim_repository_job(
 
     row.map(|row| {
         Ok(RepositoryJob {
-            course_id: row
-                .course_id
-                .ok_or("database returned no repository course ID")?,
+            offering_id: row
+                .offering_id
+                .ok_or("database returned no repository offering ID")?,
             profile_id: row
                 .profile_id
                 .ok_or("database returned no repository profile ID")?,
@@ -474,8 +478,8 @@ pub(crate) async fn complete_repository_job(
     repository_url: &str,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query!(
-        "select private.complete_course_repository_provisioning($1, $2, $3, $4, $5, $6)",
-        job.course_id,
+        "select private.complete_offering_repository_provisioning($1, $2, $3, $4, $5, $6)",
+        job.offering_id,
         job.profile_id,
         job.lease_token,
         repository_id,
@@ -495,8 +499,8 @@ pub(crate) async fn fail_repository_job(
     retryable: bool,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query!(
-        "select private.record_course_repository_provisioning_failure($1, $2, $3, $4, $5)",
-        job.course_id,
+        "select private.record_offering_repository_provisioning_failure($1, $2, $3, $4, $5)",
+        job.offering_id,
         job.profile_id,
         job.lease_token,
         error_code,

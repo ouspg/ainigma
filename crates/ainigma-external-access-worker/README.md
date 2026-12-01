@@ -65,9 +65,9 @@ vp exec supabase functions deploy github-webhook
 For deployment, connect with a dedicated `LOGIN` role that is a member of the
 schema-provided `ainigma_external_provisioning_worker` role. That role can execute
 the external-access, repository-provisioning, and webhook RPCs, and it reads only the
-three small configuration tables needed to build an invitation (`public.courses`,
-`private.course_definition_external_groups`, and `private.course_definition_external_email_domains`);
-it has no other direct table access. Its `public.courses` read is RLS-restricted to
+three small configuration tables needed to build an invitation (`public.offerings`,
+`private.track_external_groups`, and `private.track_external_email_domains`);
+it has no other direct table access. Its `public.offerings` read is RLS-restricted to
 courses with a configured external platform. The login role itself should be
 `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, and `NOBYPASSRLS`.
 
@@ -109,7 +109,7 @@ profile, email and invitation method are database values, not CLI overrides.
 Normal approval requires a verified external ID and never falls back to email.
 Email dispatch requires an explicitly provisioned database row with
 `invitation_method = 'email'` and a non-empty `invitation_target`; its trigger
-enqueues a `course_invitations` job. The worker validates the target and allowed
+enqueues a `offering_invitations` job. The worker validates the target and allowed
 domains before contacting GitHub. A profile's email is never used as a fallback.
 Retries adopt pending provider invitations automatically, including invitations
 sent outside the worker. There is no separate manual-dispatch command.
@@ -183,7 +183,7 @@ needed and the pre-issued-token flow takes precedence.
 ## Delivery and recovery
 
 PGMQ (1.5 or newer) owns delivery and visibility for three separate queues:
-`course_invitations`, `external_webhooks`, and `course_repositories`.
+`offering_invitations`, `external_webhooks`, and `offering_repositories`.
 Enqueueing and domain changes commit together. Outcome writes and queue
 acknowledgements also commit together. A five-minute visibility window and
 receipt fencing reject stale workers; retryable invitations and repository

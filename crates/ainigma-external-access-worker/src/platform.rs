@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// Provider-neutral result shapes used by the course access workflow.
+/// Provider-neutral result shapes used by the offering access workflow.
 /// Provider-specific HTTP details stay inside the adapter.
 /// A pending provider invitation. The ID is stable at the provider.
 #[derive(Debug, serde::Deserialize)]
@@ -267,7 +267,7 @@ impl ProviderCooldown {
     }
 }
 
-/// The contract the course workflow uses to talk to an external provider.
+/// The contract the offering workflow uses to talk to an external provider.
 /// A new provider is an adapter that implements this trait; the workflow
 /// modules stay unchanged.
 ///
@@ -276,7 +276,7 @@ impl ProviderCooldown {
 /// per provider.
 ///
 /// The `organization` parameter of the group-scoped methods is the handle
-/// of the *member group* the course uses: an organization on GitHub, a
+/// of the *member group* the offering uses: an organization on GitHub, a
 /// team on providers where membership is team-based (e.g. Forgejo). It
 /// is the value stored as `expected_external_group_handle`.
 ///

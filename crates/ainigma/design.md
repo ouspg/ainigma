@@ -84,14 +84,6 @@ Ideally, we want to have two places for rules for configuring courses and tasks;
         - There must be some sort of marking for files which will be provided for the student
         - While not explicitly marked, some other files might be needed when deploying things in cloud etc.
       - What kind of flag mechanism the task uses, see #Flag generation
-      - We might need to use internal SQLite database already, or in the future at least
-        - A list of output files that task will provide (must be explicit path for each, instead of giving directory). It might be that these are used immediately and no need to cache. (Need to think more about this)
-          - Builder returns the list
-        - To store completely random flags, connect the flag to correct user and task
-        - Other things we need to remember and cannot be derived from the configuration file
-          - If the flag generation provides seed instead of flag, we might not want to re-compute the solution
-          - Instead, store solution to database, based on the build process
-        - For exams in Moodle, we don't need this, as the information is stored to exam
 
 ### Rust implementation notes
 
@@ -108,10 +100,6 @@ Relevant, but maybe no need to implement in the same file:
 - Task output files are stored somewhere (prune after X time)
   - Use unique tmp dir as base?
 - Some tasks require caching of data (random flags)
-
-- SQLite database design likely needed for other than Moodle-based usage
-  - Track random flags or task-specific correct answers, returned by builder
-  - There is user, identified by (UUID Version 7) , with some other fields which act as identifer (GitHub repo, student-id), so that we can connect same user by using different means
 
 If the task requires question or other information (likely for Moodle exam generation), it should be defined here.
 
@@ -130,8 +118,6 @@ Uniqueness in that case should be defined based on some unique identifier, which
 We don't want to collect much personal information.
 
 - We can likely use user specific UUIDv7 as base
-  - User is created when new (previously unknown) GitHub repository, student number, e.g. appears
-  - State stored in SQLite database
 - Moodle-based exams do not need this, as everything must be generated beforehand and information remains in the exam. Moodle chooses quiz in random.
 
 ### Flag generation types
@@ -219,9 +205,6 @@ As a result, there is also some level of cache-reusage, and dependencies are not
     - E.g. in reverse engineering task this is straightforward - you build the possible binary and pass the flag as parameter. Both Nix Flakes and shell scripts support command-line arguments, for example.
 
 Currently, we focus only on file generation (could be also Docker images, or collection of images with Docker Compose file).
-If the task generates images which are used by student, then the build process also publishes images to `ghcr.io` and returns the tag(s) of the image(s). Return of the identifiers is not required, if the task returns docker compose file (then image names are there already).
-
-For every task in every course, there is own image name. But the different images for the same task are identified by different tags.
 
 **However, this should be noted in the general design:** _the build process should return the necessary information required to initiate the work with the task._
 This information can be embedded to the Moodle quiz, for example.
@@ -246,12 +229,6 @@ Generation result returns the absolute paths of the output files, where the file
 Currently, we might need to consider implementing queue on caller side, and then this function takes actually list of tasks which are processed on parallel.
 In the future, we need to use `async` so that this function does not halt the whole program.
 
-### Future notes
-
-In the future, build process is also expected to spawn instances in cloud or other remote locations (e.g. Kubernetes container), and return the possible address and credentials.
-On complex cases, which requires connection over the internet, we should not provide own instance for every student.
-Instead, we use single instance but students will use "connection parameter", so that service will work differently based on the student.
-
 ## CLI and Moodle exam notes
 
 Moodle logic can be implemented in a single file. No need to expose it completely as public library.
@@ -262,23 +239,6 @@ Overall, CLI is mainly needed for Moodle-based task generation, unless we also u
 Generation of Moodle exam should also require pre-defined questions. We get these from general configuration file.
 There must be some logic to embed dynamic information from build process for the questions.
 Moodle exam also needs filenames of the generated output files, as they appear when uploaded to the Moodle.
-
-## Rust project structure
-
-Initial, example file structure could look like as follows:
-
-```text
-src/
- - lib.rs
- - database.rs
- - flag_generation.rs
- - config.rs
- - moodle.rs
- - build_process.rs
- - bin/
-    - cli.rs
-
-```
 
 ## Sample configuration (what it could be, it is not needed to be exactly like this, modify this if changed!)
 

@@ -47,8 +47,7 @@ vp run check
   RPC. It derives progress from durable task records and reads offering schedules and course
   announcements from Postgres. Local examples belong in `supabase/seed.template.sql`; the web app
   has no fallback learner-state fixture.
-- Challenge rendering receives presentation-only definitions from
-  `lib/challenges/repository.ts`. Expected answers are published separately to Postgres and are never
+- Expected answers are published separately to Postgres and are never
   part of the web metadata or production bundle; the task RPC is the authoritative evaluator.
 
 ## Main routes

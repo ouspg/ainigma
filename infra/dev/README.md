@@ -3,9 +3,7 @@
 One Compose project that runs Ainigma's challenge backend on a single Linux host
 for development: the **sandbox worker** (Podman runtime) and the **challenge
 ingress**, against the database of Ainigma's Supabase CLI project. No web front
-end or edge proxy. Other applications (for example a benchmark front end and
-backend with their own Supabase project) run beside it and use it through
-Supabase and the ingress port.
+end or edge proxy.
 
 Requires Docker Engine or Podman with Compose v2, cgroup v2, Linux ≥ 5.13, and
 Ainigma's Supabase running (`vp exec supabase start`). Not for staging or

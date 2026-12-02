@@ -1,4 +1,4 @@
-Still intentionally deferred: publishing the OCI artifact/service contract, separate ingress implementation, cache eviction, and any shared “durable Postgres worker” abstraction.
+Still intentionally deferred: publishing the OCI artifact/service contract, cache eviction, and any shared “durable Postgres worker” abstraction.
 
 The worker now delegates OCI transport and layer storage to host Podman. See
 [README.md](README.md#oci-preparation-and-storage) for the implemented contract.
@@ -8,8 +8,7 @@ Use a private OCI registry, not a database blob or one full tar per generated ar
 Digest-pinned registry inputs remain the multi-host channel. For the colocated
 Podman MVP, the artifact builder commits a local `sha256:<image-id>` and the
 sandbox resolves it from the same store without pulling; `file://…tar` remains
-the explicit cross-store fallback. A changed tar defeats layer reuse because
-the legacy cache treats the whole tar as one input.
+the explicit cross-store fallback.
 
 The target contract should be:
 
@@ -43,15 +42,11 @@ Layer policy matters:
 
 Downloads run outside the supervisor command handler, with bounded subprocess
 deadlines and independent async lease renewal. The supervisor remains the
-single owner of durable admission and lifecycle state. Cancellation of an
-already-running start uses the existing backstop and late-completion cleanup;
-there is no immediate per-download cancellation API yet.
+single owner of durable admission and lifecycle state.
 
 Supabase remains the source of authorization, durable metadata, and events. It is acceptable for small generic artifacts, but using Storage for full OCI image files would make us reimplement registry manifests, layer deduplication, resumable pulls, and cache semantics.
 
 ## OCI registry
-
-I’ll check how registry credentials reach the worker’s Podman commands and where they should be stored.
 
 Already supported: the worker’s Podman subprocesses inherit `REGISTRY_AUTH_FILE`.
 

@@ -16,11 +16,6 @@ front VM
   +-- private HTTP --> data VM: Supabase API gateway (port 8000)
   |
   +-- private TCP --> worker-ingress VM: Rust ingress + sandbox worker
-                                      |
-                                      +-- loopback --> managed Smol microVMs
-
-Optional later: task-builder service/VM publishes immutable, digest-pinned
-workload artifacts for the worker. It does not provision VMs or accept traffic.
 ```
 
 ## Public names
@@ -38,19 +33,17 @@ workload artifacts for the worker. It does not provision VMs or accept traffic.
 
 Only the front VM is public. The data VM exposes Supabase API traffic only to
 the front VM and keeps PostgreSQL/pooler ports private. The worker VM exposes
-only its private ingress backend to the front VM and owns all microVM ports.
+only its private ingress backend to the front VM.
 
 The browser uses the web hostname for the application and the API hostname
 for Supabase. Nginx forwards the API's HTTP and Realtime WebSocket paths to
 the data VM and forwards the challenge TCP stream to the worker-ingress VM.
 TLS terminates at Nginx for the web/API names; the private worker hop is
 authenticated separately. The challenge listener is currently TCP
-pass-through: Nginx can cap connections, but application TLS/mTLS and ticket
-admission still belong in the Rust ingress before this port is exposed to
-untrusted users. Certificates are issued and renewed by NixOS ACME.
+pass-through: Nginx can cap connections, but application TLS/mTLS still
+belong in the Rust ingress before this port is exposed to untrusted users. Certificates are issued and renewed by NixOS ACME.
 
 Pulumi owns OpenStack resources while DNS records are set manually; NixOS
 owns each VM's immutable configuration and services. Pulumi provisions the
 front, worker, and data/Supabase VMs, with the only floating IP attached to
-the front host. The worker currently boots the shared base image and is not
-yet sized for a large concurrent microVM fleet.
+the front host.

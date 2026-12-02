@@ -1,623 +1,33 @@
 SET local check_function_bodies = off;
 
-DROP POLICY "assignment_downloads_participant_download" ON "storage"."objects";
+ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" REVOKE ALL ON SEQUENCES FROM "anon";
 
-DROP POLICY "assignment_downloads_worker_upload" ON "storage"."objects";
+ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" REVOKE ALL ON SEQUENCES FROM "authenticated";
 
-DROP TRIGGER "offering_memberships_close_challenge_sessions" ON "public"."offering_memberships";
+ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" REVOKE ALL ON SEQUENCES FROM "service_role";
 
-DROP TRIGGER "offering_memberships_ensure_challenge_ticket" ON "public"."offering_memberships";
+ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" REVOKE ALL ON TABLES FROM "anon";
 
-DROP TRIGGER "offering_memberships_revoke_assignment_execution" ON "public"."offering_memberships";
+ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" REVOKE ALL ON TABLES FROM "authenticated";
 
-DROP TRIGGER "offerings_advance_assignment_contracts" ON "public"."offerings";
+ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" REVOKE ALL ON TABLES FROM "service_role";
 
-DROP TRIGGER "offerings_close_archived_challenge_execution" ON "public"."offerings";
+CREATE EXTENSION "pg_cron";
 
-DROP INDEX "private"."participant_activity_events_assignment_completion_key";
+CREATE EXTENSION "pgmq";
 
-DROP VIEW "private"."assignment_submission_details";
+CREATE TABLE "private"."auth_user_links" (
+  "auth_user_id" uuid                     NOT NULL,
+  "profile_id"   uuid                     NOT NULL,
+  "created_at"   timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "auth_user_links_pkey" PRIMARY KEY (auth_user_id)
+);
 
-ALTER TABLE "private"."assignment_bookmarks"
-  DROP CONSTRAINT "assignment_bookmarks_assignment_fkey";
+ALTER TABLE "private"."auth_user_links"
+  ENABLE ROW LEVEL SECURITY;
 
-ALTER TABLE "private"."assignment_bookmarks"
-  DROP CONSTRAINT "assignment_bookmarks_membership_fkey";
-
-ALTER TABLE "private"."assignment_bookmarks"
-  DROP CONSTRAINT "assignment_bookmarks_release_mapping_fkey";
-
-ALTER TABLE "private"."assignment_bookmarks"
-  DROP CONSTRAINT "assignment_bookmarks_subpart_fkey";
-
-ALTER TABLE "private"."assignment_definitions"
-  DROP CONSTRAINT "assignment_definitions_external_group_fkey";
-
-ALTER TABLE "private"."assignment_generation_artifacts"
-  DROP CONSTRAINT "assignment_generation_artifacts_generation_fkey";
-
-ALTER TABLE "private"."assignment_generation_artifacts"
-  DROP CONSTRAINT "assignment_generation_artifacts_operation_fkey";
-
-ALTER TABLE "private"."assignment_generation_operations"
-  DROP CONSTRAINT "assignment_generation_operations_generation_fkey";
-
-ALTER TABLE "private"."assignment_generation_operations"
-  DROP CONSTRAINT "assignment_generation_operations_worker_host_id_fkey";
-
-ALTER TABLE "private"."assignment_generation_outputs"
-  DROP CONSTRAINT "assignment_generation_outputs_operation_id_generation_id_p_fkey";
-
-ALTER TABLE "private"."assignment_generations"
-  DROP CONSTRAINT "assignment_generations_assignment_fkey";
-
-ALTER TABLE "private"."assignment_generations"
-  DROP CONSTRAINT "assignment_generations_membership_fkey";
-
-ALTER TABLE "private"."assignment_generations"
-  DROP CONSTRAINT "assignment_generations_release_mapping_fkey";
-
-ALTER TABLE "private"."assignment_generations"
-  DROP CONSTRAINT "assignment_generations_state_fkey";
-
-ALTER TABLE "private"."assignment_generations"
-  DROP CONSTRAINT "assignment_generations_version_fkey";
-
-ALTER TABLE "private"."assignment_group_deadline_events"
-  DROP CONSTRAINT "assignment_group_deadline_events_actor_profile_id_fkey";
-
-ALTER TABLE "private"."assignment_group_deadline_events"
-  DROP CONSTRAINT "assignment_group_deadline_events_group_fkey";
-
-ALTER TABLE "private"."assignment_group_deadline_events"
-  DROP CONSTRAINT "assignment_group_deadline_events_target_membership_fkey";
-
-ALTER TABLE "private"."assignment_group_participant_extensions"
-  DROP CONSTRAINT "assignment_group_participant_extensions_group_fkey";
-
-ALTER TABLE "private"."assignment_group_participant_extensions"
-  DROP CONSTRAINT "assignment_group_participant_extensions_membership_fkey";
-
-ALTER TABLE "private"."assignment_groups"
-  DROP CONSTRAINT "assignment_groups_offering_id_fkey";
-
-ALTER TABLE "private"."assignment_ingress_accounting"
-  DROP CONSTRAINT "assignment_ingress_accounting_assignment_id_fkey";
-
-ALTER TABLE "private"."assignment_ingress_accounting"
-  DROP CONSTRAINT "assignment_ingress_accounting_policy_fkey";
-
-ALTER TABLE "private"."assignment_ingress_accounting"
-  DROP CONSTRAINT "assignment_ingress_accounting_profile_id_fkey";
-
-ALTER TABLE "private"."assignment_ingress_policies"
-  DROP CONSTRAINT "assignment_ingress_policies_assignment_id_fkey";
-
-ALTER TABLE "private"."assignment_instance_control_operations"
-  DROP CONSTRAINT "assignment_instance_control_instance_fkey";
-
-ALTER TABLE "private"."assignment_instance_control_operations"
-  DROP CONSTRAINT "assignment_instance_control_operations_worker_host_id_fkey";
-
-ALTER TABLE "private"."assignment_instance_control_operations"
-  DROP CONSTRAINT "assignment_instance_control_successor_generation_fkey";
-
-ALTER TABLE "private"."assignment_instances"
-  DROP CONSTRAINT "assignment_instances_generation_fkey";
-
-ALTER TABLE "private"."assignment_instances"
-  DROP CONSTRAINT "assignment_instances_operation_fkey";
-
-ALTER TABLE "private"."assignment_instances"
-  DROP CONSTRAINT "assignment_instances_worker_host_id_fkey";
-
-ALTER TABLE "private"."assignment_participant_states"
-  DROP CONSTRAINT "assignment_participant_states_assignment_fkey";
-
-ALTER TABLE "private"."assignment_participant_states"
-  DROP CONSTRAINT "assignment_participant_states_membership_fkey";
-
-ALTER TABLE "private"."assignment_request_limits"
-  DROP CONSTRAINT "assignment_request_limits_profile_id_fkey";
-
-ALTER TABLE "private"."assignment_score_events"
-  DROP CONSTRAINT "assignment_score_events_generation_fkey";
-
-ALTER TABLE "private"."assignment_score_events"
-  DROP CONSTRAINT "assignment_score_events_membership_fkey";
-
-ALTER TABLE "private"."assignment_score_events"
-  DROP CONSTRAINT "assignment_score_events_reviewer_membership_fkey";
-
-ALTER TABLE "private"."assignment_score_events"
-  DROP CONSTRAINT "assignment_score_events_submission_fkey";
-
-ALTER TABLE "private"."assignment_score_events"
-  DROP CONSTRAINT "assignment_score_events_subpart_fkey";
-
-ALTER TABLE "private"."assignment_submission_answers"
-  DROP CONSTRAINT "assignment_submission_answers_submission_fkey";
-
-ALTER TABLE "private"."assignment_submissions"
-  DROP CONSTRAINT "assignment_submissions_fingerprint_pepper_fkey";
-
-ALTER TABLE "private"."assignment_submissions"
-  DROP CONSTRAINT "assignment_submissions_generation_fkey";
-
-ALTER TABLE "private"."assignment_submissions"
-  DROP CONSTRAINT "assignment_submissions_membership_fkey";
-
-ALTER TABLE "private"."assignment_submissions"
-  DROP CONSTRAINT "assignment_submissions_subpart_fkey";
-
-ALTER TABLE "private"."assignment_submissions"
-  DROP CONSTRAINT "assignment_submissions_verifier_fkey";
-
-ALTER TABLE "private"."assignment_subpart_progress"
-  DROP CONSTRAINT "assignment_subpart_progress_generation_fkey";
-
-ALTER TABLE "private"."assignment_subpart_progress"
-  DROP CONSTRAINT "assignment_subpart_progress_membership_fkey";
-
-ALTER TABLE "private"."assignment_subpart_progress"
-  DROP CONSTRAINT "assignment_subpart_progress_score_event_fkey";
-
-ALTER TABLE "private"."assignment_subpart_progress"
-  DROP CONSTRAINT "assignment_subpart_progress_subpart_fkey";
-
-ALTER TABLE "private"."assignment_verifiers"
-  DROP CONSTRAINT "assignment_verifiers_generation_fkey";
-
-ALTER TABLE "private"."assignment_verifiers"
-  DROP CONSTRAINT "assignment_verifiers_pepper_fkey";
-
-ALTER TABLE "private"."assignment_verifiers"
-  DROP CONSTRAINT "assignment_verifiers_subpart_fkey";
-
-ALTER TABLE "private"."assignment_verifiers"
-  DROP CONSTRAINT "assignment_verifiers_version_fkey";
-
-ALTER TABLE "private"."assignment_version_subparts"
-  DROP CONSTRAINT "assignment_version_subparts_version_fkey";
-
-ALTER TABLE "private"."assignment_versions"
-  DROP CONSTRAINT "assignment_versions_definition_fkey";
-
-ALTER TABLE "private"."assignments"
-  DROP CONSTRAINT "assignments_definition_fkey";
-
-ALTER TABLE "private"."assignments"
-  DROP CONSTRAINT "assignments_group_fkey";
-
-ALTER TABLE "private"."assignments"
-  DROP CONSTRAINT "assignments_ingress_policy_fkey";
-
-ALTER TABLE "private"."assignments"
-  DROP CONSTRAINT "assignments_offering_fkey";
-
-ALTER TABLE "private"."assignments"
-  DROP CONSTRAINT "assignments_release_fkey";
-
-ALTER TABLE "private"."assignments"
-  DROP CONSTRAINT "assignments_release_mapping_fkey";
-
-ALTER TABLE "private"."assignments"
-  DROP CONSTRAINT "assignments_version_fkey";
-
-ALTER TABLE "private"."challenge_ingress_sessions"
-  DROP CONSTRAINT "challenge_ingress_sessions_assignment_fkey";
-
-ALTER TABLE "private"."challenge_ingress_sessions"
-  DROP CONSTRAINT "challenge_ingress_sessions_endpoint_fkey";
-
-ALTER TABLE "private"."challenge_ingress_sessions"
-  DROP CONSTRAINT "challenge_ingress_sessions_endpoint_id_fkey";
-
-ALTER TABLE "private"."challenge_ingress_sessions"
-  DROP CONSTRAINT "challenge_ingress_sessions_ingress_host_id_fkey";
-
-ALTER TABLE "private"."challenge_ingress_sessions"
-  DROP CONSTRAINT "challenge_ingress_sessions_instance_fkey";
-
-ALTER TABLE "private"."challenge_ingress_sessions"
-  DROP CONSTRAINT "challenge_ingress_sessions_policy_fkey";
-
-ALTER TABLE "private"."challenge_ingress_sessions"
-  DROP CONSTRAINT "challenge_ingress_sessions_profile_id_fkey";
-
-ALTER TABLE "private"."challenge_ingress_sessions"
-  DROP CONSTRAINT "challenge_ingress_sessions_worker_host_id_fkey";
-
-ALTER TABLE "private"."challenge_tickets"
-  DROP CONSTRAINT "challenge_tickets_profile_id_fkey";
-
-ALTER TABLE "private"."participant_activity_events"
-  DROP CONSTRAINT "participant_activity_events_assignment_fkey";
-
-ALTER TABLE "private"."participant_activity_events"
-  DROP CONSTRAINT "participant_activity_events_generation_fkey";
-
-ALTER TABLE "private"."participant_activity_events"
-  DROP CONSTRAINT "participant_activity_events_target_check";
-
-ALTER TABLE "private"."track_release_assignments"
-  DROP CONSTRAINT "track_release_assignments_definition_fkey";
-
-ALTER TABLE "private"."track_release_assignments"
-  DROP CONSTRAINT "track_release_assignments_release_fkey";
-
-ALTER TABLE "private"."track_release_assignments"
-  DROP CONSTRAINT "track_release_assignments_version_fkey";
-
-ALTER TABLE "private"."worker_assignment_support"
-  DROP CONSTRAINT "worker_assignment_support_worker_host_id_fkey";
-
-DROP FUNCTION "private"."admit_challenge_connection"(bytea, uuid, uuid);
-
-DROP FUNCTION "private"."advance_offering_assignment_contracts"();
-
-DROP FUNCTION "private"."assignment_generation_instance_prerequisites_complete"(uuid);
-
-DROP FUNCTION "private"."assignment_instance_control_result"(uuid, uuid);
-
-DROP FUNCTION "private"."assignment_progress_status"(integer, integer, boolean);
-
-DROP FUNCTION "private"."assignment_queue_delivery"(text, uuid, text, integer);
-
-DROP FUNCTION "private"."assignment_required_answers_complete"(uuid, uuid);
-
-DROP FUNCTION "private"."assignment_submission_fingerprint"(uuid, text, text);
-
-DROP FUNCTION "private"."assignment_hmac_digest"(uuid, text);
-
-DROP FUNCTION "private"."assignment_subpart_scores"(uuid, uuid, uuid);
-
-DROP FUNCTION "private"."assignment_version_buildable"(uuid, jsonb);
-
-DROP FUNCTION "private"."assignment_version_compatible"(private.assignment_semver, private.assignment_semver);
-
-DROP FUNCTION "private"."assignment_version_subpart_points"(uuid, uuid, numeric, numeric);
-
-DROP FUNCTION "private"."backfill_assignment_ingress_policies"(uuid, integer);
-
-DROP FUNCTION "private"."backfill_challenge_tickets"(uuid, integer);
-
-DROP FUNCTION "private"."can_download_assignment_object"(text, text);
-
-DROP FUNCTION "private"."can_upload_assignment_download_object"(text, text);
-
-DROP FUNCTION "private"."cancel_assignment_instance_generation"(uuid, text);
-
-DROP FUNCTION "private"."challenge_execution_eligible"(uuid, uuid, uuid, timestamp WITH time zone);
-
-DROP FUNCTION "private"."claim_assignment_artifact_build"(uuid, uuid, integer);
-
-DROP FUNCTION "private"."claim_assignment_instance_cleanup"(uuid, uuid, integer);
-
-DROP FUNCTION "private"."claim_assignment_instance_provision"(uuid, uuid, integer);
-
-DROP FUNCTION "private"."claim_next_assignment_work"(uuid, text, integer, jsonb);
-
-DROP FUNCTION "private"."claim_worker_challenge_session"(uuid, uuid);
-
-DROP FUNCTION "private"."close_challenge_sessions"(uuid, jsonb);
-
-DROP FUNCTION "private"."close_membership_challenge_sessions"();
-
-DROP FUNCTION "private"."complete_assignment_artifact_build"(uuid, uuid, text, text);
-
-DROP FUNCTION "private"."complete_assignment_instance_cleanup"(uuid, uuid, uuid, uuid);
-
-DROP FUNCTION "private"."complete_assignment_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer);
-
-DROP FUNCTION "private"."configure_assignment_instance_capacity"(integer, integer, integer, integer, integer);
-
-DROP FUNCTION "private"."consume_assignment_request_limit"(uuid, uuid, boolean);
-
-DROP FUNCTION "private"."current_challenge_relay_side"();
-
-DROP FUNCTION "private"."effective_assignment_deadline"(uuid, uuid, uuid);
-
-DROP FUNCTION "private"."effective_assignment_group_deadline"(uuid, uuid, uuid);
-
-DROP FUNCTION "private"."emit_assignment_instance_cleanup"(uuid, integer);
-
-DROP FUNCTION "private"."end_challenge_assignment_execution"(uuid, uuid, text);
-
-DROP FUNCTION "private"."enqueue_assignment_generation_operation"(uuid);
-
-DROP FUNCTION "private"."enqueue_assignment_operation"(uuid, private.assignment_generation_operation_kind);
-
-DROP FUNCTION "private"."ensure_assignment_instance_cleanup"(uuid, integer);
-
-DROP FUNCTION "private"."ensure_challenge_ticket"(uuid);
-
-DROP FUNCTION "private"."ensure_membership_challenge_ticket"();
-
-DROP FUNCTION "private"."fail_assignment_artifact_build"(uuid, uuid, text);
-
-DROP FUNCTION "private"."fail_assignment_instance_provision"(uuid, uuid, uuid, uuid, text);
-
-DROP FUNCTION "private"."get_assignment_work_input"(uuid, uuid);
-
-DROP FUNCTION "private"."holds_worker_lease"(private.worker_hosts, private.assignment_generation_operations, uuid);
-
-DROP FUNCTION "private"."holds_worker_lease"(private.worker_hosts, private.assignment_instance_control_operations, uuid);
-
-DROP FUNCTION "private"."lock_assignment_operation"(uuid);
-
-DROP FUNCTION "private"."new_challenge_ticket"();
-
-DROP FUNCTION "private"."normalize_assignment_answer"(private.assignment_normalizer, text);
-
-DROP FUNCTION "private"."parse_assignment_subpart_input"(jsonb);
-
-DROP FUNCTION "private"."publish_assignment_ingress_policy"(uuid, jsonb);
-
-DROP FUNCTION "private"."publish_assignment_release"(text, uuid, jsonb, uuid);
-
-DROP FUNCTION "private"."publish_offering_assignments"(text, jsonb);
-
-DROP FUNCTION "private"."publish_track_release_assignments"(uuid, jsonb);
-
-DROP FUNCTION "private"."purge_assignment_submission_answers"(integer);
-
-DROP FUNCTION "private"."reap_challenge_ingress_sessions"(uuid, uuid, timestamp WITH time zone);
-
-DROP FUNCTION "private"."register_assignment_definition"(text, text);
-
-DROP FUNCTION "private"."register_assignment_generation_output"(uuid, uuid, text, text, text, text, text, text, bigint, jsonb);
-
-DROP FUNCTION "private"."register_assignment_verifier_pepper"(uuid);
-
-DROP FUNCTION "private"."register_assignment_version"(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text);
-
-DROP FUNCTION
-  "private"."register_assignment_version_subpart"(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind,
-  integer, private.assignment_scoring_mode, boolean);
-
-DROP FUNCTION "private"."register_generated_assignment_verifier"(uuid, uuid, text, text, uuid);
-
-DROP FUNCTION "private"."register_shared_assignment_verifier"(uuid, text, text, uuid);
-
-DROP FUNCTION "private"."register_worker_assignment_support"(uuid, private.assignment_backend, private.assignment_capability[], jsonb);
-
-DROP FUNCTION "private"."renew_assignment_artifact_build"(uuid, uuid, integer);
-
-DROP FUNCTION "private"."renew_assignment_instance_cleanup"(uuid, uuid, integer);
-
-DROP FUNCTION "private"."renew_assignment_instance_provision"(uuid, uuid, integer);
-
-DROP FUNCTION "private"."renew_challenge_sessions"(uuid, jsonb);
-
-DROP FUNCTION "private"."report_assignment_instance_lost"(uuid, uuid, uuid);
-
-DROP FUNCTION "private"."revoke_assignment_execution"();
-
-DROP FUNCTION "private"."valid_assignment_buildable"(jsonb);
-
-DROP FUNCTION "private"."valid_challenge_relay_reports"(jsonb, jsonb);
-
-DROP FUNCTION "private"."worker_supports_assignment_version"(uuid, uuid);
-
-DROP FUNCTION "public"."extend_assignment_group_deadline"(text, text, timestamp WITH time zone, text, text, uuid);
-
-DROP FUNCTION "public"."get_my_assignment_download"(uuid, uuid);
-
-DROP FUNCTION "public"."get_my_assignment_generation"(uuid);
-
-DROP FUNCTION "public"."get_my_assignment_instance"(uuid);
-
-DROP FUNCTION "public"."get_my_assignment_outputs"(uuid);
-
-DROP FUNCTION "public"."get_my_assignment_progress"(text, text);
-
-DROP FUNCTION "public"."get_my_assignment_submission"(uuid);
-
-DROP FUNCTION "public"."get_my_assignment_workspace_status"(uuid);
-
-DROP FUNCTION "public"."get_my_challenge_connection_status"();
-
-DROP FUNCTION "public"."get_my_challenge_ticket"();
-
-DROP FUNCTION "public"."get_my_offering_progress"(text);
-
-DROP FUNCTION "public"."get_offering_assignment_submission"(text, uuid);
-
-DROP FUNCTION "public"."list_my_activity"(bigint, integer);
-
-DROP FUNCTION "public"."list_my_assignment_instances"(text, text);
-
-DROP FUNCTION "public"."list_my_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer);
-
-DROP FUNCTION "public"."list_offering_assignment_scores"(text, text, bigint, integer);
-
-DROP FUNCTION "public"."list_offering_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer);
-
-DROP FUNCTION "public"."request_assignment_generation"(uuid, text, text);
-
-DROP FUNCTION "public"."request_assignment_instance_restart"(uuid, text);
-
-DROP FUNCTION "public"."request_assignment_instance_stop"(uuid, text);
-
-DROP FUNCTION "public"."review_assignment_submission"(text, uuid, boolean, integer, integer, text, text);
-
-DROP FUNCTION "public"."rotate_my_challenge_ticket"(integer);
-
-DROP FUNCTION "public"."set_my_assignment_bookmark"(text, text, text, text, boolean);
-
-DROP FUNCTION "public"."submit_assignment_answer"(uuid, text, text, text);
-
-DROP TYPE "private"."assignment_completion_source";
-
-DROP TYPE "private"."assignment_progress_status";
-
-DROP TYPE "private"."assignment_subpart_input";
-
-DROP TYPE "public"."assignment_workspace_state";
-
-ALTER TABLE "private"."participant_activity_events"
-  DROP COLUMN "assignment_id";
-
-DROP TABLE "private"."assignment_bookmarks";
-
-DROP FUNCTION "private"."validate_assignment_bookmark_subpart"();
-
-DROP TABLE "private"."assignment_definitions";
-
-DROP TABLE "private"."assignment_generation_artifacts";
-
-DROP TABLE "private"."assignment_generation_operations";
-
-DROP TYPE "private"."assignment_generation_operation_status";
-
-DROP TABLE "private"."assignment_generation_outputs";
-
-DROP FUNCTION "private"."assignment_download_object_name"(uuid, text, text);
-
-DROP DOMAIN "private"."assignment_download_media_type";
-
-DROP DOMAIN "private"."assignment_download_name";
-
-DROP TYPE "private"."assignment_generation_output_kind";
-
-DROP TABLE "private"."assignment_generations";
-
-DROP FUNCTION "private"."record_ready_assignment_activity"();
-
-DROP TYPE "private"."assignment_generation_slot";
-
-DROP TYPE "private"."assignment_generation_status";
-
-DROP TABLE "private"."assignment_group_deadline_events";
-
-DROP TABLE "private"."assignment_group_participant_extensions";
-
-DROP TABLE "private"."assignment_groups";
-
-DROP DOMAIN "private"."assignment_group_key";
-
-DROP TABLE "private"."assignment_ingress_accounting";
-
-DROP TABLE "private"."assignment_ingress_policies";
-
-DROP TABLE "private"."assignment_instance_capacity";
-
-DROP TABLE "private"."assignment_instance_control_operations";
-
-DROP FUNCTION "private"."sync_assignment_queue_delivery"();
-
-DROP TYPE "private"."assignment_instance_control_kind";
-
-DROP TYPE "private"."assignment_instance_control_status";
-
-DROP TABLE "private"."assignment_instances";
-
-DROP FUNCTION "private"."schedule_assignment_instance_cleanup"();
-
-DROP TYPE "private"."assignment_generation_operation_kind";
-
-DROP TYPE "private"."assignment_instance_state";
-
-DROP TABLE "private"."assignment_participant_states";
-
-DROP FUNCTION "private"."close_completed_challenge_execution"();
-
-DROP TABLE "private"."assignment_request_limits";
-
-DROP TABLE "private"."assignment_score_events";
-
-DROP FUNCTION "private"."validate_assignment_score_event"();
-
-DROP TYPE "private"."assignment_score_event_kind";
-
-DROP TABLE "private"."assignment_submission_answers";
-
-DROP TABLE "private"."assignment_submissions";
-
-DROP FUNCTION "private"."validate_assignment_submission_scoring_mode"();
-
-DROP DOMAIN "private"."assignment_idempotency_key";
-
-DROP TYPE "private"."assignment_submission_verdict";
-
-DROP TABLE "private"."assignment_subpart_progress";
-
-DROP FUNCTION "private"."record_completed_assignment_activity"();
-
-DROP TYPE "private"."assignment_progress_source";
-
-DROP TABLE "private"."assignment_verifier_peppers";
-
-DROP TYPE "private"."assignment_verifier_pepper_status";
-
-DROP TABLE "private"."assignment_verifiers";
-
-DROP TYPE "private"."assignment_verifier_algorithm";
-
-DROP TABLE "private"."assignment_version_subparts";
-
-DROP FUNCTION
-  "private"."valid_assignment_subpart_contract"(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer,
-  private.assignment_scoring_mode);
-
-DROP FUNCTION "private"."validate_assignment_subpart_publication"();
-
-DROP DOMAIN "private"."assignment_answer_byte_limit";
-
-DROP DOMAIN "private"."assignment_subpart_key";
-
-DROP DOMAIN "private"."assignment_weight";
-
-DROP TYPE "private"."assignment_normalizer";
-
-DROP TYPE "private"."assignment_scoring_mode";
-
-DROP TYPE "private"."assignment_subpart_type";
-
-DROP TYPE "private"."assignment_verifier_kind";
-
-DROP TABLE "private"."assignment_versions";
-
-DROP DOMAIN "private"."assignment_semver";
-
-DROP FUNCTION "private"."valid_assignment_semver"(text);
-
-DROP TABLE "private"."assignments";
-
-DROP FUNCTION "private"."assert_instance_assignment_deadline"();
-
-DROP FUNCTION "private"."initialize_assignment_ingress_policy"();
-
-DROP FUNCTION "private"."refresh_assignment_generation_locks"();
-
-DROP TYPE "private"."assignment_availability";
-
-DROP TABLE "private"."challenge_ingress_sessions";
-
-DROP TYPE "private"."challenge_ingress_session_state";
-
-DROP TABLE "private"."challenge_tickets";
-
-DROP TABLE "private"."track_release_assignments";
-
-DROP FUNCTION "private"."validate_assignment_release_publication"();
-
-DROP DOMAIN "private"."assignment_key";
-
-DROP TABLE "private"."worker_assignment_support";
-
-DROP DOMAIN "private"."assignment_capability_set";
-
-DROP FUNCTION "private"."valid_assignment_capabilities"(private.assignment_capability[]);
-
-DROP DOMAIN "private"."assignment_capability";
-
-DROP DOMAIN "private"."assignment_label_map";
-
-DROP FUNCTION "private"."valid_assignment_labels"(jsonb);
-
-DROP TYPE "private"."assignment_backend";
+ALTER TABLE "private"."auth_user_links"
+  FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."categories" (
   "id"          uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -668,25 +78,57 @@ ALTER TABLE "private"."category_participant_extensions"
 ALTER TABLE "private"."category_participant_extensions"
   FORCE ROW LEVEL SECURITY;
 
+CREATE TABLE "private"."external_offering_access" (
+  "offering_id"       uuid NOT NULL,
+  "profile_id"        uuid NOT NULL,
+  "access_request_id" uuid NOT NULL,
+  CONSTRAINT "external_offering_access_pkey" PRIMARY KEY (offering_id, profile_id)
+);
+
+ALTER TABLE "private"."external_offering_access"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."external_offering_access"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."external_platform_webhook_events" ();
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."ingress_allowed_worker_endpoints" (
+  "ingress_host_id" uuid                     NOT NULL,
+  "endpoint_id"     uuid                     NOT NULL,
+  "created_at"      timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "ingress_allowed_worker_endpoints_pkey" PRIMARY KEY (ingress_host_id, endpoint_id)
+);
+
+ALTER TABLE "private"."ingress_allowed_worker_endpoints"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."ingress_allowed_worker_endpoints"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."ingress_hosts" (
+  "ingress_host_id" uuid NOT NULL,
+  CONSTRAINT "ingress_hosts_pkey" PRIMARY KEY (ingress_host_id)
+);
+
+ALTER TABLE "private"."ingress_hosts"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."ingress_hosts"
+  FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE "private"."ingress_sessions" (
-  "session_id"                 uuid                     NOT NULL,
-  "profile_id"                 uuid                     NOT NULL,
-  "task_id"                    uuid                     NOT NULL,
-  "offering_id"                uuid                     NOT NULL,
-  "ticket_generation"          private.positive_integer NOT NULL,
-  "instance_id"                uuid                     NOT NULL,
-  "instance_incarnation"       uuid                     NOT NULL,
-  "generation_id"              uuid                     NOT NULL,
-  "service_name"               text                     NOT NULL DEFAULT 'main'::text,
-  "ingress_host_id"            uuid                     NOT NULL,
-  "ingress_process_generation" uuid                     NOT NULL,
-  "worker_host_id"             uuid                     NOT NULL,
-  "worker_process_generation"  uuid,
-  "endpoint_id"                uuid                     NOT NULL,
-  "endpoint_generation"        uuid                     NOT NULL,
-  "policy_revision"            private.positive_integer NOT NULL,
-  CONSTRAINT "ingress_sessions_pkey" PRIMARY KEY (session_id),
-  CONSTRAINT "ingress_sessions_service_check" CHECK ((service_name = 'main'::text))
+  "session_id"  uuid NOT NULL,
+  "profile_id"  uuid NOT NULL,
+  "task_id"     uuid NOT NULL,
+  "offering_id" uuid NOT NULL,
+  CONSTRAINT "ingress_sessions_pkey" PRIMARY KEY (session_id)
 );
 
 ALTER TABLE "private"."ingress_sessions"
@@ -696,24 +138,132 @@ ALTER TABLE "private"."ingress_sessions"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."ingress_tickets" (
-  "profile_id"   uuid                     NOT NULL,
-  "token"        text                     NOT NULL,
-  "token_digest" private.sha256_digest    NOT NULL,
-  "generation"   private.positive_integer NOT NULL DEFAULT 1,
-  "revoked_at"   timestamp with time zone,
-  "created_at"   timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  "rotated_at"   timestamp with time zone,
-  "updated_at"   timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "profile_id" uuid NOT NULL,
+  "token"      text NOT NULL,
   CONSTRAINT "ingress_tickets_pkey" PRIMARY KEY (profile_id),
-  CONSTRAINT "ingress_tickets_rotation_check" CHECK (((((generation)::integer = 1) AND (rotated_at IS NULL)) OR (((generation)::integer > 1) AND (rotated_at IS NOT NULL)))),
-  CONSTRAINT "ingress_tickets_token_check" CHECK (((char_length(token) = 48) AND (token ~ '^ain1_[A-Za-z0-9_-]{43}$'::text))),
-  CONSTRAINT "ingress_tickets_token_digest_key" UNIQUE (token_digest)
+  CONSTRAINT "ingress_tickets_token_check" CHECK (((char_length(token) = 48) AND (token ~ '^ain1_[A-Za-z0-9_-]{43}$'::text)))
 );
 
 ALTER TABLE "private"."ingress_tickets"
   ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE "private"."ingress_tickets"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."offering_access_requests" (
+  "id"                   uuid NOT NULL DEFAULT gen_random_uuid(),
+  "offering_id"          uuid NOT NULL,
+  "requester_profile_id" uuid NOT NULL,
+  CONSTRAINT "offering_access_requests_id_offering_profile_unique" UNIQUE (id, offering_id, requester_profile_id),
+  CONSTRAINT "offering_access_requests_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."offering_access_requests"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."offering_access_requests"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."offering_announcements" (
+  "id"               uuid                     NOT NULL DEFAULT gen_random_uuid(),
+  "offering_id"      uuid                     NOT NULL,
+  "announcement_key" text                     NOT NULL,
+  "title"            text                     NOT NULL,
+  "published_at"     timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "created_at"       timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "offering_announcements_key_check" CHECK ((announcement_key ~ '^[a-z][a-z0-9-]{2,127}$'::text)),
+  CONSTRAINT "offering_announcements_offering_key_unique" UNIQUE (offering_id, announcement_key),
+  CONSTRAINT "offering_announcements_pkey" PRIMARY KEY (id),
+  CONSTRAINT "offering_announcements_title_check"
+    CHECK (((title = btrim(title)) AND ((char_length(title) >= 1) AND (char_length(title) <= 240)) AND (title !~ '[[:cntrl:]]'::text)))
+);
+
+ALTER TABLE "private"."offering_announcements"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."offering_announcements"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."offering_membership_events" (
+  "id"          bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+  "offering_id" uuid   NOT NULL,
+  "profile_id"  uuid   NOT NULL,
+  CONSTRAINT "offering_membership_events_activity_target_key" UNIQUE (id, profile_id, offering_id),
+  CONSTRAINT "offering_membership_events_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."offering_membership_events"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."offering_membership_events"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."offering_repository_provisioning" (
+  "offering_id" uuid NOT NULL,
+  "profile_id"  uuid NOT NULL,
+  CONSTRAINT "offering_repository_provisioning_pkey" PRIMARY KEY (offering_id, profile_id)
+);
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."offering_roster_allowlist" (
+  "id"          uuid NOT NULL DEFAULT gen_random_uuid(),
+  "offering_id" uuid NOT NULL,
+  CONSTRAINT "offering_roster_allowlist_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."participant_activity_events" (
+  "event_id"              bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+  "profile_id"            uuid   NOT NULL,
+  "task_id"               uuid,
+  "offering_id"           uuid   NOT NULL,
+  "generation_id"         uuid,
+  "repository_profile_id" uuid,
+  CONSTRAINT "participant_activity_events_generation_key" UNIQUE (generation_id),
+  CONSTRAINT "participant_activity_events_pkey" PRIMARY KEY (event_id),
+  CONSTRAINT "participant_activity_events_profile_event_key" UNIQUE (profile_id, event_id)
+);
+
+ALTER TABLE "private"."participant_activity_events"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."participant_activity_events"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."participant_activity_inbox_states" (
+  "profile_id"               uuid                     NOT NULL,
+  "cleared_through_event_id" bigint                   NOT NULL,
+  "created_at"               timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "updated_at"               timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "participant_activity_inbox_states_pkey" PRIMARY KEY (profile_id)
+);
+
+ALTER TABLE "private"."participant_activity_inbox_states"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."participant_activity_inbox_states"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."profile_identifiers" (
+  "id"         uuid NOT NULL DEFAULT gen_random_uuid(),
+  "profile_id" uuid NOT NULL,
+  CONSTRAINT "profile_identifiers_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."profile_identifiers"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."profile_identifiers"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."task_bookmarks" (
@@ -734,8 +284,7 @@ ALTER TABLE "private"."task_bookmarks"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."task_definitions" (
-  "id"        uuid              NOT NULL DEFAULT gen_random_uuid(),
-  "track_key" private.track_key NOT NULL,
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
   CONSTRAINT "task_definitions_pkey" PRIMARY KEY (id)
 );
 
@@ -811,20 +360,9 @@ ALTER TABLE "private"."task_generations"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."task_ingress_accounting" (
-  "profile_id"             uuid                        NOT NULL,
-  "task_id"                uuid                        NOT NULL,
-  "applied_revision"       private.positive_integer    NOT NULL,
-  "bucket_tokens"          numeric                     NOT NULL,
-  "bucket_updated_at"      timestamp with time zone    NOT NULL,
-  "strikes"                private.nonnegative_integer NOT NULL DEFAULT 0,
-  "last_violation_at"      timestamp with time zone,
-  "restriction_started_at" timestamp with time zone,
-  "restriction_until"      timestamp with time zone,
-  "updated_at"             timestamp with time zone    NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "task_ingress_accounting_bucket_check" CHECK ((bucket_tokens >= (0)::numeric)),
-  CONSTRAINT "task_ingress_accounting_pkey" PRIMARY KEY (profile_id, task_id),
-  CONSTRAINT "task_ingress_accounting_restriction_check" CHECK ((((restriction_started_at IS NULL) AND (restriction_until IS NULL)) OR ((restriction_started_at IS
-    NOT NULL) AND (restriction_until IS NOT NULL) AND (restriction_until > restriction_started_at))))
+  "profile_id" uuid NOT NULL,
+  "task_id"    uuid NOT NULL,
+  CONSTRAINT "task_ingress_accounting_pkey" PRIMARY KEY (profile_id, task_id)
 );
 
 ALTER TABLE "private"."task_ingress_accounting"
@@ -834,35 +372,7 @@ ALTER TABLE "private"."task_ingress_accounting"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."task_ingress_policies" (
-  "task_id"                  uuid                     NOT NULL,
-  "revision"                 private.positive_integer NOT NULL,
-  "enabled"                  boolean                  NOT NULL,
-  "max_concurrent_sessions"  private.positive_integer NOT NULL,
-  "refill_tokens"            private.positive_integer NOT NULL,
-  "refill_period_seconds"    private.positive_integer NOT NULL,
-  "bucket_capacity"          private.positive_integer NOT NULL,
-  "rolling_hour_limit"       private.positive_integer NOT NULL,
-  "session_duration_seconds" private.positive_integer NOT NULL,
-  "idle_timeout_seconds"     private.positive_integer NOT NULL,
-  "max_input_bytes"          bigint                   NOT NULL,
-  "max_output_bytes"         bigint                   NOT NULL,
-  "cooldown_initial_seconds" private.positive_integer NOT NULL,
-  "cooldown_second_seconds"  private.positive_integer NOT NULL,
-  "cooldown_max_seconds"     private.positive_integer NOT NULL,
-  "strike_decay_seconds"     private.positive_integer NOT NULL,
-  "published_at"             timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "task_ingress_policies_limits_check"
-    CHECK
-    ((((max_concurrent_sessions)::integer >= 1) AND ((max_concurrent_sessions)::integer <= 16) AND ((refill_tokens)::integer >= 1) AND ((refill_tokens)::integer <= 60) AND
-    ((refill_period_seconds)::integer >= 1) AND ((refill_period_seconds)::integer <= 3600) AND ((bucket_capacity)::integer >= 1) AND ((bucket_capacity)::integer <= 60) AND
-    ((rolling_hour_limit)::integer >= 1) AND ((rolling_hour_limit)::integer <= 1000) AND ((session_duration_seconds)::integer >= 30) AND
-    ((session_duration_seconds)::integer <= 7200) AND ((idle_timeout_seconds)::integer >= 10) AND ((idle_timeout_seconds)::integer <= 1800) AND
-    ((idle_timeout_seconds)::integer <= (session_duration_seconds)::integer) AND (max_input_bytes >= 1024) AND (max_input_bytes <= 67108864) AND (max_output_bytes >= 1024) AND
-    (max_output_bytes <= 268435456) AND ((cooldown_initial_seconds)::integer >= 1) AND ((cooldown_initial_seconds)::integer <= 3600) AND
-    ((cooldown_second_seconds)::integer >= (cooldown_initial_seconds)::integer) AND ((cooldown_second_seconds)::integer <= 7200) AND
-    ((cooldown_max_seconds)::integer >= (cooldown_second_seconds)::integer) AND ((cooldown_max_seconds)::integer <= 86400) AND ((strike_decay_seconds)::integer >= 60) AND
-    ((strike_decay_seconds)::integer <= 86400))),
-  CONSTRAINT "task_ingress_policies_pkey" PRIMARY KEY (task_id, revision)
+  "task_id" uuid NOT NULL
 );
 
 ALTER TABLE "private"."task_ingress_policies"
@@ -872,24 +382,8 @@ ALTER TABLE "private"."task_ingress_policies"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."task_instance_capacity" (
-  "capacity_key"                  boolean                  NOT NULL DEFAULT true,
-  "global_resource_limit"         private.positive_integer NOT NULL DEFAULT 20,
-  "max_concurrent_provisioning"   private.positive_integer NOT NULL DEFAULT 2,
-  "provisioning_timeout_seconds"  private.positive_integer NOT NULL DEFAULT 120,
-  "max_lifetime_seconds"          private.positive_integer NOT NULL DEFAULT 2700,
-  "max_absolute_lifetime_seconds" private.positive_integer NOT NULL DEFAULT 7200,
-  "updated_at"                    timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "task_instance_capacity_global_limit_check" CHECK ((((global_resource_limit)::integer >= 1) AND ((global_resource_limit)::integer <= 1000))),
-  CONSTRAINT "task_instance_capacity_lifetime_check"
-    CHECK
-    ((((max_lifetime_seconds)::integer >= 60) AND ((max_lifetime_seconds)::integer <= 7200) AND ((max_absolute_lifetime_seconds)::integer >= 60) AND
-    ((max_absolute_lifetime_seconds)::integer <= 7200) AND ((max_lifetime_seconds)::integer <= (max_absolute_lifetime_seconds)::integer))),
+  "capacity_key" boolean NOT NULL DEFAULT true,
   CONSTRAINT "task_instance_capacity_pkey" PRIMARY KEY (capacity_key),
-  CONSTRAINT "task_instance_capacity_provisioning_limit_check"
-    CHECK
-    ((((max_concurrent_provisioning)::integer >= 1) AND ((max_concurrent_provisioning)::integer <= 20) AND ((max_concurrent_provisioning)::integer <=
-    (global_resource_limit)::integer))),
-  CONSTRAINT "task_instance_capacity_provisioning_timeout_check" CHECK ((((provisioning_timeout_seconds)::integer >= 30) AND ((provisioning_timeout_seconds)::integer <= 900))),
   CONSTRAINT "task_instance_capacity_singleton_check" CHECK (capacity_key)
 );
 
@@ -1067,9 +561,8 @@ ALTER TABLE "private"."task_version_stages"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."task_versions" (
-  "id"                 uuid              NOT NULL DEFAULT gen_random_uuid(),
-  "task_definition_id" uuid              NOT NULL,
-  "track_key"          private.track_key NOT NULL,
+  "id"                 uuid NOT NULL DEFAULT gen_random_uuid(),
+  "task_definition_id" uuid NOT NULL,
   CONSTRAINT "task_versions_definition_unique" UNIQUE (id, task_definition_id),
   CONSTRAINT "task_versions_pkey" PRIMARY KEY (id)
 );
@@ -1081,13 +574,8 @@ ALTER TABLE "private"."task_versions"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."tasks" (
-  "id"                 uuid              NOT NULL DEFAULT gen_random_uuid(),
-  "offering_id"        uuid              NOT NULL,
-  "track_key"          private.track_key NOT NULL,
-  "track_release_id"   uuid              NOT NULL,
-  "task_definition_id" uuid              NOT NULL,
-  "task_version_id"    uuid              NOT NULL,
-  CONSTRAINT "tasks_generation_parent_unique" UNIQUE (id, offering_id, task_definition_id),
+  "id"          uuid NOT NULL DEFAULT gen_random_uuid(),
+  "offering_id" uuid NOT NULL,
   CONSTRAINT "tasks_id_offering_unique" UNIQUE (id, offering_id),
   CONSTRAINT "tasks_pkey" PRIMARY KEY (id)
 );
@@ -1098,19 +586,66 @@ ALTER TABLE "private"."tasks"
 ALTER TABLE "private"."tasks"
   FORCE ROW LEVEL SECURITY;
 
+CREATE TABLE "private"."track_external_email_domains" ();
+
+ALTER TABLE "private"."track_external_email_domains"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."track_external_email_domains"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."track_external_groups" ();
+
+ALTER TABLE "private"."track_external_groups"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."track_external_groups"
+  FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE "private"."track_release_tasks" (
-  "track_release_id"   uuid              NOT NULL,
-  "track_key"          private.track_key NOT NULL,
-  "task_definition_id" uuid              NOT NULL,
-  "task_version_id"    uuid              NOT NULL,
-  CONSTRAINT "track_release_tasks_pkey" PRIMARY KEY (track_release_id, task_definition_id),
-  CONSTRAINT "track_release_tasks_version_unique" UNIQUE (track_release_id, task_definition_id, task_version_id)
+  "track_release_id" uuid NOT NULL
 );
 
 ALTER TABLE "private"."track_release_tasks"
   ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE "private"."track_release_tasks"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."track_releases" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  CONSTRAINT "track_releases_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."track_releases"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."track_releases"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."worker_hosts" (
+  "worker_host_id" uuid NOT NULL,
+  CONSTRAINT "worker_hosts_pkey" PRIMARY KEY (worker_host_id)
+);
+
+ALTER TABLE "private"."worker_hosts"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."worker_hosts"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."worker_ingress_endpoints" (
+  "endpoint_id"         uuid NOT NULL,
+  "worker_host_id"      uuid NOT NULL,
+  "endpoint_generation" uuid NOT NULL,
+  CONSTRAINT "worker_ingress_endpoints_pkey" PRIMARY KEY (endpoint_id),
+  CONSTRAINT "worker_ingress_endpoints_worker_generation_unique" UNIQUE (worker_host_id, endpoint_generation)
+);
+
+ALTER TABLE "private"."worker_ingress_endpoints"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."worker_ingress_endpoints"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."worker_task_support" (
@@ -1123,11 +658,50 @@ ALTER TABLE "private"."worker_task_support"
 ALTER TABLE "private"."worker_task_support"
   FORCE ROW LEVEL SECURITY;
 
-ALTER TABLE "private"."participant_activity_events"
-  ADD COLUMN "task_id" uuid;
+CREATE TABLE "public"."offering_memberships" (
+  "offering_id" uuid NOT NULL,
+  "profile_id"  uuid NOT NULL,
+  CONSTRAINT "offering_memberships_pkey" PRIMARY KEY (offering_id, profile_id)
+);
+
+ALTER TABLE "public"."offering_memberships"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "public"."offering_memberships"
+  FORCE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE "public"."offering_memberships" FROM "anon", "authenticated", "service_role";
+
+CREATE TABLE "public"."offerings" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  CONSTRAINT "offerings_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "public"."offerings"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "public"."offerings"
+  FORCE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE "public"."offerings" FROM "anon", "authenticated", "service_role";
+
+CREATE TABLE "public"."profiles" (
+  "id"           uuid                     NOT NULL DEFAULT gen_random_uuid(),
+  "display_name" text                     NOT NULL DEFAULT 'Participant'::text,
+  "created_at"   timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "updated_at"   timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "profiles_display_name_check"
+    CHECK (((display_name IS NULL) OR ((display_name = btrim(display_name)) AND ((char_length(display_name) >= 1) AND (char_length(display_name) <= 100))))),
+  CONSTRAINT "profiles_pkey" PRIMARY KEY (id)
+);
 
 ALTER TABLE "public"."profiles"
-  ALTER COLUMN "display_name" SET DEFAULT 'Participant'::text;
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "public"."profiles"
+  FORCE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE "public"."profiles" FROM "anon", "authenticated", "service_role";
 
 CREATE DOMAIN "private"."category_key" AS text CONSTRAINT "category_key_check"
   CHECK (((VALUE = btrim(VALUE)) AND (VALUE ~ '^[a-z][a-z0-9_-]{1,63}$'::text)));
@@ -1142,6 +716,255 @@ ALTER TABLE "private"."categories"
   ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
 ALTER TABLE "private"."categories"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE DOMAIN "private"."database_login_role" AS name CONSTRAINT "database_login_role_check"
+  CHECK ((((VALUE)::text = btrim((VALUE)::text)) AND ((VALUE)::text !~ '[[:space:]]'::text) AND ((char_length((VALUE)::text) >= 1) AND (char_length((VALUE)::text) <= 63))));
+
+ALTER TABLE "private"."ingress_hosts"
+  ADD COLUMN "database_login_role" private.database_login_role NOT NULL;
+
+ALTER TABLE "private"."worker_hosts"
+  ADD COLUMN "database_login_role" private.database_login_role NOT NULL;
+
+CREATE DOMAIN "private"."exact_fraction_denominator" AS integer CONSTRAINT "exact_fraction_denominator_check"
+  CHECK (((VALUE >= 1) AND (VALUE <= 1000000000)));
+
+CREATE DOMAIN "private"."exact_fraction_numerator" AS integer CONSTRAINT "exact_fraction_numerator_check"
+  CHECK (((VALUE >= 0) AND (VALUE <= 1000000000)));
+
+CREATE DOMAIN "private"."external_provider_group_handle" AS text CONSTRAINT "external_provider_group_handle_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255))));
+
+CREATE DOMAIN "private"."external_provider_issuer" AS text CONSTRAINT "external_provider_issuer_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255)) AND (VALUE !~ '[[:space:]]'::text)));
+
+CREATE DOMAIN "private"."external_provider_kind" AS text CONSTRAINT "external_provider_kind_check"
+  CHECK (((VALUE = btrim(VALUE)) AND (VALUE ~ '^[a-z][a-z0-9_-]{0,63}$'::text)));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "provider_kind" private.external_provider_kind NOT NULL;
+
+CREATE DOMAIN "private"."external_provider_opaque_id" AS text CONSTRAINT "external_provider_opaque_id_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255))));
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "external_group_id" private.external_provider_opaque_id;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "external_group_handle" private.external_provider_group_handle;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "external_user_id" private.external_provider_opaque_id;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "external_user_handle" text;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "external_invitation_id" private.external_provider_opaque_id;
+
+CREATE DOMAIN "private"."external_webhook_action" AS text CONSTRAINT "external_webhook_action_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 100))));
+
+CREATE DOMAIN "private"."external_webhook_delivery_id" AS text CONSTRAINT "external_webhook_delivery_id_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255)) AND (VALUE !~ '[[:space:]]'::text)));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "delivery_id" private.external_webhook_delivery_id NOT NULL;
+
+CREATE DOMAIN "private"."external_webhook_event_name" AS text CONSTRAINT "external_webhook_event_name_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 100)) AND (VALUE ~ '^[A-Za-z0-9_.-]+$'::text)));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "event_name" private.external_webhook_event_name NOT NULL;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "action" private.external_webhook_action;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "payload" jsonb NOT NULL;
+
+CREATE DOMAIN "private"."host_label" AS text CONSTRAINT "host_label_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 128))));
+
+CREATE DOMAIN "private"."network_host" AS text CONSTRAINT "network_host_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255)) AND (VALUE !~ '[[:cntrl:][:space:]]'::text)));
+
+CREATE DOMAIN "private"."network_port" AS integer CONSTRAINT "network_port_check"
+  CHECK (((VALUE >= 1) AND (VALUE <= 65535)));
+
+CREATE DOMAIN "private"."nonnegative_integer" AS integer CONSTRAINT "nonnegative_integer_check"
+  CHECK ((VALUE >= 0));
+
+CREATE DOMAIN "private"."normalized_identifier_value" AS text CONSTRAINT "normalized_identifier_value_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 512))));
+
+CREATE DOMAIN "private"."offering_key" AS text CONSTRAINT "offering_key_check"
+  CHECK ((VALUE ~ '^[a-z][a-z0-9-]{2,127}$'::text));
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "offering_key" private.offering_key NOT NULL;
+
+CREATE DOMAIN "private"."positive_integer" AS integer CONSTRAINT "positive_integer_check"
+  CHECK ((VALUE > 0));
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "ticket_generation" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "instance_id" uuid NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "instance_incarnation" uuid NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "generation_id" uuid NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "service_name" text NOT NULL DEFAULT 'main'::text;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "ingress_host_id" uuid NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "ingress_process_generation" uuid NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "worker_host_id" uuid NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "worker_process_generation" uuid;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "endpoint_id" uuid NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "endpoint_generation" uuid NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "policy_revision" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD COLUMN "applied_revision" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD COLUMN "bucket_tokens" numeric NOT NULL;
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD COLUMN "bucket_updated_at" timestamp WITH time zone NOT NULL;
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD COLUMN "strikes" private.nonnegative_integer NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD COLUMN "last_violation_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD COLUMN "restriction_started_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD COLUMN "restriction_until" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "revision" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "enabled" boolean NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "max_concurrent_sessions" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "refill_tokens" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "refill_period_seconds" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "bucket_capacity" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "rolling_hour_limit" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "session_duration_seconds" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "idle_timeout_seconds" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "max_input_bytes" bigint NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "max_output_bytes" bigint NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "cooldown_initial_seconds" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "cooldown_second_seconds" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "cooldown_max_seconds" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "strike_decay_seconds" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "published_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_instance_capacity"
+  ADD COLUMN "global_resource_limit" private.positive_integer NOT NULL DEFAULT 20;
+
+ALTER TABLE "private"."task_instance_capacity"
+  ADD COLUMN "max_concurrent_provisioning" private.positive_integer NOT NULL DEFAULT 2;
+
+ALTER TABLE "private"."task_instance_capacity"
+  ADD COLUMN "provisioning_timeout_seconds" private.positive_integer NOT NULL DEFAULT 120;
+
+ALTER TABLE "private"."task_instance_capacity"
+  ADD COLUMN "max_lifetime_seconds" private.positive_integer NOT NULL DEFAULT 2700;
+
+ALTER TABLE "private"."task_instance_capacity"
+  ADD COLUMN "max_absolute_lifetime_seconds" private.positive_integer NOT NULL DEFAULT 7200;
+
+ALTER TABLE "private"."task_instance_capacity"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE DOMAIN "private"."queue_message_id" AS bigint CONSTRAINT "queue_message_id_check"
+  CHECK ((VALUE > 0));
+
+CREATE DOMAIN "private"."reason_text" AS text CONSTRAINT "reason_text_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 2000))));
+
+CREATE DOMAIN "private"."repository_template_name" AS text CONSTRAINT "repository_template_name_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 100)) AND (VALUE !~ '[[:space:]]'::text)));
+
+CREATE DOMAIN "private"."repository_template_owner" AS text CONSTRAINT "repository_template_owner_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 255)) AND (VALUE !~ '[[:space:]]'::text)));
+
+CREATE DOMAIN "private"."sha256_digest" AS bytea CONSTRAINT "sha256_digest_check"
+  CHECK ((octet_length(VALUE) = 32));
+
+ALTER TABLE "private"."ingress_tickets"
+  ADD COLUMN "token_digest" private.sha256_digest NOT NULL;
+
+ALTER TABLE "private"."ingress_tickets"
+  ADD COLUMN "generation" private.positive_integer NOT NULL DEFAULT 1;
+
+ALTER TABLE "private"."ingress_tickets"
+  ADD COLUMN "revoked_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."ingress_tickets"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."ingress_tickets"
+  ADD COLUMN "rotated_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."ingress_tickets"
   ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
 CREATE DOMAIN "private"."task_answer_byte_limit" AS integer CONSTRAINT "task_answer_byte_limit_check"
@@ -1175,29 +998,8 @@ ALTER TABLE "private"."category_deadline_events"
 CREATE DOMAIN "private"."task_key" AS text CONSTRAINT "task_key_check"
   CHECK (((VALUE = btrim(VALUE)) AND (VALUE ~ '^[a-z][a-z0-9_-]{2,127}$'::text)));
 
-ALTER TABLE "private"."task_definitions"
-  ADD COLUMN "task_key" private.task_key NOT NULL;
-
-ALTER TABLE "private"."task_definitions"
-  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
-
 ALTER TABLE "private"."task_version_stages"
   ADD COLUMN "task_key" private.task_key NOT NULL;
-
-ALTER TABLE "private"."task_versions"
-  ADD COLUMN "task_key" private.task_key NOT NULL;
-
-ALTER TABLE "private"."tasks"
-  ADD COLUMN "task_key" private.task_key NOT NULL;
-
-ALTER TABLE "private"."tasks"
-  ADD COLUMN "category_id" uuid NOT NULL;
-
-ALTER TABLE "private"."track_release_tasks"
-  ADD COLUMN "task_key" private.task_key NOT NULL;
-
-ALTER TABLE "private"."track_release_tasks"
-  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
 CREATE DOMAIN "private"."task_stage_key" AS text CONSTRAINT "task_stage_key_check"
   CHECK (((VALUE = btrim(VALUE)) AND (VALUE ~ '^[a-z][a-z0-9_-]{0,63}$'::text)));
@@ -1234,6 +1036,251 @@ ALTER TABLE "private"."task_version_stages"
 
 CREATE DOMAIN "private"."task_weight" AS integer CONSTRAINT "task_weight_check"
   CHECK (((VALUE >= 0) AND (VALUE <= 1000000)));
+
+CREATE DOMAIN "private"."track_key" AS text CONSTRAINT "track_key_check"
+  CHECK ((VALUE ~ '^[a-z][a-z0-9-]{2,63}$'::text));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "access_request_id" uuid NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "external_group_id" private.external_provider_opaque_id NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "external_group_handle" private.external_provider_group_handle NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "repository_template_owner" private.repository_template_owner NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "repository_template_name" private.repository_template_name NOT NULL;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "repository_name" text;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "external_repository_id" private.external_provider_opaque_id;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "external_repository_url" text;
+
+ALTER TABLE "private"."task_definitions"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."task_definitions"
+  ADD COLUMN "task_key" private.task_key NOT NULL;
+
+ALTER TABLE "private"."task_definitions"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_versions"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."task_versions"
+  ADD COLUMN "task_key" private.task_key NOT NULL;
+
+ALTER TABLE "private"."tasks"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."tasks"
+  ADD COLUMN "track_release_id" uuid NOT NULL;
+
+ALTER TABLE "private"."tasks"
+  ADD COLUMN "task_definition_id" uuid NOT NULL;
+
+ALTER TABLE "private"."tasks"
+  ADD COLUMN "task_version_id" uuid NOT NULL;
+
+ALTER TABLE "private"."tasks"
+  ADD COLUMN "task_key" private.task_key NOT NULL;
+
+ALTER TABLE "private"."tasks"
+  ADD COLUMN "category_id" uuid NOT NULL;
+
+ALTER TABLE "private"."track_external_email_domains"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."track_external_email_domains"
+  ADD COLUMN "domain_suffix" text NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "provider_kind" private.external_provider_kind NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "provider_issuer" private.external_provider_issuer NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "external_group_id" private.external_provider_opaque_id NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "external_group_handle" private.external_provider_group_handle NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "repository_template_owner" private.repository_template_owner NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "repository_template_name" private.repository_template_name NOT NULL;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "email_domain_enforced" boolean NOT NULL DEFAULT true;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "invitation_retention_days" integer NOT NULL DEFAULT 7;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD COLUMN "task_definition_id" uuid NOT NULL;
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD COLUMN "task_version_id" uuid NOT NULL;
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD COLUMN "task_key" private.task_key NOT NULL;
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."track_releases"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "private"."track_releases"
+  ADD COLUMN "source_commit_sha" text NOT NULL;
+
+ALTER TABLE "private"."track_releases"
+  ADD COLUMN "artifact_ref" text NOT NULL;
+
+ALTER TABLE "private"."track_releases"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "track_key" private.track_key NOT NULL;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "track_release_id" uuid;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "code" text NOT NULL;
+
+CREATE DOMAIN "private"."unix_uid" AS bigint CONSTRAINT "unix_uid_check"
+  CHECK (((VALUE >= 0) AND (VALUE <= '4294967295'::bigint)));
+
+ALTER TABLE "private"."ingress_hosts"
+  ADD COLUMN "expected_peer_uid" private.unix_uid NOT NULL;
+
+ALTER TABLE "private"."ingress_hosts"
+  ADD COLUMN "host_label" private.host_label NOT NULL;
+
+CREATE TYPE "private"."exact_fraction_input" AS (
+  "numerator"   private.exact_fraction_numerator,
+  "denominator" private.exact_fraction_denominator
+);
+
+CREATE TYPE "private"."external_invitation_method" AS ENUM (
+  'email',
+  'external_user_id'
+);
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "invitation_method" private.external_invitation_method NOT NULL DEFAULT 'external_user_id'::private.external_invitation_method;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "invitation_target" private.normalized_identifier_value;
+
+CREATE TYPE "private"."external_offering_access_state" AS ENUM (
+  'not_started',
+  'invitation_pending',
+  'sso_required',
+  'active',
+  'failed',
+  'revoked'
+);
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "state" private.external_offering_access_state NOT NULL DEFAULT 'not_started'::private.external_offering_access_state;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "invited_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "accepted_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "last_checked_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "failure_code" text;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "consecutive_membership_absences" private.nonnegative_integer NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD COLUMN "work_message_id" private.queue_message_id;
+
+CREATE TYPE "private"."external_platform_webhook_state" AS ENUM (
+  'queued',
+  'processing',
+  'processed',
+  'blocked'
+);
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "state" private.external_platform_webhook_state NOT NULL DEFAULT 'queued'::private.external_platform_webhook_state;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "attempt_count" private.nonnegative_integer NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "lease_token" uuid;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "work_message_id" private.queue_message_id;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "work_receipt" private.positive_integer;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "processed_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "last_error" text;
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE TYPE "private"."ingress_host_status" AS ENUM (
+  'active',
+  'draining',
+  'disabled'
+);
+
+ALTER TABLE "private"."ingress_hosts"
+  ADD COLUMN "status" private.ingress_host_status NOT NULL DEFAULT 'active'::private.ingress_host_status;
+
+ALTER TABLE "private"."ingress_hosts"
+  ADD COLUMN "current_process_generation" uuid;
+
+ALTER TABLE "private"."ingress_hosts"
+  ADD COLUMN "last_seen_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."ingress_hosts"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."ingress_hosts"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
 CREATE TYPE "private"."ingress_session_state" AS ENUM (
   'reserved',
@@ -1299,7 +1346,165 @@ ALTER TABLE "private"."ingress_sessions"
 ALTER TABLE "private"."ingress_sessions"
   ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
-ALTER TYPE "private"."participant_activity_kind" RENAME TO "participant_activity_kind__pgdelta_replaced";
+CREATE TYPE "private"."ingress_transport_kind" AS ENUM (
+  'local_unix',
+  'remote_mtls'
+);
+
+ALTER TABLE "private"."worker_ingress_endpoints"
+  ADD COLUMN "transport" private.ingress_transport_kind NOT NULL;
+
+ALTER TABLE "private"."worker_ingress_endpoints"
+  ADD COLUMN "enabled" boolean NOT NULL DEFAULT false;
+
+ALTER TABLE "private"."worker_ingress_endpoints"
+  ADD COLUMN "unix_socket_path" text;
+
+ALTER TABLE "private"."worker_ingress_endpoints"
+  ADD COLUMN "expected_peer_uid" private.unix_uid;
+
+ALTER TABLE "private"."worker_ingress_endpoints"
+  ADD COLUMN "remote_host" private.network_host;
+
+ALTER TABLE "private"."worker_ingress_endpoints"
+  ADD COLUMN "remote_port" private.network_port;
+
+ALTER TABLE "private"."worker_ingress_endpoints"
+  ADD COLUMN "remote_peer_identity" text;
+
+ALTER TABLE "private"."worker_ingress_endpoints"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."worker_ingress_endpoints"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE TYPE "private"."offering_access_authorization_status" AS ENUM (
+  'preauthorized',
+  'not_preauthorized',
+  'unverified'
+);
+
+CREATE TYPE "private"."offering_access_decision_source" AS ENUM (
+  'owner',
+  'allowlist'
+);
+
+CREATE TYPE "private"."offering_membership_event_kind" AS ENUM (
+  'created',
+  'transitioned'
+);
+
+CREATE TYPE "private"."offering_membership_revocation_source" AS ENUM (
+  'offering_staff',
+  'external_provider'
+);
+
+CREATE TYPE "private"."offering_membership_role" AS ENUM (
+  'owner',
+  'instructor',
+  'participant'
+);
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD COLUMN "requested_role" private.offering_membership_role NOT NULL DEFAULT 'participant'::private.offering_membership_role;
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD COLUMN "reason" private.reason_text;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "previous_role" private.offering_membership_role;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "event_kind" private.offering_membership_event_kind GENERATED ALWAYS AS (
+CASE
+    WHEN (previous_role IS NULL) THEN 'created'::private.offering_membership_event_kind
+    ELSE 'transitioned'::private.offering_membership_event_kind
+END) STORED;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "role" private.offering_membership_role NOT NULL;
+
+CREATE TYPE "private"."offering_membership_status" AS ENUM (
+  'active',
+  'suspended',
+  'revoked'
+);
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "previous_status" private.offering_membership_status;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "new_role" private.offering_membership_role NOT NULL;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "new_status" private.offering_membership_status NOT NULL;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "actor_profile_id" uuid;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "reason" private.reason_text NOT NULL;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "status" private.offering_membership_status NOT NULL DEFAULT 'active'::private.offering_membership_status;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "suspended_at" timestamp WITH time zone;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "revoked_at" timestamp WITH time zone;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "revocation_source" private.offering_membership_revocation_source;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD COLUMN "created_from_access_request_id" uuid;
+
+CREATE TYPE "private"."offering_membership_verification" AS ENUM (
+  'external_membership',
+  'approval_only'
+);
+
+CREATE TYPE "private"."offering_roster_allowlist_status" AS ENUM (
+  'active',
+  'revoked'
+);
+
+CREATE TYPE "private"."offering_status" AS ENUM (
+  'draft',
+  'published',
+  'archived'
+);
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "status" private.offering_status NOT NULL DEFAULT 'draft'::private.offering_status;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "starts_at" timestamp WITH time zone;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "ends_at" timestamp WITH time zone;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "external_url" text;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "membership_verification" private.offering_membership_verification NOT NULL DEFAULT 'external_membership'::private.offering_membership_verification;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "route_key" text GENERATED ALWAYS AS ((((track_key)::text || '-'::text) || (offering_key)::text)) STORED NOT NULL;
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
 CREATE TYPE "private"."participant_activity_kind" AS ENUM (
   'artifact_ready',
@@ -1310,9 +1515,127 @@ CREATE TYPE "private"."participant_activity_kind" AS ENUM (
 );
 
 ALTER TABLE "private"."participant_activity_events"
-  ALTER COLUMN "event_kind" TYPE "private"."participant_activity_kind" USING "event_kind"::text::"private"."participant_activity_kind";
+  ADD COLUMN "event_kind" private.participant_activity_kind NOT NULL;
 
-DROP TYPE "private"."participant_activity_kind__pgdelta_replaced";
+ALTER TABLE "private"."participant_activity_events"
+  ADD COLUMN "occurred_at" timestamp WITH time zone NOT NULL;
+
+ALTER TABLE "private"."participant_activity_events"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."participant_activity_events"
+  ADD COLUMN "offering_membership_event_id" bigint;
+
+CREATE TYPE "private"."profile_identifier_kind" AS ENUM (
+  'email',
+  'external_user_id',
+  'external_user_handle',
+  'student_identifier'
+);
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "kind" private.profile_identifier_kind NOT NULL;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "issuer" private.external_provider_issuer NOT NULL;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "scheme_version" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "normalized_value" private.normalized_identifier_value NOT NULL;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "verified_at" timestamp WITH time zone NOT NULL;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "last_verified_at" timestamp WITH time zone NOT NULL;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "revoked_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "source_auth_user_id" uuid;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "provider_identity_id" private.external_provider_opaque_id;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE DOMAIN "private"."offering_roster_identifier_kind" AS private.profile_identifier_kind CONSTRAINT "offering_roster_identifier_kind_check"
+  CHECK
+    ((VALUE = ANY (ARRAY['email'::private.profile_identifier_kind, 'external_user_id'::private.profile_identifier_kind, 'student_identifier'::private.profile_identifier_kind])));
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "identifier_kind" private.offering_roster_identifier_kind NOT NULL;
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "identifier_issuer" private.external_provider_issuer NOT NULL;
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "identifier_scheme_version" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "normalized_identifier_value" private.normalized_identifier_value NOT NULL;
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "role" private.offering_membership_role NOT NULL DEFAULT 'participant'::private.offering_membership_role;
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "source" text NOT NULL;
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "status" private.offering_roster_allowlist_status NOT NULL DEFAULT 'active'::private.offering_roster_allowlist_status;
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "imported_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "imported_by" uuid;
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD COLUMN "revoked_at" timestamp WITH time zone;
+
+CREATE TYPE "private"."rational_value" AS (
+  "numerator"   numeric,
+  "denominator" numeric
+);
+
+CREATE TYPE "private"."repository_provisioning_state" AS ENUM (
+  'queued',
+  'provisioning',
+  'retry_wait',
+  'ready',
+  'blocked'
+);
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "state" private.repository_provisioning_state NOT NULL DEFAULT 'queued'::private.repository_provisioning_state;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "attempt_count" private.nonnegative_integer NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "lease_token" uuid;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "work_message_id" private.queue_message_id;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "work_receipt" private.positive_integer;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "last_error" text;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
 CREATE TYPE "private"."task_availability" AS ENUM (
   'draft',
@@ -1878,6 +2201,91 @@ ALTER TABLE "private"."task_verifier_peppers"
 ALTER TABLE "private"."task_verifier_peppers"
   ADD COLUMN "retired_at" timestamp WITH time zone;
 
+CREATE TYPE "private"."worker_host_status" AS ENUM (
+  'active',
+  'draining',
+  'disabled'
+);
+
+CREATE TYPE "private"."worker_kind" AS ENUM (
+  'artifact_builder',
+  'instance_worker'
+);
+
+ALTER TABLE "private"."worker_hosts"
+  ADD COLUMN "worker_kind" private.worker_kind NOT NULL;
+
+ALTER TABLE "private"."worker_hosts"
+  ADD COLUMN "offering_id" uuid;
+
+ALTER TABLE "private"."worker_hosts"
+  ADD COLUMN "host_label" private.host_label NOT NULL;
+
+ALTER TABLE "private"."worker_hosts"
+  ADD COLUMN "status" private.worker_host_status NOT NULL DEFAULT 'active'::private.worker_host_status;
+
+ALTER TABLE "private"."worker_hosts"
+  ADD COLUMN "current_process_generation" uuid;
+
+ALTER TABLE "private"."worker_hosts"
+  ADD COLUMN "last_seen_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."worker_hosts"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."worker_hosts"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE TYPE "public"."offering_access_request_status" AS ENUM (
+  'pending',
+  'approved',
+  'rejected',
+  'cancelled'
+);
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD COLUMN "status" public.offering_access_request_status NOT NULL DEFAULT 'pending'::public.offering_access_request_status;
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD COLUMN "decision_source" private.offering_access_decision_source NOT NULL DEFAULT 'owner'::private.offering_access_decision_source;
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD COLUMN "requested_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD COLUMN "decided_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD COLUMN "decided_by" uuid;
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD COLUMN "decision_reason" private.reason_text;
+
+CREATE TYPE "public"."offering_access_state" AS ENUM (
+  'requestable',
+  'enrollment_closed',
+  'pending',
+  'awaiting_external_access',
+  'active',
+  'suspended',
+  'revoked'
+);
+
+CREATE TYPE "public"."offering_enrollment_mode" AS ENUM (
+  'approval_required',
+  'allowlist_auto',
+  'closed'
+);
+
+ALTER TABLE "public"."offerings"
+  ADD COLUMN "enrollment_mode" public.offering_enrollment_mode NOT NULL DEFAULT 'approval_required'::public.offering_enrollment_mode;
+
+CREATE TYPE "public"."offering_roster_identifier_kind" AS ENUM (
+  'email',
+  'external_user_id',
+  'student_identifier'
+);
+
 CREATE TYPE "public"."task_workspace_state" AS ENUM (
   'not_started',
   'building',
@@ -1888,6 +2296,156 @@ CREATE TYPE "public"."task_workspace_state" AS ENUM (
   'stopped',
   'failed'
 );
+
+CREATE OR REPLACE FUNCTION private.activate_offering_membership_from_request (
+  p_access_request_id uuid,
+  p_reason            text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_request private.offering_access_requests%rowtype;
+  v_previous public.offering_memberships%rowtype;
+begin
+  if p_access_request_id is null then
+    raise null_value_not_allowed using message = 'access_request_id_required';
+  end if;
+
+  if p_reason is null or p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 2000 then
+    raise invalid_parameter_value using message = 'invalid_offering_membership_reason';
+  end if;
+
+  perform 1
+  from public.offerings as offering
+  join private.offering_access_requests as request_row
+    on request_row.offering_id = offering.id
+  where request_row.id = p_access_request_id
+  for no key update of offering;
+
+  select request_row.*
+  into v_request
+  from private.offering_access_requests as request_row
+  where request_row.id = p_access_request_id
+  for update;
+
+  if not found then
+    raise no_data_found using message = 'access_request_not_found';
+  end if;
+
+  if v_request.status <> 'approved' then
+    raise object_not_in_prerequisite_state using message = 'offering_access_not_approved';
+  end if;
+
+  if v_request.requested_role <> 'participant' then
+    raise invalid_parameter_value using message = 'requested_role_not_supported';
+  end if;
+
+  select * into v_previous from public.offering_memberships
+  where offering_id = v_request.offering_id and profile_id = v_request.requester_profile_id for update;
+
+  insert into public.offering_memberships (
+    offering_id, profile_id, role, status, created_from_access_request_id
+  ) values (
+    v_request.offering_id, v_request.requester_profile_id, 'participant', 'active', v_request.id
+  )
+  on conflict (offering_id, profile_id) do update
+  set status = 'active', revoked_at = null, suspended_at = null, revocation_source = null,
+      created_from_access_request_id = excluded.created_from_access_request_id
+  -- Only a NEW approved request can restore a membership, and only one the
+  -- external group ended. Replaying an old GitHub confirmation or approving a
+  -- request must never undo offering staff's revocation.
+  where offering_memberships.status = 'revoked'
+    and offering_memberships.revocation_source = 'external_provider'
+    and offering_memberships.created_from_access_request_id is distinct from excluded.created_from_access_request_id;
+
+  if not found then
+    return;
+  end if;
+
+  perform private.record_offering_membership_event(
+    v_request.offering_id, v_request.requester_profile_id, v_previous.role, v_previous.status,
+    coalesce(v_previous.role, 'participant'), 'active', null, p_reason
+  );
+end
+$function$;
+
+ALTER FUNCTION "private"."activate_offering_membership_from_request"(uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.add_offering_membership (
+  p_offering_id      uuid,
+  p_profile_id       uuid,
+  p_role             private.offering_membership_role,
+  p_actor_profile_id uuid,
+  p_reason           text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_role private.offering_membership_role;
+begin
+  if p_role is null or p_role not in ('instructor', 'participant') then
+    if p_role = 'owner' then
+      raise object_not_in_prerequisite_state using message = 'offering_owner_transfer_required';
+    end if;
+    raise invalid_parameter_value using message = 'invalid_offering_membership_role';
+  end if;
+
+  perform 1 from public.offerings as offering where offering.id = p_offering_id for no key update;
+  if not found then
+    raise no_data_found using message = 'offering_not_found';
+  end if;
+
+  select membership.role
+  into v_actor_role
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id
+    and membership.profile_id = p_actor_profile_id
+    and membership.status = 'active'
+  for share;
+
+  if v_actor_role is null
+    or (p_role in ('owner', 'instructor') and v_actor_role <> 'owner')
+    or (p_role = 'participant' and v_actor_role not in ('owner', 'instructor'))
+  then
+    raise insufficient_privilege using message = 'offering_membership_admin_required';
+  end if;
+
+  insert into public.offering_memberships (offering_id, profile_id, role, status)
+  values (p_offering_id, p_profile_id, p_role, 'active');
+
+  perform private.record_offering_membership_event(
+    p_offering_id, p_profile_id, null, null, p_role, 'active', p_actor_profile_id, p_reason
+  );
+end
+$function$;
+
+ALTER FUNCTION "private"."add_offering_membership"(uuid, uuid, private.offering_membership_role, uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.add_rational (
+  p_state       private.rational_value,
+  p_numerator   numeric,
+  p_denominator numeric
+)
+  RETURNS private.rational_value
+  LANGUAGE sql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+  AS $function$
+  select private.reduce_rational(
+    (p_state).numerator * p_denominator
+      + p_numerator * (p_state).denominator,
+    (p_state).denominator * p_denominator
+  );
+$function$;
+
+ALTER FUNCTION "private"."add_rational"(private.rational_value, numeric, numeric) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.admit_ingress_connection (
   p_token_digest       bytea,
@@ -2276,6 +2834,8 @@ begin
 end
 $function$;
 
+ALTER FUNCTION "private"."advance_open_offerings_to_release"(uuid) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.assert_instance_task_deadline()
   RETURNS TRIGGER
   LANGUAGE plpgsql
@@ -2387,6 +2947,22 @@ $function$;
 
 ALTER FUNCTION "private"."backfill_task_ingress_policies"(uuid, integer) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.bind_ingress_worker_endpoint (
+  p_ingress_host_id uuid,
+  p_endpoint_id     uuid
+)
+  RETURNS void
+  LANGUAGE sql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+  insert into private.ingress_allowed_worker_endpoints (ingress_host_id, endpoint_id)
+  values (p_ingress_host_id, p_endpoint_id)
+  on conflict (ingress_host_id, endpoint_id) do nothing
+$function$;
+
+ALTER FUNCTION "private"."bind_ingress_worker_endpoint"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.bind_instance_worker_offering (
   p_worker_host_id uuid,
   p_offering_id    uuid
@@ -2442,38 +3018,99 @@ begin
 end
 $function$;
 
-CREATE OR REPLACE FUNCTION private.can_download_task_object (
-  p_bucket_id   text,
-  p_object_name text
+ALTER FUNCTION "private"."bind_instance_worker_offering"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.branch_offering (
+  p_offering_key            text,
+  p_track_release_id        uuid,
+  p_code                    text,
+  p_owner_profile_id        uuid,
+  p_starts_at               timestamp with time zone                 DEFAULT NULL::timestamp WITH time zone,
+  p_ends_at                 timestamp with time zone                 DEFAULT NULL::timestamp WITH time zone,
+  p_external_url            text                                     DEFAULT NULL::text,
+  p_membership_verification private.offering_membership_verification DEFAULT 'external_membership'::private.offering_membership_verification
 )
-  RETURNS boolean
-  LANGUAGE sql
-  STABLE
+  RETURNS uuid
+  LANGUAGE plpgsql
   SECURITY DEFINER
   SET search_path TO ''
-BEGIN ATOMIC
- SELECT COALESCE(((p_bucket_id = 'assignment-downloads'::text) AND (EXISTS ( SELECT 1
-            FROM ((((((private.task_generation_outputs output
-              JOIN private.task_generations generation
-                ON
-                (((generation.generation_id = output.generation_id) AND (generation.profile_id = output.profile_id) AND (generation.task_id = output.task_id) AND
-                (generation.offering_id = output.offering_id))))
-              JOIN private.task_generation_artifacts artifact
-                ON
-                (((artifact.generation_id = output.generation_id) AND (artifact.profile_id = output.profile_id) AND (artifact.task_id = output.task_id) AND (artifact.offering_id =
-                output.offering_id))))
-              JOIN private.tasks task
-                ON (((task.id = output.task_id) AND (task.task_version_id = generation.task_version_id) AND (task.availability = 'enabled'::private.task_availability))))
-              JOIN public.offerings offering ON (((offering.id = output.offering_id) AND (offering.status = 'published'::private.offering_status))))
-              JOIN private.auth_user_links auth_link ON (((auth_link.profile_id = output.profile_id) AND (auth_link.auth_user_id = private.request_auth_user_id()))))
-              JOIN private.active_participants membership ON (((membership.offering_id = output.offering_id) AND (membership.profile_id = output.profile_id))))
-           WHERE
-             ((output.output_kind = 'download'::private.task_generation_output_kind) AND (output.object_ref = can_download_task_object.p_object_name) AND (generation.slot =
-             'current'::private.task_generation_slot) AND (generation.status = 'ready'::private.task_generation_status))))), false)
-  AS "coalesce";
-END;
+  AS $function$
+declare
+  v_offering_id uuid;
+  v_track_key text;
+begin
+  select release.track_key
+  into v_track_key
+  from private.track_releases as release
+  where release.id = p_track_release_id;
 
-ALTER FUNCTION "private"."can_download_task_object"(text, text) OWNER TO "ainigma_function_owner";
+  if v_track_key is null then
+    raise no_data_found using message = 'track_release_not_found';
+  end if;
+
+  if not exists (
+    select 1 from public.profiles as profile where profile.id = p_owner_profile_id
+  ) then
+    raise no_data_found using message = 'owner_profile_not_found';
+  end if;
+
+  insert into public.offerings (
+    offering_key,
+    track_key,
+    track_release_id,
+    code,
+    membership_verification,
+    starts_at,
+    ends_at,
+    external_url
+  )
+  values (
+    p_offering_key,
+    v_track_key,
+    p_track_release_id,
+    p_code,
+    p_membership_verification,
+    p_starts_at,
+    p_ends_at,
+    p_external_url
+  )
+  returning id into v_offering_id;
+
+  insert into public.offering_memberships (offering_id, profile_id, role, status)
+  values (v_offering_id, p_owner_profile_id, 'owner', 'active');
+
+  perform private.record_offering_membership_event(
+    v_offering_id, p_owner_profile_id, null, null, 'owner', 'active', p_owner_profile_id,
+    'initial offering owner'
+  );
+
+  return v_offering_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."branch_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp
+  WITH time zone, text, private.offering_membership_verification) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.build_offering_repository_name (
+  p_offering_key text,
+  p_user_handle  text
+)
+  RETURNS text
+  LANGUAGE sql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+  AS $function$
+  select case
+    when char_length('submissions-' || p_offering_key || '-' || p_user_handle) <= 100
+      then 'submissions-' || p_offering_key || '-' || p_user_handle
+    else 'submissions-' || left(p_offering_key, 58) || '-' ||
+      right(encode(extensions.digest(p_offering_key || ':' || p_user_handle, 'sha256'), 'hex'), 8) || '-' ||
+      left(p_user_handle, 20)
+  end
+$function$;
+
+ALTER FUNCTION "private"."build_offering_repository_name"(text, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.cancel_task_instance_generation (
   p_generation_id uuid,
@@ -2506,6 +3143,102 @@ end
 $function$;
 
 ALTER FUNCTION "private"."cancel_task_instance_generation"(uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.claim_external_invitation (
+  p_provider_kind text,
+  p_offering_id   uuid DEFAULT NULL::uuid,
+  p_profile_id    uuid DEFAULT NULL::uuid
+)
+  RETURNS TABLE (
+    offering_id       uuid,
+    profile_id        uuid,
+    invitation_method text,
+    message_id        bigint,
+    receipt           integer
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_work record; v_access private.external_offering_access%rowtype;
+begin
+  for i in 1..25 loop
+    select * into v_work from private.read_work('offering_invitations', jsonb_strip_nulls(jsonb_build_object(
+      'provider_kind', p_provider_kind, 'offering_id', p_offering_id, 'profile_id', p_profile_id)));
+    if not found then return; end if;
+    -- Match the outcome RPC's queue -> offering -> access lock order.
+    perform 1 from public.offerings where id = (v_work.payload->>'offering_id')::uuid for no key update;
+    select a.* into v_access from private.external_offering_access a
+      join private.offering_access_requests r on r.id = a.access_request_id and r.status = 'approved'
+      join public.offerings c on c.id = a.offering_id and c.status = 'published' and c.membership_verification = 'external_membership'
+      where a.work_message_id = v_work.message_id
+        and a.state in ('not_started', 'failed') and a.external_invitation_id is null
+        and not exists (select 1 from public.offering_memberships m where m.offering_id = a.offering_id
+          and m.profile_id = a.profile_id and m.status <> 'active'
+          and m.created_from_access_request_id = a.access_request_id)
+      for update of a;
+    if not found then
+      perform private.finish_work('offering_invitations', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+    if v_work.receipt > 8 then
+      perform private.record_external_offering_access_status(v_access.offering_id, v_access.profile_id, 'failed', 'invitation_attempts_exhausted');
+      perform private.finish_work('offering_invitations', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+    return query select v_access.offering_id, v_access.profile_id, v_access.invitation_method::text, v_work.message_id, v_work.receipt;
+    return;
+  end loop;
+end
+$function$;
+
+ALTER FUNCTION "private"."claim_external_invitation"(text, uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.claim_external_platform_webhook (
+  p_provider_kind private.external_provider_kind
+)
+  RETURNS TABLE (
+    provider_kind text,
+    delivery_id   text,
+    event_name    text,
+    action        text,
+    lease_token   uuid,
+    attempt_count private.nonnegative_integer,
+    payload       jsonb
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_work record;
+begin
+  if p_provider_kind is null then
+    raise invalid_parameter_value using message = 'invalid_external_provider_kind';
+  end if;
+  for i in 1..25 loop
+    select * into v_work from private.read_work('external_webhooks',
+      jsonb_build_object('provider_kind', p_provider_kind));
+    if not found then return; end if;
+    if v_work.receipt > 8 then
+      update private.external_platform_webhook_events w
+      set state = 'blocked', lease_token = null, last_error = 'webhook_attempts_exhausted'
+      where w.work_message_id = v_work.message_id;
+      perform private.finish_work('external_webhooks', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+    return query update private.external_platform_webhook_events w
+      set state = 'processing', lease_token = gen_random_uuid(),
+          attempt_count = v_work.receipt, work_receipt = v_work.receipt
+      where w.work_message_id = v_work.message_id
+      returning w.provider_kind::text, w.delivery_id::text, w.event_name::text,
+        w.action::text, w.lease_token, w.attempt_count, w.payload;
+    if found then return; end if;
+    perform private.finish_work('external_webhooks', v_work.message_id, v_work.receipt);
+  end loop;
+end
+$function$;
+
+ALTER FUNCTION "private"."claim_external_platform_webhook"(private.external_provider_kind) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.claim_next_task_work (
   p_process_generation uuid,
@@ -2650,6 +3383,123 @@ end
 $function$;
 
 ALTER FUNCTION "private"."claim_next_task_work"(uuid, text, integer, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.claim_offering_repository_provisioning (
+  p_limit         integer DEFAULT 25,
+  p_offering_id   uuid    DEFAULT NULL::uuid,
+  p_profile_id    uuid    DEFAULT NULL::uuid,
+  p_provider_kind text    DEFAULT NULL::text
+)
+  RETURNS TABLE (
+    offering_id               uuid,
+    profile_id                uuid,
+    access_request_id         uuid,
+    offering_key              private.offering_key,
+    provider_kind             text,
+    provider_issuer           private.external_provider_issuer,
+    external_group_id         private.external_provider_opaque_id,
+    external_group_handle     private.external_provider_group_handle,
+    repository_template_owner private.repository_template_owner,
+    repository_template_name  private.repository_template_name,
+    repository_name           text,
+    external_repository_id    private.external_provider_opaque_id,
+    external_repository_url   text,
+    external_user_handle      text,
+    external_user_id          private.external_provider_opaque_id,
+    lease_token               uuid,
+    attempt_count             private.nonnegative_integer
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_work record;
+  v_job private.offering_repository_provisioning%rowtype;
+  v_context record;
+  v_filter jsonb := jsonb_strip_nulls(jsonb_build_object(
+    'offering_id', p_offering_id, 'profile_id', p_profile_id, 'provider_kind', p_provider_kind));
+begin
+  if p_limit is null or p_limit < 1 or p_limit > 100 then
+    raise invalid_parameter_value using message = 'invalid_repository_claim_limit';
+  end if;
+
+  for i in 1..p_limit loop
+    select * into v_work from private.read_work('offering_repositories', v_filter);
+    if not found then return; end if;
+    select r.* into v_job from private.offering_repository_provisioning r
+    where r.work_message_id = v_work.message_id for update;
+    if not found then
+      perform private.finish_work('offering_repositories', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+
+    select c.offering_key, c.status as offering_status, c.membership_verification,
+      g.provider_kind, g.provider_issuer,
+      m.status as membership_status, a.state as access_state,
+      a.failure_code, a.last_checked_at,
+      case when c.membership_verification = 'external_membership' then a.external_user_id
+        else private.unique_active_profile_identifier(v_job.profile_id, 'external_user_id', g.provider_issuer)
+      end as user_id,
+      case when c.membership_verification = 'external_membership' then a.external_user_handle
+        else private.unique_active_profile_identifier(v_job.profile_id, 'external_user_handle', g.provider_issuer)
+      end as user_handle
+    into v_context
+    from public.offerings c
+    join private.track_external_groups g on g.track_key = c.track_key
+    join private.offering_access_requests r on r.id = v_job.access_request_id and r.status = 'approved'
+    join public.offering_memberships m on m.offering_id = c.id and m.profile_id = v_job.profile_id
+      and m.created_from_access_request_id = r.id
+    left join private.external_offering_access a on a.offering_id = c.id and a.profile_id = v_job.profile_id
+      and a.access_request_id = r.id
+      and a.external_group_id = v_job.external_group_id
+      and a.external_group_handle = v_job.external_group_handle
+    where c.id = v_job.offering_id;
+
+    if not found or v_context.membership_status <> 'active' or v_context.offering_status <> 'published'
+      or (v_context.membership_verification = 'external_membership' and v_context.access_state = 'revoked')
+      or v_job.attempt_count >= 8
+      or v_job.state in ('ready', 'blocked') then
+      if v_job.state not in ('ready', 'blocked') then
+        update private.offering_repository_provisioning r
+        set state = 'blocked', last_error = 'repository_access_or_attempts_exhausted', lease_token = null
+        where r.offering_id = v_job.offering_id and r.profile_id = v_job.profile_id;
+      end if;
+      perform private.finish_work('offering_repositories', v_work.message_id, v_work.receipt);
+      continue;
+    end if;
+    if v_context.user_id is null or v_context.user_handle is null
+      or (v_context.membership_verification = 'external_membership' and
+        (v_context.access_state is distinct from 'active' or v_context.failure_code is not null
+         or v_context.last_checked_at is null
+         or v_context.last_checked_at < clock_timestamp() - interval '5 minutes')) then
+      -- Waiting for identity/reconciliation is not a provisioning attempt.
+      perform private.finish_work('offering_repositories', v_work.message_id, v_work.receipt, 30);
+      continue;
+    end if;
+
+    update private.offering_repository_provisioning r
+    set state = 'provisioning', lease_token = gen_random_uuid(), work_receipt = v_work.receipt,
+      attempt_count = r.attempt_count + 1, last_error = null,
+      repository_name = coalesce(
+        r.repository_name,
+        private.build_offering_repository_name(v_context.offering_key, v_context.user_handle)
+      )
+    where r.offering_id = v_job.offering_id and r.profile_id = v_job.profile_id
+    returning r.* into v_job;
+
+    return query select v_job.offering_id, v_job.profile_id, v_job.access_request_id,
+      v_context.offering_key, v_context.provider_kind::text, v_context.provider_issuer,
+      v_job.external_group_id, v_job.external_group_handle,
+      v_job.repository_template_owner, v_job.repository_template_name,
+      v_job.repository_name, v_job.external_repository_id, v_job.external_repository_url,
+      v_context.user_handle, v_context.user_id::private.external_provider_opaque_id,
+      v_job.lease_token, v_job.attempt_count;
+  end loop;
+end
+$function$;
+
+ALTER FUNCTION "private"."claim_offering_repository_provisioning"(integer, uuid, uuid, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.claim_task_artifact_build (
   p_operation_id       uuid,
@@ -3236,6 +4086,8 @@ begin
 end
 $function$;
 
+ALTER FUNCTION "private"."close_archived_offering_execution"() OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.close_completed_task_execution()
   RETURNS TRIGGER
   LANGUAGE plpgsql
@@ -3427,6 +4279,167 @@ end
 $function$;
 
 ALTER FUNCTION "private"."close_membership_ingress_sessions"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.complete_external_invitation (
+  p_offering_id   uuid,
+  p_profile_id    uuid,
+  p_message_id    bigint,
+  p_receipt       integer,
+  p_invitation_id text,
+  p_member_login  text,
+  p_error         text,
+  p_retryable     boolean
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_access private.external_offering_access%rowtype; v_group record;
+begin
+  if not private.lock_work('offering_invitations', p_message_id, p_receipt) then return; end if;
+  perform 1 from public.offerings where id = p_offering_id for no key update;
+  select * into v_access from private.external_offering_access
+    where offering_id = p_offering_id and profile_id = p_profile_id for update;
+  if not found or v_access.work_message_id is distinct from p_message_id
+    or not private.lock_work('offering_invitations', p_message_id, p_receipt) then return; end if;
+  if v_access.state in ('active', 'revoked') or exists (
+    select 1 from public.offering_memberships where offering_id = p_offering_id and profile_id = p_profile_id and status <> 'active'
+      and created_from_access_request_id = v_access.access_request_id
+  ) then
+    perform private.finish_work('offering_invitations', p_message_id, p_receipt);
+    return;
+  end if;
+  select g.* into strict v_group from public.offerings c
+    join private.track_external_groups g on g.track_key = c.track_key where c.id = p_offering_id;
+  if p_error is not null then
+    perform private.record_external_offering_access_status(p_offering_id, p_profile_id, 'failed', p_error);
+  elsif p_member_login is not null then
+    perform private.confirm_external_offering_access(p_offering_id, p_profile_id, v_group.external_group_id,
+      v_group.external_group_handle, v_access.external_invitation_id, v_access.external_user_id, p_member_login);
+  else
+    perform private.record_external_offering_access_invitation(p_offering_id, p_profile_id, v_access.invitation_method,
+      case when v_access.invitation_method = 'external_user_id' then v_access.external_user_id else v_access.invitation_target end,
+      p_invitation_id);
+  end if;
+  perform private.finish_work('offering_invitations', p_message_id, p_receipt,
+    case when p_error is not null and p_retryable and p_receipt < 8 then least(3600, 30 * (2 ^ (p_receipt - 1))::integer) else null end);
+end
+$function$;
+
+ALTER FUNCTION "private"."complete_external_invitation"(uuid, uuid, bigint, integer, text, text, text, boolean) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.complete_external_platform_webhook (
+  p_provider_kind private.external_provider_kind,
+  p_delivery_id   private.external_webhook_delivery_id,
+  p_lease_token   uuid
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_event private.external_platform_webhook_events%rowtype;
+begin
+  perform private.lock_work('external_webhooks', e.work_message_id, e.work_receipt)
+  from private.external_platform_webhook_events e
+  where e.provider_kind = p_provider_kind and e.delivery_id = p_delivery_id;
+  select * into v_event from private.external_platform_webhook_events
+  where provider_kind = p_provider_kind and delivery_id = p_delivery_id for update;
+  if not found or v_event.state <> 'processing'
+    or v_event.lease_token is distinct from p_lease_token then return; end if;
+  if not private.finish_work('external_webhooks', v_event.work_message_id, v_event.work_receipt) then return; end if;
+  update private.external_platform_webhook_events
+  set state = 'processed', lease_token = null, processed_at = clock_timestamp()
+  where provider_kind = p_provider_kind and delivery_id = p_delivery_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."complete_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.complete_offering_repository_provisioning (
+  p_offering_id             uuid,
+  p_profile_id              uuid,
+  p_lease_token             uuid,
+  p_external_repository_id  text,
+  p_repository_name         text,
+  p_external_repository_url text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_repository private.offering_repository_provisioning%rowtype;
+begin
+  if p_external_repository_id is null
+    or p_external_repository_id <> btrim(p_external_repository_id)
+    or char_length(p_external_repository_id) not between 1 and 255
+    or p_repository_name is null
+    or p_repository_name <> btrim(p_repository_name)
+    or char_length(p_repository_name) not between 1 and 100
+    or p_external_repository_url is null
+    or p_external_repository_url <> btrim(p_external_repository_url)
+    or char_length(p_external_repository_url) not between 1 and 2048
+  then
+    raise invalid_parameter_value using message = 'invalid_external_repository';
+  end if;
+
+  -- Use the same queue-before-domain lock order as claim.
+  perform private.lock_work('offering_repositories', r.work_message_id, r.work_receipt)
+  from private.offering_repository_provisioning r
+  where r.offering_id = p_offering_id and r.profile_id = p_profile_id;
+
+  select repository.*
+  into v_repository
+  from private.offering_repository_provisioning as repository
+  where repository.offering_id = p_offering_id
+    and repository.profile_id = p_profile_id
+  for update;
+
+  if not found then
+    raise no_data_found using message = 'repository_provisioning_not_started';
+  end if;
+
+  if v_repository.state = 'ready' then
+    if v_repository.external_repository_id = p_external_repository_id
+      and v_repository.repository_name = p_repository_name
+      and v_repository.external_repository_url = p_external_repository_url
+    then
+      return;
+    end if;
+    raise object_not_in_prerequisite_state using message = 'repository_already_bound';
+  end if;
+
+  if v_repository.state <> 'provisioning'
+    or v_repository.lease_token is distinct from p_lease_token
+    or not private.lock_work('offering_repositories', v_repository.work_message_id, v_repository.work_receipt)
+  then
+    raise object_not_in_prerequisite_state using message = 'repository_lease_invalid';
+  end if;
+
+  if v_repository.repository_name is distinct from p_repository_name then
+    raise object_not_in_prerequisite_state using message = 'repository_name_mismatch';
+  end if;
+
+  -- A local revocation after claim must not publish a successful result.
+  if private.repository_provisioning_identity(p_offering_id, p_profile_id, p_lease_token) is null then
+    raise object_not_in_prerequisite_state using message = 'offering_membership_revoked';
+  end if;
+  perform private.finish_work('offering_repositories', v_repository.work_message_id, v_repository.work_receipt);
+  update private.offering_repository_provisioning
+  set state = 'ready',
+      external_repository_id = p_external_repository_id,
+      external_repository_url = p_external_repository_url,
+      lease_token = null,
+      last_error = null,
+      updated_at = clock_timestamp()
+  where offering_id = p_offering_id and profile_id = p_profile_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."complete_offering_repository_provisioning"(uuid, uuid, uuid, text, text, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.complete_task_artifact_build (
   p_operation_id    uuid,
@@ -3870,6 +4883,90 @@ $function$;
 
 ALTER FUNCTION "private"."complete_task_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.configure_github_track (
+  p_track_key                 text,
+  p_external_group_id         text,
+  p_external_group_handle     text,
+  p_repository_template_owner text,
+  p_repository_template_name  text,
+  p_invitation_email_domain   text DEFAULT NULL::text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_definition private.track_external_groups%rowtype;
+begin
+  if p_track_key is null or p_track_key = '' then
+    raise sqlstate 'PT400' using message = 'track_key_required';
+  end if;
+
+  if num_nulls(
+    p_external_group_id,
+    p_external_group_handle,
+    p_repository_template_owner,
+    p_repository_template_name
+  ) > 0 then
+    raise sqlstate 'PT400' using message = 'github_configuration_incomplete';
+  end if;
+
+  if p_external_group_id !~ '^[1-9][0-9]*$' then
+    raise sqlstate 'PT400' using message = 'github_external_group_id_invalid';
+  end if;
+
+  insert into private.track_external_groups (
+    track_key,
+    provider_kind,
+    provider_issuer,
+    external_group_id,
+    external_group_handle,
+    repository_template_owner,
+    repository_template_name
+  )
+  values (
+    p_track_key,
+    'github',
+    'https://api.github.com',
+    p_external_group_id,
+    p_external_group_handle,
+    p_repository_template_owner,
+    p_repository_template_name
+  )
+  on conflict (track_key) do nothing;
+
+  select definition.*
+  into strict v_definition
+  from private.track_external_groups as definition
+  where definition.track_key = p_track_key;
+
+  if v_definition.provider_kind <> 'github'
+    or v_definition.provider_issuer <> 'https://api.github.com'
+    or v_definition.external_group_id <> p_external_group_id
+    or v_definition.external_group_handle <> p_external_group_handle
+    or v_definition.repository_template_owner <> p_repository_template_owner
+    or v_definition.repository_template_name <> p_repository_template_name
+  then
+    raise sqlstate 'PT409' using message = 'track_external_configuration_conflict';
+  end if;
+
+  if p_invitation_email_domain is not null then
+    insert into private.track_external_email_domains (
+      track_key,
+      domain_suffix
+    )
+    values (
+      p_track_key,
+      lower(btrim(p_invitation_email_domain))
+    )
+    on conflict (track_key, domain_suffix) do nothing;
+  end if;
+end
+$function$;
+
+ALTER FUNCTION "private"."configure_github_track"(text, text, text, text, text, text) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.configure_task_instance_capacity (
   p_global_resource_limit         integer,
   p_max_concurrent_provisioning   integer,
@@ -3912,6 +5009,200 @@ $function$;
 
 ALTER FUNCTION "private"."configure_task_instance_capacity"(integer, integer, integer, integer, integer) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.confirm_external_offering_access (
+  p_offering_id            uuid,
+  p_profile_id             uuid,
+  p_external_group_id      text,
+  p_external_group_handle  text,
+  p_external_invitation_id text,
+  p_external_user_id       text,
+  p_external_user_handle   text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_access private.external_offering_access%rowtype;
+  v_request private.offering_access_requests%rowtype;
+  v_expected_external_group_id text;
+  v_expected_external_group_handle text;
+  v_provider_issuer text;
+  v_membership_verification private.offering_membership_verification;
+begin
+  if p_external_group_id is null
+    or p_external_group_id <> btrim(p_external_group_id)
+    or char_length(p_external_group_id) not between 1 and 255
+    or p_external_group_handle is null
+    or p_external_group_handle <> btrim(p_external_group_handle)
+    or char_length(p_external_group_handle) not between 1 and 255
+    or (p_external_invitation_id is not null and (
+      p_external_invitation_id <> btrim(p_external_invitation_id)
+      or char_length(p_external_invitation_id) not between 1 and 255
+    ))
+    or p_external_user_id is null
+    or p_external_user_id <> btrim(p_external_user_id)
+    or char_length(p_external_user_id) not between 1 and 255
+    or p_external_user_handle is null
+    or p_external_user_handle <> btrim(p_external_user_handle)
+    or char_length(p_external_user_handle) not between 1 and 255
+    or p_external_user_handle ~ '[[:space:]]'
+  then
+    raise invalid_parameter_value using message = 'invalid_external_membership_identity';
+  end if;
+
+  select organization.external_group_id,
+         organization.external_group_handle,
+         organization.provider_issuer,
+         offering.membership_verification
+  into v_expected_external_group_id,
+       v_expected_external_group_handle,
+       v_provider_issuer,
+       v_membership_verification
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.id = p_offering_id
+    and offering.status = 'published'
+  for no key update of offering;
+
+  if not found then
+    raise object_not_in_prerequisite_state using message = 'offering_not_reconcilable';
+  end if;
+
+  if v_membership_verification <> 'external_membership' then
+    raise object_not_in_prerequisite_state using message = 'external_access_not_required';
+  end if;
+
+  select access_row.* into v_access
+  from private.external_offering_access as access_row
+  where access_row.offering_id = p_offering_id and access_row.profile_id = p_profile_id
+  for update;
+
+  if not found then raise no_data_found using message = 'external_access_not_started'; end if;
+
+  if v_access.state = 'revoked' then return; end if;
+
+  select request_row.* into v_request
+  from private.offering_access_requests as request_row
+  where request_row.id = v_access.access_request_id and request_row.status = 'approved';
+  if not found then raise object_not_in_prerequisite_state using message = 'offering_access_not_approved'; end if;
+
+  if p_external_group_id is distinct from v_expected_external_group_id
+    or p_external_group_handle is distinct from v_expected_external_group_handle
+  then
+    raise insufficient_privilege using message = 'external_group_mismatch';
+  end if;
+
+  if v_access.external_invitation_id is distinct from p_external_invitation_id
+  then
+    raise insufficient_privilege using message = 'external_invitation_mismatch';
+  end if;
+
+  if not exists (
+    select 1 from private.profile_identifiers as identifier
+    where identifier.profile_id = p_profile_id
+      and identifier.kind = 'external_user_id'
+      and identifier.issuer = v_provider_issuer
+      and identifier.normalized_value = p_external_user_id
+      and identifier.revoked_at is null
+  ) then
+    if v_access.external_user_id is not null
+      or v_access.invitation_method <> 'email'
+      or p_external_invitation_id is null
+    then
+      raise insufficient_privilege using message = 'external_identity_mismatch';
+    end if;
+
+    if exists (
+      select 1
+      from private.profile_identifiers as identifier
+      where identifier.kind = 'external_user_id'
+        and identifier.issuer = v_provider_issuer
+        and identifier.scheme_version = 1
+        and identifier.normalized_value = p_external_user_id
+        and identifier.profile_id <> p_profile_id
+        and identifier.revoked_at is null
+    ) or exists (
+      select 1
+      from private.profile_identifiers as identifier
+      where identifier.profile_id = p_profile_id
+        and identifier.kind = 'external_user_id'
+        and identifier.issuer = v_provider_issuer
+        and identifier.scheme_version = 1
+        and identifier.normalized_value <> p_external_user_id
+        and identifier.revoked_at is null
+    ) then
+      update private.external_offering_access
+      set state = 'failed',
+          last_checked_at = clock_timestamp(),
+          failure_code = 'external_identity_conflict'
+      where offering_id = p_offering_id and profile_id = p_profile_id;
+      return;
+    end if;
+
+    -- Email invitations may discover the provider identity only after
+    -- acceptance. The trusted worker has already matched this accepted
+    -- invitation ID to p_external_user_id.
+    perform private.upsert_verified_identifier(
+      p_profile_id,
+      'external_user_id',
+      v_provider_issuer,
+      1,
+      p_external_user_id,
+      clock_timestamp(),
+      null,
+      null
+    );
+  end if;
+
+  update private.profile_identifiers
+  set revoked_at = clock_timestamp(),
+      last_verified_at = clock_timestamp()
+  where profile_id = p_profile_id
+    and kind = 'external_user_handle'
+    and issuer = v_provider_issuer
+    and scheme_version = 1
+    and normalized_value <> p_external_user_handle
+    and revoked_at is null;
+
+  perform private.upsert_verified_identifier(
+    p_profile_id,
+    'external_user_handle',
+    v_provider_issuer,
+    1,
+    p_external_user_handle,
+    clock_timestamp(),
+    null,
+    null
+  );
+
+  update private.external_offering_access
+  set external_group_id = p_external_group_id,
+      external_group_handle = v_expected_external_group_handle,
+      external_user_id = p_external_user_id,
+      external_user_handle = p_external_user_handle,
+      state = 'active',
+      accepted_at = coalesce(accepted_at, clock_timestamp()),
+      last_checked_at = clock_timestamp(),
+      failure_code = null,
+      consecutive_membership_absences = 0
+  where offering_id = p_offering_id and profile_id = p_profile_id;
+
+  perform private.activate_offering_membership_from_request(
+    v_request.id,
+    case when p_external_invitation_id is null
+      then 'Existing platform organization membership confirmed'
+      else 'Platform organization invitation and membership confirmed'
+    end
+  );
+
+end
+$function$;
+
+ALTER FUNCTION "private"."confirm_external_offering_access"(uuid, uuid, text, text, text, text, text) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.consume_task_request_limit (
   p_profile_id uuid,
   p_task_id    uuid    DEFAULT NULL::uuid,
@@ -3950,6 +5241,21 @@ $function$;
 
 ALTER FUNCTION "private"."consume_task_request_limit"(uuid, uuid, boolean) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.current_ingress_host_id()
+  RETURNS uuid
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+  select host.ingress_host_id
+  from private.ingress_hosts as host
+  where host.database_login_role = session_user::name
+    and host.status <> 'disabled'
+$function$;
+
+ALTER FUNCTION "private"."current_ingress_host_id"() OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.current_ingress_relay_side()
   RETURNS text
   LANGUAGE plpgsql
@@ -3969,6 +5275,50 @@ end
 $function$;
 
 ALTER FUNCTION "private"."current_ingress_relay_side"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.current_profile_id()
+  RETURNS uuid
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_auth_user_id uuid := private.request_auth_user_id();
+  v_profile_id uuid;
+begin
+  if v_auth_user_id is null then
+    raise sqlstate 'PT401' using message = 'authentication_required';
+  end if;
+
+  select link.profile_id
+  into v_profile_id
+  from private.auth_user_links as link
+  where link.auth_user_id = v_auth_user_id;
+
+  if v_profile_id is null then
+    raise sqlstate 'PT403' using message = 'profile_not_provisioned';
+  end if;
+
+  return v_profile_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."current_profile_id"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.current_worker_host_id()
+  RETURNS uuid
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT host.worker_host_id
+    FROM private.worker_hosts host
+   WHERE (((host.database_login_role)::name = SESSION_USER) AND (host.status <> 'disabled'::private.worker_host_status));
+END;
+
+ALTER FUNCTION "private"."current_worker_host_id"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.effective_category_deadline (
   p_category_id uuid,
@@ -4094,6 +5444,106 @@ $function$;
 
 ALTER FUNCTION "private"."end_task_execution"(uuid, uuid, text) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.enqueue_offering_repository_provisioning (
+  p_offering_id uuid,
+  p_profile_id  uuid
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_track_key text;
+  v_access_request_id uuid;
+  v_external_group_id text;
+  v_external_group_handle text;
+  v_repository_template_owner text;
+  v_repository_template_name text;
+begin
+  select
+    offering.track_key,
+    request_row.id,
+    organization.external_group_id,
+    organization.external_group_handle,
+    organization.repository_template_owner,
+    organization.repository_template_name
+  into
+    v_track_key,
+    v_access_request_id,
+    v_external_group_id,
+    v_external_group_handle,
+    v_repository_template_owner,
+    v_repository_template_name
+  from public.offerings as offering
+  join private.active_participants as membership
+    on membership.offering_id = offering.id
+   and membership.profile_id = p_profile_id
+  join private.offering_access_requests as request_row
+    on request_row.offering_id = offering.id
+   and request_row.requester_profile_id = p_profile_id
+   and request_row.id = membership.created_from_access_request_id
+   and request_row.status = 'approved'
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.id = p_offering_id
+    and offering.status = 'published'
+    and (
+      offering.membership_verification = 'approval_only'
+      or exists (
+        select 1
+        from private.external_offering_access as access_row
+        where access_row.offering_id = offering.id
+          and access_row.profile_id = p_profile_id
+          and access_row.state = 'active'
+          and access_row.external_group_id = organization.external_group_id
+          and access_row.external_group_handle = organization.external_group_handle
+      )
+    )
+  for no key update of offering;
+
+  if v_access_request_id is null then
+    return false;
+  end if;
+
+  insert into private.offering_repository_provisioning (
+    offering_id,
+    profile_id,
+    track_key,
+    access_request_id,
+    external_group_id,
+    external_group_handle,
+    repository_template_owner,
+    repository_template_name
+  ) values (
+    p_offering_id,
+    p_profile_id,
+    v_track_key,
+    v_access_request_id,
+    v_external_group_id,
+    v_external_group_handle,
+    v_repository_template_owner,
+    v_repository_template_name
+  )
+  on conflict (offering_id, profile_id) do update
+  set access_request_id = excluded.access_request_id,
+      state = (
+        case when offering_repository_provisioning.state = 'ready' then 'ready' else 'queued' end
+      )::private.repository_provisioning_state,
+      lease_token = null, attempt_count = 0, last_error = null
+  -- A new approved request starts over, and so does a job a revocation
+  -- blocked once staff restore the membership: the lookup above admits only
+  -- active, approved access. Other blocked jobs, such as exhausted ones, stay.
+  where offering_repository_provisioning.access_request_id <> excluded.access_request_id
+    or (offering_repository_provisioning.state = 'blocked'
+      and offering_repository_provisioning.last_error = 'offering_membership_revoked');
+
+  return true;
+end
+$function$;
+
+ALTER FUNCTION "private"."enqueue_offering_repository_provisioning"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.enqueue_task_generation_operation (
   p_generation_id uuid
 )
@@ -4204,6 +5654,54 @@ end
 $function$;
 
 ALTER FUNCTION "private"."enqueue_task_operation"(uuid, private.task_generation_operation_kind) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.ensure_auth_user_profile (
+  p_auth_user_id uuid
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid;
+begin
+  if p_auth_user_id is null then
+    raise null_value_not_allowed using message = 'auth_user_id_required';
+  end if;
+
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_auth_user_id::text, 0)
+  );
+
+  perform 1
+  from private.auth_users as auth_user
+  where auth_user.id = p_auth_user_id;
+
+  if not found then
+    raise no_data_found using message = 'auth_user_not_found';
+  end if;
+
+  select link.profile_id
+  into v_profile_id
+  from private.auth_user_links as link
+  where link.auth_user_id = p_auth_user_id;
+
+  if v_profile_id is not null then
+    return v_profile_id;
+  end if;
+
+  insert into public.profiles default values
+  returning id into v_profile_id;
+
+  insert into private.auth_user_links (auth_user_id, profile_id)
+  values (p_auth_user_id, v_profile_id);
+
+  return v_profile_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."ensure_auth_user_profile"(uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.ensure_ingress_ticket (
   p_profile_id uuid
@@ -4505,6 +6003,28 @@ $function$;
 
 ALTER FUNCTION "private"."fail_task_instance_provision"(uuid, uuid, uuid, uuid, text) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.finish_work (
+  p_queue      text,
+  p_message_id bigint,
+  p_receipt    integer,
+  p_delay      integer DEFAULT NULL::integer
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if not private.lock_work(p_queue, p_message_id, p_receipt) then return false; end if;
+  if p_delay is null then
+    perform pgmq.delete(p_queue, p_message_id);
+  else
+    perform pgmq.set_vt(p_queue, p_message_id, greatest(1, p_delay));
+  end if;
+  return true;
+end
+$function$;
+
 CREATE OR REPLACE FUNCTION private.get_task_work_input (
   p_operation_id uuid,
   p_lease_token  uuid
@@ -4566,6 +6086,66 @@ $function$;
 
 ALTER FUNCTION "private"."get_task_work_input"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.handle_auth_identity_changed()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  perform private.sync_auth_identity(new.id);
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."handle_auth_identity_changed"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.handle_auth_user_created()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  perform private.ensure_auth_user_profile(new.id);
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."handle_auth_user_created"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.has_offering_role (
+  p_offering_id uuid,
+  p_roles       private.offering_membership_role[]
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid;
+begin
+  if p_offering_id is null or coalesce(cardinality(p_roles), 0) = 0 then
+    return false;
+  end if;
+
+  v_profile_id := private.current_profile_id();
+
+  return exists (
+    select 1
+    from public.offering_memberships as membership
+    where membership.offering_id = p_offering_id
+      and membership.profile_id = v_profile_id
+      and membership.status = 'active'
+      and membership.role = any (p_roles)
+  );
+end
+$function$;
+
+ALTER FUNCTION "private"."has_offering_role"(uuid, private.offering_membership_role[]) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.holds_worker_lease (
   p_host        private.worker_hosts,
   p_leased      private.task_generation_operations,
@@ -4608,6 +6188,45 @@ $function$;
 
 ALTER FUNCTION "private"."initialize_task_ingress_policy"() OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.jsonb_is_nonnegative_integer (
+  p_value jsonb
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+  AS $function$
+  select coalesce(
+    pg_catalog.jsonb_typeof(p_value) = 'number'
+    and p_value::text ~ '^(0|[1-9][0-9]*)$',
+    false
+  );
+$function$;
+
+ALTER FUNCTION "private"."jsonb_is_nonnegative_integer"(jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.jsonb_matches_object_shape (
+  p_value    jsonb,
+  p_required jsonb,
+  p_optional jsonb DEFAULT '{}'::jsonb
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+  AS $function$
+  select case when jsonb_typeof(p_value) is distinct from 'object' then false else
+    p_value ?& array(select jsonb_object_keys(p_required))
+    and not exists (
+      select 1 from jsonb_each(p_value) as field(key, value)
+      where not ((p_required || p_optional) ? field.key)
+        or (jsonb_typeof(field.value) is distinct from (p_required || p_optional)->>field.key
+          and not (p_optional ? field.key and field.value = 'null'::jsonb))
+    ) end;
+$function$;
+
+ALTER FUNCTION "private"."jsonb_matches_object_shape"(jsonb, jsonb, jsonb) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.lock_active_participant (
   p_offering_id uuid,
   p_profile_id  uuid
@@ -4622,6 +6241,31 @@ begin
   end if;
 end
 $function$;
+
+ALTER FUNCTION "private"."lock_active_participant"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.lock_participant (
+  p_offering_id uuid,
+  p_profile_id  uuid
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
+  v_active boolean;
+begin
+  perform 1 from public.offerings as offering where offering.id = p_offering_id for share;
+  select membership.role = 'participant' and membership.status = 'active'
+  into v_active
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id and membership.profile_id = p_profile_id
+  for no key update;
+  return coalesce(v_active, false);
+end
+$function$;
+
+ALTER FUNCTION "private"."lock_participant"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.lock_task_operation (
   p_operation_id uuid
@@ -4647,6 +6291,24 @@ end
 $function$;
 
 ALTER FUNCTION "private"."lock_task_operation"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.lock_work (
+  p_queue      text,
+  p_message_id bigint,
+  p_receipt    integer
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_current boolean;
+begin
+  execute format('select true from pgmq.%I where msg_id = $1 and read_ct = $2 and vt > clock_timestamp() for update', 'q_' || p_queue)
+    into v_current using p_message_id, p_receipt;
+  return coalesce(v_current, false);
+end
+$function$;
 
 CREATE OR REPLACE FUNCTION private.new_ingress_ticket()
   RETURNS TABLE (
@@ -4690,6 +6352,107 @@ end
 $function$;
 
 ALTER FUNCTION "private"."normalize_task_answer"(private.task_normalizer, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.offering_access_state (
+  p_offering_id uuid,
+  p_profile_id  uuid
+)
+  RETURNS public.offering_access_state
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering public.offerings%rowtype;
+  v_membership public.offering_memberships%rowtype;
+  v_request private.offering_access_requests%rowtype;
+begin
+  select offering.* into strict v_offering from public.offerings as offering where offering.id = p_offering_id;
+
+  select membership.* into v_membership
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id and membership.profile_id = p_profile_id;
+
+  if v_membership.status = 'active' then
+    return 'active'::public.offering_access_state;
+  elsif v_membership.status = 'suspended' then
+    return 'suspended'::public.offering_access_state;
+  elsif v_membership.revocation_source = 'offering_staff' then
+    return 'revoked'::public.offering_access_state;
+  end if;
+
+  select request_row.* into v_request
+  from private.offering_access_requests as request_row
+  where request_row.offering_id = p_offering_id and request_row.requester_profile_id = p_profile_id
+  order by request_row.requested_at desc
+  limit 1;
+
+  if v_request.status = 'pending' then
+    return 'pending'::public.offering_access_state;
+  end if;
+
+  -- An approved request waits for the external group until that membership
+  -- lapses or the invitation expires; then the participant may ask again.
+  if v_request.status = 'approved'
+    and v_offering.membership_verification = 'external_membership'
+    and v_membership.status is distinct from 'revoked'
+    and not exists (
+      select 1 from private.external_offering_access as access_row
+      where access_row.offering_id = p_offering_id and access_row.profile_id = p_profile_id
+        and (access_row.state = 'revoked' or access_row.failure_code = 'invitation_expired')
+    )
+  then
+    return 'awaiting_external_access'::public.offering_access_state;
+  end if;
+
+  if v_offering.status <> 'published' or v_offering.enrollment_mode = 'closed' then
+    return 'enrollment_closed'::public.offering_access_state;
+  end if;
+  return 'requestable'::public.offering_access_state;
+end
+$function$;
+
+ALTER FUNCTION "private"."offering_access_state"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.parse_exact_fraction_input (
+  p_value jsonb
+)
+  RETURNS private.exact_fraction_input
+  LANGUAGE plpgsql
+  STABLE
+  SET search_path TO ''
+  AS $function$
+declare
+  v_fraction private.exact_fraction_input;
+begin
+  if not private.jsonb_matches_object_shape(
+    p_value,
+    '{"numerator":"number","denominator":"number"}'
+  )
+    or not private.jsonb_is_nonnegative_integer(p_value->'numerator')
+    or not private.jsonb_is_nonnegative_integer(p_value->'denominator')
+    or p_value->>'denominator' = '0'
+  then
+    raise sqlstate 'PT400' using message = 'invalid_exact_fraction';
+  end if;
+
+  begin
+    v_fraction := jsonb_populate_record(null::private.exact_fraction_input, p_value);
+  exception
+    when numeric_value_out_of_range or check_violation then
+      raise sqlstate 'PT400' using message = 'invalid_exact_fraction';
+  end;
+
+  if not private.valid_reduced_fraction(v_fraction.numerator, v_fraction.denominator) then
+    raise sqlstate 'PT400' using message = 'invalid_exact_fraction';
+  end if;
+
+  return v_fraction;
+end
+$function$;
+
+ALTER FUNCTION "private"."parse_exact_fraction_input"(jsonb) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.parse_task_stage_input (
   p_value jsonb
@@ -4849,6 +6612,9 @@ begin
   return v_offering_id;
 end
 $function$;
+
+ALTER FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp
+  WITH time zone, text, private.offering_membership_verification, private.offering_status) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.publish_offering_tasks (
   p_offering_route_key text,
@@ -5390,6 +7156,32 @@ $function$;
 
 ALTER FUNCTION "private"."publish_track_release_tasks"(uuid, jsonb) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.purge_external_platform_webhook_events (
+  p_retention interval DEFAULT '7 days'::interval
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_purged integer;
+begin
+  if p_retention is null or p_retention <= interval '0' then
+    raise invalid_parameter_value using message = 'invalid_webhook_retention';
+  end if;
+
+  delete from private.external_platform_webhook_events
+  where state in ('processed', 'blocked')
+    and updated_at < clock_timestamp() - p_retention;
+
+  get diagnostics v_purged = row_count;
+  return v_purged;
+end
+$function$;
+
+ALTER FUNCTION "private"."purge_external_platform_webhook_events"(interval) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.purge_task_submission_answers (
   p_limit integer DEFAULT 1000
 )
@@ -5452,6 +7244,26 @@ $function$;
 
 ALTER FUNCTION "private"."purge_task_submission_answers"(integer) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.read_work (
+  p_queue  text,
+  p_filter jsonb DEFAULT '{}'::jsonb
+)
+  RETURNS TABLE (
+    message_id bigint,
+    receipt    integer,
+    payload    jsonb
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if pg_catalog.to_regclass(format('pgmq.%I', 'q_' || p_queue)) is null then return; end if;
+  return query select msg.msg_id, msg.read_ct, msg.message
+    from pgmq.read(p_queue, 300, 1, p_filter) msg;
+end
+$function$;
+
 CREATE OR REPLACE FUNCTION private.reap_ingress_sessions (
   p_profile_id uuid,
   p_task_id    uuid,
@@ -5510,6 +7322,74 @@ $function$;
 
 ALTER FUNCTION "private"."reap_ingress_sessions"(uuid, uuid, timestamp WITH time zone) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.reconcile_auth_identities()
+  RETURNS TABLE (
+    auth_identity_id uuid,
+    status           text,
+    detail           text
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_identity_id uuid;
+begin
+  for v_identity_id in
+    select identity_row.id
+    from private.auth_identities as identity_row
+    order by identity_row.created_at, identity_row.id
+  loop
+    auth_identity_id := v_identity_id;
+
+    begin
+      perform private.sync_auth_identity(v_identity_id);
+      status := 'synced';
+      detail := null;
+    exception when others then
+      status := 'error';
+      detail := sqlstate || ':' || sqlerrm;
+    end;
+
+    return next;
+  end loop;
+end
+$function$;
+
+ALTER FUNCTION "private"."reconcile_auth_identities"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.reconcile_auth_users()
+  RETURNS TABLE (
+    auth_user_id uuid,
+    profile_id   uuid,
+    action       text
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_auth_user_id uuid;
+begin
+  for v_auth_user_id in
+    select auth_user.id
+    from private.auth_users as auth_user
+    left join private.auth_user_links as link
+      on link.auth_user_id = auth_user.id
+    where link.auth_user_id is null
+      and auth_user.deleted_at is null
+    order by auth_user.created_at, auth_user.id
+  loop
+    auth_user_id := v_auth_user_id;
+    profile_id := private.ensure_auth_user_profile(v_auth_user_id);
+    action := 'created_profile_link';
+    return next;
+  end loop;
+end
+$function$;
+
+ALTER FUNCTION "private"."reconcile_auth_users"() OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.record_completed_task_activity()
   RETURNS TRIGGER
   LANGUAGE plpgsql
@@ -5549,6 +7429,547 @@ end
 $function$;
 
 ALTER FUNCTION "private"."record_completed_task_activity"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_external_offering_access_check_failure (
+  p_offering_id  uuid,
+  p_profile_id   uuid,
+  p_failure_code text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_failure_code text := nullif(btrim(p_failure_code), '');
+begin
+  if v_failure_code is null or char_length(v_failure_code) > 255 then
+    raise invalid_parameter_value using message = 'invalid_external_access_failure_code';
+  end if;
+
+  update private.external_offering_access as access_row
+  set last_checked_at = clock_timestamp(),
+      failure_code = v_failure_code
+  from private.offering_access_requests as request_row,
+       public.offerings as offering
+  where access_row.offering_id = p_offering_id
+    and access_row.profile_id = p_profile_id
+    and request_row.id = access_row.access_request_id
+    and request_row.offering_id = access_row.offering_id
+    and request_row.requester_profile_id = access_row.profile_id
+    and request_row.status = 'approved'
+    and offering.id = access_row.offering_id
+    and offering.status = 'published'
+    and access_row.state <> 'revoked';
+
+  if not found then
+    raise no_data_found using message = 'external_access_not_reconcilable';
+  end if;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_external_offering_access_check_failure"(uuid, uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_external_offering_access_invitation (
+  p_offering_id            uuid,
+  p_profile_id             uuid,
+  p_invitation_method      private.external_invitation_method,
+  p_invitation_target      text,
+  p_external_invitation_id text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_access private.external_offering_access%rowtype;
+  v_expected_target text;
+  v_expected_external_group_id text;
+  v_expected_external_group_handle text;
+  v_email_domain text;
+  v_email_domain_enforced boolean;
+  v_email_domain_allowed boolean;
+  v_membership_verification private.offering_membership_verification;
+begin
+  if p_invitation_method not in ('email', 'external_user_id')
+    or p_invitation_target is null
+    or p_invitation_target <> btrim(p_invitation_target)
+    or char_length(p_invitation_target) not between 1 and 512
+    or p_external_invitation_id is null
+    or p_external_invitation_id <> btrim(p_external_invitation_id)
+    or char_length(p_external_invitation_id) not between 1 and 255
+  then
+    raise invalid_parameter_value using message = 'invalid_external_invitation_target';
+  end if;
+
+  if p_invitation_method = 'email' then
+    p_invitation_target := lower(p_invitation_target);
+    v_email_domain := split_part(p_invitation_target, '@', 2);
+    if p_invitation_target !~ '^[^@[:space:]]+@[^@[:space:]]+$'
+      or v_email_domain ~ '(^[.]|[.]$|[.][.])' then
+      raise invalid_parameter_value using message = 'email_domain_not_allowed';
+    end if;
+
+    select organization.email_domain_enforced,
+           exists (
+             select 1
+             from private.track_external_email_domains as domain
+             where domain.track_key = organization.track_key
+               and (v_email_domain = domain.domain_suffix
+                 or v_email_domain like '%.' || domain.domain_suffix)
+           )
+    into v_email_domain_enforced, v_email_domain_allowed
+    from public.offerings as offering
+    join private.track_external_groups as organization
+      on organization.track_key = offering.track_key
+    where offering.id = p_offering_id;
+
+    if coalesce(v_email_domain_enforced, true)
+      and not coalesce(v_email_domain_allowed, false) then
+      raise invalid_parameter_value using message = 'email_domain_not_allowed';
+    end if;
+  end if;
+
+  select offering.membership_verification
+  into v_membership_verification
+  from public.offerings as offering
+  where offering.id = p_offering_id
+  for no key update;
+
+  if not found then
+    raise no_data_found using message = 'offering_not_found';
+  end if;
+
+  if v_membership_verification <> 'external_membership' then
+    raise object_not_in_prerequisite_state using message = 'external_access_not_required';
+  end if;
+
+  select access_row.*
+  into v_access
+  from private.external_offering_access as access_row
+  where access_row.offering_id = p_offering_id
+    and access_row.profile_id = p_profile_id
+  for update;
+
+  if not found then
+    raise no_data_found using message = 'external_access_not_started';
+  end if;
+
+  perform 1
+  from private.offering_access_requests as request_row
+  where request_row.id = v_access.access_request_id
+    and request_row.offering_id = p_offering_id
+    and request_row.requester_profile_id = p_profile_id
+    and request_row.status = 'approved';
+
+  if not found then
+    raise object_not_in_prerequisite_state using message = 'offering_access_not_approved';
+  end if;
+
+  if p_invitation_method <> 'email' then
+    v_expected_target := v_access.external_user_id;
+    if v_expected_target is null or v_expected_target <> p_invitation_target then
+      raise insufficient_privilege using message = 'external_invitation_identity_mismatch';
+    end if;
+  end if;
+
+  select organization.external_group_id, organization.external_group_handle
+  into v_expected_external_group_id, v_expected_external_group_handle
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.id = p_offering_id;
+
+  if not found then
+    raise no_data_found using message = 'external_group_not_configured';
+  end if;
+
+  if v_access.state in ('active', 'revoked') then
+    return;
+  end if;
+
+  if v_access.state = 'invitation_pending'
+    and v_access.external_invitation_id = p_external_invitation_id
+    and v_access.invitation_method = p_invitation_method
+    and v_access.invitation_target = p_invitation_target
+  then
+    return;
+  end if;
+
+  update private.external_offering_access
+  set external_group_id = v_expected_external_group_id,
+      external_group_handle = v_expected_external_group_handle,
+      external_invitation_id = p_external_invitation_id,
+      invitation_method = p_invitation_method,
+      invitation_target = p_invitation_target,
+      state = 'invitation_pending',
+      invited_at = case
+        when external_invitation_id is distinct from p_external_invitation_id
+          then clock_timestamp()
+        else coalesce(invited_at, clock_timestamp())
+      end,
+      accepted_at = null,
+      last_checked_at = clock_timestamp(),
+      failure_code = null,
+      consecutive_membership_absences = 0
+  where offering_id = p_offering_id and profile_id = p_profile_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_external_offering_access_invitation"(uuid, uuid, private.external_invitation_method, text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_external_offering_access_membership_absence (
+  p_offering_id uuid,
+  p_profile_id  uuid
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_absence_count integer;
+begin
+  perform 1
+  from public.offerings as offering
+  where offering.id = p_offering_id
+    and offering.status = 'published'
+  for no key update;
+
+  if not found then
+    raise no_data_found using message = 'published_offering_not_found';
+  end if;
+
+  update private.external_offering_access as access_row
+  set consecutive_membership_absences = access_row.consecutive_membership_absences + 1,
+      last_checked_at = clock_timestamp(),
+      failure_code = 'external_membership_temporarily_missing'
+  from private.offering_access_requests as request_row
+  where access_row.offering_id = p_offering_id
+    and access_row.profile_id = p_profile_id
+    and access_row.state = 'active'
+    and request_row.id = access_row.access_request_id
+    and request_row.offering_id = access_row.offering_id
+    and request_row.requester_profile_id = access_row.profile_id
+    and request_row.status = 'approved'
+  returning access_row.consecutive_membership_absences into v_absence_count;
+
+  if not found then
+    raise no_data_found using message = 'active_external_access_not_reconcilable';
+  end if;
+
+  if v_absence_count < 3 then
+    return false;
+  end if;
+
+  perform private.record_external_offering_access_status(
+    p_offering_id,
+    p_profile_id,
+    'revoked',
+    null
+  );
+  return true;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_external_offering_access_membership_absence"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_external_offering_access_status (
+  p_offering_id  uuid,
+  p_profile_id   uuid,
+  p_state        private.external_offering_access_state,
+  p_failure_code text                                   DEFAULT NULL::text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_access private.external_offering_access%rowtype;
+  v_request private.offering_access_requests%rowtype;
+  v_expected_external_group_id text;
+  v_expected_external_group_handle text;
+  v_failure_code text := nullif(btrim(p_failure_code), '');
+  v_revoked_role private.offering_membership_role;
+begin
+  if p_state not in ('invitation_pending', 'sso_required', 'failed', 'revoked') then
+    raise invalid_parameter_value using message = 'invalid_external_offering_access_state';
+  end if;
+
+  if p_state = 'failed' and v_failure_code is null then
+    raise invalid_parameter_value using message = 'external_access_failure_code_required';
+  end if;
+
+  perform 1
+  from public.offerings as offering
+  where offering.id = p_offering_id
+  for no key update;
+
+  if not found then
+    raise no_data_found using message = 'offering_not_found';
+  end if;
+
+  select access_row.*
+  into v_access
+  from private.external_offering_access as access_row
+  where access_row.offering_id = p_offering_id
+    and access_row.profile_id = p_profile_id
+  for update;
+
+  if not found then
+    raise no_data_found using message = 'external_access_not_started';
+  end if;
+
+  select request_row.*
+  into v_request
+  from private.offering_access_requests as request_row
+  where request_row.id = v_access.access_request_id
+    and request_row.offering_id = p_offering_id
+    and request_row.requester_profile_id = p_profile_id
+    and request_row.status = 'approved';
+
+  if not found then
+    raise object_not_in_prerequisite_state using message = 'offering_access_not_approved';
+  end if;
+
+  select organization.external_group_id, organization.external_group_handle
+  into v_expected_external_group_id, v_expected_external_group_handle
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.id = p_offering_id;
+
+  if not found then
+    raise no_data_found using message = 'external_group_not_configured';
+  end if;
+
+  if v_access.state = 'active' and p_state <> 'revoked' then
+    raise object_not_in_prerequisite_state using message = 'active_external_access_requires_confirmation';
+  end if;
+
+  if v_access.state = p_state and v_access.failure_code is not distinct from v_failure_code then
+    update private.external_offering_access
+    set last_checked_at = clock_timestamp()
+    where offering_id = p_offering_id and profile_id = p_profile_id;
+    return;
+  end if;
+
+  update private.external_offering_access
+  set external_group_id = v_expected_external_group_id,
+      external_group_handle = v_expected_external_group_handle,
+      state = p_state,
+      invited_at = case
+        when p_state in ('invitation_pending', 'sso_required') then coalesce(invited_at, clock_timestamp())
+        else invited_at
+      end,
+      last_checked_at = clock_timestamp(),
+      failure_code = v_failure_code
+  where offering_id = p_offering_id and profile_id = p_profile_id;
+
+  -- Each revocation is recorded exactly when it happens, so a participant who
+  -- returns and lapses again gets a second event.
+  if p_state = 'revoked' then
+    update public.offering_memberships
+    set status = 'revoked',
+        revoked_at = clock_timestamp(),
+        suspended_at = null,
+        revocation_source = 'external_provider'
+    where offering_id = p_offering_id
+      and profile_id = p_profile_id
+      and created_from_access_request_id = v_request.id
+      and status = 'active'
+    returning role into v_revoked_role;
+
+    if found then
+      perform private.record_offering_membership_event(
+        p_offering_id, p_profile_id, v_revoked_role, 'active', v_revoked_role, 'revoked', null,
+        'External provider group membership no longer active'
+      );
+    end if;
+  end if;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_external_offering_access_status"(uuid, uuid, private.external_offering_access_state, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_offering_access_granted_activity()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_event_id bigint;
+begin
+  insert into private.participant_activity_events (
+    profile_id,
+    offering_id,
+    event_kind,
+    occurred_at,
+    offering_membership_event_id
+  )
+  values (
+    new.profile_id,
+    new.offering_id,
+    'offering_access_granted',
+    new.created_at,
+    new.id
+  )
+  on conflict on constraint participant_activity_events_offering_membership_event_key do nothing
+  returning event_id into v_event_id;
+
+  if v_event_id is not null then
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
+  end if;
+
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_offering_access_granted_activity"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_offering_membership_event (
+  p_offering_id      uuid,
+  p_profile_id       uuid,
+  p_previous_role    private.offering_membership_role,
+  p_previous_status  private.offering_membership_status,
+  p_new_role         private.offering_membership_role,
+  p_new_status       private.offering_membership_status,
+  p_actor_profile_id uuid,
+  p_reason           text
+)
+  RETURNS void
+  LANGUAGE sql
+  SET search_path TO ''
+  AS $function$
+  insert into private.offering_membership_events (
+    offering_id, profile_id, previous_role, previous_status,
+    new_role, new_status, actor_profile_id, reason
+  ) values (
+    p_offering_id, p_profile_id, p_previous_role, p_previous_status,
+    p_new_role, p_new_status, p_actor_profile_id, p_reason
+  );
+$function$;
+
+ALTER FUNCTION
+  "private"."record_offering_membership_event"(uuid, uuid, private.offering_membership_role, private.offering_membership_status, private.offering_membership_role,
+  private.offering_membership_status, uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_offering_repository_provisioning_failure (
+  p_offering_id uuid,
+  p_profile_id  uuid,
+  p_lease_token uuid,
+  p_error_code  text,
+  p_retryable   boolean
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_repository private.offering_repository_provisioning%rowtype;
+  v_retry_after_seconds integer;
+begin
+  if p_error_code is null
+    or p_error_code <> btrim(p_error_code)
+    or char_length(p_error_code) not between 1 and 255
+    or p_retryable is null
+  then
+    raise invalid_parameter_value using message = 'invalid_repository_failure';
+  end if;
+
+  -- Use the same queue-before-domain lock order as claim.
+  perform private.lock_work('offering_repositories', r.work_message_id, r.work_receipt)
+  from private.offering_repository_provisioning r
+  where r.offering_id = p_offering_id and r.profile_id = p_profile_id;
+
+  select repository.*
+  into v_repository
+  from private.offering_repository_provisioning as repository
+  where repository.offering_id = p_offering_id
+    and repository.profile_id = p_profile_id
+  for update;
+
+  if not found then
+    raise no_data_found using message = 'repository_provisioning_not_started';
+  end if;
+
+  if v_repository.state in ('retry_wait', 'blocked')
+    and v_repository.last_error = p_error_code
+  then
+    return;
+  end if;
+
+  if v_repository.state <> 'provisioning'
+    or v_repository.lease_token is distinct from p_lease_token
+    or not private.lock_work('offering_repositories', v_repository.work_message_id, v_repository.work_receipt)
+  then
+    raise object_not_in_prerequisite_state using message = 'repository_lease_invalid';
+  end if;
+
+  v_retry_after_seconds := least(
+    3600,
+    30 * (2 ^ least(greatest(v_repository.attempt_count - 1, 0), 7))::integer
+  );
+
+  perform private.finish_work('offering_repositories', v_repository.work_message_id, v_repository.work_receipt,
+    case when p_retryable and v_repository.attempt_count < 8 then v_retry_after_seconds else null end);
+  update private.offering_repository_provisioning
+  set state = (
+        case
+          when p_retryable and v_repository.attempt_count < 8 then 'retry_wait'
+          else 'blocked'
+        end
+      )::private.repository_provisioning_state,
+      lease_token = null,
+      last_error = p_error_code,
+      updated_at = clock_timestamp()
+  where offering_id = p_offering_id and profile_id = p_profile_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_offering_repository_provisioning_failure"(uuid, uuid, uuid, text, boolean) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_ready_repository_activity()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_event_id bigint;
+begin
+  insert into private.participant_activity_events (
+    profile_id,
+    offering_id,
+    repository_profile_id,
+    event_kind,
+    occurred_at
+  )
+  values (
+    new.profile_id,
+    new.offering_id,
+    new.profile_id,
+    'repository_ready',
+    new.updated_at
+  )
+  on conflict (offering_id, repository_profile_id)
+    where repository_profile_id is not null
+    do nothing
+  returning event_id into v_event_id;
+
+  if v_event_id is not null then
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
+  end if;
+
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_ready_repository_activity"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.record_ready_task_activity()
   RETURNS TRIGGER
@@ -5593,6 +8014,37 @@ end
 $function$;
 
 ALTER FUNCTION "private"."record_ready_task_activity"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.reduce_rational (
+  p_numerator   numeric,
+  p_denominator numeric
+)
+  RETURNS private.rational_value
+  LANGUAGE plpgsql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+  AS $function$
+declare
+  v_divisor numeric;
+begin
+  if p_numerator < 0
+    or p_denominator <= 0
+    or p_numerator <> pg_catalog.trunc(p_numerator)
+    or p_denominator <> pg_catalog.trunc(p_denominator)
+  then
+    raise invalid_parameter_value using message = 'invalid_rational';
+  end if;
+
+  v_divisor := pg_catalog.gcd(p_numerator, p_denominator);
+  return row(
+    pg_catalog.div(p_numerator, v_divisor),
+    pg_catalog.div(p_denominator, v_divisor)
+  )::private.rational_value;
+end
+$function$;
+
+ALTER FUNCTION "private"."reduce_rational"(numeric, numeric) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.refresh_task_generation_locks()
   RETURNS TRIGGER
@@ -5827,6 +8279,63 @@ end
 $function$;
 
 ALTER FUNCTION "private"."register_generated_task_verifier"(uuid, uuid, text, text, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.register_ingress_host (
+  p_ingress_host_id     uuid,
+  p_database_login_role name,
+  p_host_label          text,
+  p_expected_peer_uid   bigint
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_ingress_host_id uuid;
+  v_role oid;
+begin
+  if p_ingress_host_id is null or p_database_login_role is null
+    or p_expected_peer_uid is null or p_expected_peer_uid not between 0 and 4294967295
+    or p_host_label is null or p_host_label <> btrim(p_host_label)
+    or char_length(p_host_label) not between 1 and 128
+  then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_registration';
+  end if;
+  select role_row.oid into v_role
+  from pg_catalog.pg_roles as role_row
+  where role_row.rolname = p_database_login_role
+    and role_row.rolcanlogin
+    and not role_row.rolsuper
+    and not role_row.rolbypassrls
+    and not role_row.rolcreaterole
+    and not role_row.rolcreatedb
+    and not role_row.rolreplication
+    and pg_catalog.pg_has_role(role_row.oid, 'ainigma_ingress', 'MEMBER');
+  if v_role is null then
+    raise sqlstate 'PT400' using message = 'ingress_login_role_not_eligible';
+  end if;
+  insert into private.ingress_hosts (
+    ingress_host_id, database_login_role, expected_peer_uid, host_label
+  )
+  values (p_ingress_host_id, p_database_login_role, p_expected_peer_uid, p_host_label)
+  on conflict (ingress_host_id) do nothing
+  returning ingress_host_id into v_ingress_host_id;
+  if v_ingress_host_id is null then
+    select host.ingress_host_id into strict v_ingress_host_id
+    from private.ingress_hosts as host
+    where host.ingress_host_id = p_ingress_host_id
+      and host.database_login_role = p_database_login_role
+      and host.expected_peer_uid = p_expected_peer_uid
+      and host.host_label = p_host_label;
+  end if;
+  return v_ingress_host_id;
+exception when no_data_found then
+  raise sqlstate 'PT409' using message = 'ingress_registration_conflict';
+end
+$function$;
+
+ALTER FUNCTION "private"."register_ingress_host"(uuid, name, text, bigint) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.register_shared_task_verifier (
   p_task_version_id uuid,
@@ -6352,6 +8861,229 @@ ALTER FUNCTION
   "private"."register_task_version_stage"(uuid, text, private.task_stage_type, integer, boolean, private.task_normalizer, private.task_verifier_kind, integer,
   private.task_scoring_mode, boolean) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.register_track_release (
+  p_track_key            text,
+  p_source_commit_sha    text,
+  p_track_release_digest text,
+  p_artifact_ref         text
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_release private.track_releases%rowtype;
+begin
+  insert into private.track_releases (
+    track_key,
+    source_commit_sha,
+    track_release_digest,
+    artifact_ref
+  )
+  values (
+    p_track_key,
+    p_source_commit_sha,
+    p_track_release_digest,
+    p_artifact_ref
+  )
+  on conflict (track_key, track_release_digest) do nothing
+  returning * into v_release;
+
+  if v_release.id is null then
+    select release.*
+    into strict v_release
+    from private.track_releases as release
+    where release.track_key = p_track_key
+      and release.track_release_digest = p_track_release_digest;
+
+    if v_release.source_commit_sha <> p_source_commit_sha
+      or v_release.artifact_ref <> p_artifact_ref
+    then
+      raise exception 'track_release_metadata_mismatch';
+    end if;
+  end if;
+
+  return v_release.id;
+end
+$function$;
+
+ALTER FUNCTION "private"."register_track_release"(text, text, text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.register_worker_host (
+  p_worker_host_id      uuid,
+  p_database_login_role name,
+  p_worker_kind         private.worker_kind,
+  p_host_label          text,
+  p_offering_id         uuid                DEFAULT NULL::uuid
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_worker_host_id uuid;
+  v_role oid;
+  v_capability_role name;
+begin
+  if p_worker_host_id is null or p_database_login_role is null or p_worker_kind is null then
+    raise sqlstate 'PT400' using message = 'invalid_worker_registration';
+  end if;
+
+  if (p_worker_kind = 'instance_worker' and p_offering_id is null)
+    or (p_worker_kind = 'artifact_builder' and p_offering_id is not null)
+  then
+    raise sqlstate 'PT400' using message = 'invalid_worker_offering_scope';
+  end if;
+
+  if p_offering_id is not null
+    and not exists (select 1 from public.offerings as offering where offering.id = p_offering_id)
+  then
+    raise sqlstate 'PT404' using message = 'worker_offering_not_found';
+  end if;
+
+  v_capability_role := case p_worker_kind
+    when 'artifact_builder' then 'ainigma_artifact_builder'
+    when 'instance_worker' then 'ainigma_instance_worker'
+  end;
+
+  select role_row.oid
+  into v_role
+  from pg_catalog.pg_roles as role_row
+  where role_row.rolname = p_database_login_role
+    and role_row.rolcanlogin
+    and not role_row.rolsuper
+    and not role_row.rolbypassrls
+    and not role_row.rolcreaterole
+    and not role_row.rolcreatedb
+    and not role_row.rolreplication;
+
+  if v_role is null then
+    raise sqlstate 'PT400' using message = 'worker_login_role_not_eligible';
+  end if;
+
+  if not exists (
+    select 1
+    from pg_catalog.pg_auth_members as membership
+    join pg_catalog.pg_roles as member_role on member_role.oid = membership.member
+    join pg_catalog.pg_roles as capability_role on capability_role.oid = membership.roleid
+    where member_role.oid = v_role
+      and capability_role.rolname = v_capability_role
+  ) then
+    raise sqlstate 'PT400' using message = 'worker_login_role_capability_missing';
+  end if;
+
+  insert into private.worker_hosts (
+    worker_host_id,
+    database_login_role,
+    worker_kind,
+    offering_id,
+    host_label
+  )
+  values (
+    p_worker_host_id,
+    p_database_login_role,
+    p_worker_kind,
+    p_offering_id,
+    p_host_label
+  )
+  on conflict (worker_host_id) do nothing
+  returning worker_host_id into v_worker_host_id;
+
+  if v_worker_host_id is null then
+    select host.worker_host_id
+    into strict v_worker_host_id
+    from private.worker_hosts as host
+    where host.worker_host_id = p_worker_host_id;
+
+    if exists (
+      select 1
+      from private.worker_hosts as host
+      where host.worker_host_id = v_worker_host_id
+        and (
+          host.database_login_role <> p_database_login_role
+          or host.worker_kind <> p_worker_kind
+          or host.offering_id is distinct from p_offering_id
+          or host.host_label <> p_host_label
+        )
+    ) then
+      raise sqlstate 'PT409' using message = 'worker_registration_conflict';
+    end if;
+  end if;
+
+  return v_worker_host_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."register_worker_host"(uuid, name, private.worker_kind, text, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.register_worker_ingress_endpoint (
+  p_endpoint_id          uuid,
+  p_worker_host_id       uuid,
+  p_endpoint_generation  uuid,
+  p_transport            private.ingress_transport_kind,
+  p_unix_socket_path     text                           DEFAULT NULL::text,
+  p_expected_peer_uid    bigint                         DEFAULT NULL::bigint,
+  p_remote_host          text                           DEFAULT NULL::text,
+  p_remote_port          integer                        DEFAULT NULL::integer,
+  p_remote_peer_identity text                           DEFAULT NULL::text,
+  p_enabled              boolean                        DEFAULT false
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_endpoint_id uuid;
+begin
+  if p_endpoint_id is null or p_worker_host_id is null or p_endpoint_generation is null
+    or p_transport is null
+  then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_endpoint';
+  end if;
+  if not exists (
+    select 1 from private.worker_hosts as host
+    where host.worker_host_id = p_worker_host_id
+      and host.worker_kind = 'instance_worker'
+      and host.offering_id is not null
+      and host.status <> 'disabled'
+  ) then
+    raise sqlstate 'PT404' using message = 'instance_worker_not_found';
+  end if;
+  insert into private.worker_ingress_endpoints (
+    endpoint_id, worker_host_id, endpoint_generation, transport, enabled,
+    unix_socket_path, expected_peer_uid, remote_host, remote_port, remote_peer_identity
+  ) values (
+    p_endpoint_id, p_worker_host_id, p_endpoint_generation, p_transport, p_enabled,
+    p_unix_socket_path, p_expected_peer_uid, p_remote_host, p_remote_port, p_remote_peer_identity
+  )
+  on conflict (endpoint_id) do nothing
+  returning endpoint_id into v_endpoint_id;
+  if v_endpoint_id is null then
+    select endpoint.endpoint_id into strict v_endpoint_id
+    from private.worker_ingress_endpoints as endpoint
+    where endpoint.endpoint_id = p_endpoint_id
+      and endpoint.worker_host_id = p_worker_host_id
+      and endpoint.endpoint_generation = p_endpoint_generation
+      and endpoint.transport = p_transport
+      and endpoint.unix_socket_path is not distinct from p_unix_socket_path
+      and endpoint.expected_peer_uid is not distinct from p_expected_peer_uid
+      and endpoint.remote_host is not distinct from p_remote_host
+      and endpoint.remote_port is not distinct from p_remote_port
+      and endpoint.remote_peer_identity is not distinct from p_remote_peer_identity;
+  end if;
+  return v_endpoint_id;
+exception when check_violation then
+  raise sqlstate 'PT400' using message = 'invalid_ingress_endpoint';
+when no_data_found then
+  raise sqlstate 'PT409' using message = 'ingress_endpoint_conflict';
+end
+$function$;
+
+ALTER FUNCTION "private"."register_worker_ingress_endpoint"(uuid, uuid, uuid, private.ingress_transport_kind, text, bigint, text, integer, text, boolean) OWNER TO
+  "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.register_worker_task_support (
   p_worker_host_id uuid,
   p_task_backend   private.task_backend,
@@ -6395,6 +9127,19 @@ end
 $function$;
 
 ALTER FUNCTION "private"."register_worker_task_support"(uuid, private.task_backend, private.task_capability[], jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.reject_mutation()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+begin
+  raise object_not_in_prerequisite_state using
+    message = format('%I.%I is append-only', tg_table_schema, tg_table_name);
+end
+$function$;
+
+ALTER FUNCTION "private"."reject_mutation"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.renew_ingress_sessions (
   p_process_generation uuid,
@@ -6811,6 +9556,74 @@ $function$;
 
 ALTER FUNCTION "private"."report_task_instance_lost"(uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.request_auth_user_id()
+  RETURNS uuid
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT auth.uid()
+  AS uid;
+END;
+
+ALTER FUNCTION "private"."request_auth_user_id"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.require_offering (
+  p_offering_route_key text,
+  p_roles              private.offering_membership_role[]
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+begin
+  select offering.id into v_offering_id
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key;
+
+  if not private.has_offering_role(v_offering_id, p_roles) then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+  return v_offering_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."require_offering"(text, private.offering_membership_role[]) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.require_worker_host (
+  p_worker_kind        private.worker_kind,
+  p_process_generation uuid                DEFAULT NULL::uuid
+)
+  RETURNS private.worker_hosts
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts;
+begin
+  select host.* into v_host
+  from private.worker_hosts as host
+  where host.worker_host_id = private.current_worker_host_id();
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'worker_host_not_registered';
+  elsif v_host.status <> 'active' or v_host.worker_kind <> p_worker_kind then
+    raise sqlstate 'PT403' using message = 'worker_host_not_active';
+  elsif v_host.current_process_generation <> p_process_generation then
+    raise sqlstate 'PT409' using message = 'worker_process_fenced';
+  end if;
+  return v_host;
+end
+$function$;
+
+ALTER FUNCTION "private"."require_worker_host"(private.worker_kind, uuid) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.revoke_task_execution()
   RETURNS TRIGGER
   LANGUAGE plpgsql
@@ -6843,6 +9656,46 @@ end
 $function$;
 
 ALTER FUNCTION "private"."revoke_task_execution"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.schedule_external_invitation()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if new.state = 'not_started' then
+    update private.external_offering_access set work_message_id = private.send_work('offering_invitations', jsonb_build_object(
+      'offering_id', new.offering_id, 'profile_id', new.profile_id,
+      'provider_kind', (select g.provider_kind from public.offerings c
+        join private.track_external_groups g on g.track_key = c.track_key
+        where c.id = new.offering_id)))
+      where offering_id = new.offering_id and profile_id = new.profile_id;
+  end if;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."schedule_external_invitation"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.schedule_offering_repository()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if new.state = 'ready' then return new; end if;
+  update private.offering_repository_provisioning set work_message_id = private.send_work('offering_repositories', jsonb_build_object(
+    'offering_id', new.offering_id, 'profile_id', new.profile_id,
+    'provider_kind', (select provider_kind from private.track_external_groups
+                      where track_key = new.track_key)))
+    where offering_id = new.offering_id and profile_id = new.profile_id;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."schedule_offering_repository"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.schedule_task_instance_cleanup()
   RETURNS TRIGGER
@@ -6879,6 +9732,378 @@ end
 $function$;
 
 ALTER FUNCTION "private"."schedule_task_instance_cleanup"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.send_participant_activity_broadcast (
+  p_profile_id uuid,
+  p_event_id   bigint
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_auth_user_id uuid;
+begin
+  for v_auth_user_id in
+    select link.auth_user_id
+    from private.auth_user_links as link
+    where link.profile_id = p_profile_id
+    order by link.auth_user_id
+  loop
+    begin
+      perform realtime.send(
+        jsonb_build_object('event_id', p_event_id),
+        'activity_changed',
+        'user:' || v_auth_user_id::text,
+        true
+      );
+    exception
+      when others then
+        raise warning 'best-effort participant activity broadcast failed for event %: %',
+          p_event_id,
+          sqlerrm;
+    end;
+  end loop;
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION private.send_work (
+  p_queue         text,
+  p_message       jsonb,
+  p_delay_seconds integer DEFAULT 0
+)
+  RETURNS bigint
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_message_id bigint;
+begin
+  if p_delay_seconds is null or p_delay_seconds < 0 then
+    raise sqlstate 'PT400' using message = 'invalid_work_delay';
+  end if;
+  if pg_catalog.to_regclass(format('pgmq.%I', 'q_' || p_queue)) is null then
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('queue:' || p_queue, 0));
+    perform pgmq.create(p_queue);
+  end if;
+  v_message_id := pgmq.send(p_queue, p_message, p_delay_seconds);
+  -- A notification is only a wake-up hint.  The committed PGMQ message and
+  -- fenced domain claim remain the source of truth, including after a missed
+  -- notification or listener reconnect.
+  perform pg_catalog.pg_notify(
+    'ainigma_assignment_work',
+    jsonb_build_object('queue', p_queue)::text
+  );
+  return v_message_id;
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION private.set_updated_at()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+begin
+  new.updated_at := clock_timestamp();
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."set_updated_at"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.set_worker_ingress_endpoint_enabled (
+  p_endpoint_id         uuid,
+  p_expected_generation uuid,
+  p_enabled             boolean
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_endpoint private.worker_ingress_endpoints%rowtype;
+begin
+  if p_endpoint_id is null or p_expected_generation is null or p_enabled is null then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_endpoint_state';
+  end if;
+
+  select endpoint.* into strict v_endpoint
+  from private.worker_ingress_endpoints as endpoint
+  where endpoint.endpoint_id = p_endpoint_id
+  for update;
+
+  if v_endpoint.endpoint_generation <> p_expected_generation then
+    raise sqlstate 'PT409' using message = 'ingress_endpoint_generation_conflict';
+  end if;
+  if p_enabled and v_endpoint.transport = 'remote_mtls' then
+    raise sqlstate 'PT400' using message = 'remote_ingress_transport_unavailable';
+  end if;
+
+  update private.worker_ingress_endpoints as endpoint
+  set enabled = p_enabled
+  where endpoint.endpoint_id = p_endpoint_id
+    and endpoint.enabled is distinct from p_enabled;
+  return p_endpoint_id;
+exception
+when no_data_found then
+  raise sqlstate 'PT404' using message = 'ingress_endpoint_not_found';
+when unique_violation then
+  raise sqlstate 'PT409' using message = 'worker_ingress_endpoint_already_enabled';
+end
+$function$;
+
+ALTER FUNCTION "private"."set_worker_ingress_endpoint_enabled"(uuid, uuid, boolean) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.start_external_offering_access (
+  p_request_id uuid
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_request private.offering_access_requests%rowtype; v_user_id text;
+begin
+  select * into strict v_request from private.offering_access_requests where id = p_request_id and status = 'approved';
+  if v_request.requested_role <> 'participant' then
+    raise invalid_parameter_value using message = 'requested_role_not_supported';
+  end if;
+  select private.unique_active_profile_identifier(v_request.requester_profile_id, 'external_user_id', g.provider_issuer)
+    into v_user_id from public.offerings c join private.track_external_groups g
+    on g.track_key = c.track_key where c.id = v_request.offering_id;
+  if v_user_id is null then raise sqlstate 'PT403' using message = 'external_identity_not_provisioned'; end if;
+  insert into private.external_offering_access(offering_id, profile_id, access_request_id, external_user_id)
+  values(v_request.offering_id, v_request.requester_profile_id, v_request.id, v_user_id)
+  on conflict(offering_id, profile_id) do update set access_request_id = excluded.access_request_id,
+    external_user_id = excluded.external_user_id, external_user_handle = null,
+    invitation_method = 'external_user_id', invitation_target = null, external_invitation_id = null,
+    external_group_id = null, external_group_handle = null, state = 'not_started',
+    invited_at = null, accepted_at = null, last_checked_at = null, failure_code = null,
+    consecutive_membership_absences = 0
+  where external_offering_access.access_request_id <> excluded.access_request_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."start_external_offering_access"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.start_ingress_process (
+  p_process_generation uuid
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_ingress_host_id uuid;
+begin
+  if p_process_generation is null then
+    raise sqlstate 'PT400' using message = 'ingress_process_generation_required';
+  end if;
+  v_ingress_host_id := private.current_ingress_host_id();
+  update private.ingress_hosts as host
+  set current_process_generation = p_process_generation,
+      last_seen_at = clock_timestamp()
+  where host.ingress_host_id = v_ingress_host_id
+    and host.status = 'active';
+  if not found then
+    raise sqlstate 'PT403' using message = 'ingress_host_not_active';
+  end if;
+  return v_ingress_host_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."start_ingress_process"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.start_worker_process (
+  p_process_generation uuid
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_worker_host_id uuid;
+begin
+  if p_process_generation is null then
+    raise sqlstate 'PT400' using message = 'worker_process_generation_required';
+  end if;
+
+  v_worker_host_id := private.current_worker_host_id();
+  if v_worker_host_id is null then
+    raise sqlstate 'PT404' using message = 'worker_host_not_registered';
+  end if;
+
+  update private.worker_hosts as host
+  set current_process_generation = p_process_generation,
+      last_seen_at = clock_timestamp()
+  where host.worker_host_id = v_worker_host_id
+    and host.status = 'active';
+
+  if not found then
+    raise sqlstate 'PT403' using message = 'worker_host_not_active';
+  end if;
+
+  return v_worker_host_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."start_worker_process"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.sync_auth_identity (
+  p_identity_id uuid
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_identity record;
+  v_profile_id uuid;
+  v_provider_issuer text;
+  v_external_user_id text;
+  v_username text;
+  v_username_candidates text[];
+  v_display_name text;
+  v_email text;
+begin
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_identity_id::text, 0)
+  );
+
+  select identity_row.*
+  into v_identity
+  from private.auth_identities as identity_row
+  where identity_row.id = p_identity_id;
+
+  if not found then
+    raise no_data_found using message = 'auth_identity_not_found';
+  end if;
+
+  v_profile_id := private.ensure_auth_user_profile(v_identity.user_id);
+
+  v_external_user_id := btrim(coalesce(v_identity.provider_id, ''));
+  if v_external_user_id = '' then
+    raise invalid_parameter_value using message = 'external_subject_required';
+  end if;
+
+  v_provider_issuer := btrim(coalesce(
+    nullif(btrim(v_identity.identity_data ->> 'iss'), ''),
+    v_identity.provider
+  ));
+  if v_provider_issuer = '' then
+    raise invalid_parameter_value using message = 'identity_issuer_required';
+  end if;
+
+  select candidate
+  into v_display_name
+  from unnest(array[
+    v_identity.identity_data ->> 'name',
+    v_identity.identity_data ->> 'full_name',
+    v_identity.identity_data ->> 'preferred_username',
+    v_identity.identity_data ->> 'user_name',
+    v_identity.identity_data ->> 'login',
+    v_identity.identity_data ->> 'username'
+  ]) with ordinality as candidates(candidate, position)
+  where nullif(btrim(candidate), '') is not null
+    and char_length(btrim(candidate)) between 1 and 100
+  order by position
+  limit 1;
+
+  if v_display_name is not null then
+    update public.profiles
+    set display_name = btrim(v_display_name)
+    where id = v_profile_id
+      and display_name is distinct from btrim(v_display_name);
+  end if;
+
+  perform private.upsert_verified_identifier(
+    v_profile_id,
+    'external_user_id',
+    v_provider_issuer,
+    1,
+    v_external_user_id,
+    coalesce(v_identity.created_at, clock_timestamp()),
+    v_identity.user_id,
+    v_identity.id::text
+  );
+
+  select array_agg(distinct lower(btrim(candidate)))
+  into v_username_candidates
+  from unnest(array[
+    v_identity.identity_data ->> 'preferred_username',
+    v_identity.identity_data ->> 'user_name',
+    v_identity.identity_data ->> 'login',
+    v_identity.identity_data ->> 'username'
+  ]) as candidate(candidate)
+  where nullif(btrim(candidate), '') is not null
+    and btrim(candidate) !~ '[[:space:]]';
+
+  if cardinality(v_username_candidates) > 1 then
+    raise invalid_parameter_value using message = 'ambiguous_external_user_handle';
+  end if;
+
+  v_username := v_username_candidates[1];
+
+  if nullif(v_username, '') is not null and v_username !~ '[[:space:]]' then
+    update private.profile_identifiers
+    set revoked_at = clock_timestamp(),
+        last_verified_at = clock_timestamp()
+    where profile_id = v_profile_id
+      and kind = 'external_user_handle'
+      and issuer = v_provider_issuer
+      and scheme_version = 1
+      and normalized_value <> v_username
+      and revoked_at is null;
+
+    perform private.upsert_verified_identifier(
+      v_profile_id,
+      'external_user_handle',
+      v_provider_issuer,
+      1,
+      v_username,
+      coalesce(v_identity.created_at, clock_timestamp()),
+      v_identity.user_id,
+      v_identity.id::text
+    );
+  end if;
+
+  if lower(coalesce(v_identity.identity_data ->> 'email_verified', 'false')) = 'true' then
+    v_email := lower(btrim(v_identity.identity_data ->> 'email'));
+
+    if nullif(v_email, '') is not null then
+      update private.profile_identifiers
+      set revoked_at = clock_timestamp(),
+          last_verified_at = clock_timestamp()
+      where profile_id = v_profile_id
+        and kind = 'email'
+        and issuer = v_provider_issuer
+        and scheme_version = 1
+        and normalized_value <> v_email
+        and revoked_at is null;
+
+      perform private.upsert_verified_identifier(
+        v_profile_id,
+        'email',
+        v_provider_issuer,
+        1,
+        v_email,
+        coalesce(v_identity.created_at, clock_timestamp()),
+        v_identity.user_id,
+        v_identity.id::text
+      );
+    end if;
+  end if;
+
+  return v_profile_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."sync_auth_identity"(uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.sync_task_queue_delivery()
   RETURNS TRIGGER
@@ -7329,6 +10554,450 @@ $function$;
 
 ALTER FUNCTION "private"."task_version_stage_points"(uuid, uuid, numeric, numeric) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.transfer_offering_ownership (
+  p_offering_id          uuid,
+  p_new_owner_profile_id uuid,
+  p_actor_profile_id     uuid,
+  p_reason               text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_current_owner_profile_id uuid;
+  v_target_membership public.offering_memberships%rowtype;
+begin
+  if p_offering_id is null or p_new_owner_profile_id is null or p_actor_profile_id is null then
+    raise null_value_not_allowed using message = 'offering_ownership_transfer_arguments_required';
+  end if;
+
+  if p_reason is null or p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 2000 then
+    raise invalid_parameter_value using message = 'invalid_offering_membership_reason';
+  end if;
+
+  -- All membership mutations lock the offering row, so ownership changes are
+  -- serialized with staff and participant membership changes.
+  perform 1
+  from public.offerings as offering
+  where offering.id = p_offering_id
+  for no key update;
+
+  if not found then
+    raise no_data_found using message = 'offering_not_found';
+  end if;
+
+  select membership.profile_id
+  into v_current_owner_profile_id
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id
+    and membership.role = 'owner'
+    and membership.status = 'active'
+  for update;
+
+  if not found then
+    raise object_not_in_prerequisite_state using message = 'offering_requires_active_owner';
+  end if;
+
+  if p_actor_profile_id <> v_current_owner_profile_id then
+    raise insufficient_privilege using message = 'offering_owner_required';
+  end if;
+
+  if p_new_owner_profile_id = v_current_owner_profile_id then
+    return;
+  end if;
+
+  select membership.*
+  into v_target_membership
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id
+    and membership.profile_id = p_new_owner_profile_id
+    and membership.status = 'active'
+  for update;
+
+  if not found then
+    raise no_data_found using message = 'offering_owner_target_membership_not_found';
+  end if;
+
+  if v_target_membership.role <> 'instructor' then
+    raise object_not_in_prerequisite_state using message = 'offering_owner_target_must_be_instructor';
+  end if;
+
+  -- Demote first so the partial unique index can enforce one active owner
+  -- throughout the transaction, then promote the selected instructor.
+  update public.offering_memberships
+  set role = 'instructor'
+  where offering_id = p_offering_id
+    and profile_id = v_current_owner_profile_id;
+
+  perform private.record_offering_membership_event(
+    p_offering_id, v_current_owner_profile_id, 'owner', 'active', 'instructor', 'active',
+    p_actor_profile_id, p_reason
+  );
+
+  update public.offering_memberships
+  set role = 'owner'
+  where offering_id = p_offering_id
+    and profile_id = p_new_owner_profile_id;
+
+  perform private.record_offering_membership_event(
+    p_offering_id, v_target_membership.profile_id, v_target_membership.role,
+    v_target_membership.status, 'owner', 'active', p_actor_profile_id, p_reason
+  );
+end
+$function$;
+
+ALTER FUNCTION "private"."transfer_offering_ownership"(uuid, uuid, uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.transition_offering_membership (
+  p_offering_id      uuid,
+  p_profile_id       uuid,
+  p_new_role         private.offering_membership_role,
+  p_new_status       private.offering_membership_status,
+  p_actor_profile_id uuid,
+  p_reason           text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_membership public.offering_memberships%rowtype;
+  v_actor_role private.offering_membership_role;
+  v_active_owner_count integer;
+begin
+  if p_new_role is null or p_new_role not in ('owner', 'instructor', 'participant') then
+    raise invalid_parameter_value using message = 'invalid_offering_membership_role';
+  end if;
+
+  if p_new_role = 'owner' then
+    raise object_not_in_prerequisite_state using message = 'offering_owner_transfer_required';
+  end if;
+
+  perform 1 from public.offerings as offering where offering.id = p_offering_id for no key update;
+  if not found then
+    raise no_data_found using message = 'offering_not_found';
+  end if;
+
+  select membership.role
+  into v_actor_role
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id
+    and membership.profile_id = p_actor_profile_id
+    and membership.status = 'active'
+  for share;
+
+  if v_actor_role is null
+    or (
+      p_new_role in ('owner', 'instructor')
+      and v_actor_role <> 'owner'
+    )
+    or (
+      p_new_role = 'participant'
+      and v_actor_role not in ('owner', 'instructor')
+    )
+  then
+    raise insufficient_privilege using message = 'offering_membership_admin_required';
+  end if;
+
+  select membership.*
+  into v_membership
+  from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id
+    and membership.profile_id = p_profile_id
+  for update;
+
+  if not found then
+    raise no_data_found using message = 'offering_membership_not_found';
+  end if;
+
+  if v_actor_role = 'instructor' and v_membership.role <> 'participant' then
+    raise insufficient_privilege using message = 'offering_staff_admin_required';
+  end if;
+
+  -- Revoking a membership the external group already ended still changes it:
+  -- the revocation becomes the staff's decision, which a request cannot undo.
+  if v_membership.role = p_new_role and v_membership.status = p_new_status
+    and (p_new_status <> 'revoked' or v_membership.revocation_source = 'offering_staff')
+  then
+    return;
+  end if;
+
+  if v_membership.role = 'owner'
+    and v_membership.status = 'active'
+    and (p_new_role <> 'owner' or p_new_status <> 'active')
+  then
+    select count(*)
+    into v_active_owner_count
+    from public.offering_memberships as membership
+    where membership.offering_id = p_offering_id
+      and membership.role = 'owner'
+      and membership.status = 'active';
+
+    if v_active_owner_count <= 1 then
+      raise object_not_in_prerequisite_state using message = 'offering_requires_active_owner';
+    end if;
+  end if;
+
+  update public.offering_memberships
+  set role = p_new_role,
+      status = p_new_status,
+      suspended_at = case when p_new_status = 'suspended' then clock_timestamp() else null end,
+      revoked_at = case when p_new_status = 'revoked' then clock_timestamp() else null end,
+      -- Every caller acts for an active owner or instructor of the offering.
+      revocation_source = case when p_new_status = 'revoked' then 'offering_staff'::private.offering_membership_revocation_source end
+  where offering_id = p_offering_id
+    and profile_id = p_profile_id;
+
+  perform private.record_offering_membership_event(
+    p_offering_id, p_profile_id, v_membership.role, v_membership.status,
+    p_new_role, p_new_status, p_actor_profile_id, p_reason
+  );
+
+  -- Staff closed this person's access, so their open requests get the same
+  -- answer; approving every pending request cannot reopen it.
+  if p_new_status <> 'active' then
+    update private.offering_access_requests as request_row
+    set status = 'rejected', decision_source = 'owner', decided_at = clock_timestamp(),
+        decided_by = p_actor_profile_id,
+        decision_reason = 'Offering membership ' || p_new_status::text || ' by offering staff'
+    where request_row.offering_id = p_offering_id
+      and request_row.requester_profile_id = p_profile_id
+      and request_row.status = 'pending';
+  end if;
+end
+$function$;
+
+ALTER FUNCTION "private"."transition_offering_membership"(uuid, uuid, private.offering_membership_role, private.offering_membership_status, uuid, text) OWNER TO
+  "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.try_lock_participant (
+  p_offering_id uuid,
+  p_profile_id  uuid
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+begin
+  perform 1 from public.offerings as offering where offering.id = p_offering_id for share skip locked;
+  if not found then
+    return false;
+  end if;
+  perform 1 from public.offering_memberships as membership
+  where membership.offering_id = p_offering_id and membership.profile_id = p_profile_id
+  for no key update skip locked;
+  return found;
+end
+$function$;
+
+ALTER FUNCTION "private"."try_lock_participant"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.unique_active_profile_identifier (
+  p_profile_id uuid,
+  p_kind       private.profile_identifier_kind,
+  p_issuer     text
+)
+  RETURNS text
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+  select min(identifier.normalized_value)
+  from private.profile_identifiers as identifier
+  where identifier.profile_id = p_profile_id
+    and identifier.kind = p_kind
+    and (p_issuer is null or identifier.issuer = p_issuer)
+    and identifier.revoked_at is null
+  having count(*) = 1
+$function$;
+
+CREATE OR REPLACE FUNCTION private.list_external_offering_access_to_reconcile()
+  RETURNS TABLE (
+    offering_id                    uuid,
+    profile_id                     uuid,
+    access_request_id              uuid,
+    offering_key                   text,
+    provider_kind                  text,
+    provider_issuer                private.external_provider_issuer,
+    expected_external_group_id     private.external_provider_opaque_id,
+    expected_external_group_handle private.external_provider_group_handle,
+    external_user_id               private.external_provider_opaque_id,
+    external_user_handle           text,
+    external_invitation_id         private.external_provider_opaque_id,
+    external_email                 private.normalized_identifier_value,
+    invitation_method              private.external_invitation_method,
+    invitation_target              private.normalized_identifier_value,
+    state                          private.external_offering_access_state,
+    invitation_expired             boolean
+  )
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT access_row.offering_id,
+     access_row.profile_id,
+     access_row.access_request_id,
+     offering.offering_key,
+     organization.provider_kind,
+     organization.provider_issuer,
+     organization.external_group_id,
+     organization.external_group_handle,
+     access_row.external_user_id,
+     access_row.external_user_handle,
+     access_row.external_invitation_id,
+     email.normalized_value,
+     access_row.invitation_method,
+     access_row.invitation_target,
+     access_row.state,
+     COALESCE(((access_row.invited_at + make_interval(days => organization.invitation_retention_days)) <= clock_timestamp()), false)
+  AS "coalesce"
+    FROM ((((private.external_offering_access access_row
+      JOIN private.offering_access_requests request_row ON (((request_row.id = access_row.access_request_id) AND (request_row.offering_id = access_row.offering_id) AND (request_row.requester_profile_id = access_row.profile_id))))
+      JOIN public.offerings offering ON ((offering.id = access_row.offering_id)))
+      JOIN private.track_external_groups organization ON (((organization.track_key)::text = (offering.track_key)::text)))
+      LEFT JOIN LATERAL ( SELECT private.unique_active_profile_identifier(access_row.profile_id, 'email'::private.profile_identifier_kind, (organization.provider_issuer)::text) AS normalized_value) email ON (true))
+   WHERE ((request_row.status = 'approved'::public.offering_access_request_status) AND (offering.status = 'published'::private.offering_status) AND (offering.membership_verification = 'external_membership'::private.offering_membership_verification) AND (access_row.state <> 'revoked'::private.external_offering_access_state) AND (access_row.failure_code IS DISTINCT FROM 'invitation_expired'::text) AND (NOT (EXISTS ( SELECT 1
+            FROM public.offering_memberships m
+           WHERE ((m.offering_id = access_row.offering_id) AND (m.profile_id = access_row.profile_id) AND (m.status <> 'active'::private.offering_membership_status) AND (m.created_from_access_request_id = access_row.access_request_id))))));
+END;
+
+ALTER FUNCTION "private"."list_external_offering_access_to_reconcile"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.repository_provisioning_identity (
+  p_offering_id uuid,
+  p_profile_id  uuid,
+  p_lease_token uuid
+)
+  RETURNS text
+  LANGUAGE sql
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT private.unique_active_profile_identifier(repository_provisioning_identity.p_profile_id, 'external_user_id'::private.profile_identifier_kind, (g.provider_issuer)::text)
+  AS unique_active_profile_identifier
+    FROM ((((private.offering_repository_provisioning j
+      JOIN public.offerings c ON (((c.id = j.offering_id) AND (c.status = 'published'::private.offering_status))))
+      JOIN private.track_external_groups g ON (((g.track_key)::text = (c.track_key)::text)))
+      JOIN public.offering_memberships m ON (((m.offering_id = j.offering_id) AND (m.profile_id = j.profile_id) AND (m.status = 'active'::private.offering_membership_status) AND (m.created_from_access_request_id = j.access_request_id))))
+      JOIN private.offering_access_requests r ON (((r.id = j.access_request_id) AND (r.status = 'approved'::public.offering_access_request_status))))
+   WHERE ((j.offering_id = repository_provisioning_identity.p_offering_id) AND (j.profile_id = repository_provisioning_identity.p_profile_id) AND (j.state = 'provisioning'::private.repository_provisioning_state) AND (j.lease_token = repository_provisioning_identity.p_lease_token) AND private.lock_work('offering_repositories'::text, (j.work_message_id)::bigint, (j.work_receipt)::integer) AND ((c.membership_verification = 'approval_only'::private.offering_membership_verification) OR (EXISTS ( SELECT 1
+            FROM private.external_offering_access a
+           WHERE ((a.offering_id = j.offering_id) AND (a.profile_id = j.profile_id) AND (a.access_request_id = j.access_request_id) AND (a.state = 'active'::private.external_offering_access_state) AND (a.failure_code IS NULL))))));
+END;
+
+ALTER FUNCTION "private"."repository_provisioning_identity"(uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
+
+ALTER FUNCTION "private"."unique_active_profile_identifier"(uuid, private.profile_identifier_kind, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.upsert_verified_identifier (
+  p_profile_id           uuid,
+  p_kind                 private.profile_identifier_kind,
+  p_issuer               text,
+  p_scheme_version       integer,
+  p_normalized_value     text,
+  p_verified_at          timestamp with time zone,
+  p_source_auth_user_id  uuid,
+  p_provider_identity_id text
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_identifier_id uuid;
+  v_existing_profile_id uuid;
+begin
+  if p_kind = 'external_user_id'
+    and exists (
+      select 1
+      from private.profile_identifiers as identifier
+      where identifier.profile_id = p_profile_id
+        and identifier.kind = p_kind
+        and identifier.issuer = p_issuer
+        and identifier.scheme_version = p_scheme_version
+        and identifier.normalized_value <> p_normalized_value
+        and identifier.revoked_at is null
+    )
+  then
+    raise unique_violation using message = 'verified_identifier_conflict';
+  end if;
+
+  select identifier.id, identifier.profile_id
+  into v_identifier_id, v_existing_profile_id
+  from private.profile_identifiers as identifier
+  where identifier.kind = p_kind
+    and identifier.issuer = p_issuer
+    and identifier.scheme_version = p_scheme_version
+    and identifier.normalized_value = p_normalized_value
+    and identifier.revoked_at is null
+  for update;
+
+  if v_identifier_id is not null then
+    if v_existing_profile_id <> p_profile_id then
+      raise unique_violation using message = 'verified_identifier_conflict';
+    end if;
+
+    update private.profile_identifiers
+    set last_verified_at = clock_timestamp(),
+        source_auth_user_id = p_source_auth_user_id,
+        provider_identity_id = p_provider_identity_id
+    where id = v_identifier_id;
+
+    return v_identifier_id;
+  end if;
+
+  insert into private.profile_identifiers (
+    profile_id,
+    kind,
+    issuer,
+    scheme_version,
+    normalized_value,
+    verified_at,
+    last_verified_at,
+    source_auth_user_id,
+    provider_identity_id
+  )
+  values (
+    p_profile_id,
+    p_kind,
+    p_issuer,
+    p_scheme_version,
+    p_normalized_value,
+    p_verified_at,
+    clock_timestamp(),
+    p_source_auth_user_id,
+    p_provider_identity_id
+  )
+  returning id into v_identifier_id;
+
+  return v_identifier_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."upsert_verified_identifier"(uuid, private.profile_identifier_kind, text, integer, text, timestamp
+  WITH time zone, uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.valid_credit_rational (
+  p_numerator   numeric,
+  p_denominator numeric
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+  AS $function$
+  select private.valid_reduced_rational(p_numerator, p_denominator)
+    and p_numerator <= p_denominator;
+$function$;
+
+ALTER FUNCTION "private"."valid_credit_rational"(numeric, numeric) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.valid_ingress_relay_reports (
   p_reports jsonb,
   p_shape   jsonb
@@ -7350,6 +11019,59 @@ CREATE OR REPLACE FUNCTION private.valid_ingress_relay_reports (
 $function$;
 
 ALTER FUNCTION "private"."valid_ingress_relay_reports"(jsonb, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.valid_reduced_fraction (
+  p_numerator   integer,
+  p_denominator integer
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+  AS $function$
+  select coalesce(
+    p_numerator >= 0
+    and p_denominator > 0
+    and pg_catalog.gcd(p_numerator, p_denominator) = 1,
+    false
+  );
+$function$;
+
+ALTER FUNCTION "private"."valid_reduced_fraction"(integer, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.valid_reduced_rational (
+  p_numerator   numeric,
+  p_denominator numeric
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+  AS $function$
+  select coalesce(
+    p_numerator >= 0
+    and p_denominator > 0
+    and p_numerator = pg_catalog.trunc(p_numerator)
+    and p_denominator = pg_catalog.trunc(p_denominator)
+    and pg_catalog.gcd(p_numerator, p_denominator) = 1,
+    false
+  );
+$function$;
+
+ALTER FUNCTION "private"."valid_reduced_rational"(numeric, numeric) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.valid_sha256_hex (
+  p_value text
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+  AS $function$
+  select coalesce(p_value ~ '^[0-9a-f]{64}$', false);
+$function$;
+
+ALTER FUNCTION "private"."valid_sha256_hex"(text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.valid_task_capabilities (
   p_capabilities private.task_capability[]
@@ -7457,6 +11179,19 @@ $function$;
 
 ALTER FUNCTION "private"."valid_task_stage_contract"(private.task_stage_type, integer, private.task_normalizer, private.task_verifier_kind, integer, private.task_scoring_mode)
   OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.valid_worker_lease_seconds (
+  p_lease_seconds integer
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+  AS $function$
+  select coalesce(p_lease_seconds between 30 and 3600, false);
+$function$;
+
+ALTER FUNCTION "private"."valid_worker_lease_seconds"(integer) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.validate_task_bookmark_stage()
   RETURNS TRIGGER
@@ -7687,6 +11422,365 @@ end
 $function$;
 
 ALTER FUNCTION "private"."validate_task_submission_scoring_mode"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.weighted_points (
+  p_points_numerator   numeric,
+  p_points_denominator numeric,
+  p_weight             numeric,
+  p_total_weight       numeric,
+  p_credit_numerator   numeric,
+  p_credit_denominator numeric
+)
+  RETURNS private.rational_value
+  LANGUAGE sql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+  AS $function$
+  select case
+    when p_points_numerator = 0 or p_weight = 0 or p_credit_numerator = 0
+      then row(0::numeric, 1::numeric)::private.rational_value
+    else private.reduce_rational(
+      p_points_numerator * p_weight * p_credit_numerator,
+      p_points_denominator * p_total_weight * p_credit_denominator
+    )
+  end;
+$function$;
+
+ALTER FUNCTION "private"."weighted_points"(numeric, numeric, numeric, numeric, numeric, numeric) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.add_offering_roster_allowlist_entry (
+  p_offering_route_key text,
+  p_identifier_kind    public.offering_roster_identifier_kind,
+  p_identifier_value   text
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid := private.current_profile_id();
+  v_offering_id uuid;
+  v_provider_issuer private.external_provider_issuer;
+  v_enrollment_mode public.offering_enrollment_mode;
+  v_membership_verification private.offering_membership_verification;
+  v_identifier_kind private.offering_roster_identifier_kind;
+  v_identifier_value private.normalized_identifier_value;
+  v_allowlist_id uuid;
+  v_auto_approved_request_ids uuid[] := '{}'::uuid[];
+  v_skipped_request_count integer := 0;
+  v_pending record;
+begin
+  if p_identifier_kind is null then
+    raise sqlstate 'PT400' using message = 'invalid_allowlist_identifier_kind';
+  end if;
+
+  if p_identifier_value is null then
+    raise sqlstate 'PT400' using message = 'allowlist_identifier_required';
+  end if;
+
+  v_identifier_kind := p_identifier_kind::text::private.offering_roster_identifier_kind;
+  v_identifier_value := (
+    case when v_identifier_kind::text = 'email'
+      then lower(btrim(p_identifier_value))
+      else btrim(p_identifier_value)
+    end
+  )::private.normalized_identifier_value;
+
+  select offering.id,
+         organization.provider_issuer,
+         offering.enrollment_mode,
+         offering.membership_verification
+  into v_offering_id,
+       v_provider_issuer,
+       v_enrollment_mode,
+       v_membership_verification
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.route_key = p_offering_route_key
+  for no key update of offering;
+
+  if v_offering_id is null
+    or not private.has_offering_role(
+      v_offering_id,
+      array['owner', 'instructor']::private.offering_membership_role[]
+    )
+  then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+
+  insert into private.offering_roster_allowlist (
+    offering_id,
+    identifier_kind,
+    identifier_issuer,
+    identifier_scheme_version,
+    normalized_identifier_value,
+    source,
+    imported_by
+  )
+  values (
+    v_offering_id,
+    v_identifier_kind,
+    v_provider_issuer,
+    1,
+    v_identifier_value,
+    'staff_api',
+    v_actor_profile_id
+  )
+  on conflict (
+    offering_id,
+    identifier_kind,
+    identifier_issuer,
+    identifier_scheme_version,
+    normalized_identifier_value
+  ) where status = 'active' do nothing
+  returning id into v_allowlist_id;
+
+  if v_allowlist_id is null then
+    select allowlist.id
+    into v_allowlist_id
+    from private.offering_roster_allowlist as allowlist
+    where allowlist.offering_id = v_offering_id
+      and allowlist.identifier_kind::private.profile_identifier_kind = v_identifier_kind::private.profile_identifier_kind
+      and allowlist.identifier_issuer = v_provider_issuer
+      and allowlist.identifier_scheme_version = 1
+      and allowlist.normalized_identifier_value = v_identifier_value
+      and allowlist.status = 'active';
+  end if;
+
+  if v_enrollment_mode = 'allowlist_auto' then
+    for v_pending in
+      select request_row.id, request_row.requester_profile_id
+      from private.offering_access_requests as request_row
+      join private.profile_identifiers as identifier
+        on identifier.profile_id = request_row.requester_profile_id
+       and identifier.kind = v_identifier_kind::private.profile_identifier_kind
+       and identifier.issuer = v_provider_issuer
+       and identifier.scheme_version = 1
+       and identifier.normalized_value = v_identifier_value
+       and identifier.revoked_at is null
+      where request_row.offering_id = v_offering_id
+        and request_row.status = 'pending'
+        and request_row.requested_role = 'participant'
+      order by request_row.requested_at, request_row.id
+      for update of request_row
+    loop
+      -- External-provider access still requires the stable provider identity.
+      -- An email allowlist entry may match a profile before GitHub identity
+      -- synchronization has provided that identity; leave that request
+      -- pending rather than creating an unusable approved access record.
+      if v_membership_verification = 'external_membership'
+        and private.unique_active_profile_identifier(
+          v_pending.requester_profile_id,
+          'external_user_id',
+          v_provider_issuer
+        ) is null
+      then
+        v_skipped_request_count := v_skipped_request_count + 1;
+        continue;
+      end if;
+
+      update private.offering_access_requests as request_row
+      set status = 'approved',
+          decision_source = 'allowlist',
+          decided_at = clock_timestamp(),
+          decided_by = null
+      where request_row.id = v_pending.id
+        and request_row.status = 'pending';
+
+      if v_membership_verification = 'approval_only' then
+        perform private.activate_offering_membership_from_request(
+          v_pending.id,
+          'Offering access request approved from staff-managed allowlist'
+        );
+      else
+        perform private.start_external_offering_access(v_pending.id);
+      end if;
+
+      v_auto_approved_request_ids := array_append(
+        v_auto_approved_request_ids,
+        v_pending.id
+      );
+    end loop;
+  end if;
+
+  return jsonb_build_object(
+    'allowlist_entry_id', v_allowlist_id,
+    'offering_key', (select offering.offering_key from public.offerings as offering where offering.id = v_offering_id),
+    'identifier_kind', v_identifier_kind::text,
+    'identifier_issuer', v_provider_issuer::text,
+    'identifier_scheme_version', 1,
+    'auto_approved_request_ids', to_jsonb(v_auto_approved_request_ids),
+    'auto_approved_request_count', cardinality(v_auto_approved_request_ids),
+    'skipped_request_count', v_skipped_request_count
+  );
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."add_offering_roster_allowlist_entry"(text, public.offering_roster_identifier_kind, text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."add_offering_roster_allowlist_entry"(text, public.offering_roster_identifier_kind, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.approve_offering_access_requests (
+  p_offering_route_key text,
+  p_request_ids        uuid[] DEFAULT NULL::uuid[]
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+  v_actor_profile_id uuid := private.current_profile_id();
+  v_count integer;
+  v_provider_issuer text;
+  v_membership_verification private.offering_membership_verification;
+  v_changed_request_ids uuid[];
+  v_request_id uuid;
+begin
+  select offering.id, organization.provider_issuer, offering.membership_verification
+  into v_offering_id, v_provider_issuer, v_membership_verification
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.route_key = p_offering_route_key
+  for no key update of offering;
+  if v_offering_id is null or not private.has_offering_role(v_offering_id, array['owner', 'instructor']::private.offering_membership_role[]) then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+
+  if p_request_ids is not null and exists (
+    select 1
+    from private.offering_access_requests as request_row
+    where request_row.id = any (p_request_ids)
+      and request_row.offering_id = v_offering_id
+      and request_row.status = 'pending'
+      and request_row.requested_role <> 'participant'
+  ) then
+    raise sqlstate 'PT403' using message = 'participant_access_requests_only';
+  end if;
+
+  if v_membership_verification = 'external_membership'
+    and exists (
+    select 1
+    from private.offering_access_requests as request_row
+    where request_row.offering_id = v_offering_id
+      and request_row.status = 'pending'
+      and request_row.requested_role = 'participant'
+      and (p_request_ids is null or request_row.id = any (p_request_ids))
+      and not exists (
+        select 1 from private.profile_identifiers as identifier
+        where identifier.profile_id = request_row.requester_profile_id
+          and identifier.kind = 'external_user_id'
+          and identifier.issuer = v_provider_issuer
+          and identifier.revoked_at is null
+      )
+  ) then
+    raise sqlstate 'PT403' using message = 'external_identity_not_provisioned';
+  end if;
+
+  with selected as (
+    select request_row.id
+    from private.offering_access_requests as request_row
+    where request_row.offering_id = v_offering_id
+      and request_row.status = 'pending'
+      and request_row.requested_role = 'participant'
+      and (p_request_ids is null or request_row.id = any (p_request_ids))
+    for update
+  ), changed as (
+    update private.offering_access_requests as request_row
+    set status = 'approved', decided_at = clock_timestamp(), decided_by = v_actor_profile_id
+    from selected
+    where request_row.id = selected.id
+    returning request_row.*
+  )
+  select coalesce(array_agg(changed.id), '{}'::uuid[])
+  into v_changed_request_ids
+  from changed;
+
+  v_count := cardinality(v_changed_request_ids);
+
+  if v_membership_verification = 'approval_only' then
+    foreach v_request_id in array v_changed_request_ids loop
+      perform private.activate_offering_membership_from_request(
+        v_request_id,
+        'Offering access request approved by offering staff'
+      );
+    end loop;
+  else
+    foreach v_request_id in array v_changed_request_ids loop
+      perform private.start_external_offering_access(v_request_id);
+    end loop;
+  end if;
+
+  return v_count;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."approve_offering_access_requests"(text, uuid[]) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."approve_offering_access_requests"(text, uuid[]) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.clear_my_activity (
+  p_through_event_id bigint
+)
+  RETURNS bigint
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+  v_cleared_through_event_id bigint;
+begin
+  if p_through_event_id is null or p_through_event_id <= 0 then
+    raise sqlstate 'PT400' using message = 'invalid_activity_cursor';
+  end if;
+
+  perform 1
+  from private.participant_activity_events as activity
+  where activity.profile_id = v_profile_id
+    and activity.event_id = p_through_event_id;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'activity_not_found';
+  end if;
+
+  insert into private.participant_activity_inbox_states as inbox (
+    profile_id,
+    cleared_through_event_id
+  )
+  values (v_profile_id, p_through_event_id)
+  on conflict (profile_id) do update
+  set cleared_through_event_id = greatest(
+    inbox.cleared_through_event_id,
+    excluded.cleared_through_event_id
+  )
+  where inbox.cleared_through_event_id < excluded.cleared_through_event_id
+  returning inbox.cleared_through_event_id into v_cleared_through_event_id;
+
+  if found then
+    perform private.send_participant_activity_broadcast(
+      v_profile_id,
+      v_cleared_through_event_id
+    );
+  else
+    select inbox.cleared_through_event_id
+    into strict v_cleared_through_event_id
+    from private.participant_activity_inbox_states as inbox
+    where inbox.profile_id = v_profile_id;
+  end if;
+
+  return v_cleared_through_event_id;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."clear_my_activity"(bigint) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."clear_my_activity"(bigint) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.extend_category_deadline (
   p_offering_route_key text,
@@ -8218,6 +12312,72 @@ begin
 end
 $function$;
 
+REVOKE ALL ON FUNCTION "public"."get_my_learning_workspace"() FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_learning_workspace"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_offering_access_state (
+  p_offering_route_key text
+)
+  RETURNS public.offering_access_state
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+  v_offering public.offerings%rowtype;
+begin
+  select offering.* into v_offering from public.offerings as offering where offering.route_key = p_offering_route_key;
+  if v_offering.id is null or (
+    v_offering.status = 'draft'
+    and not private.has_offering_role(v_offering.id, array['owner', 'instructor']::private.offering_membership_role[])
+  ) then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+  return private.offering_access_state(v_offering.id, v_profile_id);
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_access_state"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_offering_access_state"(text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_offering_membership (
+  p_offering_route_key text
+)
+  RETURNS TABLE (
+    offering_key     text,
+    track_key        text,
+    track_release_id uuid
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+begin
+  return query
+  select offering.offering_key::text, offering.track_key::text, offering.track_release_id
+  from public.offerings as offering
+  join public.offering_memberships as membership on membership.offering_id = offering.id
+  where membership.profile_id = v_profile_id
+    and membership.status = 'active'
+    and offering.route_key = p_offering_route_key
+    and (
+      offering.status in ('published', 'archived')
+      or (offering.status = 'draft' and membership.role in ('owner', 'instructor'))
+    );
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_membership"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_offering_membership"(text) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION public.get_my_offering_progress (
   p_offering_route_key text
 )
@@ -8284,6 +12444,96 @@ $function$;
 REVOKE ALL ON FUNCTION "public"."get_my_offering_progress"(text) FROM PUBLIC, "anon", "service_role";
 
 ALTER FUNCTION "public"."get_my_offering_progress"(text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_offering_repository (
+  p_offering_route_key text
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+  v_offering_id uuid;
+  v_offering_status private.offering_status;
+  v_repository_available boolean;
+  v_repository private.offering_repository_provisioning%rowtype;
+begin
+  select
+    offering.id,
+    offering.status,
+    exists (
+      select 1
+      from private.track_external_groups as external_group
+      where external_group.track_key = offering.track_key
+    )
+  into v_offering_id, v_offering_status, v_repository_available
+  from public.offerings as offering
+  join private.active_participants as membership
+    on membership.offering_id = offering.id
+   and membership.profile_id = v_profile_id
+  where offering.route_key = p_offering_route_key
+    and offering.status in ('published', 'archived');
+
+  if v_offering_id is null then
+    raise sqlstate 'PT404' using message = 'offering_membership_not_found';
+  end if;
+
+  select repository.*
+  into v_repository
+  from private.offering_repository_provisioning as repository
+  where repository.offering_id = v_offering_id
+    and repository.profile_id = v_profile_id;
+
+  if not found then
+    return jsonb_build_object(
+      'offering_key', (select offering.offering_key from public.offerings as offering where offering.id = v_offering_id),
+      'state', case
+        when v_offering_status = 'published' and v_repository_available then 'not_requested'
+        else 'unavailable'
+      end
+    );
+  end if;
+
+  return jsonb_strip_nulls(jsonb_build_object(
+    'offering_key', (select offering.offering_key from public.offerings as offering where offering.id = v_offering_id),
+    'state', v_repository.state,
+    'repository_name', v_repository.repository_name,
+    'repository_url', v_repository.external_repository_url,
+    'failure_code', v_repository.last_error,
+    'requested_at', v_repository.created_at,
+    'updated_at', v_repository.updated_at
+  ));
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_repository"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_offering_repository"(text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_profile()
+  RETURNS TABLE (
+    display_name text,
+    created_at   timestamp with time zone,
+    updated_at   timestamp with time zone
+  )
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT profile.display_name,
+     profile.created_at,
+     profile.updated_at
+    FROM public.profiles profile
+   WHERE (profile.id = private.current_profile_id());
+END;
+
+REVOKE ALL ON FUNCTION "public"."get_my_profile"() FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_profile"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.get_my_task_download (
   p_task_id   uuid,
@@ -9027,6 +13277,39 @@ REVOKE ALL ON FUNCTION "public"."get_offering_task_submission"(text, uuid) FROM 
 
 ALTER FUNCTION "public"."get_offering_task_submission"(text, uuid) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION public.list_available_offerings()
+  RETURNS TABLE (
+    offering_key     text,
+    track_key        text,
+    track_release_id uuid,
+    code             text,
+    enrollment_mode  public.offering_enrollment_mode,
+    starts_at        timestamp with time zone,
+    ends_at          timestamp with time zone,
+    external_url     text
+  )
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+  select
+    offering.offering_key,
+    offering.track_key,
+    offering.track_release_id,
+    offering.code,
+    offering.enrollment_mode,
+    offering.starts_at,
+    offering.ends_at,
+    offering.external_url
+  from public.offerings as offering
+  where offering.status = 'published';
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."list_available_offerings"() FROM PUBLIC, "service_role";
+
+ALTER FUNCTION "public"."list_available_offerings"() OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION public.list_my_activity (
   p_before_event_id bigint  DEFAULT NULL::bigint,
   p_limit           integer DEFAULT 50
@@ -9093,6 +13376,93 @@ $function$;
 REVOKE ALL ON FUNCTION "public"."list_my_activity"(bigint, integer) FROM PUBLIC, "anon", "service_role";
 
 ALTER FUNCTION "public"."list_my_activity"(bigint, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_my_offering_access_requests()
+  RETURNS TABLE (
+    offering_key          text,
+    track_key             text,
+    request_id            uuid,
+    status                public.offering_access_request_status,
+    reason                text,
+    requested_at          timestamp with time zone,
+    decided_at            timestamp with time zone,
+    external_access_state private.external_offering_access_state
+  )
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT offering.offering_key,
+     offering.track_key,
+     request_row.id,
+     request_row.status,
+     request_row.reason,
+     request_row.requested_at,
+     request_row.decided_at,
+     access_row.state
+    FROM ((private.offering_access_requests request_row
+      JOIN public.offerings offering ON ((offering.id = request_row.offering_id)))
+      LEFT JOIN private.external_offering_access access_row ON ((access_row.access_request_id = request_row.id)))
+   WHERE (request_row.requester_profile_id = private.current_profile_id())
+   ORDER BY request_row.requested_at DESC;
+END;
+
+REVOKE ALL ON FUNCTION "public"."list_my_offering_access_requests"() FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_my_offering_access_requests"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_my_offerings()
+  RETURNS jsonb
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT
+   jsonb_build_object('offerings', COALESCE(( SELECT jsonb_agg(jsonb_build_object('offering_key', offering.offering_key, 'track_key', offering.track_key, 'track_release_id',
+   offering.track_release_id,
+   'code',
+   offering.code,
+   'offering_status',
+   offering.status,
+   'membership_role',
+   membership.role,
+   'membership_status',
+   membership.status,
+   'starts_at',
+   offering.starts_at,
+   'ends_at',
+   offering.ends_at, 'external_url', offering.external_url, 'created_at', offering.created_at, 'updated_at', offering.updated_at) ORDER BY offering.offering_key) AS jsonb_agg
+            FROM (public.offerings offering
+              JOIN public.offering_memberships membership ON ((membership.offering_id = offering.id)))
+           WHERE
+             ((membership.profile_id = private.current_profile_id()) AND (membership.status = 'active'::private.offering_membership_status) AND ((offering.status = ANY
+             (ARRAY['published'::private.offering_status, 'archived'::private.offering_status])) OR
+             ((offering.status = 'draft'::private.offering_status) AND (membership.role = ANY (ARRAY['owner'::private.offering_membership_role,
+             'instructor'::private.offering_membership_role])))))),
+             '[]'::jsonb),
+             'inactive_memberships',
+             COALESCE(( SELECT jsonb_agg(jsonb_build_object('offering_key', offering.offering_key, 'track_release_id', offering.track_release_id, 'offering_status',
+             offering.status,
+             'membership_role',
+             membership.role,
+             'membership_status',
+             membership.status,
+             'created_at', membership.created_at, 'suspended_at', membership.suspended_at, 'revoked_at', membership.revoked_at) ORDER BY offering.offering_key) AS jsonb_agg
+            FROM (public.offerings offering
+              JOIN public.offering_memberships membership ON ((membership.offering_id = offering.id)))
+           WHERE
+             ((membership.profile_id = private.current_profile_id()) AND (NOT ((membership.status = 'active'::private.offering_membership_status) AND ((offering.status = ANY
+             (ARRAY['published'::private.offering_status, 'archived'::private.offering_status])) OR
+             ((offering.status = 'draft'::private.offering_status) AND (membership.role = ANY (ARRAY['owner'::private.offering_membership_role,
+             'instructor'::private.offering_membership_role])))))))), '[]'::jsonb))
+  AS jsonb_build_object;
+END;
+
+REVOKE ALL ON FUNCTION "public"."list_my_offerings"() FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_my_offerings"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.list_my_task_instances (
   p_offering_route_key text,
@@ -9255,6 +13625,164 @@ $function$;
 REVOKE ALL ON FUNCTION "public"."list_my_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) FROM PUBLIC, "anon", "service_role";
 
 ALTER FUNCTION "public"."list_my_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_offering_access_requests (
+  p_offering_route_key   text,
+  p_status               public.offering_access_request_status DEFAULT 'pending'::public.offering_access_request_status,
+  p_authorization_filter text                                  DEFAULT NULL::text
+)
+  RETURNS TABLE (
+    request_id            uuid,
+    offering_key          text,
+    display_name          text,
+    external_user_id      text,
+    external_user_handle  text,
+    verified_email        text,
+    reason                text,
+    status                public.offering_access_request_status,
+    authorization_status  private.offering_access_authorization_status,
+    requested_at          timestamp with time zone,
+    decided_at            timestamp with time zone,
+    external_access_state private.external_offering_access_state
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+  v_provider_issuer text;
+  v_authorization_filter private.offering_access_authorization_status;
+begin
+  select offering.id, organization.provider_issuer
+  into v_offering_id, v_provider_issuer
+  from public.offerings as offering
+  join private.track_external_groups as organization
+    on organization.track_key = offering.track_key
+  where offering.route_key = p_offering_route_key;
+
+  if v_offering_id is null or not private.has_offering_role(v_offering_id, array['owner', 'instructor']::private.offering_membership_role[]) then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+
+  if p_authorization_filter is not null then
+    begin
+      v_authorization_filter := p_authorization_filter::private.offering_access_authorization_status;
+    exception
+      when invalid_text_representation then
+        raise sqlstate 'PT400' using message = 'invalid_authorization_filter';
+    end;
+  end if;
+
+  return query
+  select
+    request_row.id,
+    offering.offering_key::text,
+    profile.display_name,
+    private.unique_active_profile_identifier(
+      request_row.requester_profile_id,
+      'external_user_id',
+      v_provider_issuer
+    ),
+    private.unique_active_profile_identifier(
+      request_row.requester_profile_id,
+      'external_user_handle',
+      v_provider_issuer
+    ),
+    private.unique_active_profile_identifier(
+      request_row.requester_profile_id,
+      'email',
+      null
+    ),
+    request_row.reason::text,
+    request_row.status,
+    authz.status,
+    request_row.requested_at,
+    request_row.decided_at,
+    access_row.state
+  from private.offering_access_requests as request_row
+  join public.offerings as offering on offering.id = request_row.offering_id
+  join public.profiles as profile on profile.id = request_row.requester_profile_id
+  left join private.external_offering_access as access_row on access_row.access_request_id = request_row.id
+  cross join lateral (
+    select case
+      when exists (
+        select 1
+        from private.offering_roster_allowlist as allowlist
+        join private.profile_identifiers as identifier
+          on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
+         and identifier.issuer = allowlist.identifier_issuer
+         and identifier.scheme_version = allowlist.identifier_scheme_version
+         and identifier.normalized_value = allowlist.normalized_identifier_value
+         and identifier.profile_id = request_row.requester_profile_id
+         and identifier.revoked_at is null
+        where allowlist.offering_id = v_offering_id
+          and allowlist.status = 'active'
+      ) then 'preauthorized'
+      when exists (
+        select 1 from private.profile_identifiers as identifier
+        where identifier.profile_id = request_row.requester_profile_id
+          and identifier.revoked_at is null
+      ) then 'not_preauthorized'
+      else 'unverified'
+    end::private.offering_access_authorization_status as status
+  ) as authz
+  where request_row.offering_id = v_offering_id
+    and request_row.requested_role = 'participant'
+    and (p_status is null or request_row.status = p_status)
+    and (
+      v_authorization_filter is null
+      or v_authorization_filter = authz.status
+    )
+  order by request_row.requested_at;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."list_offering_access_requests"(text, public.offering_access_request_status, text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_offering_access_requests"(text, public.offering_access_request_status, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_offering_roster (
+  p_offering_route_key text
+)
+  RETURNS TABLE (
+    display_name text,
+    role         private.offering_membership_role,
+    status       private.offering_membership_status,
+    created_at   timestamp with time zone,
+    suspended_at timestamp with time zone,
+    revoked_at   timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+begin
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+
+  return query
+  select
+    profile.display_name,
+    membership.role,
+    membership.status,
+    membership.created_at,
+    membership.suspended_at,
+    membership.revoked_at
+  from public.offering_memberships as membership
+  join public.profiles as profile
+    on profile.id = membership.profile_id
+  where membership.offering_id = v_offering_id
+  order by membership.created_at, profile.id;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."list_offering_roster"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_offering_roster"(text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.list_offering_task_scores (
   p_offering_route_key text,
@@ -9474,6 +14002,285 @@ $function$;
 REVOKE ALL ON FUNCTION "public"."list_offering_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) FROM PUBLIC, "anon", "service_role";
 
 ALTER FUNCTION "public"."list_offering_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.receive_external_platform_webhook (
+  p_provider_kind private.external_provider_kind,
+  p_delivery_id   private.external_webhook_delivery_id,
+  p_event_name    private.external_webhook_event_name,
+  p_action        private.external_webhook_action,
+  p_payload       jsonb
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_inserted integer;
+begin
+  if p_provider_kind is null
+    or p_delivery_id is null
+    or p_event_name is null
+    or p_payload is null
+    or p_payload = 'null'::jsonb
+    or pg_column_size(p_payload) > 1048576
+  then
+    raise invalid_parameter_value using message = 'invalid_external_platform_webhook';
+  end if;
+
+  insert into private.external_platform_webhook_events (
+    provider_kind,
+    delivery_id,
+    event_name,
+    action,
+    payload
+  ) values (
+    p_provider_kind,
+    p_delivery_id,
+    p_event_name,
+    p_action,
+    p_payload
+  )
+  on conflict (provider_kind, delivery_id) do nothing;
+
+  get diagnostics v_inserted = row_count;
+  if v_inserted = 1 then
+    update private.external_platform_webhook_events
+    set work_message_id = private.send_work('external_webhooks', jsonb_build_object('provider_kind', p_provider_kind))
+    where provider_kind = p_provider_kind and delivery_id = p_delivery_id;
+  end if;
+  return v_inserted = 1;
+end
+$function$;
+
+REVOKE ALL
+  ON FUNCTION
+    "public"."receive_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name,
+    private.external_webhook_action, jsonb)
+  FROM PUBLIC, "anon", "authenticated";
+
+ALTER FUNCTION
+  "public"."receive_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name,
+  private.external_webhook_action, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.reject_offering_access_requests (
+  p_offering_route_key text,
+  p_request_ids        uuid[] DEFAULT NULL::uuid[],
+  p_decision_reason    text   DEFAULT NULL::text
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+  v_actor_profile_id uuid := private.current_profile_id();
+  v_count integer;
+begin
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+
+  if p_request_ids is not null and exists (
+    select 1
+    from private.offering_access_requests as request_row
+    where request_row.id = any (p_request_ids)
+      and request_row.offering_id = v_offering_id
+      and request_row.status = 'pending'
+      and request_row.requested_role <> 'participant'
+  ) then
+    raise sqlstate 'PT403' using message = 'participant_access_requests_only';
+  end if;
+
+  if char_length(btrim(p_decision_reason)) > 2000 then
+    raise sqlstate 'PT400' using message = 'decision_reason_too_long';
+  end if;
+
+  update private.offering_access_requests as request_row
+  set status = 'rejected', decided_at = clock_timestamp(), decided_by = v_actor_profile_id,
+      decision_reason = nullif(btrim(p_decision_reason), '')
+  where request_row.offering_id = v_offering_id
+    and request_row.status = 'pending'
+    and request_row.requested_role = 'participant'
+    and (p_request_ids is null or request_row.id = any (p_request_ids));
+
+  get diagnostics v_count = row_count;
+  return v_count;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."reject_offering_access_requests"(text, uuid[], text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."reject_offering_access_requests"(text, uuid[], text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.request_my_offering_repository (
+  p_offering_route_key text
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+  v_offering_id uuid;
+begin
+  select offering.id
+  into v_offering_id
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key
+  for no key update;
+
+  if v_offering_id is null then
+    raise sqlstate 'PT403' using message = 'offering_repository_request_not_allowed';
+  end if;
+
+  if not private.enqueue_offering_repository_provisioning(v_offering_id, v_profile_id) then
+    raise sqlstate 'PT403' using message = 'offering_repository_request_not_allowed';
+  end if;
+
+  return public.get_my_offering_repository(p_offering_route_key);
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."request_my_offering_repository"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."request_my_offering_repository"(text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.request_offering_access (
+  p_offering_route_key text,
+  p_reason             text DEFAULT NULL::text
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+  v_offering public.offerings%rowtype;
+  v_state public.offering_access_state;
+  v_auto_approved boolean;
+  v_request private.offering_access_requests%rowtype;
+begin
+  if p_reason is not null and (p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 2000) then
+    raise sqlstate 'PT400' using message = 'invalid_request_reason';
+  end if;
+
+  select offering.* into v_offering
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key
+    and offering.status = 'published'
+  for no key update of offering;
+
+  if v_offering.id is null then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+
+  v_state := private.offering_access_state(v_offering.id, v_profile_id);
+  case v_state
+    when 'requestable' then
+      null;
+    when 'enrollment_closed' then
+      raise sqlstate 'PT403' using message = 'offering_enrollment_closed';
+    when 'suspended' then
+      raise sqlstate 'PT403' using message = 'offering_membership_suspended';
+    when 'revoked' then
+      raise sqlstate 'PT403' using message = 'offering_membership_revoked';
+    when 'active' then
+      return jsonb_build_object('state', v_state, 'offering_key', v_offering.offering_key);
+    when 'pending', 'awaiting_external_access' then
+      return jsonb_build_object(
+        'state', v_state,
+        'offering_key', v_offering.offering_key,
+        'request_id', (
+          select request_row.id from private.offering_access_requests as request_row
+          where request_row.offering_id = v_offering.id and request_row.requester_profile_id = v_profile_id
+          order by request_row.requested_at desc
+          limit 1
+        )
+      );
+  end case;
+
+  -- A requestable caller has no membership, or one the external group ended;
+  -- a participant whose external access lapsed waits for staff, not the allowlist.
+  select
+      v_offering.enrollment_mode = 'allowlist_auto'
+    and not exists (
+      select 1 from public.offering_memberships as membership
+      where membership.offering_id = v_offering.id and membership.profile_id = v_profile_id
+        and membership.status = 'revoked'
+    )
+    and not exists (select 1 from private.external_offering_access a where a.offering_id = v_offering.id
+      and a.profile_id = v_profile_id and a.state = 'revoked')
+    and exists (
+      select 1
+      from private.offering_roster_allowlist as allowlist
+      join private.profile_identifiers as identifier
+        on identifier.kind = allowlist.identifier_kind::private.profile_identifier_kind
+       and identifier.issuer = allowlist.identifier_issuer
+       and identifier.scheme_version = allowlist.identifier_scheme_version
+       and identifier.normalized_value = allowlist.normalized_identifier_value
+       and identifier.profile_id = v_profile_id
+       and identifier.revoked_at is null
+      where allowlist.offering_id = v_offering.id and allowlist.status = 'active'
+    )
+  into v_auto_approved;
+
+  insert into private.offering_access_requests (
+    offering_id,
+    requester_profile_id,
+    reason,
+    status,
+    decision_source,
+    decided_at
+  )
+  values (
+    v_offering.id,
+    v_profile_id,
+    nullif(btrim(p_reason), ''),
+    case when v_auto_approved then 'approved'::public.offering_access_request_status
+         else 'pending'::public.offering_access_request_status end,
+    (
+      case when v_auto_approved then 'allowlist' else 'owner' end
+    )::private.offering_access_decision_source,
+    case when v_auto_approved then clock_timestamp() else null end
+  )
+  returning * into v_request;
+
+  if v_auto_approved then
+    if v_offering.membership_verification = 'approval_only' then
+      perform private.activate_offering_membership_from_request(
+        v_request.id,
+        'Offering access request approved from allowlist'
+      );
+
+      return jsonb_build_object(
+        'state', 'active',
+        'offering_key', v_offering.offering_key,
+        'request_id', v_request.id
+      );
+    end if;
+
+    perform private.start_external_offering_access(v_request.id);
+
+    return jsonb_build_object(
+      'state', 'awaiting_external_access',
+      'offering_key', v_offering.offering_key,
+      'request_id', v_request.id
+    );
+  end if;
+
+  return jsonb_build_object(
+    'state', 'pending',
+    'offering_key', v_offering.offering_key,
+    'request_id', v_request.id
+  );
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."request_offering_access"(text, text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."request_offering_access"(text, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION public.request_task_generation (
   p_task_id         uuid,
@@ -10474,6 +15281,49 @@ REVOKE ALL ON FUNCTION "public"."set_my_task_bookmark"(text, text, text, text, b
 
 ALTER FUNCTION "public"."set_my_task_bookmark"(text, text, text, text, boolean) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION public.set_offering_enrollment_mode (
+  p_offering_route_key text,
+  p_enrollment_mode    public.offering_enrollment_mode
+)
+  RETURNS public.offering_enrollment_mode
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+begin
+  if p_enrollment_mode is null then
+    raise sqlstate 'PT400' using message = 'enrollment_mode_required';
+  end if;
+
+  select offering.id
+  into v_offering_id
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key
+  for no key update;
+
+  if v_offering_id is null
+    or not private.has_offering_role(
+      v_offering_id,
+      array['owner', 'instructor']::private.offering_membership_role[]
+    )
+  then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+
+  update public.offerings as offering
+  set enrollment_mode = p_enrollment_mode
+  where offering.id = v_offering_id;
+
+  return p_enrollment_mode;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."set_offering_enrollment_mode"(text, public.offering_enrollment_mode) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."set_offering_enrollment_mode"(text, public.offering_enrollment_mode) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION public.submit_task_answer (
   p_task_id         uuid,
   p_answer          text,
@@ -10983,35 +15833,107 @@ REVOKE ALL ON FUNCTION "public"."submit_task_answer"(uuid, text, text, text) FRO
 
 ALTER FUNCTION "public"."submit_task_answer"(uuid, text, text, text) OWNER TO "ainigma_function_owner";
 
-ALTER TABLE "private"."categories"
-  ADD CONSTRAINT "categories_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
+CREATE OR REPLACE FUNCTION public.update_my_profile (
+  p_display_name text
+)
+  RETURNS TABLE (
+    display_name text,
+    created_at   timestamp with time zone,
+    updated_at   timestamp with time zone
+  )
+  LANGUAGE sql
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ UPDATE public.profiles profile
+  SET display_name = update_my_profile.p_display_name
+   WHERE (profile.id = private.current_profile_id())
+   RETURNING profile.display_name,
+     profile.created_at,
+     profile.updated_at;
+END;
+
+REVOKE ALL ON FUNCTION "public"."update_my_profile"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."update_my_profile"(text) OWNER TO "ainigma_function_owner";
+
+CREATE AGGREGATE "private"."rational_sum"(numeric, numeric) (
+  SFUNC    = private.add_rational,
+  STYPE    = private.rational_value,
+  INITCOND = '(0,1)',
+  PARALLEL = SAFE
+);
+
+ALTER AGGREGATE "private"."rational_sum"(numeric, numeric) OWNER TO "ainigma_function_owner";
+
+ALTER TABLE "private"."auth_user_links"
+  ADD CONSTRAINT "auth_user_links_auth_user_id_fkey" FOREIGN KEY (auth_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 
 ALTER TABLE "private"."categories"
   ADD CONSTRAINT "categories_offering_key_unique" UNIQUE (offering_id, category_key);
 
 ALTER TABLE "private"."category_deadline_events"
-  ADD CONSTRAINT "category_deadline_events_actor_profile_id_fkey" FOREIGN KEY (actor_profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."category_deadline_events"
   ADD CONSTRAINT "category_deadline_events_group_fkey" FOREIGN KEY (category_id, offering_id) REFERENCES private.categories(id, offering_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."category_deadline_events"
-  ADD CONSTRAINT "category_deadline_events_target_membership_fkey" FOREIGN KEY (offering_id, target_profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
-    ON DELETE RESTRICT;
 
 ALTER TABLE "private"."category_participant_extensions"
   ADD CONSTRAINT "category_participant_extensions_group_fkey" FOREIGN KEY (category_id, offering_id) REFERENCES private.categories(id, offering_id) ON DELETE RESTRICT;
 
-ALTER TABLE "private"."category_participant_extensions"
-  ADD CONSTRAINT "category_participant_extensions_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
-    ON DELETE RESTRICT;
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_failure_check"
+    CHECK (((failure_code IS NULL) OR ((failure_code = btrim(failure_code)) AND ((char_length(failure_code) >= 1) AND (char_length(failure_code) <= 255)))));
 
-ALTER TABLE "private"."ingress_sessions"
-  ADD CONSTRAINT "ingress_sessions_endpoint_fkey" FOREIGN KEY (worker_host_id, endpoint_generation) REFERENCES private.worker_ingress_endpoints(worker_host_id, endpoint_generation)
-    ON DELETE RESTRICT;
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_group_shape_check"
+    CHECK
+    ((((state = 'not_started'::private.external_offering_access_state) AND (external_group_id IS NULL) AND (external_group_handle IS NULL)) OR ((state <>
+    'not_started'::private.external_offering_access_state) AND (external_group_id IS NOT NULL) AND (external_group_handle IS NOT NULL))));
 
-ALTER TABLE "private"."ingress_sessions"
-  ADD CONSTRAINT "ingress_sessions_endpoint_id_fkey" FOREIGN KEY (endpoint_id) REFERENCES private.worker_ingress_endpoints(endpoint_id) ON DELETE RESTRICT;
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_identity_shape_check" CHECK (((external_user_id IS
+    NOT NULL) OR ((invitation_method = 'email'::private.external_invitation_method) AND (state <> 'active'::private.external_offering_access_state))));
+
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_repository_identity_unique" UNIQUE (offering_id, profile_id, access_request_id, external_group_id, external_group_handle);
+
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_state_evidence_check"
+    CHECK ((((state <> ALL (ARRAY['invitation_pending'::private.external_offering_access_state, 'sso_required'::private.external_offering_access_state])) OR (invited_at IS
+    NOT NULL)) AND ((state <> 'active'::private.external_offering_access_state) OR (accepted_at IS
+    NOT NULL)) AND ((state <> 'failed'::private.external_offering_access_state) OR (failure_code IS NOT NULL)) AND ((external_invitation_id IS NULL) OR (invited_at IS NOT NULL))));
+
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_user_handle_check"
+    CHECK
+    (((external_user_handle IS NULL) OR ((external_user_handle = btrim(external_user_handle)) AND ((char_length(external_user_handle) >= 1) AND (char_length(external_user_handle)
+    <= 255)) AND (external_user_handle !~ '[[:space:]]'::text))));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD CONSTRAINT "external_platform_webhook_error_check" CHECK ((((state = 'blocked'::private.external_platform_webhook_state) AND (last_error IS
+    NOT NULL) AND (last_error = btrim(last_error)) AND ((char_length(last_error) >= 1) AND (char_length(last_error) <= 255))) OR
+    ((state <> 'blocked'::private.external_platform_webhook_state) AND (last_error IS NULL))));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD CONSTRAINT "external_platform_webhook_events_pkey" PRIMARY KEY (provider_kind, delivery_id);
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD CONSTRAINT "external_platform_webhook_lease_check" CHECK ((((state = 'processing'::private.external_platform_webhook_state) AND (lease_token IS
+    NOT NULL)) OR ((state <> 'processing'::private.external_platform_webhook_state) AND (lease_token IS NULL))));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD CONSTRAINT "external_platform_webhook_payload_check" CHECK ((pg_column_size(payload) <= 1048576));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD CONSTRAINT "external_platform_webhook_processed_check" CHECK ((((state = 'processed'::private.external_platform_webhook_state) AND (processed_at IS
+    NOT NULL)) OR ((state <> 'processed'::private.external_platform_webhook_state) AND (processed_at IS NULL))));
+
+ALTER TABLE "private"."external_platform_webhook_events"
+  ADD CONSTRAINT "external_platform_webhook_work_check" CHECK (((work_receipt IS NULL) OR (work_message_id IS NOT NULL)));
+
+ALTER TABLE "private"."ingress_hosts"
+  ADD CONSTRAINT "ingress_hosts_database_login_role_key" UNIQUE (database_login_role);
+
+ALTER TABLE "private"."ingress_allowed_worker_endpoints"
+  ADD CONSTRAINT "ingress_allowed_worker_endpoints_ingress_host_id_fkey" FOREIGN KEY (ingress_host_id) REFERENCES private.ingress_hosts(ingress_host_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."ingress_sessions"
   ADD CONSTRAINT "ingress_sessions_ingress_host_id_fkey" FOREIGN KEY (ingress_host_id) REFERENCES private.ingress_hosts(ingress_host_id) ON DELETE RESTRICT;
@@ -11033,19 +15955,88 @@ ALTER TABLE "private"."ingress_sessions"
     ((worker_output_bytes >= 0) AND (worker_output_bytes <= max_output_bytes))));
 
 ALTER TABLE "private"."ingress_sessions"
-  ADD CONSTRAINT "ingress_sessions_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."ingress_sessions"
   ADD CONSTRAINT "ingress_sessions_reason_check"
     CHECK
     ((((outcome IS NULL) OR ((outcome = btrim(outcome)) AND ((char_length(outcome) >= 1) AND (char_length(outcome) <= 64)))) AND ((close_reason IS NULL) OR ((close_reason =
     btrim(close_reason)) AND ((char_length(close_reason) >= 1) AND (char_length(close_reason) <= 255))))));
 
 ALTER TABLE "private"."ingress_sessions"
-  ADD CONSTRAINT "ingress_sessions_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "ingress_sessions_service_check" CHECK ((service_name = 'main'::text));
 
 ALTER TABLE "private"."ingress_tickets"
-  ADD CONSTRAINT "ingress_tickets_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "ingress_tickets_rotation_check" CHECK (((((generation)::integer = 1) AND (rotated_at IS NULL)) OR (((generation)::integer > 1) AND (rotated_at IS NOT NULL))));
+
+ALTER TABLE "private"."ingress_tickets"
+  ADD CONSTRAINT "ingress_tickets_token_digest_key" UNIQUE (token_digest);
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD CONSTRAINT "offering_access_requests_decision_reason_check" CHECK (((decision_reason IS NULL) OR (status = 'rejected'::public.offering_access_request_status)));
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD CONSTRAINT "offering_access_requests_decision_shape_check"
+    CHECK
+    ((((status = ANY (ARRAY['pending'::public.offering_access_request_status, 'cancelled'::public.offering_access_request_status])) AND (decided_at IS NULL) AND (decided_by IS
+    NULL)) OR ((status = 'approved'::public.offering_access_request_status) AND (decided_at IS NOT NULL) AND ((decided_by IS
+    NOT NULL) OR (decision_source = 'allowlist'::private.offering_access_decision_source))) OR ((status = 'rejected'::public.offering_access_request_status) AND (decided_at IS
+    NOT NULL) AND (decided_by IS NOT NULL) AND (decision_source = 'owner'::private.offering_access_decision_source))));
+
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_request_offering_profile_fk" FOREIGN KEY (access_request_id, offering_id, profile_id)
+    REFERENCES private.offering_access_requests(id, offering_id, requester_profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD CONSTRAINT "offering_membership_events_previous_state_check" CHECK (((previous_role IS NULL) = (previous_status IS NULL)));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_access_request_fkey" FOREIGN KEY (access_request_id, offering_id, profile_id)
+    REFERENCES private.offering_access_requests(id, offering_id, requester_profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_error_check"
+    CHECK ((((state = ANY (ARRAY['retry_wait'::private.repository_provisioning_state, 'blocked'::private.repository_provisioning_state])) AND (last_error IS
+    NOT NULL) AND (last_error = btrim(last_error)) AND ((char_length(last_error) >= 1) AND (char_length(last_error) <= 1000))) OR
+    ((state <> ALL (ARRAY['retry_wait'::private.repository_provisioning_state, 'blocked'::private.repository_provisioning_state])) AND (last_error IS NULL))));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_lease_check" CHECK ((((state = 'provisioning'::private.repository_provisioning_state) AND (lease_token IS
+    NOT NULL)) OR ((state <> 'provisioning'::private.repository_provisioning_state) AND (lease_token IS NULL))));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_name_check"
+    CHECK (((repository_name IS NULL) OR ((repository_name = btrim(repository_name)) AND ((char_length(repository_name) >= 1) AND (char_length(repository_name) <= 100)))));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_ready_shape_check" CHECK ((((state = 'ready'::private.repository_provisioning_state) AND (repository_name IS
+    NOT NULL) AND (external_repository_id IS NOT NULL) AND (external_repository_url IS NOT NULL)) OR (state <> 'ready'::private.repository_provisioning_state)));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_url_check"
+    CHECK
+    (((external_repository_url IS NULL) OR ((external_repository_url = btrim(external_repository_url)) AND ((char_length(external_repository_url) >= 1) AND
+    (char_length(external_repository_url) <= 2048)))));
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_work_check" CHECK (((work_receipt IS NULL) OR (work_message_id IS NOT NULL)));
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD CONSTRAINT "offering_roster_allowlist_revoked_shape_check"
+    CHECK
+    ((((status = 'active'::private.offering_roster_allowlist_status) AND (revoked_at IS NULL)) OR ((status = 'revoked'::private.offering_roster_allowlist_status) AND (revoked_at IS
+    NOT NULL))));
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD CONSTRAINT "offering_roster_allowlist_source_check" CHECK (((source = btrim(source)) AND ((char_length(source) >= 1) AND (char_length(source) <= 255))));
+
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_offering_membership_event_fkey" FOREIGN KEY (offering_membership_event_id, profile_id, offering_id)
+    REFERENCES private.offering_membership_events(id, profile_id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_offering_membership_event_key" UNIQUE (offering_membership_event_id);
+
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_repository_fkey" FOREIGN KEY (offering_id, repository_profile_id)
+    REFERENCES private.offering_repository_provisioning(offering_id, profile_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."participant_activity_events"
   ADD CONSTRAINT "participant_activity_events_target_check"
@@ -11058,14 +16049,21 @@ ALTER TABLE "private"."participant_activity_events"
     (offering_membership_event_id IS NOT NULL)) OR ((event_kind = 'task_completed'::private.participant_activity_kind) AND (task_id IS
     NOT NULL) AND (generation_id IS NULL) AND (repository_profile_id IS NULL) AND (offering_membership_event_id IS NULL))));
 
-ALTER TABLE "private"."task_bookmarks"
-  ADD CONSTRAINT "task_bookmarks_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_time_check" CHECK ((created_at >= occurred_at));
+
+ALTER TABLE "private"."participant_activity_inbox_states"
+  ADD CONSTRAINT "participant_activity_inbox_states_cursor_fkey" FOREIGN KEY (profile_id, cleared_through_event_id)
+    REFERENCES private.participant_activity_events(profile_id, event_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD CONSTRAINT "profile_identifiers_source_auth_user_id_fkey" FOREIGN KEY (source_auth_user_id) REFERENCES auth.users(id) ON DELETE SET NULL;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD CONSTRAINT "profile_identifiers_verification_window_check" CHECK (((last_verified_at >= verified_at) AND ((revoked_at IS NULL) OR (revoked_at >= verified_at))));
 
 ALTER TABLE "private"."task_bookmarks"
   ADD CONSTRAINT "task_bookmarks_pkey" PRIMARY KEY (profile_id, task_id, stage_key);
-
-ALTER TABLE "private"."task_definitions"
-  ADD CONSTRAINT "task_definitions_external_group_fkey" FOREIGN KEY (track_key) REFERENCES private.track_external_groups(track_key) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."task_definitions"
   ADD CONSTRAINT "task_definitions_id_tuple_unique" UNIQUE (id, track_key, task_key);
@@ -11110,9 +16108,6 @@ ALTER TABLE "private"."task_generation_operations"
     (((worker_host_id IS NULL) AND (process_generation IS NULL) AND (lease_token IS NULL) AND (lease_expires_at IS NULL) AND (claimed_at IS NULL)) OR ((worker_host_id IS
     NOT NULL) AND (process_generation IS NOT NULL) AND (lease_token IS NOT NULL) AND (lease_expires_at IS NOT NULL) AND (claimed_at IS NOT NULL))))));
 
-ALTER TABLE "private"."task_generation_operations"
-  ADD CONSTRAINT "task_generation_operations_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
-
 ALTER TABLE "private"."task_generation_outputs"
   ADD CONSTRAINT "task_generation_outputs_generation_id_output_key_key" UNIQUE (generation_id, output_key);
 
@@ -11152,19 +16147,54 @@ ALTER TABLE "private"."task_generations"
     NOT NULL) AND (failed_at IS NULL) AND (cancelled_at IS NULL) AND (superseded_at IS NOT NULL) AND (terminal_reason IS NULL))));
 
 ALTER TABLE "private"."task_generations"
-  ADD CONSTRAINT "task_generations_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."task_generations"
   ADD CONSTRAINT "task_generations_request_unique" UNIQUE (profile_id, task_id, request_idempotency_key);
 
 ALTER TABLE "private"."task_ingress_accounting"
-  ADD CONSTRAINT "task_ingress_accounting_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+  ADD CONSTRAINT "task_ingress_accounting_bucket_check" CHECK ((bucket_tokens >= (0)::numeric));
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD CONSTRAINT "task_ingress_accounting_restriction_check" CHECK ((((restriction_started_at IS NULL) AND (restriction_until IS NULL)) OR ((restriction_started_at IS
+    NOT NULL) AND (restriction_until IS NOT NULL) AND (restriction_until > restriction_started_at))));
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD CONSTRAINT "task_ingress_policies_limits_check"
+    CHECK
+    ((((max_concurrent_sessions)::integer >= 1) AND ((max_concurrent_sessions)::integer <= 16) AND ((refill_tokens)::integer >= 1) AND ((refill_tokens)::integer <= 60) AND
+    ((refill_period_seconds)::integer >= 1) AND ((refill_period_seconds)::integer <= 3600) AND ((bucket_capacity)::integer >= 1) AND ((bucket_capacity)::integer <= 60) AND
+    ((rolling_hour_limit)::integer >= 1) AND ((rolling_hour_limit)::integer <= 1000) AND ((session_duration_seconds)::integer >= 30) AND
+    ((session_duration_seconds)::integer <= 7200) AND ((idle_timeout_seconds)::integer >= 10) AND ((idle_timeout_seconds)::integer <= 1800) AND
+    ((idle_timeout_seconds)::integer <= (session_duration_seconds)::integer) AND (max_input_bytes >= 1024) AND (max_input_bytes <= 67108864) AND (max_output_bytes >= 1024) AND
+    (max_output_bytes <= 268435456) AND ((cooldown_initial_seconds)::integer >= 1) AND ((cooldown_initial_seconds)::integer <= 3600) AND
+    ((cooldown_second_seconds)::integer >= (cooldown_initial_seconds)::integer) AND ((cooldown_second_seconds)::integer <= 7200) AND
+    ((cooldown_max_seconds)::integer >= (cooldown_second_seconds)::integer) AND ((cooldown_max_seconds)::integer <= 86400) AND ((strike_decay_seconds)::integer >= 60) AND
+    ((strike_decay_seconds)::integer <= 86400)));
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD CONSTRAINT "task_ingress_policies_pkey" PRIMARY KEY (task_id, revision);
 
 ALTER TABLE "private"."ingress_sessions"
   ADD CONSTRAINT "ingress_sessions_policy_fkey" FOREIGN KEY (task_id, policy_revision) REFERENCES private.task_ingress_policies(task_id, revision) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."task_ingress_accounting"
   ADD CONSTRAINT "task_ingress_accounting_policy_fkey" FOREIGN KEY (task_id, applied_revision) REFERENCES private.task_ingress_policies(task_id, revision) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_instance_capacity"
+  ADD CONSTRAINT "task_instance_capacity_global_limit_check" CHECK ((((global_resource_limit)::integer >= 1) AND ((global_resource_limit)::integer <= 1000)));
+
+ALTER TABLE "private"."task_instance_capacity"
+  ADD CONSTRAINT "task_instance_capacity_lifetime_check"
+    CHECK
+    ((((max_lifetime_seconds)::integer >= 60) AND ((max_lifetime_seconds)::integer <= 7200) AND ((max_absolute_lifetime_seconds)::integer >= 60) AND
+    ((max_absolute_lifetime_seconds)::integer <= 7200) AND ((max_lifetime_seconds)::integer <= (max_absolute_lifetime_seconds)::integer)));
+
+ALTER TABLE "private"."task_instance_capacity"
+  ADD CONSTRAINT "task_instance_capacity_provisioning_limit_check"
+    CHECK
+    ((((max_concurrent_provisioning)::integer >= 1) AND ((max_concurrent_provisioning)::integer <= 20) AND ((max_concurrent_provisioning)::integer <=
+    (global_resource_limit)::integer)));
+
+ALTER TABLE "private"."task_instance_capacity"
+  ADD CONSTRAINT "task_instance_capacity_provisioning_timeout_check" CHECK ((((provisioning_timeout_seconds)::integer >= 30) AND ((provisioning_timeout_seconds)::integer <= 900)));
 
 ALTER TABLE "private"."task_instance_control_operations"
   ADD CONSTRAINT "task_instance_control_lifecycle_check"
@@ -11177,9 +16207,6 @@ ALTER TABLE "private"."task_instance_control_operations"
     ((status = 'completed'::private.task_instance_control_status) AND (completed_at IS
     NOT NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR ((status = 'cancelled'::private.task_instance_control_status) AND (cancelled_at IS
     NOT NULL) AND (completed_at IS NULL) AND (terminal_reason IS NOT NULL))));
-
-ALTER TABLE "private"."task_instance_control_operations"
-  ADD CONSTRAINT "task_instance_control_operations_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."task_instance_control_operations"
   ADD CONSTRAINT "task_instance_control_request_unique" UNIQUE (profile_id, request_idempotency_key);
@@ -11246,18 +16273,9 @@ ALTER TABLE "private"."task_instances"
     (((provider_instance_ref IS NULL) OR ((provider_instance_ref = btrim(provider_instance_ref)) AND ((char_length(provider_instance_ref) >= 1) AND
     (char_length(provider_instance_ref) <= 255)) AND (provider_instance_ref !~ '[[:cntrl:]]'::text))));
 
-ALTER TABLE "private"."task_instances"
-  ADD CONSTRAINT "task_instances_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."task_participant_states"
-  ADD CONSTRAINT "task_participant_states_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
-
 ALTER TABLE "private"."task_generations"
   ADD CONSTRAINT "task_generations_state_fkey" FOREIGN KEY (profile_id, task_id, offering_id) REFERENCES private.task_participant_states(profile_id, task_id, offering_id)
     ON DELETE RESTRICT;
-
-ALTER TABLE "private"."task_request_limits"
-  ADD CONSTRAINT "task_request_limits_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."task_score_events"
   ADD CONSTRAINT "task_score_events_feedback_check"
@@ -11268,9 +16286,6 @@ ALTER TABLE "private"."task_score_events"
     REFERENCES private.task_generations(generation_id, profile_id, task_id, offering_id, task_version_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."task_score_events"
-  ADD CONSTRAINT "task_score_events_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."task_score_events"
   ADD CONSTRAINT "task_score_events_review_shape_check" CHECK ((((event_kind = 'review'::private.task_score_event_kind) AND (source_submission_id IS
     NOT NULL) AND (reviewer_profile_id IS
     NOT NULL) AND (reviewer_role = ANY (ARRAY['owner'::private.offering_membership_role, 'instructor'::private.offering_membership_role])) AND (review_completed IS
@@ -11279,16 +16294,9 @@ ALTER TABLE "private"."task_score_events"
     ((event_kind <> 'review'::private.task_score_event_kind) AND (reviewer_profile_id IS NULL) AND (reviewer_role IS NULL) AND (review_completed IS NULL) AND (feedback IS NULL) AND
     (idempotency_key IS NULL))));
 
-ALTER TABLE "private"."task_score_events"
-  ADD CONSTRAINT "task_score_events_reviewer_membership_fkey" FOREIGN KEY (offering_id, reviewer_profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
-    ON DELETE RESTRICT;
-
 ALTER TABLE "private"."task_stage_progress"
   ADD CONSTRAINT "task_stage_progress_generation_fkey" FOREIGN KEY (source_generation_id, profile_id, task_id, offering_id, task_version_id)
     REFERENCES private.task_generations(generation_id, profile_id, task_id, offering_id, task_version_id) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."task_stage_progress"
-  ADD CONSTRAINT "task_stage_progress_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."task_stage_progress"
   ADD CONSTRAINT "task_stage_progress_pkey" PRIMARY KEY (profile_id, task_id, stage_key);
@@ -11310,9 +16318,6 @@ ALTER TABLE "private"."task_submission_answers"
 
 ALTER TABLE "private"."task_submissions"
   ADD CONSTRAINT "task_submissions_idempotency_unique" UNIQUE (profile_id, task_id, idempotency_key);
-
-ALTER TABLE "private"."task_submissions"
-  ADD CONSTRAINT "task_submissions_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."task_submissions"
   ADD CONSTRAINT "task_submissions_verdict_shape_check"
@@ -11401,6 +16406,9 @@ ALTER TABLE "private"."task_verifiers"
 ALTER TABLE "private"."tasks"
   ADD CONSTRAINT "tasks_definition_fkey" FOREIGN KEY (task_definition_id, track_key, task_key) REFERENCES private.task_definitions(id, track_key, task_key) ON DELETE RESTRICT;
 
+ALTER TABLE "private"."tasks"
+  ADD CONSTRAINT "tasks_generation_parent_unique" UNIQUE (id, offering_id, task_definition_id);
+
 ALTER TABLE "private"."task_bookmarks"
   ADD CONSTRAINT "task_bookmarks_task_fkey" FOREIGN KEY (task_id, offering_id, task_definition_id) REFERENCES private.tasks(id, offering_id, task_definition_id) ON DELETE RESTRICT;
 
@@ -11424,9 +16432,6 @@ ALTER TABLE "private"."tasks"
   ADD CONSTRAINT "tasks_ingress_policy_fkey" FOREIGN KEY (id, ingress_policy_revision) REFERENCES private.task_ingress_policies(task_id, revision) DEFERRABLE INITIALLY DEFERRED;
 
 ALTER TABLE "private"."tasks"
-  ADD CONSTRAINT "tasks_offering_fkey" FOREIGN KEY (offering_id, track_key) REFERENCES public.offerings(id, track_key) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."tasks"
   ADD CONSTRAINT "tasks_offering_key_unique" UNIQUE (offering_id, task_key);
 
 ALTER TABLE "private"."task_ingress_accounting"
@@ -11436,11 +16441,36 @@ ALTER TABLE "private"."task_ingress_policies"
   ADD CONSTRAINT "task_ingress_policies_task_id_fkey" FOREIGN KEY (task_id) REFERENCES private.tasks(id) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."tasks"
-  ADD CONSTRAINT "tasks_release_fkey" FOREIGN KEY (track_release_id, track_key) REFERENCES private.track_releases(id, track_key) ON DELETE RESTRICT;
-
-ALTER TABLE "private"."tasks"
   ADD CONSTRAINT "tasks_version_fkey" FOREIGN KEY (task_version_id, task_definition_id, task_key) REFERENCES private.task_versions(id, task_definition_id, task_key)
     ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_external_email_domains"
+  ADD CONSTRAINT "track_external_email_domains_pkey" PRIMARY KEY (track_key, domain_suffix);
+
+ALTER TABLE "private"."track_external_email_domains"
+  ADD CONSTRAINT "track_external_email_domains_suffix_check"
+    CHECK
+    (((domain_suffix = lower(btrim(domain_suffix))) AND (domain_suffix !~ '[[:space:]@]'::text) AND (domain_suffix !~ '(^[.]|[.]$|[.][.])'::text) AND (domain_suffix ~
+    '^[a-z0-9-]+([.][a-z0-9-]+)*$'::text)));
+
+ALTER TABLE "private"."track_external_groups"
+  ADD CONSTRAINT "track_external_groups_invitation_retention_days_check" CHECK (((invitation_retention_days >= 1) AND (invitation_retention_days <= 365)));
+
+ALTER TABLE "private"."track_external_groups"
+  ADD CONSTRAINT "track_external_groups_pkey" PRIMARY KEY (track_key);
+
+ALTER TABLE "private"."task_definitions"
+  ADD CONSTRAINT "task_definitions_external_group_fkey" FOREIGN KEY (track_key) REFERENCES private.track_external_groups(track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_external_email_domains"
+  ADD CONSTRAINT "track_external_email_domains_track_key_fkey" FOREIGN KEY (track_key) REFERENCES private.track_external_groups(track_key) ON DELETE CASCADE;
+
+ALTER TABLE "private"."track_external_groups"
+  ADD CONSTRAINT "track_external_groups_repository_target_unique" UNIQUE (track_key, external_group_id, external_group_handle);
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_repository_target_fkey" FOREIGN KEY (track_key, external_group_id, external_group_handle)
+    REFERENCES private.track_external_groups(track_key, external_group_id, external_group_handle) ON DELETE RESTRICT;
 
 ALTER TABLE "private"."track_release_tasks"
   ADD CONSTRAINT "track_release_tasks_definition_fkey" FOREIGN KEY (task_definition_id, track_key, task_key) REFERENCES private.task_definitions(id, track_key, task_key)
@@ -11450,7 +16480,7 @@ ALTER TABLE "private"."track_release_tasks"
   ADD CONSTRAINT "track_release_tasks_key_unique" UNIQUE (track_release_id, task_key);
 
 ALTER TABLE "private"."track_release_tasks"
-  ADD CONSTRAINT "track_release_tasks_release_fkey" FOREIGN KEY (track_release_id, track_key) REFERENCES private.track_releases(id, track_key) ON DELETE RESTRICT;
+  ADD CONSTRAINT "track_release_tasks_pkey" PRIMARY KEY (track_release_id, task_definition_id);
 
 ALTER TABLE "private"."track_release_tasks"
   ADD CONSTRAINT "track_release_tasks_tuple_unique" UNIQUE (track_release_id, track_key, task_definition_id, task_version_id, task_key);
@@ -11463,6 +16493,9 @@ ALTER TABLE "private"."track_release_tasks"
   ADD CONSTRAINT "track_release_tasks_version_fkey" FOREIGN KEY (task_version_id, task_definition_id, task_key) REFERENCES private.task_versions(id, task_definition_id, task_key)
     ON DELETE RESTRICT;
 
+ALTER TABLE "private"."track_release_tasks"
+  ADD CONSTRAINT "track_release_tasks_version_unique" UNIQUE (track_release_id, task_definition_id, task_version_id);
+
 ALTER TABLE "private"."task_bookmarks"
   ADD CONSTRAINT "task_bookmarks_release_mapping_fkey" FOREIGN KEY (track_release_id, task_definition_id, task_version_id)
     REFERENCES private.track_release_tasks(track_release_id, task_definition_id, task_version_id) ON DELETE RESTRICT;
@@ -11471,11 +16504,305 @@ ALTER TABLE "private"."task_generations"
   ADD CONSTRAINT "task_generations_release_mapping_fkey" FOREIGN KEY (track_release_id, task_definition_id, task_version_id)
     REFERENCES private.track_release_tasks(track_release_id, task_definition_id, task_version_id) ON DELETE RESTRICT;
 
+ALTER TABLE "private"."track_releases"
+  ADD CONSTRAINT "track_releases_artifact_ref_check" CHECK (((artifact_ref = btrim(artifact_ref)) AND ((char_length(artifact_ref) >= 1) AND (char_length(artifact_ref) <= 2048))));
+
+ALTER TABLE "private"."track_releases"
+  ADD CONSTRAINT "track_releases_external_group_fkey" FOREIGN KEY (track_key) REFERENCES private.track_external_groups(track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_releases"
+  ADD CONSTRAINT "track_releases_id_definition_key_unique" UNIQUE (id, track_key);
+
+ALTER TABLE "private"."tasks"
+  ADD CONSTRAINT "tasks_release_fkey" FOREIGN KEY (track_release_id, track_key) REFERENCES private.track_releases(id, track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD CONSTRAINT "track_release_tasks_release_fkey" FOREIGN KEY (track_release_id, track_key) REFERENCES private.track_releases(id, track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_releases"
+  ADD CONSTRAINT "track_releases_source_commit_sha_check" CHECK ((source_commit_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'::text));
+
+ALTER TABLE "private"."worker_hosts"
+  ADD CONSTRAINT "worker_hosts_database_login_role_key" UNIQUE (database_login_role);
+
+ALTER TABLE "private"."worker_hosts"
+  ADD CONSTRAINT "worker_hosts_offering_scope_check"
+    CHECK (((worker_kind = 'instance_worker'::private.worker_kind) OR ((worker_kind = 'artifact_builder'::private.worker_kind) AND (offering_id IS NULL))));
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD CONSTRAINT "task_generation_operations_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD CONSTRAINT "task_instance_control_operations_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_instances"
+  ADD CONSTRAINT "task_instances_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."ingress_allowed_worker_endpoints"
+  ADD CONSTRAINT "ingress_allowed_worker_endpoints_endpoint_id_fkey" FOREIGN KEY (endpoint_id) REFERENCES private.worker_ingress_endpoints(endpoint_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_endpoint_id_fkey" FOREIGN KEY (endpoint_id) REFERENCES private.worker_ingress_endpoints(endpoint_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."worker_ingress_endpoints"
+  ADD CONSTRAINT "worker_ingress_endpoints_transport_check" CHECK ((((transport = 'local_unix'::private.ingress_transport_kind) AND (unix_socket_path IS
+    NOT NULL) AND (unix_socket_path ~ '^/'::text) AND (unix_socket_path = btrim(unix_socket_path)) AND
+    ((char_length(unix_socket_path) >= 2) AND (char_length(unix_socket_path) <= 255)) AND (unix_socket_path !~ '[[:cntrl:]]'::text) AND (expected_peer_uid IS
+    NOT NULL) AND (remote_host IS NULL) AND (remote_port IS NULL) AND (remote_peer_identity IS NULL)) OR
+    ((transport = 'remote_mtls'::private.ingress_transport_kind) AND (NOT enabled) AND (unix_socket_path IS NULL) AND (expected_peer_uid IS NULL) AND (remote_host IS
+    NOT NULL) AND (remote_port IS NOT NULL) AND (remote_peer_identity IS
+    NOT NULL) AND (remote_peer_identity = btrim(remote_peer_identity)) AND ((char_length(remote_peer_identity) >= 1) AND (char_length(remote_peer_identity) <= 255)))));
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_endpoint_fkey" FOREIGN KEY (worker_host_id, endpoint_generation) REFERENCES private.worker_ingress_endpoints(worker_host_id, endpoint_generation)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."worker_ingress_endpoints"
+  ADD CONSTRAINT "worker_ingress_endpoints_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+
 ALTER TABLE "private"."worker_task_support"
   ADD CONSTRAINT "worker_task_support_pkey" PRIMARY KEY (worker_host_id, task_backend);
 
 ALTER TABLE "private"."worker_task_support"
   ADD CONSTRAINT "worker_task_support_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD CONSTRAINT "offering_memberships_access_request_fk" FOREIGN KEY (created_from_access_request_id) REFERENCES private.offering_access_requests(id) ON DELETE RESTRICT;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD CONSTRAINT "offering_memberships_owner_status_check" CHECK (((role <> 'owner'::private.offering_membership_role) OR (status = 'active'::private.offering_membership_status)));
+
+ALTER TABLE "private"."category_deadline_events"
+  ADD CONSTRAINT "category_deadline_events_target_membership_fkey" FOREIGN KEY (offering_id, target_profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."category_participant_extensions"
+  ADD CONSTRAINT "category_participant_extensions_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_bookmarks"
+  ADD CONSTRAINT "task_bookmarks_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generations"
+  ADD CONSTRAINT "task_generations_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_participant_states"
+  ADD CONSTRAINT "task_participant_states_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_score_events"
+  ADD CONSTRAINT "task_score_events_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_score_events"
+  ADD CONSTRAINT "task_score_events_reviewer_membership_fkey" FOREIGN KEY (offering_id, reviewer_profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD CONSTRAINT "task_stage_progress_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_submissions"
+  ADD CONSTRAINT "task_submissions_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD CONSTRAINT "offering_memberships_status_check"
+    CHECK
+    ((((status = 'active'::private.offering_membership_status) AND (suspended_at IS NULL) AND (revoked_at IS NULL) AND (revocation_source IS NULL)) OR ((status =
+    'suspended'::private.offering_membership_status) AND (suspended_at IS
+    NOT NULL) AND (revoked_at IS NULL) AND (revocation_source IS NULL)) OR ((status = 'revoked'::private.offering_membership_status) AND (revoked_at IS
+    NOT NULL) AND (revocation_source IS NOT NULL))));
+
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_code_check" CHECK (((code = btrim(code)) AND ((char_length(code) >= 1) AND (char_length(code) <= 32))));
+
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_definition_offering_unique" UNIQUE (track_key, offering_key);
+
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_external_url_check" CHECK (((external_url IS NULL) OR ((char_length(external_url) <= 2048) AND (external_url ~ '^https?://'::text))));
+
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_id_definition_key_unique" UNIQUE (id, track_key);
+
+ALTER TABLE "private"."offering_repository_provisioning"
+  ADD CONSTRAINT "offering_repository_provisioning_track_fkey" FOREIGN KEY (offering_id, track_key) REFERENCES public.offerings(id, track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."tasks"
+  ADD CONSTRAINT "tasks_offering_fkey" FOREIGN KEY (offering_id, track_key) REFERENCES public.offerings(id, track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."categories"
+  ADD CONSTRAINT "categories_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD CONSTRAINT "offering_access_requests_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_announcements"
+  ADD CONSTRAINT "offering_announcements_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD CONSTRAINT "offering_membership_events_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD CONSTRAINT "offering_roster_allowlist_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."worker_hosts"
+  ADD CONSTRAINT "worker_hosts_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD CONSTRAINT "offering_memberships_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
+
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_route_key_unique" UNIQUE (route_key);
+
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_time_window_check" CHECK (((ends_at IS NULL) OR (starts_at IS NULL) OR (ends_at > starts_at)));
+
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_track_external_group_fkey" FOREIGN KEY (track_key) REFERENCES private.track_external_groups(track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_track_release_fkey" FOREIGN KEY (track_release_id, track_key) REFERENCES private.track_releases(id, track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."auth_user_links"
+  ADD CONSTRAINT "auth_user_links_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."category_deadline_events"
+  ADD CONSTRAINT "category_deadline_events_actor_profile_id_fkey" FOREIGN KEY (actor_profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."external_offering_access"
+  ADD CONSTRAINT "external_offering_access_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."ingress_tickets"
+  ADD CONSTRAINT "ingress_tickets_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD CONSTRAINT "offering_access_requests_decided_by_fkey" FOREIGN KEY (decided_by) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_access_requests"
+  ADD CONSTRAINT "offering_access_requests_requester_profile_id_fkey" FOREIGN KEY (requester_profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD CONSTRAINT "offering_membership_events_actor_profile_id_fkey" FOREIGN KEY (actor_profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_membership_events"
+  ADD CONSTRAINT "offering_membership_events_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."offering_roster_allowlist"
+  ADD CONSTRAINT "offering_roster_allowlist_imported_by_fkey" FOREIGN KEY (imported_by) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."participant_activity_inbox_states"
+  ADD CONSTRAINT "participant_activity_inbox_states_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."profile_identifiers"
+  ADD CONSTRAINT "profile_identifiers_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD CONSTRAINT "task_ingress_accounting_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_request_limits"
+  ADD CONSTRAINT "task_request_limits_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "public"."offering_memberships"
+  ADD CONSTRAINT "offering_memberships_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+CREATE VIEW "private"."active_participants" WITH (security_invoker=true) AS  SELECT offering_id,
+    profile_id,
+    created_from_access_request_id
+   FROM public.offering_memberships membership
+  WHERE ((role = 'participant'::private.offering_membership_role) AND (status = 'active'::private.offering_membership_status));
+
+CREATE OR REPLACE FUNCTION private.can_download_task_object (
+  p_bucket_id   text,
+  p_object_name text
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT COALESCE(((p_bucket_id = 'assignment-downloads'::text) AND (EXISTS ( SELECT 1
+            FROM ((((((private.task_generation_outputs output
+              JOIN private.task_generations generation
+                ON
+                (((generation.generation_id = output.generation_id) AND (generation.profile_id = output.profile_id) AND (generation.task_id = output.task_id) AND
+                (generation.offering_id = output.offering_id))))
+              JOIN private.task_generation_artifacts artifact
+                ON
+                (((artifact.generation_id = output.generation_id) AND (artifact.profile_id = output.profile_id) AND (artifact.task_id = output.task_id) AND (artifact.offering_id =
+                output.offering_id))))
+              JOIN private.tasks task
+                ON (((task.id = output.task_id) AND (task.task_version_id = generation.task_version_id) AND (task.availability = 'enabled'::private.task_availability))))
+              JOIN public.offerings offering ON (((offering.id = output.offering_id) AND (offering.status = 'published'::private.offering_status))))
+              JOIN private.auth_user_links auth_link ON (((auth_link.profile_id = output.profile_id) AND (auth_link.auth_user_id = private.request_auth_user_id()))))
+              JOIN private.active_participants membership ON (((membership.offering_id = output.offering_id) AND (membership.profile_id = output.profile_id))))
+           WHERE
+             ((output.output_kind = 'download'::private.task_generation_output_kind) AND (output.object_ref = can_download_task_object.p_object_name) AND (generation.slot =
+             'current'::private.task_generation_slot) AND (generation.status = 'ready'::private.task_generation_status))))), false)
+  AS "coalesce";
+END;
+
+ALTER FUNCTION "private"."can_download_task_object"(text, text) OWNER TO "ainigma_function_owner";
+
+CREATE VIEW "private"."auth_identities" AS  SELECT id,
+    user_id,
+    provider_id,
+    provider,
+    identity_data,
+    created_at,
+    updated_at
+   FROM auth.identities identity_row;
+
+CREATE OR REPLACE FUNCTION private.report_identity_anomalies()
+  RETURNS TABLE (
+    anomaly          text,
+    profile_id       uuid,
+    auth_user_id     uuid,
+    auth_identity_id uuid,
+    detail           text
+  )
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT 'orphan_profile'::text
+  AS text,
+     profile.id,
+     NULL::uuid AS uuid,
+     NULL::uuid AS uuid,
+     'profile has no Auth user link'::text AS text
+    FROM public.profiles profile
+   WHERE (NOT (EXISTS ( SELECT 1
+            FROM private.auth_user_links link
+           WHERE (link.profile_id = profile.id))))
+ UNION ALL
+  SELECT 'unlinked_auth_identity'::text AS text,
+     NULL::uuid AS uuid,
+     identity_row.user_id,
+     identity_row.id,
+     'Auth identity user has no application profile link'::text AS text
+    FROM private.auth_identities identity_row
+   WHERE (NOT (EXISTS ( SELECT 1
+            FROM private.auth_user_links link
+           WHERE (link.auth_user_id = identity_row.user_id))));
+END;
+
+ALTER FUNCTION "private"."report_identity_anomalies"() OWNER TO "ainigma_function_owner";
+
+CREATE VIEW "private"."auth_users" AS  SELECT id,
+    created_at,
+    deleted_at
+   FROM auth.users auth_user;
+
+CREATE INDEX auth_user_links_profile_id_idx ON private.auth_user_links USING btree (profile_id);
 
 CREATE INDEX categories_offering_idx ON private.categories USING btree (offering_id, category_key);
 
@@ -11487,6 +16814,12 @@ CREATE INDEX category_deadline_events_target_idx ON private.category_deadline_ev
 
 CREATE INDEX category_extensions_profile_idx ON private.category_participant_extensions USING btree (offering_id, profile_id, category_id);
 
+CREATE UNIQUE INDEX external_offering_access_request_uidx ON private.external_offering_access USING btree (access_request_id);
+
+CREATE UNIQUE INDEX external_offering_access_work_uidx ON private.external_offering_access USING btree (work_message_id);
+
+CREATE UNIQUE INDEX external_platform_webhook_work_uidx ON private.external_platform_webhook_events USING btree (work_message_id);
+
 CREATE INDEX ingress_sessions_ingress_lease_idx ON private.ingress_sessions USING btree (ingress_host_id, state, ingress_lease_expires_at)
   WHERE (state = ANY (ARRAY['reserved'::private.ingress_session_state, 'active'::private.ingress_session_state, 'closing'::private.ingress_session_state]));
 
@@ -11497,8 +16830,51 @@ CREATE INDEX ingress_sessions_profile_task_admitted_idx ON private.ingress_sessi
 CREATE INDEX ingress_sessions_worker_lease_idx ON private.ingress_sessions USING btree (worker_host_id, state, worker_lease_expires_at)
   WHERE (state = ANY (ARRAY['active'::private.ingress_session_state, 'closing'::private.ingress_session_state]));
 
+CREATE INDEX offering_access_requests_offering_status_idx ON private.offering_access_requests USING btree (offering_id, status, requested_at);
+
+CREATE UNIQUE INDEX offering_access_requests_pending_uidx ON private.offering_access_requests USING btree (offering_id, requester_profile_id)
+  WHERE (status = 'pending'::public.offering_access_request_status);
+
+CREATE INDEX offering_announcements_offering_published_idx ON private.offering_announcements USING btree (offering_id, published_at DESC, id DESC);
+
+CREATE INDEX offering_membership_events_offering_created_idx ON private.offering_membership_events USING btree (offering_id, created_at DESC);
+
+CREATE INDEX offering_membership_events_profile_created_idx ON private.offering_membership_events USING btree (profile_id, created_at DESC);
+
+CREATE UNIQUE INDEX offering_repository_provisioning_org_name_uidx ON private.offering_repository_provisioning USING btree (external_group_id, repository_name)
+  WHERE (repository_name IS NOT NULL);
+
+CREATE UNIQUE INDEX offering_repository_provisioning_repository_id_uidx ON private.offering_repository_provisioning USING btree (external_repository_id)
+  WHERE (external_repository_id IS NOT NULL);
+
+CREATE UNIQUE INDEX offering_repository_provisioning_work_uidx ON private.offering_repository_provisioning USING btree (work_message_id);
+
+CREATE UNIQUE INDEX offering_roster_allowlist_active_uidx ON private.offering_roster_allowlist
+  USING btree (offering_id, identifier_kind, identifier_issuer, identifier_scheme_version, normalized_identifier_value)
+  WHERE (status = 'active'::private.offering_roster_allowlist_status);
+
+CREATE INDEX offering_roster_allowlist_offering_idx ON private.offering_roster_allowlist USING btree (offering_id, status);
+
+CREATE UNIQUE INDEX participant_activity_events_repository_key ON private.participant_activity_events USING btree (offering_id, repository_profile_id)
+  WHERE (repository_profile_id IS NOT NULL);
+
 CREATE UNIQUE INDEX participant_activity_events_task_completion_key ON private.participant_activity_events USING btree (profile_id, task_id)
   WHERE (event_kind = 'task_completed'::private.participant_activity_kind);
+
+CREATE UNIQUE INDEX profile_identifiers_active_external_user_uidx ON private.profile_identifiers USING btree (profile_id, issuer, scheme_version)
+  WHERE ((kind = 'external_user_id'::private.profile_identifier_kind) AND (revoked_at IS NULL));
+
+CREATE UNIQUE INDEX profile_identifiers_active_identity_uidx ON private.profile_identifiers USING btree (kind, issuer, scheme_version, normalized_value)
+  WHERE (revoked_at IS NULL);
+
+CREATE UNIQUE INDEX profile_identifiers_active_provider_fact_uidx ON private.profile_identifiers USING btree (profile_id, kind, issuer, scheme_version)
+  WHERE ((kind = ANY (ARRAY['email'::private.profile_identifier_kind, 'external_user_handle'::private.profile_identifier_kind])) AND (revoked_at IS NULL));
+
+CREATE INDEX profile_identifiers_profile_active_idx ON private.profile_identifiers USING btree (profile_id, kind, issuer, scheme_version)
+  WHERE (revoked_at IS NULL);
+
+CREATE INDEX profile_identifiers_source_auth_user_idx ON private.profile_identifiers USING btree (source_auth_user_id)
+  WHERE (source_auth_user_id IS NOT NULL);
 
 CREATE INDEX task_bookmarks_offering_profile_idx ON private.task_bookmarks USING btree (offering_id, profile_id, task_id, stage_key);
 
@@ -11594,7 +16970,48 @@ CREATE INDEX tasks_offering_group_idx ON private.tasks USING btree (offering_id,
 
 CREATE INDEX tasks_release_idx ON private.tasks USING btree (track_release_id, offering_id, task_key);
 
+CREATE UNIQUE INDEX track_external_groups_github_org_uidx ON private.track_external_groups USING btree (provider_issuer, external_group_id)
+  WHERE ((provider_kind)::text = 'github'::text);
+
+CREATE INDEX track_external_groups_group_id_idx ON private.track_external_groups USING btree (external_group_id);
+
 CREATE INDEX track_release_tasks_definition_idx ON private.track_release_tasks USING btree (task_definition_id, track_release_id);
+
+CREATE INDEX track_releases_latest_idx ON private.track_releases USING btree (track_key, created_at DESC, id);
+
+CREATE INDEX worker_hosts_offering_status_idx ON private.worker_hosts USING btree (offering_id, status, worker_host_id)
+  WHERE (worker_kind = 'instance_worker'::private.worker_kind);
+
+CREATE INDEX worker_hosts_status_idx ON private.worker_hosts USING btree (status, worker_host_id);
+
+CREATE UNIQUE INDEX worker_ingress_endpoints_enabled_worker_uidx ON private.worker_ingress_endpoints USING btree (worker_host_id)
+  WHERE enabled;
+
+CREATE UNIQUE INDEX offering_memberships_access_request_uidx ON public.offering_memberships USING btree (created_from_access_request_id)
+  WHERE (created_from_access_request_id IS NOT NULL);
+
+CREATE INDEX offering_memberships_offering_role_status_idx ON public.offering_memberships USING btree (offering_id, ROLE, status);
+
+CREATE UNIQUE INDEX offering_memberships_one_active_owner_uidx ON public.offering_memberships USING btree (offering_id)
+  WHERE ((ROLE = 'owner'::private.offering_membership_role) AND (status = 'active'::private.offering_membership_status));
+
+CREATE INDEX offering_memberships_profile_status_role_idx ON public.offering_memberships USING btree (profile_id, status, ROLE, offering_id);
+
+CREATE INDEX offerings_status_window_idx ON public.offerings USING btree (status, starts_at, ends_at);
+
+CREATE INDEX offerings_track_key_idx ON public.offerings USING btree (track_key);
+
+CREATE INDEX offerings_track_release_id_idx ON public.offerings USING btree (track_release_id);
+
+CREATE TRIGGER on_auth_identity_changed
+  AFTER INSERT OR UPDATE OF provider_id, identity_data, PROVIDER ON auth.identities
+  FOR EACH ROW
+  EXECUTE FUNCTION private.handle_auth_identity_changed();
+
+CREATE TRIGGER on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW
+  EXECUTE FUNCTION private.handle_auth_user_created();
 
 CREATE TRIGGER categories_require_instance_deadline
   AFTER INSERT OR UPDATE ON private.categories
@@ -11616,6 +17033,21 @@ CREATE TRIGGER category_participant_extensions_set_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
+CREATE TRIGGER external_invitation_enqueue
+  AFTER INSERT OR UPDATE OF access_request_id ON private.external_offering_access
+  FOR EACH ROW
+  EXECUTE FUNCTION private.schedule_external_invitation();
+
+CREATE TRIGGER external_platform_webhook_set_updated_at
+  BEFORE UPDATE ON private.external_platform_webhook_events
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER ingress_hosts_set_updated_at
+  BEFORE UPDATE ON private.ingress_hosts
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
 CREATE TRIGGER ingress_sessions_set_updated_at
   BEFORE UPDATE ON private.ingress_sessions
   FOR EACH ROW
@@ -11623,6 +17055,55 @@ CREATE TRIGGER ingress_sessions_set_updated_at
 
 CREATE TRIGGER ingress_tickets_set_updated_at
   BEFORE UPDATE ON private.ingress_tickets
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER offering_announcements_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.offering_announcements
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER offering_membership_events_record_access_granted_activity
+  AFTER INSERT ON private.offering_membership_events
+  FOR EACH ROW
+  WHEN
+    (((new.new_role = 'participant'::private.offering_membership_role) AND (new.new_status = 'active'::private.offering_membership_status) AND ((new.previous_status IS NULL) OR
+    (new.previous_status <> 'active'::private.offering_membership_status))))
+  EXECUTE FUNCTION private.record_offering_access_granted_activity();
+
+CREATE TRIGGER offering_membership_events_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.offering_membership_events
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER offering_repository_enqueue
+  AFTER INSERT OR UPDATE OF access_request_id ON private.offering_repository_provisioning
+  FOR EACH ROW
+  EXECUTE FUNCTION private.schedule_offering_repository();
+
+CREATE TRIGGER offering_repository_provisioning_record_ready_activity
+  AFTER UPDATE OF state ON private.offering_repository_provisioning
+  FOR EACH ROW
+  WHEN (((old.state <> 'ready'::private.repository_provisioning_state) AND (new.state = 'ready'::private.repository_provisioning_state)))
+  EXECUTE FUNCTION private.record_ready_repository_activity();
+
+CREATE TRIGGER offering_repository_provisioning_set_updated_at
+  BEFORE UPDATE ON private.offering_repository_provisioning
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER participant_activity_events_immutable
+  BEFORE DELETE OR UPDATE ON private.participant_activity_events
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER participant_activity_inbox_states_set_updated_at
+  BEFORE UPDATE ON private.participant_activity_inbox_states
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER profile_identifiers_set_updated_at
+  BEFORE UPDATE ON private.profile_identifiers
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
@@ -11775,6 +17256,21 @@ CREATE TRIGGER track_release_tasks_reject_mutation
   FOR EACH ROW
   EXECUTE FUNCTION private.reject_mutation();
 
+CREATE TRIGGER track_releases_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.track_releases
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER worker_hosts_set_updated_at
+  BEFORE UPDATE ON private.worker_hosts
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER worker_ingress_endpoints_set_updated_at
+  BEFORE UPDATE ON private.worker_ingress_endpoints
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
 CREATE TRIGGER offering_memberships_close_ingress_sessions
   AFTER UPDATE OF ROLE, status ON public.offering_memberships
   FOR EACH ROW
@@ -11800,6 +17296,22 @@ CREATE TRIGGER offerings_close_archived_task_execution
   FOR EACH ROW
   EXECUTE FUNCTION private.close_archived_offering_execution();
 
+CREATE TRIGGER offerings_set_updated_at
+  BEFORE UPDATE ON public.offerings
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER profiles_set_updated_at
+  BEFORE UPDATE ON public.profiles
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE POLICY "auth_user_links_function_access" ON "private"."auth_user_links"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
 CREATE POLICY "categories_function_access" ON "private"."categories"
   FOR ALL
   TO "ainigma_function_owner"
@@ -11818,6 +17330,42 @@ CREATE POLICY "category_participant_extensions_function_access" ON "private"."ca
   USING (true)
   WITH CHECK (true);
 
+CREATE POLICY "external_offering_access_function_access" ON "private"."external_offering_access"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "external_offering_access_maintenance_access" ON "private"."external_offering_access"
+  FOR ALL
+  TO "ainigma_maintenance"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "external_platform_webhook_events_function_access" ON "private"."external_platform_webhook_events"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "external_platform_webhook_events_maintenance_access" ON "private"."external_platform_webhook_events"
+  FOR ALL
+  TO "ainigma_maintenance"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "ingress_allowed_worker_endpoints_function_access" ON "private"."ingress_allowed_worker_endpoints"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "ingress_hosts_function_access" ON "private"."ingress_hosts"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
 CREATE POLICY "ingress_sessions_function_access" ON "private"."ingress_sessions"
   FOR ALL
   TO "ainigma_function_owner"
@@ -11825,6 +17373,66 @@ CREATE POLICY "ingress_sessions_function_access" ON "private"."ingress_sessions"
   WITH CHECK (true);
 
 CREATE POLICY "ingress_tickets_function_access" ON "private"."ingress_tickets"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_access_requests_function_access" ON "private"."offering_access_requests"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_access_requests_maintenance_access" ON "private"."offering_access_requests"
+  FOR ALL
+  TO "ainigma_maintenance"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_announcements_function_access" ON "private"."offering_announcements"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_membership_events_function_access" ON "private"."offering_membership_events"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_repository_provisioning_function_access" ON "private"."offering_repository_provisioning"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_roster_allowlist_function_access" ON "private"."offering_roster_allowlist"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offering_roster_allowlist_maintenance_access" ON "private"."offering_roster_allowlist"
+  FOR ALL
+  TO "ainigma_maintenance"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "participant_activity_events_function_access" ON "private"."participant_activity_events"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "participant_activity_inbox_states_function_access" ON "private"."participant_activity_inbox_states"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "profile_identifiers_function_access" ON "private"."profile_identifiers"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
@@ -11962,7 +17570,47 @@ CREATE POLICY "tasks_function_access" ON "private"."tasks"
   USING (true)
   WITH CHECK (true);
 
+CREATE POLICY "track_external_email_domains_function_access" ON "private"."track_external_email_domains"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "track_external_email_domains_worker_read" ON "private"."track_external_email_domains"
+  FOR SELECT
+  TO "ainigma_external_provisioning_worker"
+  USING (true);
+
+CREATE POLICY "track_external_groups_function_access" ON "private"."track_external_groups"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "track_external_groups_worker_read" ON "private"."track_external_groups"
+  FOR SELECT
+  TO "ainigma_external_provisioning_worker"
+  USING (true);
+
 CREATE POLICY "track_release_tasks_function_access" ON "private"."track_release_tasks"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "track_releases_function_access" ON "private"."track_releases"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "worker_hosts_function_access" ON "private"."worker_hosts"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "worker_ingress_endpoints_function_access" ON "private"."worker_ingress_endpoints"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
@@ -11973,6 +17621,38 @@ CREATE POLICY "worker_task_support_function_access" ON "private"."worker_task_su
   TO "ainigma_function_owner"
   USING (true)
   WITH CHECK (true);
+
+CREATE POLICY "offering_memberships_function_access" ON "public"."offering_memberships"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offerings_function_access" ON "public"."offerings"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "offerings_select_external_provisioning" ON "public"."offerings"
+  FOR SELECT
+  TO "ainigma_external_provisioning_worker"
+  USING ((EXISTS ( SELECT 1
+   FROM private.track_external_groups organization
+  WHERE ((organization.track_key)::text = (offerings.track_key)::text))));
+
+CREATE POLICY "profiles_function_access" ON "public"."profiles"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "participant_activity_broadcast_receive" ON "realtime"."messages"
+  FOR SELECT
+  TO "authenticated"
+  USING
+    (((EXTENSION = 'broadcast'::text) AND (topic = ( SELECT realtime.topic() AS topic)) AND (( SELECT realtime.topic() AS topic) = ('user:'::text || (( SELECT auth.uid() AS
+    uid))::text))));
 
 CREATE POLICY "task_downloads_participant_download" ON "storage"."objects"
   FOR SELECT
@@ -11986,9 +17666,51 @@ CREATE POLICY "task_downloads_worker_upload" ON "storage"."objects"
   TO "ainigma_artifact_storage_uploader"
   WITH CHECK (((bucket_id = 'assignment-downloads'::text) AND private.can_upload_task_download_object(bucket_id, name)));
 
+COMMENT ON COLUMN "private"."external_offering_access"."external_invitation_id" IS 'Provider invitation ID for the current invitation attempt; acceptance must match this ID.';
+
+COMMENT ON COLUMN "private"."external_offering_access"."external_user_handle" IS 'Current provider login or handle cached from verified membership (e.g. GitHub username). It may change and is not an identity key.';
+
+COMMENT ON COLUMN "private"."external_offering_access"."external_user_id" IS 'Stable external provider account ID. It is bound after the invitation is accepted and is the identity key thereafter.';
+
+COMMENT ON COLUMN "private"."external_platform_webhook_events"."payload" IS 'Parsed signed provider payload retained for audit and future event-specific handling; the worker re-fetches authoritative state.';
+
+COMMENT ON COLUMN "private"."offering_repository_provisioning"."external_repository_id" IS 'Stable provider repository ID; used instead of the mutable repository name for reconciliation.';
+
+COMMENT ON COLUMN "private"."offering_repository_provisioning"."repository_name" IS 'Deterministic offering-specific repository name, normally submissions-<offering_key>-<user_handle>.';
+
+COMMENT ON COLUMN "private"."offering_repository_provisioning"."repository_template_name" IS 'Snapshot of the public repository template name used for this job.';
+
+COMMENT ON COLUMN "private"."offering_repository_provisioning"."repository_template_owner" IS 'Snapshot of the public repository template owner used for this job; it may differ from the target group.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."email_domain_enforced" IS 'Whether email invitation targets must match the configured domain suffixes.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."external_group_handle" IS 'Current provider group handle for diagnostics and display; external_group_id is authoritative.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."external_group_id" IS 'Stable provider group ID used for external membership verification when configured; the handle is only a display snapshot.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."invitation_retention_days" IS 'How long an unaccepted provider invitation remains locally recoverable.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."provider_issuer" IS 'Trusted identity namespace used to select verified profile facts for this provider target.';
+
+COMMENT ON COLUMN "private"."track_external_groups"."provider_kind" IS 'Opaque provider adapter key used to route external membership and repository operations.';
+
 COMMENT ON COLUMN "private"."track_external_groups"."repository_template_name" IS 'Provider repository name of the public template used for participant repositories.';
 
+COMMENT ON COLUMN "private"."track_external_groups"."repository_template_owner" IS 'Provider owner of the public repository template; it may differ from the access group.';
+
+COMMENT ON COLUMN "private"."track_releases"."artifact_ref" IS 'Immutable deployable artifact reference resolved by the compiler and deployment system.';
+
+COMMENT ON COLUMN "public"."offerings"."membership_verification" IS 'Post-approval offering membership gate: external_membership requires the configured provider group; approval_only relies on first-party identity and request approval.';
+
+COMMENT ON COLUMN "public"."offerings"."offering_key" IS 'Immutable term or cohort key, unique within a track. Web routes append it to the track key; the stored value stays separate.';
+
+COMMENT ON COLUMN "public"."offerings"."track_key" IS 'Immutable key of the reusable Git-authored track rendered for this offering.';
+
 COMMENT ON COLUMN "public"."offerings"."track_release_id" IS 'Latest compiler release reached by this rolling offering. NULL means no compiler release has been published since the offering was created, so the web app follows deployed content by track_key. Non-archived offerings advance from NULL and between releases; archived offerings retain their final pointer. Task publication and scoring require a non-null value.';
+
+COMMENT ON EXTENSION "pg_cron" IS 'Job scheduler for PostgreSQL';
+
+COMMENT ON EXTENSION "pgmq" IS 'A lightweight message queue. Like AWS SQS and RSMQ but on Postgres.';
 
 COMMENT ON FUNCTION "private"."claim_task_artifact_build"(uuid, uuid, integer) IS 'Claim a queued artifact build using the session-bound builder host and process lease.';
 
@@ -12005,6 +17727,8 @@ COMMENT ON FUNCTION "private"."complete_task_instance_provision"(uuid, uuid, uui
 COMMENT ON FUNCTION "private"."configure_github_track"(text, text, text, text, text, text) IS 'Publisher-only, retry-safe admission of GitHub adapter configuration into the provider-neutral track target. The identity issuer is the exact Supabase GitHub issuer https://api.github.com. Exact retries are no-ops and this operation never retargets an existing definition.';
 
 COMMENT ON FUNCTION "private"."configure_task_instance_capacity"(integer, integer, integer, integer, integer) IS 'Set bounded instance fleet capacity, provisioning timeout, and execution lifetime.';
+
+COMMENT ON FUNCTION "private"."current_worker_host_id"() IS 'Resolve worker authority from session_user; caller-supplied host IDs are not accepted.';
 
 COMMENT ON FUNCTION "private"."emit_task_instance_cleanup"(uuid, integer) IS 'Create or release exactly one PGMQ cleanup delivery for one control operation.';
 
@@ -12041,11 +17765,19 @@ COMMENT ON FUNCTION "private"."renew_task_instance_provision"(uuid, uuid, intege
 
 COMMENT ON FUNCTION "private"."schedule_task_instance_cleanup"() IS 'Schedule expiry cleanup or immediately release cleanup after an explicit event.';
 
+COMMENT ON FUNCTION "private"."start_worker_process"(uuid) IS 'Install a host-local process fencing epoch. This is not a health lease: a newer epoch fences and may recover only that host''s in-flight work; per-operation leases remain authoritative.';
+
 COMMENT ON FUNCTION "private"."task_generation_instance_prerequisites_complete"(uuid) IS 'Check that a pending instance generation has committed artifact provenance and every verifier.';
+
+COMMENT ON FUNCTION "private"."unique_active_profile_identifier"(uuid, private.profile_identifier_kind, text) IS 'Returns one active profile identifier only when the requested provider fact is unambiguous.';
 
 COMMENT ON FUNCTION "private"."validate_task_bookmark_stage"() IS 'Defensive trigger validation preventing answer stages from being stored as bookmarks.';
 
+COMMENT ON FUNCTION "public"."clear_my_activity"(bigint) IS 'Advance the authenticated participant clear cursor through one owned activity event.';
+
 COMMENT ON FUNCTION "public"."extend_category_deadline"(text, text, timestamp with time zone, text, text, uuid) IS 'Owner/instructor-only audited deadline extension; caller identity is derived from Auth.';
+
+COMMENT ON FUNCTION "public"."get_my_learning_workspace"() IS 'Return the authenticated participant workspace projection without authored track content or verifier material.';
 
 COMMENT ON FUNCTION "public"."get_my_offering_progress"(text) IS 'Return current offering totals, repricing stable completed stages using published points without rewriting award history.';
 
@@ -12091,9 +17823,21 @@ COMMENT ON TABLE "private"."category_deadline_events" IS 'Append-only audit evid
 
 COMMENT ON TABLE "private"."category_participant_extensions" IS 'Current participant-specific deadline extensions constrained to the same offering membership.';
 
+COMMENT ON TABLE "private"."external_platform_webhook_events" IS 'Durable, deduplicated provider webhook inbox; payloads are hints and never direct authorization.';
+
+COMMENT ON TABLE "private"."ingress_hosts" IS 'Operator-managed ingress identities derived from dedicated PostgreSQL logins.';
+
 COMMENT ON TABLE "private"."ingress_sessions" IS 'Durable idempotent admission reservations and independently leased relay observations.';
 
 COMMENT ON TABLE "private"."ingress_tickets" IS 'One reusable opaque account ticket; plaintext is available only through owner-scoped HTTPS RPCs.';
+
+COMMENT ON TABLE "private"."offering_announcements" IS 'Append-only dated announcements shown to active members of one offering.';
+
+COMMENT ON TABLE "private"."offering_repository_provisioning" IS 'Durable idempotent outbox for one external submissions repository per offering and profile.';
+
+COMMENT ON TABLE "private"."participant_activity_events" IS 'Immutable participant-visible offering and readiness history. Each event kind has a constrained relational target; Broadcast is derived delivery only.';
+
+COMMENT ON TABLE "private"."participant_activity_inbox_states" IS 'One monotonic per-profile cursor hiding recent notifications without deleting activity history.';
 
 COMMENT ON TABLE "private"."task_bookmarks" IS 'Participant-controlled completion projection restricted to bookmark stages; it does not affect grades or generation locks.';
 
@@ -12135,15 +17879,43 @@ COMMENT ON TABLE "private"."task_versions" IS 'Immutable exact-SemVer task contr
 
 COMMENT ON TABLE "private"."tasks" IS 'Stable offering task identities with current release/version pointers; evidence is independently pinned. A rolling offering with a NULL track release cannot publish tasks until its first release is published.';
 
+COMMENT ON TABLE "private"."track_external_email_domains" IS 'Allowed email domain suffixes for invitations to a track.';
+
+COMMENT ON TABLE "private"."track_external_groups" IS 'The trusted external provider group configured for each reusable track.';
+
 COMMENT ON TABLE "private"."track_release_tasks" IS 'Exact task-version mappings included in one compiler release.';
 
+COMMENT ON TABLE "private"."track_releases" IS 'Immutable Ainigma compiler outputs for reusable tracks.';
+
+COMMENT ON TABLE "private"."worker_hosts" IS 'Operator-managed bindings between worker hosts, dedicated database login roles, and one offering per active instance worker; legacy unbound instance workers are denied new work until bound.';
+
+COMMENT ON TABLE "private"."worker_ingress_endpoints" IS 'Versioned worker transport endpoints; remote mTLS rows are disabled metadata only.';
+
 COMMENT ON TABLE "public"."offerings" IS 'Operational offerings. Titles, navigation, and authored content remain in Git. Non-archived offerings follow successive compiler releases; a new offering may start without one and render the deployed web definition until the first release is published. Task publication still requires a concrete release.';
+
+COMMENT ON TABLE "public"."profiles" IS 'Provider-neutral application identities. Authorization claims remain private.';
+
+REVOKE ALL ON FUNCTION "private"."rational_sum"(numeric, numeric) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."activate_offering_membership_from_request"(uuid, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."activate_offering_membership_from_request"(uuid, text) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."add_offering_membership"(uuid, uuid, private.offering_membership_role, uuid, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."add_offering_membership"(uuid, uuid, private.offering_membership_role, uuid, text) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."add_rational"(private.rational_value, numeric, numeric) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."admit_ingress_connection"(bytea, uuid, uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."admit_ingress_connection"(bytea, uuid, uuid) TO "ainigma_ingress";
 
 REVOKE ALL ON FUNCTION "private"."advance_offering_task_contracts"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."advance_open_offerings_to_release"(uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."advance_open_offerings_to_release"(uuid) TO "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."assert_instance_task_deadline"() FROM PUBLIC;
 
@@ -12155,6 +17927,24 @@ REVOKE ALL ON FUNCTION "private"."backfill_task_ingress_policies"(uuid, integer)
 
 GRANT EXECUTE ON FUNCTION "private"."backfill_task_ingress_policies"(uuid, integer) TO "ainigma_maintenance";
 
+REVOKE ALL ON FUNCTION "private"."bind_ingress_worker_endpoint"(uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."bind_ingress_worker_endpoint"(uuid, uuid) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."bind_instance_worker_offering"(uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."bind_instance_worker_offering"(uuid, uuid) TO "ainigma_maintenance";
+
+REVOKE ALL
+  ON FUNCTION "private"."branch_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text, private.offering_membership_verification)
+  FROM PUBLIC;
+
+GRANT EXECUTE
+  ON FUNCTION "private"."branch_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text, private.offering_membership_verification)
+  TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."build_offering_repository_name"(text, text) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."can_download_task_object"(text, text) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."can_download_task_object"(text, text) TO "authenticated";
@@ -12165,9 +17955,21 @@ GRANT EXECUTE ON FUNCTION "private"."can_upload_task_download_object"(text, text
 
 REVOKE ALL ON FUNCTION "private"."cancel_task_instance_generation"(uuid, text) FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."claim_external_invitation"(text, uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."claim_external_invitation"(text, uuid, uuid) TO "ainigma_external_provisioning_worker";
+
+REVOKE ALL ON FUNCTION "private"."claim_external_platform_webhook"(private.external_provider_kind) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."claim_external_platform_webhook"(private.external_provider_kind) TO "ainigma_external_provisioning_worker";
+
 REVOKE ALL ON FUNCTION "private"."claim_next_task_work"(uuid, text, integer, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."claim_next_task_work"(uuid, text, integer, jsonb) TO "ainigma_artifact_builder", "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."claim_offering_repository_provisioning"(integer, uuid, uuid, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."claim_offering_repository_provisioning"(integer, uuid, uuid, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."claim_task_artifact_build"(uuid, uuid, integer) FROM PUBLIC;
 
@@ -12185,6 +17987,8 @@ REVOKE ALL ON FUNCTION "private"."claim_worker_ingress_session"(uuid, uuid) FROM
 
 GRANT EXECUTE ON FUNCTION "private"."claim_worker_ingress_session"(uuid, uuid) TO "ainigma_instance_worker";
 
+REVOKE ALL ON FUNCTION "private"."close_archived_offering_execution"() FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."close_completed_task_execution"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."close_ingress_sessions"(uuid, jsonb) FROM PUBLIC;
@@ -12192,6 +17996,20 @@ REVOKE ALL ON FUNCTION "private"."close_ingress_sessions"(uuid, jsonb) FROM PUBL
 GRANT EXECUTE ON FUNCTION "private"."close_ingress_sessions"(uuid, jsonb) TO "ainigma_ingress", "ainigma_instance_worker";
 
 REVOKE ALL ON FUNCTION "private"."close_membership_ingress_sessions"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."complete_external_invitation"(uuid, uuid, bigint, integer, text, text, text, boolean) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."complete_external_invitation"(uuid, uuid, bigint, integer, text, text, text, boolean) TO "ainigma_external_provisioning_worker";
+
+REVOKE ALL ON FUNCTION "private"."complete_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, uuid) FROM PUBLIC;
+
+GRANT EXECUTE
+  ON FUNCTION "private"."complete_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, uuid)
+  TO "ainigma_external_provisioning_worker";
+
+REVOKE ALL ON FUNCTION "private"."complete_offering_repository_provisioning"(uuid, uuid, uuid, text, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."complete_offering_repository_provisioning"(uuid, uuid, uuid, text, text, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."complete_task_artifact_build"(uuid, uuid, text, text) FROM PUBLIC;
 
@@ -12205,13 +18023,27 @@ REVOKE ALL ON FUNCTION "private"."complete_task_instance_provision"(uuid, uuid, 
 
 GRANT EXECUTE ON FUNCTION "private"."complete_task_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) TO "ainigma_instance_worker";
 
+REVOKE ALL ON FUNCTION "private"."configure_github_track"(text, text, text, text, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."configure_github_track"(text, text, text, text, text, text) TO "ainigma_publisher";
+
 REVOKE ALL ON FUNCTION "private"."configure_task_instance_capacity"(integer, integer, integer, integer, integer) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."configure_task_instance_capacity"(integer, integer, integer, integer, integer) TO "ainigma_maintenance";
 
+REVOKE ALL ON FUNCTION "private"."confirm_external_offering_access"(uuid, uuid, text, text, text, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."confirm_external_offering_access"(uuid, uuid, text, text, text, text, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+
 REVOKE ALL ON FUNCTION "private"."consume_task_request_limit"(uuid, uuid, boolean) FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."current_ingress_host_id"() FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."current_ingress_relay_side"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."current_profile_id"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."current_worker_host_id"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."effective_category_deadline"(uuid, uuid, uuid) FROM PUBLIC;
 
@@ -12221,9 +18053,17 @@ REVOKE ALL ON FUNCTION "private"."emit_task_instance_cleanup"(uuid, integer) FRO
 
 REVOKE ALL ON FUNCTION "private"."end_task_execution"(uuid, uuid, text) FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."enqueue_offering_repository_provisioning"(uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."enqueue_offering_repository_provisioning"(uuid, uuid) TO "ainigma_maintenance";
+
 REVOKE ALL ON FUNCTION "private"."enqueue_task_generation_operation"(uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."enqueue_task_operation"(uuid, private.task_generation_operation_kind) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."ensure_auth_user_profile"(uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."ensure_auth_user_profile"(uuid) TO "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."ensure_ingress_ticket"(uuid) FROM PUBLIC;
 
@@ -12239,9 +18079,19 @@ REVOKE ALL ON FUNCTION "private"."fail_task_instance_provision"(uuid, uuid, uuid
 
 GRANT EXECUTE ON FUNCTION "private"."fail_task_instance_provision"(uuid, uuid, uuid, uuid, text) TO "ainigma_instance_worker";
 
+REVOKE ALL ON FUNCTION "private"."finish_work"(text, bigint, integer, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."finish_work"(text, bigint, integer, integer) TO "ainigma_function_owner";
+
 REVOKE ALL ON FUNCTION "private"."get_task_work_input"(uuid, uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."get_task_work_input"(uuid, uuid) TO "ainigma_artifact_builder", "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."handle_auth_identity_changed"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."handle_auth_user_created"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."has_offering_role"(uuid, private.offering_membership_role[]) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."holds_worker_lease"(private.worker_hosts, private.task_generation_operations, uuid) FROM PUBLIC;
 
@@ -12249,13 +18099,43 @@ REVOKE ALL ON FUNCTION "private"."holds_worker_lease"(private.worker_hosts, priv
 
 REVOKE ALL ON FUNCTION "private"."initialize_task_ingress_policy"() FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."jsonb_is_nonnegative_integer"(jsonb) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."jsonb_matches_object_shape"(jsonb, jsonb, jsonb) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."list_external_offering_access_to_reconcile"() FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."list_external_offering_access_to_reconcile"() TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."lock_active_participant"(uuid, uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."lock_participant"(uuid, uuid) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."lock_task_operation"(uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."lock_work"(text, bigint, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."lock_work"(text, bigint, integer) TO "ainigma_function_owner";
 
 REVOKE ALL ON FUNCTION "private"."new_ingress_ticket"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."normalize_task_answer"(private.task_normalizer, text) FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."offering_access_state"(uuid, uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."parse_exact_fraction_input"(jsonb) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."parse_task_stage_input"(jsonb) FROM PUBLIC;
+
+REVOKE ALL
+  ON FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp
+    WITH time zone, text, private.offering_membership_verification, private.offering_status)
+  FROM PUBLIC;
+
+GRANT EXECUTE
+  ON FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp
+    WITH time zone, text, private.offering_membership_verification, private.offering_status)
+  TO "ainigma_publisher";
 
 REVOKE ALL ON FUNCTION "private"."publish_offering_tasks"(text, jsonb) FROM PUBLIC;
 
@@ -12273,21 +18153,77 @@ REVOKE ALL ON FUNCTION "private"."publish_track_release_tasks"(uuid, jsonb) FROM
 
 GRANT EXECUTE ON FUNCTION "private"."publish_track_release_tasks"(uuid, jsonb) TO "ainigma_publisher";
 
+REVOKE ALL ON FUNCTION "private"."purge_external_platform_webhook_events"(interval) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."purge_external_platform_webhook_events"(interval) TO "ainigma_maintenance";
+
 REVOKE ALL ON FUNCTION "private"."purge_task_submission_answers"(integer) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."purge_task_submission_answers"(integer) TO "ainigma_maintenance";
 
+REVOKE ALL ON FUNCTION "private"."read_work"(text, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."read_work"(text, jsonb) TO "ainigma_function_owner";
+
 REVOKE ALL ON FUNCTION "private"."reap_ingress_sessions"(uuid, uuid, timestamp WITH time zone) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."reconcile_auth_identities"() FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."reconcile_auth_identities"() TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."reconcile_auth_users"() FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."reconcile_auth_users"() TO "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."record_completed_task_activity"() FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."record_external_offering_access_check_failure"(uuid, uuid, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."record_external_offering_access_check_failure"(uuid, uuid, text) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."record_external_offering_access_invitation"(uuid, uuid, private.external_invitation_method, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."record_external_offering_access_invitation"(uuid, uuid, private.external_invitation_method, text, text) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."record_external_offering_access_membership_absence"(uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."record_external_offering_access_membership_absence"(uuid, uuid) TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."record_external_offering_access_status"(uuid, uuid, private.external_offering_access_state, text) FROM PUBLIC;
+
+GRANT EXECUTE
+  ON FUNCTION "private"."record_external_offering_access_status"(uuid, uuid, private.external_offering_access_state, text)
+  TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."record_offering_access_granted_activity"() FROM PUBLIC;
+
+REVOKE ALL
+  ON FUNCTION
+    "private"."record_offering_membership_event"(uuid, uuid, private.offering_membership_role, private.offering_membership_status, private.offering_membership_role,
+    private.offering_membership_status, uuid, text)
+  FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."record_offering_repository_provisioning_failure"(uuid, uuid, uuid, text, boolean) FROM PUBLIC;
+
+GRANT EXECUTE
+  ON FUNCTION "private"."record_offering_repository_provisioning_failure"(uuid, uuid, uuid, text, boolean)
+  TO "ainigma_external_provisioning_worker", "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."record_ready_repository_activity"() FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."record_ready_task_activity"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."reduce_rational"(numeric, numeric) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."refresh_task_generation_locks"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."register_generated_task_verifier"(uuid, uuid, text, text, uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."register_generated_task_verifier"(uuid, uuid, text, text, uuid) TO "ainigma_artifact_builder";
+
+REVOKE ALL ON FUNCTION "private"."register_ingress_host"(uuid, name, text, bigint) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."register_ingress_host"(uuid, name, text, bigint) TO "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."register_shared_task_verifier"(uuid, text, text, uuid) FROM PUBLIC;
 
@@ -12321,9 +18257,25 @@ GRANT EXECUTE
     private.task_scoring_mode, boolean)
   TO "ainigma_publisher";
 
+REVOKE ALL ON FUNCTION "private"."register_track_release"(text, text, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."register_track_release"(text, text, text, text) TO "ainigma_maintenance", "ainigma_publisher";
+
+REVOKE ALL ON FUNCTION "private"."register_worker_host"(uuid, name, private.worker_kind, text, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."register_worker_host"(uuid, name, private.worker_kind, text, uuid) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."register_worker_ingress_endpoint"(uuid, uuid, uuid, private.ingress_transport_kind, text, bigint, text, integer, text, boolean) FROM PUBLIC;
+
+GRANT EXECUTE
+  ON FUNCTION "private"."register_worker_ingress_endpoint"(uuid, uuid, uuid, private.ingress_transport_kind, text, bigint, text, integer, text, boolean)
+  TO "ainigma_maintenance";
+
 REVOKE ALL ON FUNCTION "private"."register_worker_task_support"(uuid, private.task_backend, private.task_capability[], jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."register_worker_task_support"(uuid, private.task_backend, private.task_capability[], jsonb) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."reject_mutation"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."renew_ingress_sessions"(uuid, jsonb) FROM PUBLIC;
 
@@ -12341,13 +18293,59 @@ REVOKE ALL ON FUNCTION "private"."renew_task_instance_provision"(uuid, uuid, int
 
 GRANT EXECUTE ON FUNCTION "private"."renew_task_instance_provision"(uuid, uuid, integer) TO "ainigma_instance_worker";
 
+REVOKE ALL ON FUNCTION "private"."report_identity_anomalies"() FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."report_identity_anomalies"() TO "ainigma_maintenance";
+
 REVOKE ALL ON FUNCTION "private"."report_task_instance_lost"(uuid, uuid, uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."report_task_instance_lost"(uuid, uuid, uuid) TO "ainigma_instance_worker";
 
+REVOKE ALL ON FUNCTION "private"."repository_provisioning_identity"(uuid, uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."repository_provisioning_identity"(uuid, uuid, uuid) TO "ainigma_external_provisioning_worker";
+
+REVOKE ALL ON FUNCTION "private"."request_auth_user_id"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."require_offering"(text, private.offering_membership_role[]) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."require_worker_host"(private.worker_kind, uuid) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."revoke_task_execution"() FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."schedule_external_invitation"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."schedule_offering_repository"() FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."schedule_task_instance_cleanup"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."send_participant_activity_broadcast"(uuid, bigint) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."send_participant_activity_broadcast"(uuid, bigint) TO "ainigma_function_owner";
+
+REVOKE ALL ON FUNCTION "private"."send_work"(text, jsonb, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."send_work"(text, jsonb, integer) TO "ainigma_function_owner";
+
+REVOKE ALL ON FUNCTION "private"."set_updated_at"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."set_worker_ingress_endpoint_enabled"(uuid, uuid, boolean) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."set_worker_ingress_endpoint_enabled"(uuid, uuid, boolean) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."start_external_offering_access"(uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."start_ingress_process"(uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."start_ingress_process"(uuid) TO "ainigma_ingress";
+
+REVOKE ALL ON FUNCTION "private"."start_worker_process"(uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."start_worker_process"(uuid) TO "ainigma_artifact_builder", "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."sync_auth_identity"(uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."sync_auth_identity"(uuid) TO "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."sync_task_queue_delivery"() FROM PUBLIC;
 
@@ -12377,7 +18375,31 @@ REVOKE ALL ON FUNCTION "private"."task_submission_fingerprint"(uuid, text, text)
 
 REVOKE ALL ON FUNCTION "private"."task_version_stage_points"(uuid, uuid, numeric, numeric) FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."transfer_offering_ownership"(uuid, uuid, uuid, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."transfer_offering_ownership"(uuid, uuid, uuid, text) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."transition_offering_membership"(uuid, uuid, private.offering_membership_role, private.offering_membership_status, uuid, text) FROM PUBLIC;
+
+GRANT EXECUTE
+  ON FUNCTION "private"."transition_offering_membership"(uuid, uuid, private.offering_membership_role, private.offering_membership_status, uuid, text)
+  TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."try_lock_participant"(uuid, uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."unique_active_profile_identifier"(uuid, private.profile_identifier_kind, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."upsert_verified_identifier"(uuid, private.profile_identifier_kind, text, integer, text, timestamp WITH time zone, uuid, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."valid_credit_rational"(numeric, numeric) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."valid_ingress_relay_reports"(jsonb, jsonb) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."valid_reduced_fraction"(integer, integer) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."valid_reduced_rational"(numeric, numeric) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."valid_sha256_hex"(text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."valid_task_buildable"(jsonb) FROM PUBLIC;
 
@@ -12391,6 +18413,8 @@ REVOKE ALL
   ON FUNCTION "private"."valid_task_stage_contract"(private.task_stage_type, integer, private.task_normalizer, private.task_verifier_kind, integer, private.task_scoring_mode)
   FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."valid_worker_lease_seconds"(integer) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."validate_task_bookmark_stage"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."validate_task_release_publication"() FROM PUBLIC;
@@ -12400,6 +18424,26 @@ REVOKE ALL ON FUNCTION "private"."validate_task_score_event"() FROM PUBLIC;
 REVOKE ALL ON FUNCTION "private"."validate_task_stage_publication"() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."validate_task_submission_scoring_mode"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."weighted_points"(numeric, numeric, numeric, numeric, numeric, numeric) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "public"."add_offering_roster_allowlist_entry"(text, public.offering_roster_identifier_kind, text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."add_offering_roster_allowlist_entry"(text, public.offering_roster_identifier_kind, text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."add_offering_roster_allowlist_entry"(text, public.offering_roster_identifier_kind, text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."approve_offering_access_requests"(text, uuid[]) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."approve_offering_access_requests"(text, uuid[]) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."approve_offering_access_requests"(text, uuid[]) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."clear_my_activity"(bigint) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."clear_my_activity"(bigint) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."clear_my_activity"(bigint) TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."extend_category_deadline"(text, text, timestamp WITH time zone, text, text, uuid) FROM "ainigma_function_owner";
 
@@ -12419,11 +18463,41 @@ GRANT EXECUTE ON FUNCTION "public"."get_my_ingress_ticket"() TO "ainigma_functio
 
 GRANT EXECUTE ON FUNCTION "public"."get_my_ingress_ticket"() TO "authenticated";
 
+REVOKE ALL ON FUNCTION "public"."get_my_learning_workspace"() FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_learning_workspace"() TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_learning_workspace"() TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_access_state"(text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_access_state"(text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_access_state"(text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_membership"(text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_membership"(text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_membership"(text) TO "authenticated";
+
 REVOKE ALL ON FUNCTION "public"."get_my_offering_progress"(text) FROM "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."get_my_offering_progress"(text) TO "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."get_my_offering_progress"(text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_repository"(text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_repository"(text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_repository"(text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_profile"() FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_profile"() TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_profile"() TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."get_my_task_download"(uuid, uuid) FROM "ainigma_function_owner";
 
@@ -12473,11 +18547,29 @@ GRANT EXECUTE ON FUNCTION "public"."get_offering_task_submission"(text, uuid) TO
 
 GRANT EXECUTE ON FUNCTION "public"."get_offering_task_submission"(text, uuid) TO "authenticated";
 
+REVOKE ALL ON FUNCTION "public"."list_available_offerings"() FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_available_offerings"() TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_available_offerings"() TO "anon", "authenticated";
+
 REVOKE ALL ON FUNCTION "public"."list_my_activity"(bigint, integer) FROM "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."list_my_activity"(bigint, integer) TO "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."list_my_activity"(bigint, integer) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."list_my_offering_access_requests"() FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_my_offering_access_requests"() TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_my_offering_access_requests"() TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."list_my_offerings"() FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_my_offerings"() TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_my_offerings"() TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."list_my_task_instances"(text, text) FROM "ainigma_function_owner";
 
@@ -12491,6 +18583,18 @@ GRANT EXECUTE ON FUNCTION "public"."list_my_task_submissions"(text, text, timest
 
 GRANT EXECUTE ON FUNCTION "public"."list_my_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) TO "authenticated";
 
+REVOKE ALL ON FUNCTION "public"."list_offering_access_requests"(text, public.offering_access_request_status, text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_access_requests"(text, public.offering_access_request_status, text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_access_requests"(text, public.offering_access_request_status, text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."list_offering_roster"(text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_roster"(text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_roster"(text) TO "authenticated";
+
 REVOKE ALL ON FUNCTION "public"."list_offering_task_scores"(text, text, bigint, integer) FROM "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."list_offering_task_scores"(text, text, bigint, integer) TO "ainigma_function_owner";
@@ -12502,6 +18606,42 @@ REVOKE ALL ON FUNCTION "public"."list_offering_task_submissions"(text, text, tim
 GRANT EXECUTE ON FUNCTION "public"."list_offering_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) TO "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."list_offering_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) TO "authenticated";
+
+REVOKE ALL
+  ON FUNCTION
+    "public"."receive_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name,
+    private.external_webhook_action, jsonb)
+  FROM "ainigma_function_owner";
+
+GRANT EXECUTE
+  ON FUNCTION
+    "public"."receive_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name,
+    private.external_webhook_action, jsonb)
+  TO "ainigma_function_owner";
+
+GRANT EXECUTE
+  ON FUNCTION
+    "public"."receive_external_platform_webhook"(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name,
+    private.external_webhook_action, jsonb)
+  TO "service_role";
+
+REVOKE ALL ON FUNCTION "public"."reject_offering_access_requests"(text, uuid[], text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."reject_offering_access_requests"(text, uuid[], text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."reject_offering_access_requests"(text, uuid[], text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."request_my_offering_repository"(text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."request_my_offering_repository"(text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."request_my_offering_repository"(text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."request_offering_access"(text, text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."request_offering_access"(text, text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."request_offering_access"(text, text) TO "authenticated";
 
 REVOKE ALL ON FUNCTION "public"."request_task_generation"(uuid, text, text) FROM "ainigma_function_owner";
 
@@ -12539,15 +18679,65 @@ GRANT EXECUTE ON FUNCTION "public"."set_my_task_bookmark"(text, text, text, text
 
 GRANT EXECUTE ON FUNCTION "public"."set_my_task_bookmark"(text, text, text, text, boolean) TO "authenticated";
 
+REVOKE ALL ON FUNCTION "public"."set_offering_enrollment_mode"(text, public.offering_enrollment_mode) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."set_offering_enrollment_mode"(text, public.offering_enrollment_mode) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."set_offering_enrollment_mode"(text, public.offering_enrollment_mode) TO "authenticated";
+
 REVOKE ALL ON FUNCTION "public"."submit_task_answer"(uuid, text, text, text) FROM "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."submit_task_answer"(uuid, text, text, text) TO "ainigma_function_owner";
 
 GRANT EXECUTE ON FUNCTION "public"."submit_task_answer"(uuid, text, text, text) TO "authenticated";
 
+REVOKE ALL ON FUNCTION "public"."update_my_profile"(text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."update_my_profile"(text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."update_my_profile"(text) TO "authenticated";
+
+REVOKE ALL ON SCHEMA "private" FROM "ainigma_artifact_builder";
+
+GRANT USAGE ON SCHEMA "private" TO "ainigma_artifact_builder";
+
+REVOKE ALL ON SCHEMA "private" FROM "ainigma_artifact_storage_uploader";
+
+GRANT USAGE ON SCHEMA "private" TO "ainigma_artifact_storage_uploader";
+
+REVOKE ALL ON SCHEMA "private" FROM "ainigma_external_provisioning_worker";
+
+GRANT USAGE ON SCHEMA "private" TO "ainigma_external_provisioning_worker";
+
+REVOKE ALL ON SCHEMA "private" FROM "ainigma_ingress";
+
+GRANT USAGE ON SCHEMA "private" TO "ainigma_ingress";
+
+REVOKE ALL ON SCHEMA "private" FROM "ainigma_instance_worker";
+
+GRANT USAGE ON SCHEMA "private" TO "ainigma_instance_worker";
+
+REVOKE ALL ON SCHEMA "private" FROM "ainigma_maintenance";
+
+GRANT USAGE ON SCHEMA "private" TO "ainigma_maintenance";
+
+REVOKE ALL ON SCHEMA "private" FROM "ainigma_publisher";
+
+GRANT USAGE ON SCHEMA "private" TO "ainigma_publisher";
+
+REVOKE ALL ON SCHEMA "private" FROM "service_role";
+
+GRANT USAGE ON SCHEMA "private" TO "service_role";
+
 GRANT SELECT, USAGE ON SEQUENCE "private"."category_deadline_events_id_seq" TO "ainigma_function_owner";
 
+GRANT SELECT, USAGE ON SEQUENCE "private"."offering_membership_events_id_seq" TO "ainigma_function_owner";
+
+GRANT SELECT, USAGE ON SEQUENCE "private"."participant_activity_events_event_id_seq" TO "ainigma_function_owner";
+
 GRANT SELECT, USAGE ON SEQUENCE "private"."task_score_events_score_event_id_seq" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."auth_user_links" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."categories" TO "ainigma_function_owner";
 
@@ -12555,9 +18745,35 @@ GRANT INSERT, SELECT ON TABLE "private"."category_deadline_events" TO "ainigma_f
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."category_participant_extensions" TO "ainigma_function_owner";
 
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."external_offering_access" TO "ainigma_function_owner", "ainigma_maintenance";
+
+GRANT DELETE, INSERT, SELECT, UPDATE ON TABLE "private"."external_platform_webhook_events" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."external_platform_webhook_events" TO "ainigma_maintenance";
+
+GRANT DELETE, INSERT, SELECT, UPDATE ON TABLE "private"."ingress_allowed_worker_endpoints" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."ingress_hosts" TO "ainigma_function_owner";
+
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."ingress_sessions" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."ingress_tickets" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."offering_access_requests" TO "ainigma_function_owner", "ainigma_maintenance";
+
+GRANT SELECT ON TABLE "private"."offering_announcements" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."offering_membership_events" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."offering_repository_provisioning" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."offering_roster_allowlist" TO "ainigma_function_owner", "ainigma_maintenance";
+
+GRANT INSERT, SELECT ON TABLE "private"."participant_activity_events" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."participant_activity_inbox_states" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."profile_identifiers" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."task_bookmarks" TO "ainigma_function_owner";
 
@@ -12603,9 +18819,52 @@ GRANT INSERT, SELECT ON TABLE "private"."task_versions" TO "ainigma_function_own
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."tasks" TO "ainigma_function_owner";
 
+GRANT SELECT ("domain_suffix") ON TABLE "private"."track_external_email_domains" TO "ainigma_external_provisioning_worker";
+
+GRANT SELECT ("track_key") ON TABLE "private"."track_external_email_domains" TO "ainigma_external_provisioning_worker";
+
+GRANT INSERT, SELECT ON TABLE "private"."track_external_email_domains" TO "ainigma_function_owner";
+
+GRANT SELECT ("email_domain_enforced") ON TABLE "private"."track_external_groups" TO "ainigma_external_provisioning_worker";
+
+GRANT SELECT ("track_key") ON TABLE "private"."track_external_groups" TO "ainigma_external_provisioning_worker";
+
+GRANT INSERT, SELECT ON TABLE "private"."track_external_groups" TO "ainigma_function_owner";
+
 GRANT INSERT, SELECT ON TABLE "private"."track_release_tasks" TO "ainigma_function_owner";
 
+GRANT INSERT, SELECT ON TABLE "private"."track_releases" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."worker_hosts" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."worker_ingress_endpoints" TO "ainigma_function_owner";
+
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."worker_task_support" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "public"."offering_memberships" TO "ainigma_function_owner";
+
+GRANT SELECT ("id") ON TABLE "public"."offerings" TO "ainigma_external_provisioning_worker";
+
+GRANT SELECT ("track_key") ON TABLE "public"."offerings" TO "ainigma_external_provisioning_worker";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "public"."offerings" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "public"."profiles" TO "ainigma_function_owner";
+
+REVOKE ALL ON TYPE "public"."offering_roster_identifier_kind" FROM PUBLIC;
+
+GRANT USAGE ON TYPE "public"."offering_roster_identifier_kind" TO "authenticated";
+
+GRANT SELECT ON TABLE "private"."active_participants" TO "ainigma_function_owner";
+
+GRANT SELECT ON TABLE "private"."auth_identities" TO "ainigma_function_owner";
+
+GRANT SELECT ON TABLE "private"."auth_users" TO "ainigma_function_owner";
+
+SELECT cron.schedule_in_database('purge-external-platform-webhooks', '0 3 * * *', 'select private.purge_external_platform_webhook_events()', 'postgres', NULL, true);
+
+CREATE DOMAIN "private"."sha256_hex" AS text CONSTRAINT "sha256_hex_check"
+  CHECK (((VALUE IS NULL) OR private.valid_sha256_hex(VALUE)));
 
 ALTER TABLE "private"."task_generation_artifacts"
   ADD COLUMN "artifact_digest" private.sha256_hex NOT NULL;
@@ -12615,6 +18874,9 @@ ALTER TABLE "private"."task_generation_outputs"
 
 ALTER TABLE "private"."task_versions"
   ADD COLUMN "content_digest" private.sha256_hex;
+
+ALTER TABLE "private"."track_releases"
+  ADD COLUMN "track_release_digest" private.sha256_hex NOT NULL;
 
 CREATE DOMAIN "private"."task_capability_set" AS private.task_capability[] CONSTRAINT "task_capability_set_check"
   CHECK (private.valid_task_capabilities(VALUE));
@@ -12822,3 +19084,6 @@ ALTER TABLE "private"."task_versions"
 
 ALTER TABLE "private"."task_versions"
   ADD CONSTRAINT "task_versions_points_check" CHECK (private.valid_reduced_fraction((points_numerator)::integer, (points_denominator)::integer));
+
+ALTER TABLE "private"."track_releases"
+  ADD CONSTRAINT "track_releases_definition_digest_unique" UNIQUE (track_key, track_release_digest);

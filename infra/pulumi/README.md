@@ -206,15 +206,12 @@ synchronization, host/endpoint registration, and worker-local checks. These
 flags change network reachability only; the worker NixOS module and endpoint
 registry have separate fail-closed admission switches. For the private
 front-to-worker pilot, enable only `challengeWorkerIngressEnabled`. Public
-rollout would enable `challengeIngressEnabled` last, but the controlled Linux
-pilot keeps it false: the current challenge protocol and private service hops
-still need the transport-encryption work described in
-[`CHALLENGE_LINUX_PILOT.md`](../nix/CHALLENGE_LINUX_PILOT.md). Rollback clears
+rollout would enable `challengeIngressEnabled` last. Rollback clears
 the private flag and `ainigma.challengeWorkers.admissionEnabled` while leaving
 the VM lifecycle worker, credentials, quotas, and retained resource identities
 intact.
 
-The protected `ainigma-data` Cinder volume is retained if it is removed from Pulumi or the VM is replaced. Its attachment requests `/dev/vdb`; verify the reported `dataServer.dataVolume.device` output before deploying the NixOS mount. The cPouta worker remains useful as a disabled bootstrap/control host, but it cannot admit SmolVMs because cPouta does not expose nested virtualization. Run the native two-VM pilot on a host with `/dev/kvm`; resizing the cPouta flavor does not provide KVM. Never commit credentials.
+The protected `ainigma-data` Cinder volume is retained if it is removed from Pulumi or the VM is replaced. Its attachment requests `/dev/vdb`; verify the reported `dataServer.dataVolume.device` output before deploying the NixOS mount. Never commit credentials.
 
 CSC documents the current flavor and quota values here: <https://docs.csc.fi/cloud/pouta/vm-flavors-and-billing/>. Verify the project-specific list with `openstack flavor list` before deployment.
 

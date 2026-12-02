@@ -197,7 +197,6 @@ alter function private.parse_assignment_subpart_input(jsonb) owner to ainigma_fu
 alter function private.assignment_progress_status(integer, integer, boolean) owner to ainigma_function_owner;
 alter function private.valid_assignment_capabilities(private.assignment_capability[]) owner to ainigma_function_owner;
 alter function private.valid_assignment_labels(jsonb) owner to ainigma_function_owner;
-alter function private.valid_assignment_semver_range(text) owner to ainigma_function_owner;
 alter function private.register_assignment_definition(text, text) owner to ainigma_function_owner;
 alter function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) owner to ainigma_function_owner;
 alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode, boolean) owner to ainigma_function_owner;
@@ -206,7 +205,7 @@ alter function private.validate_assignment_subpart_publication() owner to ainigm
 alter function private.validate_assignment_release_publication() owner to ainigma_function_owner;
 alter function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) owner to ainigma_function_owner;
 alter function private.bind_instance_worker_offering(uuid, uuid) owner to ainigma_function_owner;
-alter function private.register_worker_assignment_support(uuid, private.assignment_backend, text, private.assignment_capability[], jsonb) owner to ainigma_function_owner;
+alter function private.register_worker_assignment_support(uuid, private.assignment_backend, private.assignment_capability[], jsonb) owner to ainigma_function_owner;
 alter function private.current_worker_host_id() owner to ainigma_function_owner;
 alter function private.require_worker_host(private.worker_kind, uuid) owner to ainigma_function_owner;
 alter function private.start_worker_process(uuid) owner to ainigma_function_owner;
@@ -244,7 +243,7 @@ alter function private.record_offering_repository_provisioning_failure(uuid, uui
 alter function private.lock_participant(uuid, uuid) owner to ainigma_function_owner;
 alter function private.lock_active_participant(uuid, uuid) owner to ainigma_function_owner;
 alter function private.try_lock_participant(uuid, uuid) owner to ainigma_function_owner;
-alter function private.assignment_version_satisfies_range(private.assignment_semver, private.assignment_semver_range) owner to ainigma_function_owner;
+alter function private.assignment_version_compatible(private.assignment_semver, private.assignment_semver) owner to ainigma_function_owner;
 alter function private.enqueue_assignment_generation_operation(uuid) owner to ainigma_function_owner;
 alter function private.holds_worker_lease(private.worker_hosts, private.assignment_generation_operations, uuid) owner to ainigma_function_owner;
 alter function private.lock_assignment_operation(uuid) owner to ainigma_function_owner;
@@ -355,7 +354,9 @@ alter function private.admit_challenge_connection(bytea, uuid, uuid) owner to ai
 alter function private.claim_worker_challenge_session(uuid, uuid) owner to ainigma_function_owner;
 alter function private.sync_assignment_queue_delivery() owner to ainigma_function_owner;
 alter function private.worker_supports_assignment_version(uuid, uuid) owner to ainigma_function_owner;
-alter function private.claim_next_assignment_work(uuid, text, integer) owner to ainigma_function_owner;
+alter function private.valid_assignment_buildable(jsonb) owner to ainigma_function_owner;
+alter function private.assignment_version_buildable(uuid, jsonb) owner to ainigma_function_owner;
+alter function private.claim_next_assignment_work(uuid, text, integer, jsonb) owner to ainigma_function_owner;
 alter function private.get_assignment_work_input(uuid, uuid) owner to ainigma_function_owner;
 alter function private.assignment_download_object_name(uuid, text, text) owner to ainigma_function_owner;
 alter function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb) owner to ainigma_function_owner;
@@ -411,7 +412,6 @@ revoke all on function
   private.assignment_progress_status(integer, integer, boolean),
   private.valid_assignment_capabilities(private.assignment_capability[]),
   private.valid_assignment_labels(jsonb),
-  private.valid_assignment_semver_range(text),
   private.register_assignment_definition(text, text),
   private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text),
   private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode, boolean),
@@ -420,7 +420,7 @@ revoke all on function
   private.validate_assignment_release_publication(),
   private.register_worker_host(uuid, name, private.worker_kind, text, uuid),
   private.bind_instance_worker_offering(uuid, uuid),
-  private.register_worker_assignment_support(uuid, private.assignment_backend, text, private.assignment_capability[], jsonb),
+  private.register_worker_assignment_support(uuid, private.assignment_backend, private.assignment_capability[], jsonb),
   private.current_worker_host_id(),
   private.require_worker_host(private.worker_kind, uuid),
   private.start_worker_process(uuid),
@@ -458,7 +458,7 @@ revoke all on function
   private.lock_participant(uuid, uuid),
   private.lock_active_participant(uuid, uuid),
   private.try_lock_participant(uuid, uuid),
-  private.assignment_version_satisfies_range(private.assignment_semver, private.assignment_semver_range),
+  private.assignment_version_compatible(private.assignment_semver, private.assignment_semver),
   private.enqueue_assignment_generation_operation(uuid),
   private.holds_worker_lease(private.worker_hosts, private.assignment_generation_operations, uuid),
   private.lock_assignment_operation(uuid),
@@ -569,7 +569,9 @@ revoke all on function
   private.claim_worker_challenge_session(uuid, uuid),
   private.sync_assignment_queue_delivery(),
   private.worker_supports_assignment_version(uuid, uuid),
-  private.claim_next_assignment_work(uuid, text, integer),
+  private.valid_assignment_buildable(jsonb),
+  private.assignment_version_buildable(uuid, jsonb),
+  private.claim_next_assignment_work(uuid, text, integer, jsonb),
   private.get_assignment_work_input(uuid, uuid),
   private.assignment_download_object_name(uuid, text, text),
   private.register_assignment_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb),

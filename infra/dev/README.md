@@ -27,19 +27,18 @@ docker compose down               # keeps caches and credentials; `down -v` remo
 
 ## Settings (`.env` or the environment)
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `AINIGMA_DEV_OFFERING` | required | Route key (survives a reseed) or ID of the offering the worker serves |
-| `AINIGMA_DEV_PUBLIC_HOST` | `challenge.local.test` | Host participants are told to connect to; never loopback |
-| `AINIGMA_DEV_INGRESS_PORT` | `31337` | Published and advertised ingress port |
-| `AINIGMA_DEV_INGRESS_BIND` | `127.0.0.1` | Host address ingress is published on; `0.0.0.0` exposes it |
-| `AINIGMA_DEV_ARTIFACTS` | volume `artifacts` | Host directory of `file://` challenge archives, mounted at `/var/lib/ainigma-artifacts` (files must be world-readable) |
-| `AINIGMA_DEV_ASSIGNMENT_VERSIONS` | `*` | Assignment version range the worker accepts |
-| `AINIGMA_DEV_WORKER_CPUS` / `_MEMORY` | `4` / `4g` | Cap on the whole sandbox-worker container |
-| `AINIGMA_DEV_TARGET_LIMIT_GIB` | `10` | Build output size that triggers a clean build |
-| `AINIGMA_DEV_SUPABASE_NETWORK` / `_DATABASE_HOST` | `supabase_network_supabase` / `supabase_db_supabase` | From `project_id` in `supabase/config.toml` |
-| `AINIGMA_DEV_ADMIN_PASSWORD` | `postgres` | Local `supabase_admin` password, used only by `register` |
-| `AINIGMA_DEV_PROJECT` | `ainigma-dev` | Compose project, image and volume prefix (one per checkout) |
+| Variable                                          | Default                                              | Meaning                                                                                                                |
+| ------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `AINIGMA_DEV_OFFERING`                            | required                                             | Route key (survives a reseed) or ID of the offering the worker serves                                                  |
+| `AINIGMA_DEV_PUBLIC_HOST`                         | `challenge.local.test`                               | Host participants are told to connect to; never loopback                                                               |
+| `AINIGMA_DEV_INGRESS_PORT`                        | `31337`                                              | Published and advertised ingress port                                                                                  |
+| `AINIGMA_DEV_INGRESS_BIND`                        | `127.0.0.1`                                          | Host address ingress is published on; `0.0.0.0` exposes it                                                             |
+| `AINIGMA_DEV_ARTIFACTS`                           | volume `artifacts`                                   | Host directory of `file://` challenge archives, mounted at `/var/lib/ainigma-artifacts` (files must be world-readable) |
+| `AINIGMA_DEV_WORKER_CPUS` / `_MEMORY`             | `4` / `4g`                                           | Cap on the whole sandbox-worker container                                                                              |
+| `AINIGMA_DEV_TARGET_LIMIT_GIB`                    | `10`                                                 | Build output size that triggers a clean build                                                                          |
+| `AINIGMA_DEV_SUPABASE_NETWORK` / `_DATABASE_HOST` | `supabase_network_supabase` / `supabase_db_supabase` | From `project_id` in `supabase/config.toml`                                                                            |
+| `AINIGMA_DEV_ADMIN_PASSWORD`                      | `postgres`                                           | Local `supabase_admin` password, used only by `register`                                                               |
+| `AINIGMA_DEV_PROJECT`                             | `ainigma-dev`                                        | Compose project, image and volume prefix (one per checkout)                                                            |
 
 The sandbox profile is fixed in `compose.yaml`: four sandboxes of 1 CPU, 512 MiB
 and 2 + 2 GiB.

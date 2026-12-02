@@ -88,7 +88,7 @@ group_key = "week-04"
 [[categories.assignments]]
 id = "week4-malware-task-1"
 name = "Malware reverse engineering"
-version = "1.0.2"
+version = "1.0.3"
 backend = "artifact"
 points = 1
 stages = [{ id = "answer", answer = { kind = "builder" } }]

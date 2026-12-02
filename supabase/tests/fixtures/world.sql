@@ -71,7 +71,7 @@ insert into t.assignment_fixtures (
   assignment_key, assignment_version, backend, points_numerator,
   required_capabilities, required_labels, group_key
 ) values
-  ('builder-artifact-one', '1.2.3+build-7', 'artifact', 5, '{artifact:build}', '{"os":"linux"}', 'week-1'),
+  ('builder-artifact-one', '1.2.4', 'artifact', 5, '{artifact:build}', '{"os":"linux"}', 'week-1'),
   ('builder-instance-one', '1.2.3', 'instance', 5, '{artifact:build}', '{"os":"linux"}', 'week-1');
 
 create table t.subpart_fixtures (

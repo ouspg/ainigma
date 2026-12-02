@@ -682,34 +682,16 @@ fn validate_version(value: &str) -> Result<(), ContractError> {
     Ok(())
 }
 
+/// Mirrors `private.valid_assignment_semver`: plain MAJOR.MINOR.PATCH.
 fn valid_semver(value: &str) -> bool {
-    if !(5..=255).contains(&value.len()) || value.trim() != value {
-        return false;
-    }
-    let (without_build, build) = value
-        .split_once('+')
-        .map_or((value, None), |(left, right)| (left, Some(right)));
-    let (core, prerelease) = without_build
-        .split_once('-')
-        .map_or((without_build, None), |(left, right)| (left, Some(right)));
-    let mut parts = core.split('.');
-    if !matches!((parts.next(), parts.next(), parts.next(), parts.next()),
-        (Some(major), Some(minor), Some(patch), None)
-        if [major, minor, patch].into_iter().all(|part| !part.is_empty()
-            && (part == "0" || !part.starts_with('0'))
-            && part.bytes().all(|byte| byte.is_ascii_digit())))
-    {
-        return false;
-    }
-    [prerelease, build].into_iter().flatten().all(|suffix| {
-        !suffix.is_empty()
-            && suffix.split('.').all(|part| {
-                !part.is_empty()
-                    && part
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            })
-    })
+    let parts: Vec<&str> = value.split('.').collect();
+    (5..=255).contains(&value.len())
+        && parts.len() == 3
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && (*part == "0" || !part.starts_with('0'))
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+        })
 }
 
 fn invalid<T>(message: String) -> Result<T, ContractError> {
@@ -751,33 +733,12 @@ kind = { resource = "task.bin" }
         AssignmentBuildContract::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
+    /// Tests never copy values the track contract carries. This snapshot is
+    /// the one place they are recorded, so every contract change shows up as
+    /// a reviewed snapshot diff (`INSTA_UPDATE=always` or the `.snap.new` file).
     #[test]
-    fn repository_track_contract_keeps_published_assignments() {
-        // Pins only what is already published. Adding an assignment to the
-        // TOML must not need a change here.
-        let contract = repository_track_contract();
-        assert_eq!(contract.track_key(), "software-hardware-security");
-        for key in [
-            "shellcoding-lab3-task-1",
-            "shellcoding-lab3-task-2",
-            "shellcoding-lab3-task-3a",
-            "shellcoding-lab3-task-3b",
-        ] {
-            let assignment = contract.assignment(key).unwrap();
-            assert_eq!(assignment.backend(), AssignmentBackend::Instance);
-            assert_eq!(assignment.version(), "1.0.1");
-            assert_eq!(assignment.stages().len(), 1);
-            assert_eq!(assignment.stages()[0].source(), AnswerSource::PureRandom);
-        }
-        let task1 = contract.assignment("week4-malware-task-1").unwrap();
-        assert_eq!(task1.backend(), AssignmentBackend::Artifact);
-        assert_eq!(task1.version(), "1.0.2");
-        assert_eq!(task1.stages()[0].source(), AnswerSource::Builder);
-        assert_eq!(task1.build().unwrap().outputs().len(), 3);
-        let task2 = contract.assignment("week4-malware-task-2").unwrap();
-        assert_eq!(task2.backend(), AssignmentBackend::Artifact);
-        assert_eq!(task2.version(), "1.0.2");
-        assert_eq!(task2.stages().len(), 12);
+    fn repository_track_contract_snapshot() {
+        insta::assert_debug_snapshot!(repository_track_contract());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 begin;
 \ir fixtures/toolkit.sql
 
-select extensions.plan(52);
+select extensions.plan(53);
 
 -- Worker identities this suite registers, generated so none is hard-coded.
 select t.remember(name, pg_catalog.gen_random_uuid()::text)
@@ -46,16 +46,20 @@ end
 $$;
 
 select t.is('ainigma_function_owner',
-  $$select private.assignment_version_satisfies_range(
-    '1.2.3+build-7'::private.assignment_semver, '^1.0.0'::private.assignment_semver_range
-  )
-    and private.assignment_version_satisfies_range(
-      '1.2.3'::private.assignment_semver, '>=1.2.0 <2.0.0'::private.assignment_semver_range
-    )
-    and not private.assignment_version_satisfies_range(
-      '2.0.0'::private.assignment_semver, '^1.0.0'::private.assignment_semver_range
-    )$$,
-  true, 'worker SemVer compatibility handles exact cores, ranges, and build metadata');
+  $$select private.assignment_version_compatible('1.2.4', '1.2.4')
+    and private.assignment_version_compatible('1.0.0', '1.10.0')
+    and private.assignment_version_compatible('1.9.9', '1.10.0')
+    and not private.assignment_version_compatible('1.10.1', '1.10.0')
+    and private.assignment_version_compatible('2.0.0', '2.1.0')
+    and not private.assignment_version_compatible('1.0.0', '2.0.0')
+    and not private.assignment_version_compatible('2.0.0', '1.9.9')$$,
+  true, 'a declared build serves its own major up to its version, compared numerically');
+select t.is('ainigma_function_owner',
+  $$select private.valid_assignment_semver('1.2.3')
+    and not private.valid_assignment_semver('1.2.3+build-7')
+    and not private.valid_assignment_semver('1.2.3-rc.1')
+    and not private.valid_assignment_semver('01.2.3')$$,
+  true, 'assignment versions are plain MAJOR.MINOR.PATCH');
 
 select t.remember('vault_secret_id',
   vault.create_secret(
@@ -122,7 +126,7 @@ select t.remember('instance_assignment_id', t.assignment_id('builder-instance-on
 select t.remember('artifact_generation_id',
   t.value('memberCourseA', $$select generation_id::text
   from public.request_assignment_generation(
-    t.id('artifact_assignment_id'), '1.2.3+build-7', 'builder-artifact-generation-1'
+    t.id('artifact_assignment_id'), '1.2.4', 'builder-artifact-generation-1'
   )$$));
 select t.is('memberCourseA',
   $$select pending_status
@@ -149,7 +153,7 @@ select extensions.ok(
     from pgmq.q_build_assignment_artifact as message
     where message.message ->> 'operation_id' = t.ref('artifact_operation_id')
       and message.message ->> 'generation_id' = t.ref('artifact_generation_id')
-      and message.message ->> 'assignment_version' = '1.2.3+build-7'
+      and message.message ->> 'assignment_version' = '1.2.4'
       and message.message ->> 'backend' = 'artifact'
   ),
   'the builder queue envelope contains only derived operation identity and contract metadata');
@@ -181,12 +185,12 @@ select t.is('ainigma_function_owner',
   t.id('builder_host'), 'the test binds the current session identity to a builder host fixture');
 select t.act('ainigma_function_owner',
   $$select private.register_worker_assignment_support(
-    t.id('builder_host'), 'artifact', '^1.0.0',
+    t.id('builder_host'), 'artifact',
     array['artifact:build']::private.assignment_capability[], '{"os":"linux"}'::jsonb
   )$$);
 select t.act('ainigma_function_owner',
   $$select private.register_worker_assignment_support(
-    t.id('builder_host'), 'instance', '^1.0.0',
+    t.id('builder_host'), 'instance',
     array['artifact:build']::private.assignment_capability[], '{"os":"linux"}'::jsonb
   )$$);
 select t.is('ainigma_function_owner',
@@ -278,7 +282,7 @@ select extensions.ok(
 select t.denied('ainigma_artifact_builder',
   $$select * from private.complete_assignment_artifact_build(
     t.id('artifact_operation_id'), t.id('artifact_lease_token'),
-    'artifact://builder-artifact-one/1.2.3+build-7', repeat('a', 64)
+    'artifact://builder-artifact-one/1.2.4', repeat('a', 64)
   )$$,
   'PT409', 'assignment_download_output_required',
   'an artifact generation cannot become download-ready without a download output');
@@ -301,7 +305,7 @@ select t.is('ainigma_artifact_builder',
   $$select operation_status || '/' || generation_status || '/' || slot
   from private.complete_assignment_artifact_build(
     t.id('artifact_operation_id'), t.id('artifact_lease_token'),
-    'artifact://builder-artifact-one/1.2.3+build-7', repeat('a', 64)
+    'artifact://builder-artifact-one/1.2.4', repeat('a', 64)
   )$$,
   'completed/ready/current',
   'artifact completion commits provenance and promotes a ready current generation');
@@ -339,7 +343,7 @@ select t.is('ainigma_artifact_builder',
   $$select operation_status || '/' || generation_status || '/' || slot
   from private.complete_assignment_artifact_build(
     t.id('artifact_operation_id'), t.id('artifact_lease_token'),
-    'artifact://builder-artifact-one/1.2.3+build-7', repeat('a', 64)
+    'artifact://builder-artifact-one/1.2.4', repeat('a', 64)
   )$$,
   'completed/ready/current', 'a matching completion retry returns the recorded artifact outcome');
 select t.row_count('private.participant_activity_events',
@@ -354,7 +358,7 @@ select t.denied('ainigma_artifact_builder',
   'a completed operation cannot be replayed with different provenance');
 select t.is('memberCourseA',
   $$select generation_id from public.request_assignment_generation(
-    t.id('artifact_assignment_id'), '1.2.3+build-7', 'participant-cannot-regenerate'
+    t.id('artifact_assignment_id'), '1.2.4', 'participant-cannot-regenerate'
   )$$,
   t.id('artifact_generation_id'), 'a fresh participant key reuses the ready artifact generation');
 select t.row_count('private.assignment_generations',

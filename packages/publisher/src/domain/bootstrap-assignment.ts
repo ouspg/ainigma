@@ -19,9 +19,7 @@ export const assignmentVersionSchema = z
   .string()
   .min(5)
   .max(255)
-  .regex(
-    /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/,
-  )
+  .regex(/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/)
   .brand<"AssignmentVersion">();
 
 export const sourceCommitSchema = z

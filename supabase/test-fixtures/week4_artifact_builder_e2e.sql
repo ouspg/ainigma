@@ -18,6 +18,7 @@ select t.act(
     jsonb_build_array(
       jsonb_build_object(
         'assignment_key', 'week4-malware-task-1',
+        -- Older than the contract on purpose: a newer patch builds it.
         'assignment_version', '1.0.2',
         'backend', 'artifact',
         'points', jsonb_build_object('numerator', 1, 'denominator', 1),
@@ -50,11 +51,17 @@ insert into private.worker_hosts (
   'artifact_builder', 'week4-artifact-e2e'
 );
 select private.register_worker_assignment_support(
-  '74000000-0000-0000-0000-000000000001', 'artifact', '1.0.2'
+  '74000000-0000-0000-0000-000000000001', 'artifact'
 );
 
 select json_build_object(
   'task1_assignment_id', t.ref('task1_assignment_id'),
+  'task1_version', (
+    select version.assignment_version
+    from private.assignments as assignment
+    join private.assignment_versions as version on version.id = assignment.assignment_version_id
+    where assignment.id = t.id('task1_assignment_id')
+  ),
   'profile_id', (
     select profile_id
     from private.auth_user_links

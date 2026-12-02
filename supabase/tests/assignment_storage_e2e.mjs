@@ -21,6 +21,7 @@ import {
   run,
   sqlWithIncludes,
 } from "./harness.mjs";
+import { seedAssignmentVariables } from "../scripts/seed-software-hardware-security.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -160,8 +161,12 @@ try {
   const seedTrackKey = "storage-course-e2e";
   const bootstrapReleaseId = randomUUID();
   const week4ReleaseId = randomUUID();
+  const seedVariables = await seedAssignmentVariables();
+  const week3Keys = seedVariables.week3
+    .map(({ assignment_key }) => `'${assignment_key}'`)
+    .join(", ");
   const offeringSeed = sqlFile("../course-seeds/software-hardware-security.sql")
-    .replaceAll("software-hardware-security", seedTrackKey)
+    .replaceAll(seedVariables.trackKey, seedTrackKey)
     .replaceAll("60000000-0000-0000-0000-000000000003", bootstrapReleaseId)
     .replaceAll("60000000-0000-0000-0000-000000000004", week4ReleaseId)
     .replaceAll("88000103", "88000903");
@@ -185,11 +190,16 @@ try {
       join public.offerings as offering on offering.id = assignment.offering_id
       where offering.track_key = '${seedTrackKey}'
         and offering.offering_key = 'local'
-        and assignment.assignment_key::text like 'shellcoding-lab3-task-%';
+        and assignment.assignment_key::text in (${week3Keys});
     `).trim();
   const personas = JSON.parse(
     readFileSync(new URL("../dev-personas.json", import.meta.url), "utf8"),
   );
+  const week4Versions = seedVariables.week4
+    .map(
+      ({ assignment_key, assignment_version }) => `('${assignment_key}', '${assignment_version}')`,
+    )
+    .join(", ");
   const seedArgs = [
     "exec",
     "-i",
@@ -205,6 +215,7 @@ try {
     "ON_ERROR_STOP=1",
     "-v",
     `dev_personas_json=${JSON.stringify(personas)}`,
+    ...seedVariables.psqlArgs,
   ];
   const week4Boundary = offeringSeed.indexOf("-- Publish only Week 4");
   assert(week4Boundary > 0, "offering seed must separate bootstrap and Week 4 publication");
@@ -213,7 +224,11 @@ try {
     `${offeringSeed.slice(0, week4Boundary)}\nrevoke ainigma_maintenance from postgres;\ncommit;`,
   );
   const week3Before = week3Snapshot();
-  assert.equal(JSON.parse(week3Before).length, 4, "bootstrap must create all four Week 3 tasks");
+  assert.equal(
+    JSON.parse(week3Before).length,
+    seedVariables.week3.length,
+    "bootstrap must create every Week 3 task",
+  );
   docker(seedArgs, offeringSeed);
   assert.equal(week3Snapshot(), week3Before, "Week 4 publication changed existing Week 3 state");
   docker(seedArgs, offeringSeed);
@@ -224,10 +239,9 @@ try {
       join private.assignment_versions as version on version.id = assignment.assignment_version_id
       where offering.track_key = '${seedTrackKey}'
         and offering.offering_key = 'local'
-        and assignment.assignment_key in ('week4-malware-task-1', 'week4-malware-task-2')
-        and version.assignment_version = '1.0.2'
+        and (assignment.assignment_key::text, version.assignment_version::text) in (${week4Versions})
         and assignment.track_release_id = '${week4ReleaseId}';`).trim(),
-    "2",
+    String(seedVariables.week4.length),
   );
   console.log("PASS: Week 4 seed and retry preserve all existing Week 3 assignment state");
 
@@ -544,7 +558,7 @@ try {
       '${context.offering_id}', 'storage-e2e-instance-worker'
     );
     select private.register_worker_assignment_support(
-      '${instanceHost}', 'instance', '1.0.0'
+      '${instanceHost}', 'instance'
     );
     begin;
     set local role ainigma_instance_worker;
@@ -672,7 +686,7 @@ try {
   assert.match(assignmentId, /^[0-9a-f-]{36}$/i);
   const [requested] = await participantRpc("request_assignment_generation", {
     p_assignment_id: assignmentId,
-    p_assignment_version: "1.0.2",
+    p_assignment_version: week4.task1_version,
     p_idempotency_key: "week4-task1-artifact-e2e",
   });
   assert.match(requested.generation_id, /^[0-9a-f-]{36}$/i);
@@ -722,7 +736,7 @@ try {
       "utf8",
     );
     const testContract = bundledContract.replace(
-      'track_key = "software-hardware-security"',
+      `track_key = "${seedVariables.trackKey}"`,
       'track_key = "test-course-a"',
     );
     assert.notEqual(

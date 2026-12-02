@@ -1127,14 +1127,14 @@ isOneToOne: false
                   ]
                 },"worker_assignment_support": {
                   Row: {
-                    "assignment_backend": Database["private"]['Enums']["assignment_backend"],"assignment_version_range": string,"capabilities": (unknown)[],"created_at": string,"labels": NonNullable<Json>,"worker_host_id": string
+                    "assignment_backend": Database["private"]['Enums']["assignment_backend"],"capabilities": (unknown)[],"created_at": string,"labels": NonNullable<Json>,"worker_host_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "assignment_backend": Database["private"]['Enums']["assignment_backend"],"assignment_version_range": string,"capabilities"?: (unknown)[],"created_at"?: string,"labels"?: NonNullable<Json>,"worker_host_id": string
+                    "assignment_backend": Database["private"]['Enums']["assignment_backend"],"capabilities"?: (unknown)[],"created_at"?: string,"labels"?: NonNullable<Json>,"worker_host_id": string
                   }
                   Update: {
-                    "assignment_backend"?: Database["private"]['Enums']["assignment_backend"],"assignment_version_range"?: string,"capabilities"?: (unknown)[],"created_at"?: string,"labels"?: NonNullable<Json>,"worker_host_id"?: string
+                    "assignment_backend"?: Database["private"]['Enums']["assignment_backend"],"capabilities"?: (unknown)[],"created_at"?: string,"labels"?: NonNullable<Json>,"worker_host_id"?: string
                   }
                   Relationships: [
                     {
@@ -1294,8 +1294,11 @@ isOneToOne: false
               "assignment_id": string,"available_points_denominator": number,"available_points_numerator": number,"bookmarked": boolean,"completed": boolean,"completion_source": Database["private"]['Enums']["assignment_completion_source"],"earned_points_denominator": number,"earned_points_numerator": number,"generation_locked": boolean,"has_activity": boolean,"is_required": boolean,"subpart_id": string,"subpart_key": unknown,"subpart_type": Database["private"]['Enums']["assignment_subpart_type"],"weight": number
             }[]
                            },
-"assignment_version_satisfies_range":
-{ Args: { "p_range": unknown,"p_version": unknown }; Returns: boolean
+"assignment_version_buildable":
+{ Args: { "p_buildable": Json,"p_version_id": string }; Returns: boolean
+                           },
+"assignment_version_compatible":
+{ Args: { "p_declared": unknown,"p_version": unknown }; Returns: boolean
                            },
 "assignment_version_subpart_points":
 { Args: { "p_assignment_version_id": string,"p_credit_denominator": number,"p_credit_numerator": number,"p_subpart_id": string }; Returns: Database["private"]['CompositeTypes']["rational_value"]
@@ -1365,7 +1368,7 @@ isOneToOne: false
             }[]
                            },
 "claim_next_assignment_work":
-{ Args: { "p_lease_seconds"?: number,"p_operation_kind": string,"p_process_generation": string }; Returns: {
+{ Args: { "p_buildable"?: Json,"p_lease_seconds"?: number,"p_operation_kind": string,"p_process_generation": string }; Returns: {
               "claim": Json,"operation_id": string,"operation_kind": string
             }[]
                            },
@@ -1655,7 +1658,7 @@ isOneToOne: false
 { Args: { "p_artifact_ref": string,"p_source_commit_sha": string,"p_track_key": string,"p_track_release_digest": string }; Returns: string
                            },
 "register_worker_assignment_support":
-{ Args: { "p_assignment_backend": Database["private"]['Enums']["assignment_backend"],"p_assignment_version_range": string,"p_capabilities"?: (unknown)[],"p_labels"?: Json,"p_worker_host_id": string }; Returns: undefined
+{ Args: { "p_assignment_backend": Database["private"]['Enums']["assignment_backend"],"p_capabilities"?: (unknown)[],"p_labels"?: Json,"p_worker_host_id": string }; Returns: undefined
                            },
 "register_worker_host":
 { Args: { "p_database_login_role": unknown,"p_host_label": string,"p_offering_id"?: string,"p_worker_host_id": string,"p_worker_kind": Database["private"]['Enums']["worker_kind"] }; Returns: string
@@ -1749,6 +1752,9 @@ isOneToOne: false
 "upsert_verified_identifier":
 { Args: { "p_issuer": string,"p_kind": Database["private"]['Enums']["profile_identifier_kind"],"p_normalized_value": string,"p_profile_id": string,"p_provider_identity_id": string,"p_scheme_version": number,"p_source_auth_user_id": string,"p_verified_at": string }; Returns: string
                            },
+"valid_assignment_buildable":
+{ Args: { "p_buildable": Json }; Returns: boolean
+                           },
 "valid_assignment_capabilities":
 { Args: { "p_capabilities": (unknown)[] }; Returns: boolean
                            },
@@ -1757,9 +1763,6 @@ isOneToOne: false
                            },
 "valid_assignment_semver":
 { Args: { "p_value": string }; Returns: boolean
-                           },
-"valid_assignment_semver_range":
-{ Args: { "p_range": string }; Returns: boolean
                            },
 "valid_assignment_subpart_contract":
 { Args: { "p_max_answer_bytes": number,"p_normalizer": Database["private"]['Enums']["assignment_normalizer"],"p_scoring_mode"?: Database["private"]['Enums']["assignment_scoring_mode"],"p_type": Database["private"]['Enums']["assignment_subpart_type"],"p_verifier_kind": Database["private"]['Enums']["assignment_verifier_kind"],"p_weight": number }; Returns: boolean

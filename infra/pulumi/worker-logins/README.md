@@ -139,14 +139,13 @@ pulumi config set --path 'challengeRouting.workers[0].socketPath' /run/ainigma-c
 pulumi config set --path 'challengeRouting.workers[0].uid' 621
 ```
 
-Add the worker's supported version to `Pulumi.staging.yaml` under that worker
+Add the worker's supported backend to `Pulumi.staging.yaml` under that worker
 entry. Pulumi's `config set --path` treats `'[]'` and `'{}'` as strings, so use
 YAML for these structured values:
 
 ```yaml
 support:
   - backend: instance
-    versionRange: 1.0.1
     capabilities: []
     labels: {}
 ```

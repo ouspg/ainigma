@@ -35,6 +35,9 @@ create trigger assignment_controls_sync_delivery
 after update of status, lease_expires_at on private.assignment_instance_control_operations
 for each row execute function private.sync_assignment_queue_delivery();
 
+-- Operator-registered authorization: the host may run this backend and
+-- satisfies the version's required capabilities and labels. Versions are not
+-- an authorization concern; see private.assignment_version_buildable.
 create function private.worker_supports_assignment_version(p_worker_host_id uuid, p_version_id uuid)
 returns boolean
 language sql stable set search_path = ''
@@ -44,10 +47,43 @@ begin atomic
     join private.worker_assignment_support as support
       on support.worker_host_id = p_worker_host_id
      and support.assignment_backend = version.backend
-     and private.assignment_version_satisfies_range(version.assignment_version, support.assignment_version_range)
      and support.capabilities @> version.required_capabilities
      and support.labels @> version.required_labels
     where version.id = p_version_id
+  );
+end;
+
+-- An artifact builder declares on every claim which assignment versions its
+-- deployed contract builds: [{"track_key", "assignment_key", "version"}]. The
+-- list only narrows what support already authorizes, so a stale or missing
+-- entry leaves work queued instead of failing it.
+create function private.valid_assignment_buildable(p_buildable jsonb)
+returns boolean
+language sql immutable set search_path = ''
+begin atomic
+  select case when pg_catalog.jsonb_typeof(p_buildable) is distinct from 'array' then false else
+    pg_catalog.jsonb_array_length(p_buildable) between 1 and 256
+    and not exists (
+      select 1 from pg_catalog.jsonb_array_elements(p_buildable) as declared(value)
+      where not private.jsonb_matches_object_shape(declared.value,
+          '{"track_key":"string","assignment_key":"string","version":"string"}')
+        or not private.valid_assignment_semver(declared.value->>'version')
+    ) end;
+end;
+
+create function private.assignment_version_buildable(p_version_id uuid, p_buildable jsonb)
+returns boolean
+language sql stable set search_path = ''
+begin atomic
+  select exists (
+    select 1 from private.assignment_versions as version
+    cross join lateral pg_catalog.jsonb_to_recordset(p_buildable)
+      as declared(track_key text, assignment_key text, version text)
+    where version.id = p_version_id
+      and declared.track_key = version.track_key::text
+      and declared.assignment_key = version.assignment_key::text
+      and private.assignment_version_compatible(version.assignment_version,
+        declared.version::private.assignment_semver)
   );
 end;
 
@@ -57,7 +93,8 @@ end;
 create function private.claim_next_assignment_work(
   p_process_generation uuid,
   p_operation_kind text,
-  p_lease_seconds integer default 300
+  p_lease_seconds integer default 300,
+  p_buildable jsonb default null
 )
 returns table (operation_id uuid, operation_kind text, claim jsonb)
 language plpgsql security definer set search_path = ''
@@ -69,7 +106,10 @@ declare
 begin
   if p_process_generation is null or p_operation_kind is null
     or p_operation_kind not in ('build_assignment_artifact', 'provision_instance', 'cleanup_instance')
-    or not private.valid_worker_lease_seconds(p_lease_seconds) then
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
+    or (case when p_operation_kind = 'build_assignment_artifact'
+      then not private.valid_assignment_buildable(p_buildable)
+      else p_buildable is not null end) then
     raise sqlstate 'PT400' using message = 'invalid_assignment_delivery_request';
   end if;
   select * into v_host from private.worker_hosts
@@ -105,6 +145,10 @@ begin
         or generation.offering_id = v_host.offering_id
       )
       and private.worker_supports_assignment_version(v_host.worker_host_id, generation.assignment_version_id)
+      and (
+        p_operation_kind <> 'build_assignment_artifact'
+        or private.assignment_version_buildable(generation.assignment_version_id, p_buildable)
+      )
     union all
     select control.control_operation_id, control.offering_id, control.profile_id,
       control.requested_at

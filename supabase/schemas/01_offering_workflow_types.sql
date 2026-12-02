@@ -252,8 +252,8 @@ check (
   and value ~ '^[A-Za-z0-9][A-Za-z0-9!#$%&''*+.^_`|~-]*/[A-Za-z0-9][A-Za-z0-9!#$%&''*+.^_`|~-]*$'
 );
 
--- Keep the SemVer grammar in one function because worker range expressions
--- validate the same version token after removing their comparison operator.
+-- Assignment versions are plain MAJOR.MINOR.PATCH so compatibility is a
+-- numeric comparison; see private.assignment_version_compatible.
 create function private.valid_assignment_semver(p_value text)
 returns boolean
 language sql immutable set search_path = ''
@@ -261,7 +261,7 @@ as $function$
   select coalesce(
     p_value = pg_catalog.btrim(p_value)
     and pg_catalog.char_length(p_value) between 5 and 255
-    and p_value ~ '^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$',
+    and p_value ~ '^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$',
     false
   );
 $function$;
@@ -279,13 +279,6 @@ check (value is null or private.valid_sha256_hex(value));
 create domain private.assignment_semver as text
 check (
   value is null or private.valid_assignment_semver(value)
-);
-
-create domain private.assignment_semver_range as text
-check (
-  value = btrim(value)
-  and char_length(value) between 1 and 255
-  and value !~ '[[:cntrl:]]'
 );
 
 create domain private.assignment_capability as text

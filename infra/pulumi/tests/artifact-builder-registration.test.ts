@@ -25,23 +25,22 @@ const registration = {
   support: [
     {
       backend: "instance",
-      versionRange: "1.0.1",
       capabilities: [],
       labels: { "isolation.profile": "setuid-exercise" },
     },
-    { backend: "artifact", versionRange: "1.0.2", capabilities: [], labels: {} },
+    { backend: "artifact", capabilities: [], labels: {} },
   ],
 };
 
-void test("artifact builder registration binds only its login and exact supported versions", () => {
+void test("artifact builder registration binds only its login and supported backends", () => {
   const configured = configuredArtifactBuilderRegistration(registration, workers);
   assert.ok(configured);
   const sql = artifactBuilderRegistrationSql(configured);
   assert.match(sql, /register_worker_host/);
   assert.match(sql, /'artifact_builder'::private.worker_kind/);
   assert.match(sql, /register_worker_assignment_support/);
-  assert.match(sql, /'1\.0\.1'/);
-  assert.match(sql, /'1\.0\.2'/);
+  assert.match(sql, /'instance'::private.assignment_backend/);
+  assert.match(sql, /'artifact'::private.assignment_backend/);
   assert.match(sql, /setuid-exercise/);
   assert.ok(!sql.includes("undefined"));
 });
@@ -64,7 +63,7 @@ void test("artifact builder registration rejects wrong roles and ambiguous suppo
   assert.throws(
     () =>
       configuredArtifactBuilderRegistration(
-        { ...registration, support: [{ ...registration.support[0], versionRange: "*" }] },
+        { ...registration, support: [{ ...registration.support[0], backend: "static" }] },
         workers,
       ),
     /support is invalid|nonempty and unique/,

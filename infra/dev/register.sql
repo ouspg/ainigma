@@ -3,7 +3,6 @@
 -- Inputs come from runtime.sh through the environment.
 \set ON_ERROR_STOP on
 \getenv offering AINIGMA_DEV_OFFERING
-\getenv version_range AINIGMA_DEV_ASSIGNMENT_VERSIONS
 \getenv socket_path AINIGMA_SANDBOX_CHALLENGE_SOCKET
 \getenv worker_login AINIGMA_DEV_WORKER_LOGIN
 \getenv worker_password AINIGMA_DEV_WORKER_PASSWORD
@@ -77,7 +76,7 @@ select pg_temp.dev_login(:'ingress_login', :'ingress_password', 'ainigma_ingress
 select private.register_worker_host(
   :'worker_host_id', :'worker_login', 'instance_worker', 'dev-sandbox-worker', :'offering_id'
 );
-select private.register_worker_assignment_support(:'worker_host_id', 'instance', :'version_range');
+select private.register_worker_assignment_support(:'worker_host_id', 'instance');
 select private.register_ingress_host(:'ingress_host_id', :'ingress_login', 'dev-ingress', :ingress_uid);
 select private.register_worker_ingress_endpoint(
   :'endpoint_id', :'worker_host_id', :'endpoint_generation', 'local_unix',

@@ -47,26 +47,6 @@ begin atomic
     );
 end;
 
-create function private.valid_assignment_semver_range(p_range text)
-returns boolean
-language sql
-immutable
-strict
-set search_path = ''
-begin atomic
-  select
-    pg_catalog.btrim(p_range) = '*'
-    or not exists (
-      select 1
-      from pg_catalog.unnest(
-        pg_catalog.regexp_split_to_array(pg_catalog.btrim(p_range), '[[:space:]]+')
-      ) as range_part(value)
-      where not private.valid_assignment_semver(
-        pg_catalog.regexp_replace(range_part.value, '^(\^|~|>=|<=|>|<|=)?', '')
-      )
-    );
-end;
-
 -- Capability and label sets are the matching contract between an assignment
 -- version and the workers that may run it.
 create domain private.assignment_capability_set as private.assignment_capability[]
@@ -649,18 +629,12 @@ create table private.worker_hosts (
 create table private.worker_assignment_support (
   worker_host_id uuid not null references private.worker_hosts (worker_host_id) on delete restrict,
   assignment_backend private.assignment_backend not null,
-  assignment_version_range private.assignment_semver_range not null,
   capabilities private.assignment_capability_set not null default '{}',
   labels private.assignment_label_map not null default '{}'::jsonb,
   created_at timestamptz not null default clock_timestamp(),
-  primary key (worker_host_id, assignment_backend, assignment_version_range),
-  constraint worker_assignment_support_range_check check (
-    private.valid_assignment_semver_range(assignment_version_range::text)
-  )
+  primary key (worker_host_id, assignment_backend)
 );
 
-create index worker_assignment_support_backend_idx
-  on private.worker_assignment_support (assignment_backend, worker_host_id);
 create index worker_hosts_status_idx
   on private.worker_hosts (status, worker_host_id);
 create index worker_hosts_offering_status_idx
@@ -841,7 +815,6 @@ $function$;
 create function private.register_worker_assignment_support(
   p_worker_host_id uuid,
   p_assignment_backend private.assignment_backend,
-  p_assignment_version_range text,
   p_capabilities private.assignment_capability[] default '{}',
   p_labels jsonb default '{}'
 )
@@ -850,14 +823,8 @@ language plpgsql
 security definer
 set search_path = ''
 as $function$
-declare
-  v_range private.assignment_semver_range;
 begin
-  v_range := p_assignment_version_range::private.assignment_semver_range;
-
-  if p_worker_host_id is null or p_assignment_backend is null
-    or not private.valid_assignment_semver_range(v_range::text)
-  then
+  if p_worker_host_id is null or p_assignment_backend is null then
     raise sqlstate 'PT400' using message = 'invalid_worker_support';
   end if;
 
@@ -872,18 +839,16 @@ begin
   insert into private.worker_assignment_support (
     worker_host_id,
     assignment_backend,
-    assignment_version_range,
     capabilities,
     labels
   )
   values (
     p_worker_host_id,
     p_assignment_backend,
-    v_range,
     coalesce(p_capabilities, '{}'),
     coalesce(p_labels, '{}')
   )
-  on conflict (worker_host_id, assignment_backend, assignment_version_range) do update
+  on conflict (worker_host_id, assignment_backend) do update
   set capabilities = excluded.capabilities,
       labels = excluded.labels;
 end

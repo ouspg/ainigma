@@ -1,0 +1,267 @@
+---
+source: crates/ainigma-artifact-builder/src/contract.rs
+expression: repository_track_contract()
+---
+AssignmentBuildContract {
+    track_key: "software-hardware-security",
+    version: "1.0.1",
+    assignments: [
+        AssignmentContract {
+            key: "shellcoding-lab3-task-1",
+            version: "1.0.1",
+            backend: Instance,
+            stages: [
+                StageContract {
+                    key: "answer",
+                    source: PureRandom,
+                },
+            ],
+            build: Some(
+                BuildContract {
+                    directory: "crates/ainigma-artifact-builder/assignments/week-03-shellcoding",
+                    builder: Shell(
+                        ShellBuilder {
+                            entrypoint: "build.sh",
+                        },
+                    ),
+                    parameters: {
+                        "PART": "A",
+                        "TASK": "1",
+                    },
+                    outputs: [
+                        Instance {
+                            path: "image-id.txt",
+                        },
+                        Resource {
+                            key: "overflow",
+                            path: "overflow",
+                            name: "overflow",
+                            media_type: "application/octet-stream",
+                        },
+                    ],
+                },
+            ),
+        },
+        AssignmentContract {
+            key: "shellcoding-lab3-task-2",
+            version: "1.0.1",
+            backend: Instance,
+            stages: [
+                StageContract {
+                    key: "answer",
+                    source: PureRandom,
+                },
+            ],
+            build: Some(
+                BuildContract {
+                    directory: "crates/ainigma-artifact-builder/assignments/week-03-shellcoding",
+                    builder: Shell(
+                        ShellBuilder {
+                            entrypoint: "build.sh",
+                        },
+                    ),
+                    parameters: {
+                        "PART": "A",
+                        "TASK": "2",
+                    },
+                    outputs: [
+                        Instance {
+                            path: "image-id.txt",
+                        },
+                        Resource {
+                            key: "overflow",
+                            path: "overflow",
+                            name: "overflow",
+                            media_type: "application/octet-stream",
+                        },
+                    ],
+                },
+            ),
+        },
+        AssignmentContract {
+            key: "shellcoding-lab3-task-3a",
+            version: "1.0.1",
+            backend: Instance,
+            stages: [
+                StageContract {
+                    key: "answer",
+                    source: PureRandom,
+                },
+            ],
+            build: Some(
+                BuildContract {
+                    directory: "crates/ainigma-artifact-builder/assignments/week-03-shellcoding",
+                    builder: Shell(
+                        ShellBuilder {
+                            entrypoint: "build.sh",
+                        },
+                    ),
+                    parameters: {
+                        "PART": "A",
+                        "TASK": "3",
+                    },
+                    outputs: [
+                        Instance {
+                            path: "image-id.txt",
+                        },
+                        Resource {
+                            key: "overflow",
+                            path: "overflow",
+                            name: "overflow",
+                            media_type: "application/octet-stream",
+                        },
+                    ],
+                },
+            ),
+        },
+        AssignmentContract {
+            key: "shellcoding-lab3-task-3b",
+            version: "1.0.1",
+            backend: Instance,
+            stages: [
+                StageContract {
+                    key: "answer",
+                    source: PureRandom,
+                },
+            ],
+            build: Some(
+                BuildContract {
+                    directory: "crates/ainigma-artifact-builder/assignments/week-03-shellcoding",
+                    builder: Shell(
+                        ShellBuilder {
+                            entrypoint: "build.sh",
+                        },
+                    ),
+                    parameters: {
+                        "PART": "B",
+                        "TASK": "3",
+                    },
+                    outputs: [
+                        Instance {
+                            path: "image-id.txt",
+                        },
+                        Resource {
+                            key: "overflow",
+                            path: "overflow",
+                            name: "overflow",
+                            media_type: "application/octet-stream",
+                        },
+                    ],
+                },
+            ),
+        },
+        AssignmentContract {
+            key: "week4-malware-task-1",
+            version: "1.0.3",
+            backend: Artifact,
+            stages: [
+                StageContract {
+                    key: "answer",
+                    source: Builder,
+                },
+            ],
+            build: Some(
+                BuildContract {
+                    directory: "crates/ainigma-artifact-builder/assignments/week-04-reverse-engineering",
+                    builder: Shell(
+                        ShellBuilder {
+                            entrypoint: "build_week4.sh",
+                        },
+                    ),
+                    parameters: {},
+                    outputs: [
+                        Resource {
+                            key: "binary",
+                            path: "reversable.bin",
+                            name: "reversable.bin",
+                            media_type: "application/octet-stream",
+                        },
+                        Resource {
+                            key: "encrypted-output",
+                            path: "encrypted_output.txt",
+                            name: "encrypted_output.txt",
+                            media_type: "text/plain",
+                        },
+                        Internal {
+                            path: "flag.txt",
+                        },
+                    ],
+                },
+            ),
+        },
+        AssignmentContract {
+            key: "week4-malware-task-2",
+            version: "1.0.2",
+            backend: Artifact,
+            stages: [
+                StageContract {
+                    key: "malicious_pdf",
+                    source: Builder,
+                },
+                StageContract {
+                    key: "pdf_auto_execution_key",
+                    source: Builder,
+                },
+                StageContract {
+                    key: "pdf_action_type",
+                    source: Builder,
+                },
+                StageContract {
+                    key: "pdf_decoded_message",
+                    source: Builder,
+                },
+                StageContract {
+                    key: "pdf_javascript_method",
+                    source: Builder,
+                },
+                StageContract {
+                    key: "pdf_target",
+                    source: Builder,
+                },
+                StageContract {
+                    key: "malicious_doc",
+                    source: Builder,
+                },
+                StageContract {
+                    key: "macro_entrypoint",
+                    source: Builder,
+                },
+                StageContract {
+                    key: "interpreter",
+                    source: Builder,
+                },
+                StageContract {
+                    key: "powershell_option",
+                    source: Builder,
+                },
+                StageContract {
+                    key: "written_filename",
+                    source: Builder,
+                },
+                StageContract {
+                    key: "executed_program",
+                    source: Builder,
+                },
+            ],
+            build: Some(
+                BuildContract {
+                    directory: "crates/ainigma-artifact-builder/assignments/week-04-malicious-documents",
+                    builder: Shell(
+                        ShellBuilder {
+                            entrypoint: "build.sh",
+                        },
+                    ),
+                    parameters: {},
+                    outputs: [
+                        Resource {
+                            key: "documents",
+                            path: "task2-documents.zip",
+                            name: "task2-documents.zip",
+                            media_type: "application/zip",
+                        },
+                    ],
+                },
+            ),
+        },
+    ],
+}

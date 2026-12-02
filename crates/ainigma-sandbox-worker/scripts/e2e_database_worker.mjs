@@ -412,7 +412,7 @@ function buildWorld() {
   sql(`select private.configure_assignment_instance_capacity(${capacity}, 2, 300, 3600, 7200);
     insert into private.worker_hosts (worker_host_id, database_login_role, worker_kind, host_label)
     values ('${randomUUID()}', 'postgres', 'artifact_builder', 'vm-e2e-builder');
-    select private.register_worker_assignment_support(host.worker_host_id, 'instance', '${world.version}')
+    select private.register_worker_assignment_support(host.worker_host_id, 'instance')
     from private.worker_hosts as host where host.database_login_role = 'postgres';
     set role ainigma_artifact_builder;
     select private.start_worker_process('${builderProcess}');
@@ -425,7 +425,7 @@ function buildWorld() {
   );
   sql(`select private.register_worker_host('${workerHostId}', '${workerLogin}', 'instance_worker',
       'vm-e2e-${run}', '${world.offeringId}');
-    select private.register_worker_assignment_support('${workerHostId}', 'instance', '${world.version}');`);
+    select private.register_worker_assignment_support('${workerHostId}', 'instance');`);
   // The ingress, and the one worker endpoint it may open: this worker's socket.
   psql(
     `create role ${ingressLogin} login password '${password}';

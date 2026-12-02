@@ -71,135 +71,23 @@ begin
 end
 $function$;
 
-create function private.assignment_version_satisfies_range(
+-- The one SemVer compatibility rule. A build declared at X.Y.Z serves every
+-- published X.y.z up to and including X.Y.Z; a new major is incompatible.
+create function private.assignment_version_compatible(
   p_version private.assignment_semver,
-  p_range private.assignment_semver_range
+  p_declared private.assignment_semver
 )
 returns boolean
-language plpgsql
+language sql
 immutable
 strict
 set search_path = ''
-as $function$
-declare
-  v_version_core bigint[];
-  v_range_core bigint[];
-  v_token text;
-  v_operator_match text[];
-  v_operator text;
-  v_range_version text;
-  v_compare integer;
-  v_upper_core bigint[];
-begin
-  if p_range = '*' then
-    return true;
-  end if;
-
-  v_version_core := array[
-    split_part(p_version::text, '.', 1)::bigint,
-    split_part(p_version::text, '.', 2)::bigint,
-    split_part(
-      split_part(split_part(p_version::text, '.', 3), '-', 1),
-      '+',
-      1
-    )::bigint
-  ];
-
-  foreach v_token in array pg_catalog.regexp_split_to_array(
-    pg_catalog.btrim(p_range::text),
-    '[[:space:]]+'
-  ) loop
-    v_operator_match := pg_catalog.regexp_match(v_token, '^(\^|~|>=|<=|>|<|=)');
-    v_operator := coalesce(v_operator_match[1], '');
-    v_range_version := pg_catalog.regexp_replace(
-      v_token,
-      '^(\^|~|>=|<=|>|<|=)?',
-      ''
-    );
-
-    if not private.valid_assignment_semver(v_range_version) then
-      return false;
-    end if;
-
-    if v_operator in ('', '=') then
-      if p_version::text <> v_range_version then
-        return false;
-      end if;
-      continue;
-    end if;
-
-    v_range_core := array[
-      pg_catalog.split_part(v_range_version, '.', 1)::bigint,
-      pg_catalog.split_part(v_range_version, '.', 2)::bigint,
-      pg_catalog.split_part(
-        pg_catalog.split_part(pg_catalog.split_part(v_range_version, '.', 3), '-', 1),
-        '+',
-        1
-      )::bigint
-    ];
-
-    if v_version_core[1] < v_range_core[1]
-      or (
-        v_version_core[1] = v_range_core[1]
-        and v_version_core[2] < v_range_core[2]
-      )
-      or (
-        v_version_core[1] = v_range_core[1]
-        and v_version_core[2] = v_range_core[2]
-        and v_version_core[3] < v_range_core[3]
-      )
-    then
-      v_compare := -1;
-    elsif v_version_core = v_range_core then
-      v_compare := 0;
-    else
-      v_compare := 1;
-    end if;
-
-    if v_operator = '>' and v_compare <= 0 then
-      return false;
-    elsif v_operator = '>=' and v_compare < 0 then
-      return false;
-    elsif v_operator = '<' and v_compare >= 0 then
-      return false;
-    elsif v_operator = '<=' and v_compare > 0 then
-      return false;
-    elsif v_operator in ('^', '~') then
-      if v_compare < 0 then
-        return false;
-      end if;
-
-      if v_operator = '^' then
-        if v_range_core[1] > 0 then
-          v_upper_core := array[v_range_core[1] + 1, 0, 0];
-        elsif v_range_core[2] > 0 then
-          v_upper_core := array[0, v_range_core[2] + 1, 0];
-        else
-          v_upper_core := array[0, 0, v_range_core[3] + 1];
-        end if;
-      else
-        v_upper_core := array[v_range_core[1], v_range_core[2] + 1, 0];
-      end if;
-
-      if v_version_core[1] > v_upper_core[1]
-        or (
-          v_version_core[1] = v_upper_core[1]
-          and v_version_core[2] > v_upper_core[2]
-        )
-        or (
-          v_version_core[1] = v_upper_core[1]
-          and v_version_core[2] = v_upper_core[2]
-          and v_version_core[3] >= v_upper_core[3]
-        )
-      then
-        return false;
-      end if;
-    end if;
-  end loop;
-
-  return true;
-end
-$function$;
+begin atomic
+  select pg_catalog.split_part(p_version::text, '.', 1)::numeric
+      = pg_catalog.split_part(p_declared::text, '.', 1)::numeric
+    and pg_catalog.string_to_array(p_version::text, '.')::numeric[]
+      <= pg_catalog.string_to_array(p_declared::text, '.')::numeric[];
+end;
 
 create table private.assignment_generation_operations (
   operation_id uuid primary key default gen_random_uuid(),
@@ -516,8 +404,8 @@ comment on table private.assignment_generation_operations is
   'Fenced generation work operations; PGMQ delivery does not grant authority by itself.';
 comment on table private.assignment_generation_artifacts is
   'Private artifact provenance committed before artifact generations are promoted or instance provisioning is admitted.';
-comment on function private.assignment_version_satisfies_range(private.assignment_semver, private.assignment_semver_range) is
-  'Evaluate the supported worker SemVer range against one exact assignment version.';
+comment on function private.assignment_version_compatible(private.assignment_semver, private.assignment_semver) is
+  'True when a build declared at the second version serves the first: same major, not newer.';
 comment on function private.enqueue_assignment_generation_operation(uuid) is
   'Create one durable artifact-build operation and enqueue a versioned PGMQ envelope for a pending non-static generation.';
 comment on function private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind) is

@@ -159,10 +159,12 @@ vp -C packages/publisher run ainigma course publish-assignments \
 ```
 
 Use the actual immutable commit, source-bundle digest and reference; this
-command records provenance but does not package or upload the source. The
-running builder must load the matching TOML and assets. The TOML content digest
-does not hash task files, so change an assignment's `version` when its entrypoint
-or assets change. For later releases, pass the previous
+command records provenance but does not package or upload the source. Deploy
+the builder with the new TOML and assets first; it builds every published
+version of the same major up to the one its contract declares. The TOML content
+digest does not hash task files, so change an assignment's `version` when its
+entrypoint or assets change, following the patch, minor and major rules in the
+artifact builder README. For later releases, pass the previous
 `track_release_id` as `--expected-release`; an identical retry is
 safe. `--deadline` optionally initializes new assignment groups' deadlines.
 Existing group deadlines are staff-managed and are not overwritten by a retry.

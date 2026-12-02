@@ -32,7 +32,7 @@ const value = {
       enabled: false,
       socketPath: "/run/ainigma-challenge/worker.sock",
       uid: 621,
-      support: [{ backend: "instance", versionRange: "1.0.1", capabilities: [], labels: {} }],
+      support: [{ backend: "instance", capabilities: [], labels: {} }],
     },
   ],
 };

@@ -1,6 +1,8 @@
 -- Local development seed and fake publication for the software and hardware
 -- security offering. Run after the base seed has created the shared dev personas.
--- Provider and release metadata below are development fixtures.
+-- Provider and release metadata below are development fixtures. The assignment
+-- payloads come from track.toml through the publisher's parser; see
+-- supabase/scripts/seed-software-hardware-security.mjs.
 
 begin;
 
@@ -258,122 +260,7 @@ when current_setting('ainigma_seed.track_release_id')
 then private.publish_assignment_release(
   'software-hardware-security-local',
   '60000000-0000-0000-0000-000000000003',
-  jsonb_build_array(
-    jsonb_build_object(
-      'assignment_key', 'shellcoding-lab3-task-1',
-      'assignment_version', '1.0.1',
-      'backend', 'instance',
-      'points', jsonb_build_object('numerator', 1, 'denominator', 1),
-      'group_key', 'week-03',
-      'submission_deadline', '2026-12-13T23:59:59+02:00',
-      'required_capabilities', jsonb_build_array(),
-      'required_labels', '{}'::jsonb,
-      'content_digest', 'fc3b9a3119cfe620987dd0fe2610be00e6bf4bc26f25f7e71fdeef93d4fb1160',
-      'subparts', jsonb_build_array(
-        jsonb_build_object(
-          'subpart_key', 'answer',
-          'subpart_type', 'generated_answer',
-          'weight', 1,
-          'is_required', true,
-          'scoring_mode', 'automatic',
-          'normalizer', 'exact-v1',
-          'verifier_kind', 'generated',
-          'max_answer_bytes', 128
-        )
-      )
-    ),
-    jsonb_build_object(
-      'assignment_key', 'shellcoding-lab3-task-2',
-      'assignment_version', '1.0.1',
-      'backend', 'instance',
-      'points', jsonb_build_object('numerator', 2, 'denominator', 1),
-      'group_key', 'week-03',
-      'submission_deadline', '2026-12-13T23:59:59+02:00',
-      'required_capabilities', jsonb_build_array(),
-      'required_labels', '{}'::jsonb,
-      'content_digest', '4be5f9ef384b628b49313d4b5bfd9b413c92c9f3cb9cf538d33ef42e1aa13a84',
-      'subparts', jsonb_build_array(
-        jsonb_build_object(
-          'subpart_key', 'answer',
-          'subpart_type', 'generated_answer',
-          'weight', 1,
-          'is_required', true,
-          'scoring_mode', 'automatic',
-          'normalizer', 'exact-v1',
-          'verifier_kind', 'generated',
-          'max_answer_bytes', 128
-        )
-      )
-    ),
-    jsonb_build_object(
-      'assignment_key', 'shellcoding-lab3-task-3a',
-      'assignment_version', '1.0.1',
-      'backend', 'instance',
-      'points', jsonb_build_object('numerator', 1, 'denominator', 2),
-      'group_key', 'week-03',
-      'submission_deadline', '2026-12-13T23:59:59+02:00',
-      'required_capabilities', jsonb_build_array(),
-      'required_labels', '{}'::jsonb,
-      'content_digest', 'c71d7dd93946a817ca330bef44fd7fc3891818a291ebb7a36dbf7f1e401ade0e',
-      'subparts', jsonb_build_array(
-        jsonb_build_object(
-          'subpart_key', 'answer',
-          'subpart_type', 'generated_answer',
-          'weight', 1,
-          'is_required', true,
-          'scoring_mode', 'automatic',
-          'normalizer', 'exact-v1',
-          'verifier_kind', 'generated',
-          'max_answer_bytes', 128
-        )
-      )
-    ),
-    jsonb_build_object(
-      'assignment_key', 'shellcoding-lab3-task-3b',
-      'assignment_version', '1.0.1',
-      'backend', 'instance',
-      'points', jsonb_build_object('numerator', 1, 'denominator', 2),
-      'group_key', 'week-03',
-      'submission_deadline', '2026-12-13T23:59:59+02:00',
-      'required_capabilities', jsonb_build_array(),
-      'required_labels', jsonb_build_object('isolation.profile', 'setuid-exercise'),
-      'content_digest', 'ff526f7b8360af1246bc2c5ad7103aecccc2c4206fbcf68a9e505e395bfdcdf7',
-      'subparts', jsonb_build_array(
-        jsonb_build_object(
-          'subpart_key', 'answer',
-          'subpart_type', 'generated_answer',
-          'weight', 1,
-          'is_required', true,
-          'scoring_mode', 'automatic',
-          'normalizer', 'exact-v1',
-          'verifier_kind', 'generated',
-          'max_answer_bytes', 128
-        )
-      )
-    ),
-    jsonb_build_object(
-      'assignment_key', 'week4-malware-task-1',
-      'assignment_version', '1.0.1',
-      'backend', 'artifact',
-      'points', jsonb_build_object('numerator', 1, 'denominator', 1),
-      'group_key', 'week-04',
-      'required_capabilities', jsonb_build_array(),
-      'required_labels', '{}'::jsonb,
-      'content_digest', 'e19ceca4ae728bf35ecd5e18c6c456d6da5f87200e44f1a2ca72fbf5c19cba61',
-      'subparts', jsonb_build_array(
-        jsonb_build_object(
-          'subpart_key', 'answer',
-          'subpart_type', 'generated_answer',
-          'weight', 1,
-          'is_required', true,
-          'scoring_mode', 'automatic',
-          'normalizer', 'exact-v1',
-          'verifier_kind', 'generated',
-          'max_answer_bytes', 128
-        )
-      )
-    )
-  ),
+  :'week3_assignments_json'::jsonb,
   '60000000-0000-0000-0000-000000000003'
 )
 end;
@@ -390,60 +277,7 @@ when current_setting('ainigma_seed.track_release_id') in (
 then private.publish_assignment_release(
   'software-hardware-security-local',
   '60000000-0000-0000-0000-000000000004',
-  jsonb_build_array(
-    jsonb_build_object(
-      'assignment_key', 'week4-malware-task-1',
-      'assignment_version', '1.0.2',
-      'backend', 'artifact',
-      'points', jsonb_build_object('numerator', 1, 'denominator', 1),
-      'group_key', 'week-04',
-      'required_capabilities', jsonb_build_array(),
-      'required_labels', '{}'::jsonb,
-      'content_digest', 'a6f6610c99dc7942caf60e25f47dc17813cae250c47e2af1f6b7a7fa06cc2efb',
-      'subparts', jsonb_build_array(
-        jsonb_build_object(
-          'subpart_key', 'answer',
-          'subpart_type', 'generated_answer',
-          'weight', 1,
-          'is_required', true,
-          'scoring_mode', 'automatic',
-          'normalizer', 'exact-v1',
-          'verifier_kind', 'generated',
-          'max_answer_bytes', 128
-        )
-      )
-    ),
-    jsonb_build_object(
-      'assignment_key', 'week4-malware-task-2',
-      'assignment_version', '1.0.2',
-      'backend', 'artifact',
-      'points', jsonb_build_object('numerator', 1, 'denominator', 1),
-      'group_key', 'week-04',
-      'required_capabilities', jsonb_build_array(),
-      'required_labels', '{}'::jsonb,
-      'content_digest', 'eccee8e8711cdc0d67ee1ed64b155c35959e706b35a3f1eb652eec43537fee2b',
-      'subparts', (
-        select jsonb_agg(jsonb_build_object(
-          'subpart_key', part.key,
-          'subpart_type', 'generated_answer',
-          'weight', 1,
-          'is_required', true,
-          'scoring_mode', 'automatic',
-          'normalizer', 'exact-v1',
-          'verifier_kind', 'generated',
-          'max_answer_bytes', 128,
-          'allow_generated_answer_reuse', part.key <> 'pdf_decoded_message'
-        ) order by part.position)
-        from unnest(array[
-          'malicious_pdf', 'pdf_auto_execution_key', 'pdf_action_type',
-          'pdf_decoded_message',
-          'pdf_javascript_method', 'pdf_target', 'malicious_doc',
-          'macro_entrypoint', 'interpreter', 'powershell_option',
-          'written_filename', 'executed_program'
-        ]) with ordinality as part(key, position)
-      )
-    )
-  ),
+  :'week4_assignments_json'::jsonb,
   current_setting('ainigma_seed.track_release_id')::uuid
 )
 end;

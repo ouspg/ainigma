@@ -37,7 +37,6 @@ services:
       <<: *runtime-environment
       AINIGMA_DEV_ADMIN_PASSWORD: ${AINIGMA_DEV_ADMIN_PASSWORD:-postgres}
       AINIGMA_DEV_OFFERING: ${AINIGMA_DEV_OFFERING:-}
-      AINIGMA_DEV_ASSIGNMENT_VERSIONS: ${AINIGMA_DEV_ASSIGNMENT_VERSIONS:-*}
     volumes:
       - sandbox-worker-credential:/credentials/sandbox-worker
       - ingress-credential:/credentials/ingress

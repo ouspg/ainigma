@@ -532,21 +532,7 @@ begin
     raise sqlstate 'PT409' using message = 'assignment_generation_locked';
   end if;
 
-  if not exists (
-    select 1
-    from private.assignment_versions as version
-    join private.worker_assignment_support as support
-      on support.worker_host_id = v_worker_host_id
-     and support.assignment_backend = v_generation.backend
-     and private.assignment_version_satisfies_range(
-       version.assignment_version,
-       support.assignment_version_range
-     )
-     and support.capabilities @> version.required_capabilities
-     and support.labels @> version.required_labels
-    where version.id = v_generation.assignment_version_id
-      and version.assignment_definition_id = v_generation.assignment_definition_id
-  ) then
+  if not private.worker_supports_assignment_version(v_worker_host_id, v_generation.assignment_version_id) then
     raise sqlstate 'PT409' using message = 'worker_assignment_compatibility_mismatch';
   end if;
 

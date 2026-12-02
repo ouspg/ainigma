@@ -23,7 +23,7 @@ select t.role_can_only(
   p_executes => array[
     'private.assignment_download_object_name(uuid,text,text)',
     'private.claim_assignment_artifact_build(uuid,uuid,integer)',
-    'private.claim_next_assignment_work(uuid,text,integer)',
+    'private.claim_next_assignment_work(uuid,text,integer,jsonb)',
     'private.complete_assignment_artifact_build(uuid,uuid,text,text)',
     'private.fail_assignment_artifact_build(uuid,uuid,text)',
     'private.get_assignment_work_input(uuid,uuid)',
@@ -107,7 +107,7 @@ select t.role_can_only(
   p_executes => array[
     'private.claim_assignment_instance_cleanup(uuid,uuid,integer)',
     'private.claim_assignment_instance_provision(uuid,uuid,integer)',
-    'private.claim_next_assignment_work(uuid,text,integer)',
+    'private.claim_next_assignment_work(uuid,text,integer,jsonb)',
     'private.claim_worker_challenge_session(uuid,uuid)',
     'private.close_challenge_sessions(uuid,jsonb)',
     'private.complete_assignment_instance_cleanup(uuid,uuid,uuid,uuid)',
@@ -159,7 +159,7 @@ select t.role_can_only(
     'private.register_assignment_verifier_pepper(uuid)',
     'private.register_track_release(text,text,text,text)',
     'private.register_ingress_host(uuid,name,text,bigint)',
-    'private.register_worker_assignment_support(uuid,private.assignment_backend,text,private.assignment_capability[],jsonb)',
+    'private.register_worker_assignment_support(uuid,private.assignment_backend,private.assignment_capability[],jsonb)',
     'private.register_worker_host(uuid,name,private.worker_kind,text,uuid)',
     'private.register_worker_ingress_endpoint(uuid,uuid,uuid,private.ingress_transport_kind,text,bigint,text,integer,text,boolean)',
     'private.report_identity_anomalies()',

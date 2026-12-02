@@ -6,8 +6,8 @@ use crate::contract::{
     OutputContract,
 };
 use crate::{
-    AssignmentBuild, BuildOutput, DownloadOutput, InstructionOutput, Job, MAX_DOWNLOAD_SIZE_BYTES,
-    MAX_TOTAL_DOWNLOAD_SIZE_BYTES, Verifier, WorkerConfig,
+    AssignmentBuild, BuildOutput, BuildableVersion, DownloadOutput, InstructionOutput, Job,
+    MAX_DOWNLOAD_SIZE_BYTES, MAX_TOTAL_DOWNLOAD_SIZE_BYTES, Verifier, WorkerConfig,
 };
 use hmac::{Hmac, KeyInit, Mac};
 use serde::de::{self, MapAccess, Visitor};
@@ -139,7 +139,6 @@ impl ConfiguredAssignmentBuild {
         job: &Job,
         track_key: &str,
         key: &str,
-        version: &str,
         backend: &str,
     ) -> Result<(), String> {
         if track_key != self.contract.track_key() {
@@ -151,10 +150,9 @@ impl ConfiguredAssignmentBuild {
         let assignment = self.assignment(job)?;
         if assignment.backend() == AssignmentBackend::Static
             || backend != assignment.backend().as_str()
-            || version != assignment.version()
         {
             return Err(format!(
-                "assignment '{}' does not match the published backend and version",
+                "assignment '{}' does not match the published backend",
                 key
             ));
         }
@@ -411,8 +409,23 @@ impl ConfiguredAssignmentBuild {
 }
 
 impl AssignmentBuild for ConfiguredAssignmentBuild {
+    /// The database matches published versions to this list when it hands out
+    /// a job, so the gate below never compares versions itself.
+    fn buildable(&self) -> Vec<BuildableVersion> {
+        self.contract
+            .assignments()
+            .iter()
+            .filter(|assignment| assignment.backend() != AssignmentBackend::Static)
+            .map(|assignment| BuildableVersion {
+                track_key: self.contract.track_key().to_owned(),
+                assignment_key: assignment.key().to_owned(),
+                version: assignment.version().to_owned(),
+            })
+            .collect()
+    }
+
     async fn gate(&self, pool: &PgPool, job: &Job) -> Result<(), String> {
-        let row = sqlx::query("select track_key, assignment_key, assignment_version, backend from private.get_assignment_work_input($1, $2)")
+        let row = sqlx::query("select track_key, assignment_key, backend from private.get_assignment_work_input($1, $2)")
             .bind(job.operation_id).bind(job.lease_token).fetch_one(pool).await.map_err(|error| error.to_string())?;
         let track_key: String = row
             .try_get("track_key")
@@ -420,11 +433,8 @@ impl AssignmentBuild for ConfiguredAssignmentBuild {
         let key: String = row
             .try_get("assignment_key")
             .map_err(|error| error.to_string())?;
-        let version: String = row
-            .try_get("assignment_version")
-            .map_err(|error| error.to_string())?;
         let backend: String = row.try_get("backend").map_err(|error| error.to_string())?;
-        self.validate_work_input(job, &track_key, &key, &version, &backend)
+        self.validate_work_input(job, &track_key, &key, &backend)
     }
 
     fn build(
@@ -867,58 +877,37 @@ kind = { resource = "starter.txt" }
         let (_root, builder, _cfg, job) = fixture(ARTIFACT, "exit 0\n");
         assert!(
             builder
-                .validate_work_input(&job, "test-course", "new-assignment", "1.0.0", "artifact")
+                .validate_work_input(&job, "test-course", "new-assignment", "artifact")
                 .is_ok()
         );
         assert_eq!(
             builder
-                .validate_work_input(&job, "other-course", "new-assignment", "1.0.0", "artifact")
+                .validate_work_input(&job, "other-course", "new-assignment", "artifact")
                 .unwrap_err(),
             "claimed track differs from worker contract"
         );
     }
 
     #[test]
-    fn repository_contract_accepts_existing_week_three_jobs() {
-        let (root, _fixture_builder, _cfg, mut job) = fixture(ARTIFACT, "exit 0\n");
+    fn repository_contract_declares_every_built_assignment_version() {
+        let (root, _fixture_builder, _cfg, _job) = fixture(ARTIFACT, "exit 0\n");
         let contract = crate::contract::tests::repository_track_contract();
+        let expected: Vec<BuildableVersion> = contract
+            .assignments()
+            .iter()
+            .map(|assignment| BuildableVersion {
+                track_key: contract.track_key().to_owned(),
+                assignment_key: assignment.key().to_owned(),
+                version: assignment.version().to_owned(),
+            })
+            .collect();
         let builder = ConfiguredAssignmentBuild::new(
             contract,
             b"a persistent secret with at least thirty two bytes".to_vec(),
             root.path().to_path_buf(),
         )
         .unwrap();
-        for key in [
-            "shellcoding-lab3-task-1",
-            "shellcoding-lab3-task-2",
-            "shellcoding-lab3-task-3a",
-            "shellcoding-lab3-task-3b",
-        ] {
-            job.assignment_key = key.to_owned();
-            assert!(
-                builder
-                    .validate_work_input(
-                        &job,
-                        "software-hardware-security",
-                        key,
-                        "1.0.1",
-                        "instance"
-                    )
-                    .is_ok(),
-                "{key} must accept its existing 1.0.1 work"
-            );
-            assert!(
-                builder
-                    .validate_work_input(
-                        &job,
-                        "software-hardware-security",
-                        key,
-                        "1.0.2",
-                        "instance"
-                    )
-                    .is_err()
-            );
-        }
+        assert_eq!(builder.buildable(), expected);
     }
 
     #[test]

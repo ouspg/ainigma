@@ -52,13 +52,13 @@ JavaScript; any additional expression support must be explicit and deterministic
 
 ## Authority boundaries
 
-| Concern                                             | Authority                                | Compiler responsibility                                      |
-| --------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------ |
-| Course identity, metadata, ordering, MDX, task keys | Git course source                        | Parse, validate, and compile                                 |
-| Exact compiled release and source digests           | Compiler output registered in PostgreSQL | Produce immutable release metadata                           |
-| Offering lifecycle, dates, enrollment, memberships  | Supabase                                 | Inspect and archive through constrained operations           |
-| Worker implementation and runtime execution         | Rust worker sources and runtime          | Consume versioned worker contracts and pin exact builds      |
-| Platform limits, secrets, providers, and egress     | Deployment environment                   | Request admission; the trusted platform grants or rejects it |
+| Concern                                             | Authority                                | Compiler responsibility                                       |
+| --------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------- |
+| Course identity, metadata, ordering, MDX, task keys | Git course source                        | Parse, validate, and compile                                  |
+| Exact compiled release and source digests           | Compiler output registered in PostgreSQL | Produce immutable release metadata                            |
+| Offering lifecycle, dates, enrollment, memberships  | Supabase                                 | Inspect and archive through constrained operations            |
+| Worker implementation and runtime execution         | Rust worker sources and runtime          | Consume versioned worker contracts; serve compatible versions |
+| Platform limits, secrets, providers, and egress     | Deployment environment                   | Request admission; the trusted platform grants or rejects it  |
 
 Archived course-definition records in Supabase are a projection of a checked Git snapshot.
 Enrollment, offerings, runs, leases, and other operational state remain database-owned; they are not
@@ -95,21 +95,27 @@ configuration, and declared outputs. An offline check validates locally availabl
 a target check also inspects deployment support. Neither proves that a worker will remain available
 later.
 
-The current published offering pins one exact worker build per worker kind, or an exact bundle when
-several kinds are needed. Multiple replicas of the same build are allowed. A compatible contract
-version, mutable image tag, or semver range does not allow another build to handle its work.
+Authorization and compatibility have separate owners. The operator registers which backends a host
+may run and which capabilities and labels it satisfies; that registration is the approved
+deployment metadata, and it carries no versions. Compatibility belongs to the deployed track
+contract: each generation is pinned to one exact published assignment version, and a builder
+declares on every claim the version its contract builds for each assignment. The runtime hands it
+only published versions with the same major that are not newer. The declaration can narrow what
+the registration authorizes but never widen it, and work that no deployed builder declares stays
+queued instead of failing. The runtime enforces this when claiming work and accepting results,
+together with leases and fencing; inspection reports observed violations but cannot replace it.
 
-The compiler detects conflicting requirements and records the binding. The trusted runtime must
-enforce it when assigning/claiming work and accepting results, together with leases and fencing.
-Worker identity and supported contracts must be checked against approved deployment metadata, not
-accepted solely from an arbitrary worker's self-report. Inspection reports observed violations; it
-cannot replace runtime enforcement.
+Assignment versions are plain `MAJOR.MINOR.PATCH` with one rule: the newest code of a major must
+build every older version of that major correctly. A patch changes only task internals, a minor may
+change generated content or add outputs, and a major is anything else, such as a changed stage set,
+answer format, removed output, or new worker requirement. Patch and minor releases deploy the
+builder and then publish; queued and newly requested work of older versions in the same major is
+served by the new code, so the two may run side by side. After a major, previous-major work waits
+until it is drained or a builder that still declares that major is deployed.
 
-A worker-version upgrade for the same course must stop admission of old work, drain or explicitly
-terminate old-version work and services, and switch the binding before admitting new-version work.
-Retain historical artifacts and results for audit, but archived offerings cannot start work. Do not
-silently run old and new versions together during a transition; per-run version pins alone do not
-satisfy this instance-wide invariant.
+Retain historical artifacts and results for audit. An archived offering keeps its pinned versions;
+it can start work only while a deployed builder declares a compatible version, which for an old
+major means deploying that contract and its build files alongside the current ones.
 
 ## Workflow
 
@@ -224,8 +230,8 @@ publisher must not introduce a second assignment schema.
 - [ ] Generate versioned worker contracts from Rust worker definitions.
 - [ ] Validate runtime-aware MDX components against those contracts.
 - [ ] Resolve component bindings and static properties with compiler/web parity fixtures.
-- [ ] Validate one exact worker build per kind for a course; reject incompatible capabilities,
-      contract versions, and mixed-build bindings.
+- [ ] Validate that a deployed builder declares a compatible version for every published
+      assignment; reject unmet capabilities and labels.
 - [ ] Specify canonical numeric/serialization rules and test shared contract fixtures with Rust.
 - [ ] Add deterministic task builds, output validation, grader self-tests, and idempotent cleanup.
 

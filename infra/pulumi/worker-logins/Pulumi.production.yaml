@@ -25,12 +25,10 @@ config:
     label: production artifact builder host 01
     support:
       - backend: instance
-        versionRange: 1.0.1
         capabilities: []
         labels:
           isolation.profile: setuid-exercise
       - backend: artifact
-        versionRange: 1.0.2
         capabilities: []
         labels: {}
   ainigma-worker-logins:challengeRouting:
@@ -51,7 +49,6 @@ config:
         uid: 621
         support:
           - backend: instance
-            versionRange: 1.0.1
             capabilities: []
             labels:
               isolation.profile: setuid-exercise

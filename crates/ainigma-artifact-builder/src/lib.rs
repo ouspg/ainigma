@@ -261,8 +261,20 @@ pub struct BuildOutput {
     pub instructions: Vec<InstructionOutput>,
 }
 
+/// One assignment version a deployed contract builds. The worker declares the
+/// list on every claim; the database hands it only published versions with the
+/// same major that are not newer (`private.assignment_version_compatible`).
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct BuildableVersion {
+    pub track_key: String,
+    pub assignment_key: String,
+    pub version: String,
+}
+
 /// A build strategy for the engine.
 pub trait AssignmentBuild: Send + Sync {
+    /// The assignment versions declared on every claim.
+    fn buildable(&self) -> Vec<BuildableVersion>;
     /// Fail-closed gate: `Err(reason)` fails the job without building.
     fn gate<'a>(
         &'a self,
@@ -298,8 +310,9 @@ pub async fn run_worker<B: AssignmentBuild + 'static>(
         .execute(&pool)
         .await?;
     tracing::info!(%process_generation, "artifact builder started");
+    let buildable = build.buildable();
     loop {
-        match claim_next(&pool, process_generation).await {
+        match claim_next(&pool, process_generation, &buildable).await {
             Err(e) => {
                 tracing::warn!(%e, "claim failed; retrying");
                 sleep(Duration::from_secs(POLL_SECONDS)).await;
@@ -326,7 +339,7 @@ pub async fn run_worker_once<B: AssignmentBuild + 'static>(
         .bind(process_generation)
         .execute(&pool)
         .await?;
-    let Some(job) = claim_next(&pool, process_generation).await? else {
+    let Some(job) = claim_next(&pool, process_generation, &build.buildable()).await? else {
         return Ok(false);
     };
     process(&pool, &cfg, &build, job).await;
@@ -608,12 +621,17 @@ fn is_duplicate_upload(status: reqwest::StatusCode, body: &str) -> bool {
             })
 }
 
-async fn claim_next(pool: &PgPool, process: Uuid) -> Result<Option<Job>, String> {
+async fn claim_next(
+    pool: &PgPool,
+    process: Uuid,
+    buildable: &[BuildableVersion],
+) -> Result<Option<Job>, String> {
     let row = sqlx::query(
-        "select operation_id, claim from private.claim_next_assignment_work($1, 'build_assignment_artifact', $2)",
+        "select operation_id, claim from private.claim_next_assignment_work($1, 'build_assignment_artifact', $2, $3)",
     )
     .bind(process)
     .bind(LEASE_SECONDS)
+    .bind(sqlx::types::Json(buildable))
     .fetch_optional(pool)
     .await
     .map_err(|e| e.to_string())?;

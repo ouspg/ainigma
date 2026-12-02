@@ -167,7 +167,7 @@ begin
     'artifact_builder', 'local-artifact-builder', null
   );
   perform private.register_worker_assignment_support(
-    ${sqlLiteral(hostId)}::uuid, 'artifact', '1.0.2'
+    ${sqlLiteral(hostId)}::uuid, 'artifact'
   );
 end
 $registration$;
@@ -235,7 +235,7 @@ async function main() {
   }
   const supabase = localSupabase();
   const credentials = registerWorker(supabase.db);
-  process.stdout.write("Local artifact-builder registered for artifact version 1.0.2.\n");
+  process.stdout.write("Local artifact-builder registered for artifact builds.\n");
   if (options.includes("--setup-only")) return;
 
   const workerDb = new URL(supabase.db);

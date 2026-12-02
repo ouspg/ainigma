@@ -103,7 +103,7 @@ grant execute on function private.claim_external_invitation(text, uuid, uuid),
   private.complete_external_invitation(uuid, uuid, bigint, integer, text, text, text, boolean)
   to ainigma_external_provisioning_worker;
 grant execute on function private.repository_provisioning_identity(uuid, uuid, uuid) to ainigma_external_provisioning_worker;
-grant execute on function private.claim_next_assignment_work(uuid, text, integer), private.get_assignment_work_input(uuid, uuid)
+grant execute on function private.claim_next_assignment_work(uuid, text, integer, jsonb), private.get_assignment_work_input(uuid, uuid)
   to ainigma_artifact_builder, ainigma_instance_worker;
 grant execute on function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb)
   to ainigma_artifact_builder;
@@ -208,14 +208,14 @@ grant execute on function private.register_shared_assignment_verifier(uuid, text
 
 grant execute on function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) to ainigma_maintenance;
 grant execute on function private.bind_instance_worker_offering(uuid, uuid) to ainigma_maintenance;
-grant execute on function private.register_worker_assignment_support(uuid, private.assignment_backend, text, private.assignment_capability[], jsonb) to ainigma_maintenance;
+grant execute on function private.register_worker_assignment_support(uuid, private.assignment_backend, private.assignment_capability[], jsonb) to ainigma_maintenance;
 grant usage on schema private to ainigma_artifact_builder, ainigma_instance_worker;
 grant execute on function private.start_worker_process(uuid) to ainigma_artifact_builder, ainigma_instance_worker;
 grant execute on function private.validate_assignment_bookmark_subpart() to ainigma_function_owner;
 grant execute on function private.normalize_assignment_answer(private.assignment_normalizer, text),
   private.assignment_hmac_digest(uuid, text),
   private.assignment_submission_fingerprint(uuid, text, text),
-  private.assignment_version_satisfies_range(private.assignment_semver, private.assignment_semver_range),
+  private.assignment_version_compatible(private.assignment_semver, private.assignment_semver),
   private.enqueue_assignment_generation_operation(uuid),
   private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind),
   private.configure_assignment_instance_capacity(integer, integer, integer, integer, integer),

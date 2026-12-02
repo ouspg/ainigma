@@ -71,21 +71,64 @@ insert into private.worker_hosts (worker_host_id, database_login_role, worker_ki
 values (t.id('builder_host'), 'postgres', 'artifact_builder', 'delivery-builder');
 select t.act('ainigma_artifact_builder',
   $$select private.start_worker_process(t.id('builder_process'))$$);
+-- A deployed builder declares its contract on every claim. These lists stand in
+-- for contracts that build every published version, nothing, an older patch,
+-- the next major, or another track.
+select t.remember('buildable', (
+  select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+    'track_key', version.track_key, 'assignment_key', version.assignment_key,
+    'version', version.assignment_version))
+  from private.assignment_versions as version)::text);
+select t.remember('buildable_older', (
+  select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+    'track_key', version.track_key, 'assignment_key', version.assignment_key, 'version', '0.9.9'))
+  from private.assignment_versions as version)::text);
+select t.remember('buildable_next_major', (
+  select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+    'track_key', version.track_key, 'assignment_key', version.assignment_key, 'version', '2.0.0'))
+  from private.assignment_versions as version)::text);
+select t.remember('buildable_other_track', (
+  select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+    'track_key', 'another-track', 'assignment_key', version.assignment_key,
+    'version', version.assignment_version))
+  from private.assignment_versions as version)::text);
 select t.is('ainigma_artifact_builder',
   $$select count(*)::integer from private.claim_next_assignment_work(
-  t.id('builder_process'), 'build_assignment_artifact')$$,
+  t.id('builder_process'), 'build_assignment_artifact', 300, t.ref('buildable')::jsonb)$$,
   0, 'unsupported work is not delivered or consumed');
+select t.denied('ainigma_artifact_builder',
+  $$select private.claim_next_assignment_work(
+  t.id('builder_process'), 'build_assignment_artifact')$$,
+  'PT400', 'invalid_assignment_delivery_request', 'a build claim must declare its buildable versions');
+select t.denied('ainigma_artifact_builder',
+  $$select private.claim_next_assignment_work(
+  t.id('builder_process'), 'build_assignment_artifact', 300,
+  '[{"track_key":"x","assignment_key":"y","version":"1.0.0-rc.1"}]'::jsonb)$$,
+  'PT400', 'invalid_assignment_delivery_request', 'declared versions use the assignment version grammar');
 select t.denied('ainigma_artifact_builder',
   $$select private.claim_next_assignment_work(
   t.id('builder_process'), 'provision_instance')$$,
   'PT403', 'worker_capability_required', 'builder cannot dequeue instance provisioning');
-select private.register_worker_assignment_support(t.id('builder_host'), 'instance', '1.0.0');
-select private.register_worker_assignment_support(t.id('builder_host'), 'artifact', '1.0.0');
+select private.register_worker_assignment_support(t.id('builder_host'), 'instance');
+select private.register_worker_assignment_support(t.id('builder_host'), 'artifact');
+select t.is('ainigma_artifact_builder',
+  $$select count(*)::integer from private.claim_next_assignment_work(
+  t.id('builder_process'), 'build_assignment_artifact', 300, t.ref('buildable_older')::jsonb)$$,
+  0, 'a builder never claims a version newer than its contract declares');
+select t.is('ainigma_artifact_builder',
+  $$select count(*)::integer from private.claim_next_assignment_work(
+  t.id('builder_process'), 'build_assignment_artifact', 300, t.ref('buildable_next_major')::jsonb)$$,
+  0, 'a new major does not build the previous major');
+select t.is('ainigma_artifact_builder',
+  $$select count(*)::integer from private.claim_next_assignment_work(
+  t.id('builder_process'), 'build_assignment_artifact', 300, t.ref('buildable_other_track')::jsonb)$$,
+  0, 'declared versions are scoped to their track');
 select t.remember('build_op', result ->> 'operation_id'),
   t.remember('build_token', result -> 'claim' ->> 'lease_token')
 from t.rows(
   'ainigma_artifact_builder',
-  $$select * from private.claim_next_assignment_work(t.id('builder_process'), 'build_assignment_artifact')$$
+  $$select * from private.claim_next_assignment_work(
+    t.id('builder_process'), 'build_assignment_artifact', 300, t.ref('buildable')::jsonb)$$
 ) as result;
 select t.is('ainigma_artifact_builder',
   $$select t.ref('build_op') <> ''$$, true, 'compatible builder discovers and claims queued work');
@@ -220,7 +263,7 @@ select t.remember('download_build_op', result ->> 'operation_id'),
 from t.rows(
   'ainigma_artifact_builder',
   $$select * from private.claim_next_assignment_work(
-    t.id('builder_process'), 'build_assignment_artifact'
+    t.id('builder_process'), 'build_assignment_artifact', 300, t.ref('buildable')::jsonb
   )$$
 ) as result;
 select t.is('ainigma_artifact_builder',
@@ -401,7 +444,7 @@ values (
   (select id from public.offerings where offering_key = (t.offering_row('a')).offering_key),
   'delivery-instance'
 );
-select private.register_worker_assignment_support(t.id('instance_host'), 'instance', '1.0.0');
+select private.register_worker_assignment_support(t.id('instance_host'), 'instance');
 select t.act('ainigma_instance_worker',
   $$select private.start_worker_process(t.id('instance_process'))$$);
 select t.remember('instance_op', result ->> 'operation_id'),
@@ -943,7 +986,7 @@ select t.remember('instance_only_build_op', result ->> 'operation_id'),
 from t.rows(
   'ainigma_artifact_builder',
   $$select * from private.claim_next_assignment_work(
-    t.id('builder_process'), 'build_assignment_artifact'
+    t.id('builder_process'), 'build_assignment_artifact', 300, t.ref('buildable')::jsonb
   )$$
 ) as result;
 select t.is('ainigma_artifact_builder',

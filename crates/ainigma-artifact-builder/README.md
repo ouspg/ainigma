@@ -187,8 +187,31 @@ in a flake inside its own build directory, pinned by that directory's
 Entrypoints are trusted course code. They do not inherit `DATABASE_URL`, the
 Storage token or `FLAG_SALT`; sensitive task inputs are private files rather
 than command-line arguments. The runner stops the entrypoint's process group
-when the lease is lost or the job times out. Task code and its exact versions
-must be deployed alongside the matching published assignment version.
+when the lease is lost or the job times out.
+
+## Versions
+
+Assignment versions are plain `MAJOR.MINOR.PATCH`. On every claim the worker
+declares each contract assignment with its version, and the database hands it
+a job only when the published version has the same major and is not newer.
+Operator-registered `worker_assignment_support` carries no versions: it
+authorizes a host for a backend and the capabilities and labels it satisfies.
+
+- Patch: task internals only (toolchain, refactor); the same seed produces
+  the same answers and files.
+- Minor: generated content or added outputs may change; stage IDs, answer
+  format, scoring and worker requirements stay the same.
+- Major: anything the newest code cannot build correctly for an older version
+  of the same major, such as an added, removed or renamed stage, a changed
+  answer format, a removed or renamed output, or new required capabilities or
+  labels.
+
+Release a patch or minor by deploying the worker, then publishing. Published
+work that no deployed worker declares stays queued rather than failing, so the
+order is safe to get wrong. After a major, queued work of the previous major
+waits for a worker that still declares it: drain it first, or keep the old
+contract and build files deployed until the queue is empty. An archived
+offering that must keep building an old major needs the same.
 
 ## Generating one assignment locally
 
@@ -219,7 +242,7 @@ vp run local:artifact-builder
 
 This is the registered Rust worker, not a direct task adapter. The command
 creates or reuses a dedicated local database login, an artifact-builder host,
-exact `artifact` version `1.0.2` support, and persistent login/salt/pepper
+`artifact` backend support, and persistent login/salt/pepper
 secrets in local Supabase Vault. It signs the same scoped Storage upload token
 as the deployed worker from the local CLI key, then runs the Rust binary
 through `nix develop`.
@@ -232,16 +255,11 @@ advertises no instance support, so queued Week 3 shellcoding work is untouched.
 The command refuses non-loopback Supabase endpoints and never resets the DB.
 
 The host needs a dedicated `ainigma_artifact_builder` database login,
-`worker_hosts` registration, and `worker_assignment_support` for the published
-backend and version. Downloads additionally need the scoped Storage uploader
-credential. The runtime image and sandbox must share the local Podman store.
-The contract keeps all four Week 3 shellcoding assignments at their published
-`1.0.1` version and worker-supplied `pure_random` flags, including queued work.
-Only the two Week 4 artifact assignments use version `1.0.2` and
-builder-supplied answers. The worker rejects versions not declared for that
-assignment in the contract. Drain any pending Week 4 Task 1 `1.0.1` builds
-with its matching old worker before switching that assignment to `1.0.2`;
-Week 3 `1.0.1` work remains supported by the new worker.
+`worker_hosts` registration, and `worker_assignment_support` for each backend
+it builds. Downloads additionally need the scoped Storage uploader credential.
+The runtime image and sandbox must share the local Podman store. Week 3
+shellcoding assignments use worker-supplied `pure_random` flags; the Week 4
+artifact assignments use builder-supplied answers.
 
 ```sh
 export DATABASE_URL='postgresql://builder-login:***@127.0.0.1:5432/postgres'
